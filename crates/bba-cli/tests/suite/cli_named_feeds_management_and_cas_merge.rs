@@ -1616,6 +1616,7 @@ async fn named_feeds_crud_folder_import_cas_merge_guards_and_mark_read() -> Test
                     created_at_ms: now,
                     expires_at_ms: Some(now + 3_600_000),
                     raw_payload_bytes: b"scheduled outbound dm".to_vec(),
+                    is_scheduled_placeholder: true,
                 },
                 now,
             );

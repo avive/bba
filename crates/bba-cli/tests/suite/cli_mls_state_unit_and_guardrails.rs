@@ -644,6 +644,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
                     created_at_ms: 100_000 + i,
                     expires_at_ms: None,
                     raw_payload_bytes: vec![0x5Au8; 256 * 1024],
+                    is_scheduled_placeholder: false,
                 },
                 100_000 + i,
             );
@@ -974,6 +975,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
                 created_at_ms: 10_000 + i,
                 expires_at_ms: if i < 5 { Some(10_500) } else { None },
                 raw_payload_bytes: b"hello".to_vec(),
+                is_scheduled_placeholder: false,
             },
             10_000 + i,
         );

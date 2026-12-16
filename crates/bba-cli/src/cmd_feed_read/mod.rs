@@ -134,6 +134,9 @@ pub(super) struct SelectedFeedItem {
     pub(super) source_sid: String,
     pub(super) source_kind: FeedSourceKind,
     pub(super) source_ref: String,
+    /// Optional local wall-clock expiry deadline (Unix ms) for short-lived private messages,
+    /// re-checked immediately before combined stdout emission (`mls_chat.rs:3321-3326`).
+    pub(super) expires_deadline_ms: Option<u64>,
     pub(super) payload: SelectedItemPayload,
 }
 
@@ -177,11 +180,15 @@ impl FetchedPublicSource {
         }
     }
 
-    fn peek_event_id_raw(&self) -> Option<u64> {
+    fn peek_head(&self) -> Option<(u64, &PostPageItemDto)> {
         self.pages
             .get(self.page_idx)
             .and_then(|p| p.items.get(self.item_idx))
-            .map(|(id, _)| *id)
+            .map(|(id, item)| (*id, item))
+    }
+
+    fn peek_event_id_raw(&self) -> Option<u64> {
+        self.peek_head().map(|(id, _)| id)
     }
 
     fn pop_head(&mut self) -> Option<(u64, PostPageItemDto)> {
@@ -213,8 +220,14 @@ impl FetchedPublicSource {
     }
 }
 
+enum PublicPageFetchOutcome {
+    Page(PostPageDto),
+    BudgetExhausted,
+}
+
 /// Fetch one public `GET /v1/posts` page accountlessly, retrying with owner Bearer auth strictly
-/// for `FeedSourceKind::List` on an accountless miss (private list).
+/// for `FeedSourceKind::List` on an accountless miss (private list). Debits `pages_remaining`
+/// once per HTTP request so a private-list retry never exceeds the 64-page ceiling.
 async fn fetch_feed_public_page(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -222,9 +235,14 @@ async fn fetch_feed_public_page(
     pass: &[u8],
     kind: FeedSourceKind,
     path: &str,
-) -> Result<PostPageDto, CliError> {
+    pages_remaining: &mut usize,
+) -> Result<PublicPageFetchOutcome, CliError> {
+    if *pages_remaining == 0 {
+        return Ok(PublicPageFetchOutcome::BudgetExhausted);
+    }
+    *pages_remaining -= 1;
     match client.get_json::<PostPageDto>(path, None).await {
-        Ok(page) => Ok(page),
+        Ok(page) => Ok(PublicPageFetchOutcome::Page(page)),
         Err(err)
             if kind == FeedSourceKind::List
                 && err.parsed_from_api_error
@@ -233,9 +251,14 @@ async fn fetch_feed_public_page(
                     ErrorCode::Unauthorized | ErrorCode::Forbidden | ErrorCode::NotFound
                 ) =>
         {
+            if *pages_remaining == 0 {
+                return Ok(PublicPageFetchOutcome::BudgetExhausted);
+            }
+            *pages_remaining -= 1;
             client
                 .authed_get_json::<PostPageDto>(path, ks, &opts.keystore_path, pass)
                 .await
+                .map(PublicPageFetchOutcome::Page)
         }
         Err(err) => Err(err),
     }
@@ -406,6 +429,7 @@ pub(crate) async fn cmd_feed_read(
     let mut source_reports: Vec<(usize, FeedSourceReport)> = Vec::with_capacity(feed.sources.len());
     let mut position_updates: Vec<(String, u64, u64)> = Vec::new();
     let mut deferred_commits: Vec<DeferredMlsReadCommit> = Vec::new();
+    let mut catchup_printed_updates: Vec<(String, Vec<u64>, u64)> = Vec::new();
 
     // Step 2a: Private sources (groups & DMs) run FIRST (Doc 07 §1.5.3).
     let private_out = read_private_feed_sources(
@@ -414,6 +438,7 @@ pub(crate) async fn cmd_feed_read(
             client: &client,
             ks: &mut ks,
             pass,
+            feed_id: &feed.id,
             mutes_state: &mutes_state,
             now_ms,
             peek,
@@ -422,6 +447,7 @@ pub(crate) async fn cmd_feed_read(
             source_reports: &mut source_reports,
             position_updates: &mut position_updates,
             deferred_commits: &mut deferred_commits,
+            catchup_printed_updates: &mut catchup_printed_updates,
         },
         private_sources,
     )
@@ -450,7 +476,6 @@ pub(crate) async fn cmd_feed_read(
 
         if pos_before == 0 {
             // Start: 1 descending page with no cursor and `limit=20`, reversed to oldest-first.
-            public_pages_remaining -= 1;
             let path = build_posts_query_path(&PostsQueryParams {
                 scope,
                 id: Some(&src.target_ref),
@@ -464,30 +489,46 @@ pub(crate) async fn cmd_feed_read(
                 tier,
                 mode,
             });
-            let page =
-                match fetch_feed_public_page(&client, &mut ks, opts, pass, src.kind, &path).await {
-                    Ok(p) => p,
-                    Err(err)
-                        if err.parsed_from_api_error && err.body.code == ErrorCode::RateLimited =>
-                    {
-                        rate_limited_public = true;
-                        source_reports
-                            .push((orig_idx, FeedSourceReport::deferred(src, 0, "rate_limited")));
-                        continue;
-                    }
-                    Err(err) => {
-                        source_reports.push((
-                            orig_idx,
-                            FeedSourceReport::skipped(
-                                src,
-                                0,
-                                error_code_str(err.body.code),
-                                err.body.hint,
-                            ),
-                        ));
-                        continue;
-                    }
-                };
+            let page = match fetch_feed_public_page(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                src.kind,
+                &path,
+                &mut public_pages_remaining,
+            )
+            .await
+            {
+                Ok(PublicPageFetchOutcome::Page(p)) => p,
+                Ok(PublicPageFetchOutcome::BudgetExhausted) => {
+                    source_reports.push((
+                        orig_idx,
+                        FeedSourceReport::deferred(src, 0, "budget_exhausted"),
+                    ));
+                    continue;
+                }
+                Err(err)
+                    if err.parsed_from_api_error && err.body.code == ErrorCode::RateLimited =>
+                {
+                    rate_limited_public = true;
+                    source_reports
+                        .push((orig_idx, FeedSourceReport::deferred(src, 0, "rate_limited")));
+                    continue;
+                }
+                Err(err) => {
+                    source_reports.push((
+                        orig_idx,
+                        FeedSourceReport::skipped(
+                            src,
+                            0,
+                            error_code_str(err.body.code),
+                            err.body.hint,
+                        ),
+                    ));
+                    continue;
+                }
+            };
 
             let mut parsed_items = match validate_public_page_items(page.items, mode) {
                 Ok(v) => v,
@@ -520,6 +561,7 @@ pub(crate) async fn cmd_feed_read(
             let mut pages: Vec<FetchedPublicPage> = Vec::new();
             let mut total_items_fetched: usize = 0;
             let mut deferred_rl = false;
+            let mut deferred_budget = false;
             let mut hit_rl_mid = false;
             let mut skipped_fault: Option<(String, Option<String>)> = None;
 
@@ -527,10 +569,11 @@ pub(crate) async fn cmd_feed_read(
                 if public_pages_remaining == 0 {
                     if page_n > 0 {
                         hit_rl_mid = true;
+                    } else {
+                        deferred_budget = true;
                     }
                     break;
                 }
-                public_pages_remaining -= 1;
                 let cursor_arg = PostsCursorArg::After(cur_after.clone());
                 let path = build_posts_query_path(&PostsQueryParams {
                     scope,
@@ -545,28 +588,42 @@ pub(crate) async fn cmd_feed_read(
                     tier,
                     mode,
                 });
-                let page =
-                    match fetch_feed_public_page(&client, &mut ks, opts, pass, src.kind, &path)
-                        .await
+                let page = match fetch_feed_public_page(
+                    &client,
+                    &mut ks,
+                    opts,
+                    pass,
+                    src.kind,
+                    &path,
+                    &mut public_pages_remaining,
+                )
+                .await
+                {
+                    Ok(PublicPageFetchOutcome::Page(p)) => p,
+                    Ok(PublicPageFetchOutcome::BudgetExhausted) => {
+                        if page_n == 0 {
+                            deferred_budget = true;
+                        } else {
+                            hit_rl_mid = true;
+                        }
+                        break;
+                    }
+                    Err(err)
+                        if err.parsed_from_api_error && err.body.code == ErrorCode::RateLimited =>
                     {
-                        Ok(p) => p,
-                        Err(err)
-                            if err.parsed_from_api_error
-                                && err.body.code == ErrorCode::RateLimited =>
-                        {
-                            rate_limited_public = true;
-                            if page_n == 0 {
-                                deferred_rl = true;
-                            } else {
-                                hit_rl_mid = true;
-                            }
-                            break;
+                        rate_limited_public = true;
+                        if page_n == 0 {
+                            deferred_rl = true;
+                        } else {
+                            hit_rl_mid = true;
                         }
-                        Err(err) => {
-                            skipped_fault = Some((error_code_str(err.body.code), err.body.hint));
-                            break;
-                        }
-                    };
+                        break;
+                    }
+                    Err(err) => {
+                        skipped_fault = Some((error_code_str(err.body.code), err.body.hint));
+                        break;
+                    }
+                };
 
                 let parsed_items = match validate_public_page_items(page.items, mode) {
                     Ok(v) => v,
@@ -600,6 +657,13 @@ pub(crate) async fn cmd_feed_read(
                 source_reports.push((
                     orig_idx,
                     FeedSourceReport::deferred(src, pos_before, "rate_limited"),
+                ));
+                continue;
+            }
+            if deferred_budget {
+                source_reports.push((
+                    orig_idx,
+                    FeedSourceReport::deferred(src, pos_before, "budget_exhausted"),
                 ));
                 continue;
             }
@@ -667,9 +731,32 @@ pub(crate) async fn cmd_feed_read(
             source_sid: src_ref.sid.clone(),
             source_kind: src_ref.kind,
             source_ref: src_ref.target_ref.clone(),
+            expires_deadline_ms: None,
             payload: SelectedItemPayload::Public(Box::new(item)),
         });
         public_items_selected += 1;
+    }
+
+    // Drain any matching duplicate heads across all public sources at the share boundary before
+    // stopping at the next unseen item, so a post shown from one source (e.g., a board) also
+    // advances every other source carrying the same post (e.g., its community) and never
+    // reappears on the next read (Doc 07 §1.5.4).
+    loop {
+        let dup_idx = fetched_public
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, src))| {
+                let (evt, item) = src.peek_head()?;
+                seen_public_post_ids
+                    .contains(&item.public_ref.post_id)
+                    .then_some((evt, i))
+            })
+            .min_by_key(|(evt, i)| (*evt, *i))
+            .map(|(_, i)| i);
+        let Some(winner_i) = dup_idx else {
+            break;
+        };
+        let _ = fetched_public[winner_i].1.pop_head();
     }
 
     for (orig_idx, fetched) in fetched_public {
@@ -694,7 +781,7 @@ pub(crate) async fn cmd_feed_read(
 
     // Step 4: Render & flush stdout BEFORE MLS Step 4 and before saving `pos`.
     // Settle every deferred MLS commit even if rendering errors so `.budget` leases never leak.
-    let stdout_ok = match render_and_flush_feed_output(
+    let (stdout_ok, emitted_event_ids) = match render_and_flush_feed_output(
         opts,
         &feed.name,
         &feed.id,
@@ -703,7 +790,7 @@ pub(crate) async fn cmd_feed_read(
         selected_items,
         &reports,
     ) {
-        Ok(ok) => ok,
+        Ok(res) => res,
         Err(err) => {
             for dc in deferred_commits {
                 dc.finish(opts, pass, false, &[], false).await;
@@ -728,6 +815,32 @@ pub(crate) async fn cmd_feed_read(
             "stdout write or flush failed; kept timer messages remain preserved and no feed positions were saved",
         );
         return Err(err);
+    }
+
+    // Persist single-device catch-up printed timer tracking ONLY after stdout flushed cleanly so
+    // non-zero-delay timed messages printed during catch-up never replay on the next read while a
+    // broken pipe still preserves them.
+    if !peek
+        && !catchup_printed_updates.is_empty()
+        && let Ok(Some(mut session)) = crate::mls_sync::MlsSession::open_if_exists(opts, &ks, pass)
+    {
+        let mut changed = false;
+        for (catchup_key, newly_printed, settled_pos) in catchup_printed_updates {
+            let printed_only: Vec<u64> = newly_printed
+                .into_iter()
+                .filter(|id| emitted_event_ids.contains(id))
+                .collect();
+            if session.state.update_feed_catchup_printed_timer_ids(
+                &catchup_key,
+                &printed_only,
+                settled_pos,
+            ) {
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = session.save(pass);
+        }
     }
 
     // Step 5: Unless `--peek`, write all updated positions in one batched CAS commit (Doc 07 §1.6).
@@ -758,7 +871,17 @@ fn render_and_flush_feed_output(
     peek: bool,
     selected_items: Vec<SelectedFeedItem>,
     reports: &[FeedSourceReport],
-) -> Result<bool, CliError> {
+) -> Result<(bool, HashSet<u64>), CliError> {
+    // Recheck per-message retention deadlines immediately before combined JSON/text output so a
+    // short-lived private message that expired while later sources were fetched is never printed
+    // past its deadline (matching `mls_chat.rs:3321-3326`).
+    let emit_now_ms = now_unix_ms();
+    let selected_items: Vec<SelectedFeedItem> = selected_items
+        .into_iter()
+        .filter(|item| item.expires_deadline_ms.is_none_or(|d| emit_now_ms <= d))
+        .collect();
+    let emitted_ids: HashSet<u64> = selected_items.iter().map(|i| i.event_id_raw).collect();
+
     if opts.json_output {
         let mut json_items = Vec::with_capacity(selected_items.len());
         for item in selected_items {
@@ -792,13 +915,14 @@ fn render_and_flush_feed_output(
             "sources": reports,
         });
         let mut out_stream = std::io::stdout().lock();
-        return Ok(writeln!(
+        let flushed = writeln!(
             out_stream,
             "{}",
             serde_json::to_string_pretty(&out).unwrap_or_default()
         )
         .is_ok()
-            && out_stream.flush().is_ok());
+            && out_stream.flush().is_ok();
+        return Ok((flushed, emitted_ids));
     }
 
     let mut lines: Vec<String> = Vec::with_capacity(selected_items.len() + reports.len() + 2);
@@ -864,5 +988,5 @@ fn render_and_flush_feed_output(
             break;
         }
     }
-    Ok(ok && out_stream.flush().is_ok())
+    Ok((ok && out_stream.flush().is_ok(), emitted_ids))
 }

@@ -747,6 +747,7 @@ pub(crate) async fn cmd_dm_schedule(
                             created_at_ms: resp.created_at_ms,
                             expires_at_ms: Some(cache_exp),
                             raw_payload_bytes: payload_bytes.clone(),
+                            is_scheduled_placeholder: true,
                         },
                         now,
                     );

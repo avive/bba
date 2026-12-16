@@ -458,6 +458,7 @@ async fn execute_mls_payload_send(
                             created_at_ms: ts,
                             expires_at_ms: cached_exp,
                             raw_payload_bytes: payload_bytes.to_vec(),
+                            is_scheduled_placeholder: false,
                         },
                         cache_now,
                     );
@@ -910,6 +911,7 @@ fn cache_decrypted_mls_message_if_eligible(
             created_at_ms: msg.created_at_ms,
             expires_at_ms: cached_exp,
             raw_payload_bytes: plaintext.to_vec(),
+            is_scheduled_placeholder: false,
         },
         now,
     );
@@ -1726,6 +1728,7 @@ pub(crate) async fn ingest_mls_channel_page(
                         created_at_ms: msg.created_at_ms,
                         expires_at_ms: effective_exp,
                         raw_payload_bytes: cached.raw_payload_bytes.clone(),
+                        is_scheduled_placeholder: false,
                     },
                     now,
                 );

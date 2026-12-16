@@ -30,6 +30,7 @@ pub(super) struct PrivateReadContext<'a> {
     pub(super) client: &'a BbaHttpClient,
     pub(super) ks: &'a mut LocalKeystoreState,
     pub(super) pass: &'a [u8],
+    pub(super) feed_id: &'a str,
     pub(super) mutes_state: &'a PersonalMutesStateV1,
     pub(super) now_ms: u64,
     pub(super) peek: bool,
@@ -38,6 +39,8 @@ pub(super) struct PrivateReadContext<'a> {
     pub(super) source_reports: &'a mut Vec<(usize, FeedSourceReport)>,
     pub(super) position_updates: &'a mut Vec<(String, u64, u64)>,
     pub(super) deferred_commits: &'a mut Vec<DeferredMlsReadCommit>,
+    /// `(catchup_key, newly_printed_timer_ids, settled_pos)` persisted ONLY after stdout flushes.
+    pub(super) catchup_printed_updates: &'a mut Vec<(String, Vec<u64>, u64)>,
 }
 
 pub(super) struct PrivateReadOutcome {
@@ -188,20 +191,41 @@ fn render_cached_mls_message(
     }
 }
 
-/// Collect non-expired cached messages for `channel_id` strictly above `min_exclusive_pos` (and
-/// optionally strictly below `max_exclusive_bound`), sorted ascending by `evt_` ID, along with a
-/// sanitized-body lookup map for `reply_to.excerpt` verification.
+/// Collect non-expired cached messages for `channel_id` strictly above `min_exclusive_pos`, at or
+/// below `max_inclusive_frontier` (the device's actual ingested `unfiltered_read_watermarks`
+/// frontier so locally-sent or scheduled entries never jump ahead of unread server messages), and
+/// optionally strictly below `max_exclusive_bound` (oldest set-aside), sorted ascending by `evt_`
+/// ID, along with a sanitized-body lookup map for `reply_to.excerpt` verification.
+///
+/// Always excludes pre-delivery scheduled DM placeholders (both `is_scheduled_placeholder == true`
+/// and any `scheduled_id` present in `pending_scheduled_dm_requests` receipts for pre-flag files).
 fn load_cached_channel_entries(
     state: &crate::mls_state::LocalMlsStateV2,
     channel_id: &str,
     min_exclusive_pos: u64,
+    max_inclusive_frontier: Option<u64>,
     max_exclusive_bound: Option<u64>,
     now_ms: u64,
 ) -> (Vec<(u64, CachedMlsMessage)>, BTreeMap<String, String>) {
+    let mut legacy_scheduled_ids: HashSet<String> = HashSet::new();
+    for pending in state.pending_scheduled_dm_requests.values() {
+        if pending.channel_id != channel_id {
+            continue;
+        }
+        if let Some(ref receipt_bytes) = pending.completed_receipt_json
+            && let Ok(view) = serde_json::from_slice::<bba_proto::ScheduledDmViewDto>(receipt_bytes)
+        {
+            legacy_scheduled_ids.insert(view.scheduled_id);
+        }
+    }
+
     let mut sanitized_bodies = BTreeMap::new();
     let mut entries = Vec::new();
     for cached in state.cached_messages.values() {
         if cached.channel_id != channel_id {
+            continue;
+        }
+        if cached.is_scheduled_placeholder || legacy_scheduled_ids.contains(&cached.event_id) {
             continue;
         }
         if cached.expires_at_ms.is_some_and(|exp| exp <= now_ms) {
@@ -222,6 +246,9 @@ fn load_cached_channel_entries(
         if evt_raw <= min_exclusive_pos {
             continue;
         }
+        if max_inclusive_frontier.is_some_and(|frontier| evt_raw > frontier) {
+            continue;
+        }
         if max_exclusive_bound.is_some_and(|bound| evt_raw >= bound) {
             continue;
         }
@@ -229,6 +256,27 @@ fn load_cached_channel_entries(
     }
     entries.sort_by_key(|(id, _)| *id);
     (entries, sanitized_bodies)
+}
+
+/// Count non-expired already-decrypted kept timer messages pending reprint for `channel_id` so the
+/// server `limit` reserves room in the caller's private share when `mls_chat` merges them.
+fn count_ready_kept_timers(
+    state: &crate::mls_state::LocalMlsStateV2,
+    channel_id: &str,
+    now_ms: u64,
+) -> usize {
+    state
+        .pending_undecrypted_messages
+        .get(channel_id)
+        .map_or(0, |rows| {
+            rows.iter()
+                .filter(|r| {
+                    r.decrypted_plaintext.is_some()
+                        && !r.hook_deferred
+                        && r.retain_until_ms >= now_ms
+                })
+                .count()
+        })
 }
 
 /// Resolve a `FeedSourceKind::Dm` source to its live [`MlsChatTarget::Dm`] via a metadata-only
@@ -304,15 +352,32 @@ pub(super) async fn read_private_feed_sources(
             if let Some(ref chn_id) = channel_id_opt
                 && let Ok(Some(session)) = MlsSession::open_if_exists(ctx.opts, ctx.ks, ctx.pass)
             {
+                let ingested_frontier = session
+                    .state
+                    .unfiltered_read_watermarks
+                    .get(chn_id)
+                    .map_or(0, |w| w.max_event_id);
+                let sa = session
+                    .state
+                    .oldest_set_aside_msg_id(chn_id, ctx.now_ms)
+                    .and_then(|id| parse_typed_id(IdKind::Event, &id).ok());
+                let catchup_key = format!("{chn_id}|{}|{}", ctx.feed_id, src.sid);
+                let prior_catchup_printed = session
+                    .state
+                    .feed_catchup_printed_timer_ids_for(&catchup_key);
                 let (mut entries, sanitized_bodies) = load_cached_channel_entries(
                     &session.state,
                     chn_id,
                     pos_before,
-                    None,
+                    Some(ingested_frontier),
+                    sa,
                     ctx.now_ms,
                 );
-                let mut rendered_candidates: Vec<(u64, String, Value)> = Vec::new();
+                let mut rendered_candidates: Vec<(u64, String, Option<u64>, Value)> = Vec::new();
                 for (evt_raw, cached) in entries.drain(..) {
+                    if prior_catchup_printed.contains(&evt_raw) {
+                        continue;
+                    }
                     if let Some(val) = render_cached_mls_message(
                         &cached,
                         &sanitized_bodies,
@@ -320,14 +385,19 @@ pub(super) async fn read_private_feed_sources(
                         ctx.opts.unsafe_raw,
                         ctx.now_ms,
                     ) {
-                        rendered_candidates.push((evt_raw, cached.event_id.clone(), val));
+                        rendered_candidates.push((
+                            evt_raw,
+                            cached.event_id.clone(),
+                            cached.expires_at_ms,
+                            val,
+                        ));
                     }
                 }
                 if pos_before == 0 && rendered_candidates.len() > START_SET_LIMIT {
                     let drop_n = rendered_candidates.len() - START_SET_LIMIT;
                     rendered_candidates.drain(..drop_n);
                 }
-                for (evt_raw, evt_id, val) in rendered_candidates {
+                for (evt_raw, evt_id, exp_ms, val) in rendered_candidates {
                     if items_selected >= ctx.private_item_budget {
                         break;
                     }
@@ -338,6 +408,7 @@ pub(super) async fn read_private_feed_sources(
                             source_sid: src.sid.clone(),
                             source_kind: src.kind,
                             source_ref: src.target_ref.clone(),
+                            expires_deadline_ms: exp_ms,
                             payload: SelectedItemPayload::Private(val),
                         });
                         items_selected += 1;
@@ -405,45 +476,60 @@ pub(super) async fn read_private_feed_sources(
             }
         };
 
-        let (initial_frontier, mut oldest_set_aside_raw, cached_before_fetch, cached_bodies_before) =
-            match MlsSession::open_if_exists(ctx.opts, ctx.ks, ctx.pass) {
-                Ok(Some(session)) => {
-                    let f = session
-                        .state
-                        .unfiltered_read_watermarks
-                        .get(&channel_id)
-                        .map_or(0, |w| w.max_event_id);
-                    let sa = session
-                        .state
-                        .oldest_set_aside_msg_id(&channel_id, ctx.now_ms)
-                        .and_then(|id| parse_typed_id(IdKind::Event, &id).ok());
-                    let (entries, bodies) = if pos_before > 0 {
-                        load_cached_channel_entries(
-                            &session.state,
-                            &channel_id,
-                            pos_before,
-                            sa,
-                            ctx.now_ms,
-                        )
-                    } else {
-                        (Vec::new(), BTreeMap::new())
-                    };
-                    (f, sa, entries, bodies)
-                }
-                Ok(None) => (0, None, Vec::new(), BTreeMap::new()),
-                Err(err) => {
-                    ctx.source_reports.push((
-                        orig_idx,
-                        FeedSourceReport::skipped(
-                            src,
-                            pos_before,
-                            error_code_str(err.body.code),
-                            err.body.hint,
-                        ),
-                    ));
-                    continue;
-                }
-            };
+        let catchup_key = format!("{channel_id}|{}|{}", ctx.feed_id, src.sid);
+        let (
+            initial_frontier,
+            mut oldest_set_aside_raw,
+            mut ready_kept_timers,
+            prior_catchup_printed,
+            cached_before_fetch,
+            cached_bodies_before,
+        ) = match MlsSession::open_if_exists(ctx.opts, ctx.ks, ctx.pass) {
+            Ok(Some(session)) => {
+                let f = session
+                    .state
+                    .unfiltered_read_watermarks
+                    .get(&channel_id)
+                    .map_or(0, |w| w.max_event_id);
+                let sa = session
+                    .state
+                    .oldest_set_aside_msg_id(&channel_id, ctx.now_ms)
+                    .and_then(|id| parse_typed_id(IdKind::Event, &id).ok());
+                let kept_n = count_ready_kept_timers(&session.state, &channel_id, ctx.now_ms);
+                let printed_ids = session
+                    .state
+                    .feed_catchup_printed_timer_ids_for(&catchup_key);
+                let (entries, bodies) = if pos_before > 0 {
+                    // Only consume cached messages up to this device's actual ingested frontier
+                    // (`f`) so locally-sent or scheduled messages above `f` never jump ahead of
+                    // unread incoming server messages and skip them permanently.
+                    load_cached_channel_entries(
+                        &session.state,
+                        &channel_id,
+                        pos_before,
+                        Some(f),
+                        sa,
+                        ctx.now_ms,
+                    )
+                } else {
+                    (Vec::new(), BTreeMap::new())
+                };
+                (f, sa, kept_n, printed_ids, entries, bodies)
+            }
+            Ok(None) => (0, None, 0, BTreeSet::new(), Vec::new(), BTreeMap::new()),
+            Err(err) => {
+                ctx.source_reports.push((
+                    orig_idx,
+                    FeedSourceReport::skipped(
+                        src,
+                        pos_before,
+                        error_code_str(err.body.code),
+                        err.body.hint,
+                    ),
+                ));
+                continue;
+            }
+        };
 
         let mut new_pos = pos_before;
         let mut cur_frontier = initial_frontier;
@@ -460,6 +546,12 @@ pub(super) async fn read_private_feed_sources(
 
             // After start: show cached messages above `pos` FIRST without any HTTP request.
             for (idx_c, (evt_raw, cached)) in cached_before_fetch.iter().enumerate() {
+                if prior_catchup_printed.contains(evt_raw) {
+                    // Timed message already printed during earlier catch-up: consume without
+                    // reprinting once all earlier normal messages have been emitted.
+                    new_pos = new_pos.max(*evt_raw);
+                    continue;
+                }
                 if items_selected >= ctx.private_item_budget {
                     had_cached_remaining = true;
                     break;
@@ -478,6 +570,7 @@ pub(super) async fn read_private_feed_sources(
                         source_sid: src.sid.clone(),
                         source_kind: src.kind,
                         source_ref: src.target_ref.clone(),
+                        expires_deadline_ms: cached.expires_at_ms,
                         payload: SelectedItemPayload::Private(val),
                     });
                     items_selected += 1;
@@ -498,9 +591,13 @@ pub(super) async fn read_private_feed_sources(
                 && pages_used < MAX_PRIVATE_SOURCE_PAGES
             {
                 let share_left = ctx.private_item_budget.saturating_sub(items_selected);
+                // Reserve share room for any already-decrypted kept timer messages that
+                // `ingest_mls_channel_page` merges into page 1 after a prior broken pipe.
+                let fetch_limit = share_left.saturating_sub(ready_kept_timers).clamp(1, 200);
+                ready_kept_timers = 0;
                 let read_args = MlsReadArgs {
                     since: (cur_frontier > 0).then(|| format_typed_id(IdKind::Event, cur_frontier)),
-                    limit: Some(share_left.clamp(1, 200)),
+                    limit: Some(fetch_limit),
                     include_filtered: false,
                     no_filter: false,
                     topic: None,
@@ -581,12 +678,20 @@ pub(super) async fn read_private_feed_sources(
                                 continue;
                             };
                             cur_frontier = cur_frontier.max(evt_raw);
+                            if evt_raw <= pos_before || prior_catchup_printed.contains(&evt_raw) {
+                                // Already read on another device (`pos` >= `evt_raw`) or already
+                                // printed during catch-up: ingest and advance local frontier
+                                // without replaying to stdout (even for still-live timer messages,
+                                // which Step 4 cleans up post-flush; Doc 07 §1.5.3).
+                                continue;
+                            }
                             let is_timer = timer_id_set.contains(mid);
                             let blocked_by_set_aside =
                                 oldest_set_aside_raw.is_some_and(|sa| evt_raw >= sa);
-                            // Always print fetched timer messages so Step 4 never deletes an
-                            // unprinted burn-on-read message; never advance `pos` past a set-aside.
-                            if !is_timer && (evt_raw <= pos_before || blocked_by_set_aside) {
+                            // Always print newly unread (`evt_raw > pos_before`) burn-on-read timer
+                            // messages even behind a set-aside so Step 4 never deletes an unprinted
+                            // timer message; never advance `pos` past `oldest_set_aside - 1`.
+                            if !is_timer && blocked_by_set_aside {
                                 continue;
                             }
                             if seen_event_ids.insert(mid.to_string()) {
@@ -596,10 +701,11 @@ pub(super) async fn read_private_feed_sources(
                                     source_sid: src.sid.clone(),
                                     source_kind: src.kind,
                                     source_ref: src.target_ref.clone(),
+                                    expires_deadline_ms: deadline_opt,
                                     payload: SelectedItemPayload::Private(val),
                                 });
                                 items_selected += 1;
-                                if evt_raw > pos_before && !blocked_by_set_aside {
+                                if !blocked_by_set_aside {
                                     new_pos = new_pos.max(evt_raw);
                                 }
                             }
@@ -649,6 +755,10 @@ pub(super) async fn read_private_feed_sources(
             if let Some(sa) = oldest_set_aside_raw {
                 new_pos = new_pos.min(sa.saturating_sub(1));
             }
+            if !prior_catchup_printed.is_empty() {
+                ctx.catchup_printed_updates
+                    .push((catchup_key, Vec::new(), new_pos));
+            }
             let behind =
                 had_cached_remaining || last_next_since.is_some() || cur_frontier < new_pos;
             ctx.position_updates
@@ -669,7 +779,7 @@ pub(super) async fn read_private_feed_sources(
             // oldest-first within the private share (Doc 07 §1.5.3).
             let mut ingested_count: usize = 0;
             let mut reached_end = false;
-            let mut timer_items_emitted: Vec<(u64, String, Value)> = Vec::new();
+            let mut timer_items_emitted: Vec<(u64, String, Option<u64>, Value)> = Vec::new();
             let mut timer_ids_emitted_set: BTreeSet<String> = BTreeSet::new();
 
             while pages_fetched_this_source < MAX_PAGES_PER_SOURCE
@@ -679,9 +789,11 @@ pub(super) async fn read_private_feed_sources(
                 if share_left == 0 {
                     break;
                 }
+                let fetch_limit = share_left.saturating_sub(ready_kept_timers).clamp(1, 200);
+                ready_kept_timers = 0;
                 let read_args = MlsReadArgs {
                     since: (cur_frontier > 0).then(|| format_typed_id(IdKind::Event, cur_frontier)),
-                    limit: Some(share_left.clamp(1, 200)),
+                    limit: Some(fetch_limit),
                     include_filtered: false,
                     no_filter: false,
                     topic: None,
@@ -757,11 +869,18 @@ pub(super) async fn read_private_feed_sources(
                             {
                                 cur_frontier = cur_frontier.max(evt_raw);
                                 // Every fetched timer message must print in this read, even while
-                                // catching up (Doc 07 §1.5.3).
+                                // catching up (Doc 07 §1.5.3), unless already printed in an earlier
+                                // catch-up pass on this device.
                                 if timer_id_set.contains(mid)
+                                    && !prior_catchup_printed.contains(&evt_raw)
                                     && timer_ids_emitted_set.insert(mid.to_string())
                                 {
-                                    timer_items_emitted.push((evt_raw, mid.to_string(), val));
+                                    timer_items_emitted.push((
+                                        evt_raw,
+                                        mid.to_string(),
+                                        deadline_opt,
+                                        val,
+                                    ));
                                     items_selected += 1;
                                 }
                             }
@@ -807,17 +926,24 @@ pub(super) async fn read_private_feed_sources(
             }
 
             if !reached_end {
-                for (evt_raw, mid, val) in timer_items_emitted {
+                let mut newly_printed_timers: Vec<u64> = Vec::new();
+                for (evt_raw, mid, exp_ms, val) in timer_items_emitted {
                     if seen_event_ids.insert(mid.clone()) {
+                        newly_printed_timers.push(evt_raw);
                         ctx.selected_items.push(SelectedFeedItem {
                             event_id_raw: evt_raw,
                             event_id: mid,
                             source_sid: src.sid.clone(),
                             source_kind: src.kind,
                             source_ref: src.target_ref.clone(),
+                            expires_deadline_ms: exp_ms,
                             payload: SelectedItemPayload::Private(val),
                         });
                     }
+                }
+                if !newly_printed_timers.is_empty() {
+                    ctx.catchup_printed_updates
+                        .push((catchup_key, newly_printed_timers, 0));
                 }
                 ctx.position_updates.push((src.sid.clone(), 0, ctx.now_ms));
                 let mut rep = FeedSourceReport::simple(src, "catching_up", 0, 0);
@@ -829,13 +955,22 @@ pub(super) async fn read_private_feed_sources(
             }
 
             // Reached the newest message: assemble the start set (newest 20 unmuted messages from
-            // cache + any timer messages emitted above), set `pos` to `oldest_start - 1`, and emit
+            // cache + any timer messages emitted above, excluding any timed message already printed
+            // during an earlier catch-up pass), set `pos` to `oldest_start - 1`, and emit
             // oldest-first within the private share.
-            let mut combined: BTreeMap<u64, (String, Value, bool)> = BTreeMap::new();
-            for (evt_raw, mid, val) in timer_items_emitted {
-                combined.insert(evt_raw, (mid, val, true));
+            let mut combined: BTreeMap<u64, (String, Option<u64>, Value, bool)> = BTreeMap::new();
+            let mut newly_printed_timers: Vec<u64> = Vec::new();
+            for (evt_raw, mid, exp_ms, val) in timer_items_emitted {
+                newly_printed_timers.push(evt_raw);
+                combined.insert(evt_raw, (mid, exp_ms, val, true));
             }
+            let mut max_suppressed_catchup_timer: u64 = 0;
             if let Ok(Some(session)) = MlsSession::open_if_exists(ctx.opts, ctx.ks, ctx.pass) {
+                let ingested_frontier = session
+                    .state
+                    .unfiltered_read_watermarks
+                    .get(&channel_id)
+                    .map_or(cur_frontier, |w| w.max_event_id);
                 let sa = session
                     .state
                     .oldest_set_aside_msg_id(&channel_id, ctx.now_ms)
@@ -843,9 +978,19 @@ pub(super) async fn read_private_feed_sources(
                 if sa.is_some() {
                     oldest_set_aside_raw = sa;
                 }
-                let (cached_entries, sanitized_bodies) =
-                    load_cached_channel_entries(&session.state, &channel_id, 0, sa, ctx.now_ms);
+                let (cached_entries, sanitized_bodies) = load_cached_channel_entries(
+                    &session.state,
+                    &channel_id,
+                    0,
+                    Some(ingested_frontier),
+                    sa,
+                    ctx.now_ms,
+                );
                 for (evt_raw, cached) in cached_entries {
+                    if prior_catchup_printed.contains(&evt_raw) {
+                        max_suppressed_catchup_timer = max_suppressed_catchup_timer.max(evt_raw);
+                        continue;
+                    }
                     if combined.contains_key(&evt_raw) {
                         continue;
                     }
@@ -856,18 +1001,21 @@ pub(super) async fn read_private_feed_sources(
                         ctx.opts.unsafe_raw,
                         ctx.now_ms,
                     ) {
-                        combined.insert(evt_raw, (cached.event_id.clone(), val, false));
+                        combined.insert(
+                            evt_raw,
+                            (cached.event_id.clone(), cached.expires_at_ms, val, false),
+                        );
                     }
                 }
             }
-            let mut start_set: Vec<(u64, String, Value, bool)> = combined
+            let mut start_set: Vec<(u64, String, Option<u64>, Value, bool)> = combined
                 .into_iter()
-                .map(|(id, (mid, val, is_timer))| (id, mid, val, is_timer))
+                .map(|(id, (mid, exp_ms, val, is_timer))| (id, mid, exp_ms, val, is_timer))
                 .collect();
             if start_set.len() > START_SET_LIMIT {
                 let drop_n = start_set.len() - START_SET_LIMIT;
                 let dropped: Vec<_> = start_set.drain(..drop_n).collect();
-                for (evt_raw, mid, val, is_timer) in dropped {
+                for (evt_raw, mid, exp_ms, val, is_timer) in dropped {
                     if is_timer && seen_event_ids.insert(mid.clone()) {
                         ctx.selected_items.push(SelectedFeedItem {
                             event_id_raw: evt_raw,
@@ -875,15 +1023,16 @@ pub(super) async fn read_private_feed_sources(
                             source_sid: src.sid.clone(),
                             source_kind: src.kind,
                             source_ref: src.target_ref.clone(),
+                            expires_deadline_ms: exp_ms,
                             payload: SelectedItemPayload::Private(val),
                         });
                     }
                 }
             }
             let mut start_behind = false;
-            if let Some((oldest_evt, _, _, _)) = start_set.first() {
+            if let Some((oldest_evt, _, _, _, _)) = start_set.first() {
                 new_pos = oldest_evt.saturating_sub(1);
-                for (evt_raw, mid, val, is_timer) in start_set {
+                for (evt_raw, mid, exp_ms, val, is_timer) in start_set {
                     if is_timer {
                         if seen_event_ids.insert(mid.clone()) {
                             ctx.selected_items.push(SelectedFeedItem {
@@ -892,6 +1041,7 @@ pub(super) async fn read_private_feed_sources(
                                 source_sid: src.sid.clone(),
                                 source_kind: src.kind,
                                 source_ref: src.target_ref.clone(),
+                                expires_deadline_ms: exp_ms,
                                 payload: SelectedItemPayload::Private(val),
                             });
                         }
@@ -909,6 +1059,7 @@ pub(super) async fn read_private_feed_sources(
                                 source_sid: src.sid.clone(),
                                 source_kind: src.kind,
                                 source_ref: src.target_ref.clone(),
+                                expires_deadline_ms: exp_ms,
                                 payload: SelectedItemPayload::Private(val),
                             });
                             items_selected += 1;
@@ -918,9 +1069,20 @@ pub(super) async fn read_private_feed_sources(
                         start_behind = true;
                     }
                 }
+                if !start_behind && max_suppressed_catchup_timer > 0 {
+                    new_pos = new_pos.max(max_suppressed_catchup_timer);
+                }
+            } else if max_suppressed_catchup_timer > 0 {
+                // Every message in this group was a timed message already printed during catch-up:
+                // finish start cleanly by advancing `pos` past it so catch-up state clears.
+                new_pos = max_suppressed_catchup_timer;
             }
             if let Some(sa) = oldest_set_aside_raw {
                 new_pos = new_pos.min(sa.saturating_sub(1));
+            }
+            if !newly_printed_timers.is_empty() || !prior_catchup_printed.is_empty() {
+                ctx.catchup_printed_updates
+                    .push((catchup_key, newly_printed_timers, new_pos));
             }
             ctx.position_updates
                 .push((src.sid.clone(), new_pos, ctx.now_ms));

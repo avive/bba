@@ -1525,6 +1525,10 @@ impl LocalMlsStateV2 {
         let _ = self.pending_undecrypted_messages.remove(&canon);
         let _ = self.expired_undecrypted_notices.remove(channel_id);
         let _ = self.expired_undecrypted_notices.remove(&canon);
+        let raw_prefix = format!("{channel_id}|");
+        let canon_prefix = format!("{canon}|");
+        self.feed_catchup_printed_timer_ids
+            .retain(|k, _| !k.starts_with(&raw_prefix) && !k.starts_with(&canon_prefix));
         self.prune_stale_forward_distance_ids();
         self.prune_topic_receive_states_for_channel(channel_id, None);
         if canon != channel_id {
@@ -1713,6 +1717,64 @@ impl LocalMlsStateV2 {
                 break;
             };
             let _ = self.unfiltered_read_watermarks.remove(&k);
+        }
+        true
+    }
+
+    /// Return the set of timed message event IDs already printed during `hgy feed read` catch-up
+    /// for `catchup_key` (`"{channel_id}|{feed_id}|{sid}"`).
+    #[must_use]
+    pub fn feed_catchup_printed_timer_ids_for(&self, catchup_key: &str) -> BTreeSet<u64> {
+        self.feed_catchup_printed_timer_ids
+            .get(catchup_key)
+            .map(|v| v.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
+    /// Record `newly_printed` timed message event IDs for `catchup_key` and prune all IDs
+    /// `<= settled_pos` (removing the key once empty). Strictly bounded to 128 keys / 256 IDs
+    /// per key so catch-up tracking cannot grow unboundedly.
+    pub fn update_feed_catchup_printed_timer_ids(
+        &mut self,
+        catchup_key: &str,
+        newly_printed: &[u64],
+        settled_pos: u64,
+    ) -> bool {
+        const MAX_CATCHUP_KEYS: usize = 128;
+        const MAX_IDS_PER_KEY: usize = 256;
+        let prev = self
+            .feed_catchup_printed_timer_ids
+            .get(catchup_key)
+            .cloned()
+            .unwrap_or_default();
+        let mut merged = prev.clone();
+        merged.extend(newly_printed.iter().copied());
+        merged.sort_unstable();
+        merged.dedup();
+        merged.retain(|id| *id > settled_pos);
+        if merged.len() > MAX_IDS_PER_KEY {
+            let drop_n = merged.len() - MAX_IDS_PER_KEY;
+            merged.drain(..drop_n);
+        }
+        if merged == prev {
+            return false;
+        }
+        if merged.is_empty() {
+            self.feed_catchup_printed_timer_ids.remove(catchup_key);
+        } else {
+            self.feed_catchup_printed_timer_ids
+                .insert(catchup_key.to_string(), merged);
+            while self.feed_catchup_printed_timer_ids.len() > MAX_CATCHUP_KEYS {
+                let Some(evict) = self
+                    .feed_catchup_printed_timer_ids
+                    .keys()
+                    .find(|k| k.as_str() != catchup_key)
+                    .cloned()
+                else {
+                    break;
+                };
+                self.feed_catchup_printed_timer_ids.remove(&evict);
+            }
         }
         true
     }

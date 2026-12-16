@@ -351,6 +351,11 @@ pub struct CachedMlsMessage {
     pub created_at_ms: u64,
     pub expires_at_ms: Option<u64>,
     pub raw_payload_bytes: Vec<u8>,
+    /// `true` for pre-delivery scheduled DM placeholders cached under `scheduled_id` until
+    /// promoted to their delivered `msg_id` on fetch; excluded from feed cache reads.
+    /// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+    #[serde(default)]
+    pub is_scheduled_placeholder: bool,
 }
 
 impl Drop for CachedMlsMessage {
@@ -674,6 +679,12 @@ pub struct LocalMlsStateV2 {
     /// once as `expired_undecrypted`, doc 05 §4.3).
     #[serde(default)]
     pub expired_undecrypted_notices: BTreeMap<String, Vec<String>>,
+    /// Bounded per-feed-source event IDs of timed messages already printed during `hgy feed read`
+    /// catch-up (before `pos` advances past them) so cached non-zero-delay timed messages never
+    /// print a second time on follow-up reads without advancing `pos` past earlier unseen normal
+    /// messages. Keyed by `"{channel_id}|{feed_id}|{sid}"`. Positional-safe for Postcard.
+    #[serde(default)]
+    pub feed_catchup_printed_timer_ids: BTreeMap<String, Vec<u64>>,
 }
 
 impl Drop for LocalMlsStateV2 {
@@ -698,6 +709,7 @@ impl Drop for LocalMlsStateV2 {
         self.pending_forward_distance_msg_ids.clear();
         self.pending_key_packages_upload = None;
         self.expired_undecrypted_notices.clear();
+        self.feed_catchup_printed_timer_ids.clear();
     }
 }
 
@@ -759,6 +771,10 @@ impl std::fmt::Debug for LocalMlsStateV2 {
             .field(
                 "expired_undecrypted_notice_channels",
                 &self.expired_undecrypted_notices.len(),
+            )
+            .field(
+                "feed_catchup_printed_timer_sources",
+                &self.feed_catchup_printed_timer_ids.len(),
             )
             .finish()
     }

@@ -353,6 +353,7 @@ impl LocalMlsStateV2 {
             pending_forward_distance_msg_ids: BTreeSet::new(),
             pending_key_packages_upload: None,
             expired_undecrypted_notices: BTreeMap::new(),
+            feed_catchup_printed_timer_ids: BTreeMap::new(),
         };
         Ok((state, client))
     }

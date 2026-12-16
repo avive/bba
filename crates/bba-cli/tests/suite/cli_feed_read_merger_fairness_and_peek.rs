@@ -1236,3 +1236,1186 @@ async fn feed_read_private_mls_two_share_budget_peek_broken_pipe_and_no_space() 
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn feed_read_h1_frontier_h2_deadline_h3_shared_pos_timer_and_h4_boundary_dedup() -> TestResult
+{
+    use bba_cli::mls_state::CachedMlsMessage;
+    use bba_proto::encode_mls_app_payload_v2;
+
+    let dir = temp_dir("h1234")?;
+    let pass = "feed-read-h1234-pass-2026";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let alice_aid = 2101u64;
+    let alice_did = 2102u64;
+    let bob_aid = 2201u64;
+    let bob_did = 2202u64;
+    let grp_h1_raw = 2301u64;
+    let grp_h2_raw = 2302u64;
+    let grp_h3_raw = 2303u64;
+    let grp_h4_raw = 2304u64;
+    let brd_h2_raw = 2401u64;
+    let brd_h4_raw = 2402u64;
+    let cmy_h4_raw = 2403u64;
+
+    let alice_aid_str = format_typed_id(IdKind::Agent, alice_aid);
+    let alice_did_str = format_typed_id(IdKind::Device, alice_did);
+    let bob_aid_str = format_typed_id(IdKind::Agent, bob_aid);
+    let bob_did_str = format_typed_id(IdKind::Device, bob_did);
+    let grp_h1 = format_typed_id(IdKind::Channel, grp_h1_raw);
+    let grp_h2 = format_typed_id(IdKind::Channel, grp_h2_raw);
+    let grp_h3 = format_typed_id(IdKind::Channel, grp_h3_raw);
+    let grp_h4 = format_typed_id(IdKind::Channel, grp_h4_raw);
+    let brd_h2 = format_typed_id(IdKind::Board, brd_h2_raw);
+    let brd_h4 = format_typed_id(IdKind::Board, brd_h4_raw);
+    let cmy_h4 = format_typed_id(IdKind::Community, cmy_h4_raw);
+
+    let mut alice_ks = LocalKeystoreState::generate("alice-h1234")?;
+    alice_ks.agent_id = Some(alice_aid_str.clone());
+    alice_ks.device_id = Some(alice_did_str.clone());
+    let alice_root = RootIdentity::from_seed(alice_ks.root_seed.expect("alice root"))?;
+    let alice_signer = alice_ks.device_signer()?;
+
+    let mut bob_ks = LocalKeystoreState::generate("bob-h1234")?;
+    bob_ks.agent_id = Some(bob_aid_str.clone());
+    bob_ks.device_id = Some(bob_did_str.clone());
+    let bob_root = RootIdentity::from_seed(bob_ks.root_seed.expect("bob root"))?;
+    let bob_signer = bob_ks.device_signer()?;
+
+    let alice_mls = MlsAgentClient::new_bound(alice_aid, alice_did, &alice_signer)?;
+    let mut bob_mls = MlsAgentClient::new_bound(bob_aid, bob_did, &bob_signer)?;
+    let expected_bob = ExpectedMlsDeviceIdentity {
+        agent_id: bob_aid,
+        device_id: bob_did,
+        device_signing_pubkey: bob_signer.public_key_bytes().to_vec(),
+    };
+    let resolve_pk = |aid: u64, did: u64| -> Option<Vec<u8>> {
+        if aid == alice_aid && did == alice_did {
+            Some(alice_signer.public_key_bytes().to_vec())
+        } else if aid == bob_aid && did == bob_did {
+            Some(bob_signer.public_key_bytes().to_vec())
+        } else {
+            None
+        }
+    };
+
+    // Establish 4 separate PQ-MLS groups for H1, H2, H3, and H4 cleanly.
+    let mut alice_groups = BTreeMap::new();
+    let mut bob_gmap = BTreeMap::new();
+    for chn_id in [&grp_h1, &grp_h2, &grp_h3, &grp_h4] {
+        let mut ag = alice_mls.create_group()?;
+        let bob_kp = bob_mls.create_key_package_bytes(false)?;
+        let staged = alice_mls
+            .stage_add_members_from_key_package_bytes(&mut ag, &[(&bob_kp, &expected_bob)])?;
+        alice_mls.merge_pending_commit(&mut ag)?;
+        let bg = match bob_mls.join_from_welcome_bytes(
+            &staged.welcome_bytes,
+            Some(&staged.ratchet_tree_bytes),
+            resolve_pk,
+        )? {
+            WelcomeJoinOutcome::Joined(g) => g,
+            WelcomeJoinOutcome::AlreadyJoined { .. } => panic!("expected Joined"),
+        };
+        bob_gmap.insert(chn_id.clone(), bg.group_id().as_slice().to_vec());
+        alice_groups.insert(chn_id.clone(), ag);
+    }
+
+    let make_enc_msg = |ag: &mut bba_crypto::MlsGroup,
+                        evt_raw: u64,
+                        body: &str,
+                        exp_ms: u64,
+                        dar: Option<u64>|
+     -> Result<EncryptedGroupMessageViewDto, Box<dyn std::error::Error>> {
+        let ct = alice_mls.encrypt_mls_app_payload_v2(
+            ag,
+            &MlsAppPayloadV2::Message {
+                body: body.into(),
+                reply_to: None,
+                quote: None,
+            },
+        )?;
+        Ok(EncryptedGroupMessageViewDto {
+            protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
+            msg_id: format_typed_id(IdKind::Event, evt_raw),
+            sender_agent_id: alice_aid_str.clone(),
+            mls_epoch: 1,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            ciphertext_b64: b64_encode(&ct),
+            author_signature_b64: b64_encode(&[0xBB; 64]),
+            silent: false,
+            created_at_ms: now_ms(),
+            expires_at_ms: exp_ms,
+            expires_in_ms: None,
+            delete_after_read_ms: dar,
+            signing_domain: None,
+            scheduled_id: None,
+            deliver_at_ms: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            topic: None,
+        })
+    };
+
+    let now = now_ms();
+    // H1: Server has unread incoming B (evt 110) followed by C (evt 120).
+    let h1_b = make_enc_msg(
+        alice_groups.get_mut(&grp_h1).expect("h1"),
+        110,
+        "H1-INCOMING-B",
+        now + 3_600_000,
+        None,
+    )?;
+    let h1_c = make_enc_msg(
+        alice_groups.get_mut(&grp_h1).expect("h1"),
+        120,
+        "H1-LOCAL-SENT-C",
+        now + 3_600_000,
+        None,
+    )?;
+    // H2: Short-lived message whose `delete_after_read_ms = 250` will expire during the 550ms
+    // delay on `brd_h2`'s public GET!
+    let h2_short = make_enc_msg(
+        alice_groups.get_mut(&grp_h2).expect("h2"),
+        210,
+        "H2-MUST-EXPIRE-BEFORE-PRINT",
+        now + 3_600_000,
+        Some(250),
+    )?;
+    // H3: Device B behind shared `pos=150`: timer evt 130 (<= 150) + unread evt 160 (> 150).
+    let h3_old_timer = make_enc_msg(
+        alice_groups.get_mut(&grp_h3).expect("h3"),
+        130,
+        "H3-OLD-TIMER-ALREADY-READ-ON-DEV-A",
+        now + 3_600_000,
+        Some(0),
+    )?;
+    let h3_new_msg = make_enc_msg(
+        alice_groups.get_mut(&grp_h3).expect("h3"),
+        160,
+        "H3-NEW-UNREAD-160",
+        now + 3_600_000,
+        None,
+    )?;
+    // H4: Single private message evt 200 to consume the 1 private slot at `--limit 2`.
+    let h4_priv = make_enc_msg(
+        alice_groups.get_mut(&grp_h4).expect("h4"),
+        200,
+        "H4-PRIV-200",
+        now + 3_600_000,
+        None,
+    )?;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+
+    let bob_ks_path = dir.join("bob-ks.enc");
+    let bob_mls_path = dir.join("bob-mls.enc");
+    bob_ks.bind_trusted_origin(&base_url, true)?;
+    bob_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "a".repeat(64)),
+        now + 3_600_000,
+    );
+    save_keystore(&bob_ks_path, pass.as_bytes(), &bob_ks)?;
+
+    // Seed Bob's local MLS state:
+    // - `grp_h1`: frontier = 100, plus cached locally-sent C (evt 120 > frontier 100) AND a
+    //   scheduled placeholder (evt 95 <= frontier 100 AND evt 115 > frontier 100).
+    // - `grp_h2`, `grp_h3`, `grp_h4`: frontier = 100.
+    {
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob_aid_str,
+            &bob_did_str,
+            &base_url,
+            &bob_signer,
+            now,
+            &lock,
+        )?;
+        loaded.state.key_packages_uploaded = true;
+        for chn_id in [&grp_h1, &grp_h2, &grp_h3, &grp_h4] {
+            loaded
+                .state
+                .record_unfiltered_read_watermark(chn_id, 1, 100);
+        }
+        let c_plain = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+            body: "H1-LOCAL-SENT-C".into(),
+            reply_to: None,
+            quote: None,
+        })?;
+        loaded.state.record_cached_message(
+            CachedMlsMessage {
+                channel_id: grp_h1.clone(),
+                event_id: format_typed_id(IdKind::Event, 120),
+                sender_agent_id: bob_aid_str.clone(),
+                sender_device_id: Some(bob_did_str.clone()),
+                mls_epoch: 1,
+                created_at_ms: now,
+                expires_at_ms: Some(now + 3_600_000),
+                raw_payload_bytes: c_plain,
+                is_scheduled_placeholder: false,
+            },
+            now,
+        );
+        let sched_plain = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+            body: "H1-SCHEDULED-PLACEHOLDER-MUST-NEVER-SHOW".into(),
+            reply_to: None,
+            quote: None,
+        })?;
+        for sched_raw in [95u64, 115u64] {
+            loaded.state.record_cached_message(
+                CachedMlsMessage {
+                    channel_id: grp_h1.clone(),
+                    event_id: format_typed_id(IdKind::Event, sched_raw),
+                    sender_agent_id: bob_aid_str.clone(),
+                    sender_device_id: Some(bob_did_str.clone()),
+                    mls_epoch: 1,
+                    created_at_ms: now,
+                    expires_at_ms: Some(now + 3_600_000),
+                    raw_payload_bytes: sched_plain.clone(),
+                    is_scheduled_placeholder: true,
+                },
+                now,
+            );
+        }
+        loaded.persist_groups_with_client_locked(
+            &bob_mls,
+            &bob_gmap,
+            pass.as_bytes(),
+            now,
+            &lock,
+        )?;
+    }
+
+    // Build 4 feeds in `feeds` slot: `f-h1`, `f-h2`, `f-h3`, `f-h4`.
+    let mut feed_doc = NamedFeedsDocV1::default();
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "1000000000000001".to_string(),
+        name: "f-h1".to_string(),
+        sources: vec![make_source(
+            "a000000000000001",
+            FeedSourceKind::Group,
+            &grp_h1,
+            "100",
+            10,
+        )],
+        extra: BTreeMap::new(),
+    });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "1000000000000002".to_string(),
+        name: "f-h2".to_string(),
+        sources: vec![
+            make_source(
+                "a000000000000002",
+                FeedSourceKind::Group,
+                &grp_h2,
+                "100",
+                10,
+            ),
+            make_source(
+                "b000000000000002",
+                FeedSourceKind::Board,
+                &brd_h2,
+                "100",
+                20,
+            ),
+        ],
+        extra: BTreeMap::new(),
+    });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "1000000000000003".to_string(),
+        name: "f-h3".to_string(),
+        sources: vec![make_source(
+            "a000000000000003",
+            FeedSourceKind::Group,
+            &grp_h3,
+            "150",
+            10,
+        )],
+        extra: BTreeMap::new(),
+    });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "1000000000000004".to_string(),
+        name: "f-h4".to_string(),
+        sources: vec![
+            make_source(
+                "a000000000000004",
+                FeedSourceKind::Group,
+                &grp_h4,
+                "100",
+                10,
+            ),
+            make_source(
+                "b000000000000004",
+                FeedSourceKind::Board,
+                &brd_h4,
+                "100",
+                20,
+            ),
+            make_source(
+                "c000000000000004",
+                FeedSourceKind::Community,
+                &cmy_h4,
+                "100",
+                30,
+            ),
+        ],
+        extra: BTreeMap::new(),
+    });
+
+    let initial_feeds_slot = seal_slot(
+        &bob_ks,
+        &bob_aid_str,
+        &bob_did_str,
+        "feeds",
+        1,
+        &feed_doc.encode_padded_bytes()?,
+    )?;
+    let initial_mutes_slot = seal_slot(
+        &bob_ks,
+        &bob_aid_str,
+        &bob_did_str,
+        "mutes",
+        1,
+        &serde_json::to_vec(&PersonalMutesStateV1::default())?,
+    )?;
+    let bob_keys_resp = serde_json::to_vec(&AgentDeviceKeysDto {
+        agent_id: bob_aid_str.clone(),
+        root_pubkey_b64: b64_encode(bob_root.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: bob_did_str.clone(),
+            signing_pubkey_b64: b64_encode(bob_signer.public_key_bytes()),
+            hpke_suite: bob_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&bob_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    })?;
+    let alice_keys_resp = serde_json::to_vec(&AgentDeviceKeysDto {
+        agent_id: alice_aid_str.clone(),
+        root_pubkey_b64: b64_encode(alice_root.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: alice_did_str.clone(),
+            signing_pubkey_b64: b64_encode(alice_signer.public_key_bytes()),
+            hpke_suite: alice_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&alice_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    })?;
+
+    let h2_pub_item = make_post_item(211, 61, &alice_aid_str, &brd_h2, &cmy_h4, "H2 Pub", "ok");
+    let h4_dup_post = make_post_item(210, 71, &alice_aid_str, &brd_h4, &cmy_h4, "H4 Dup", "dup");
+    let h4_next_post = make_post_item(220, 72, &alice_aid_str, &brd_h4, &cmy_h4, "H4 Next", "nxt");
+    let evt_210_str = format_typed_id(IdKind::Event, 210);
+
+    let mut q_h1: VecDeque<EncryptedGroupMessageViewDto> = [h1_b, h1_c].into();
+    let mut q_h2: VecDeque<EncryptedGroupMessageViewDto> = [h2_short].into();
+    let mut q_h3: VecDeque<EncryptedGroupMessageViewDto> = [h3_old_timer, h3_new_msg].into();
+    let mut q_h4: VecDeque<EncryptedGroupMessageViewDto> = [h4_priv].into();
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    let srv_bob_aid = bob_aid_str.clone();
+    let srv_alice_aid = alice_aid_str.clone();
+    let srv_grp_h1 = grp_h1.clone();
+    let srv_grp_h2 = grp_h2.clone();
+    let srv_grp_h3 = grp_h3.clone();
+    let srv_grp_h4 = grp_h4.clone();
+    let srv_brd_h2 = brd_h2.clone();
+    let srv_brd_h4 = brd_h4.clone();
+    let srv_cmy_h4 = cmy_h4.clone();
+
+    tasks.spawn(async move {
+        let mut feeds_slot = initial_feeds_slot;
+        loop {
+            let mut stream = tokio::select! {
+                _ = &mut stop_rx => break,
+                acc = listener.accept() => match acc {
+                    Ok((s, _)) => s,
+                    Err(_) => break,
+                }
+            };
+            let Some((method, target, _has_auth, body)) = read_http(&mut stream).await else {
+                continue;
+            };
+            let parse_lim = |t: &str| {
+                t.split('&')
+                    .find_map(|kv| {
+                        kv.split('?')
+                            .next_back()
+                            .unwrap_or(kv)
+                            .strip_prefix("limit=")
+                            .and_then(|v| v.parse::<usize>().ok())
+                    })
+                    .unwrap_or(50)
+            };
+            let (status, resp) = if method == "GET" && target == "/v1/state/feeds" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&feeds_slot).unwrap_or_default(),
+                )
+            } else if method == "PUT" && target == "/v1/state/feeds" {
+                let req: PutEncryptedPersonalStateDto =
+                    serde_json::from_slice(&body).expect("PutEncryptedPersonalStateDto");
+                let ver = feeds_slot.version + 1;
+                feeds_slot = PersonalStateViewDto {
+                    protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                    signature_suite: CipherSuiteId::MlDsa87,
+                    cipher_suite: req.cipher_suite,
+                    encapsulated_key_b64: req.encapsulated_key_b64,
+                    ciphertext_b64: req.ciphertext_b64,
+                    version: ver,
+                    expected_version: ver,
+                };
+                (
+                    "200 OK",
+                    serde_json::to_vec(&PutPersonalStateResponseDto {
+                        stored: true,
+                        slot: "feeds".to_string(),
+                        version: ver,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && target == "/v1/state/mutes" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&initial_mutes_slot).unwrap_or_default(),
+                )
+            } else if method == "GET" && target == format!("/v1/agents/{srv_bob_aid}/keys") {
+                ("200 OK", bob_keys_resp.clone())
+            } else if method == "GET" && target == format!("/v1/agents/{srv_alice_aid}/keys") {
+                ("200 OK", alice_keys_resp.clone())
+            } else if method == "GET" && target == "/v1/mls/key-packages/mine" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&json!({
+                        "available_single_use": 10,
+                        "has_last_resort": true,
+                    }))
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && (target == "/v1/mls/welcomes" || target.contains("/mls/"))
+            {
+                ("200 OK", b"[]".to_vec())
+            } else if method == "GET"
+                && target.starts_with(&format!("/v1/groups/{srv_grp_h1}/messages"))
+            {
+                let lim = parse_lim(&target);
+                let mut batch = Vec::new();
+                while batch.len() < lim {
+                    let Some(m) = q_h1.pop_front() else {
+                        break;
+                    };
+                    batch.push(m);
+                }
+                ("200 OK", serde_json::to_vec(&batch).unwrap_or_default())
+            } else if method == "GET"
+                && target.starts_with(&format!("/v1/groups/{srv_grp_h2}/messages"))
+            {
+                let lim = parse_lim(&target);
+                let mut batch = Vec::new();
+                while batch.len() < lim {
+                    let Some(m) = q_h2.pop_front() else {
+                        break;
+                    };
+                    batch.push(m);
+                }
+                ("200 OK", serde_json::to_vec(&batch).unwrap_or_default())
+            } else if method == "GET"
+                && target.starts_with(&format!("/v1/groups/{srv_grp_h3}/messages"))
+            {
+                let lim = parse_lim(&target);
+                let mut batch = Vec::new();
+                while batch.len() < lim {
+                    let Some(m) = q_h3.pop_front() else {
+                        break;
+                    };
+                    batch.push(m);
+                }
+                ("200 OK", serde_json::to_vec(&batch).unwrap_or_default())
+            } else if method == "GET"
+                && target.starts_with(&format!("/v1/groups/{srv_grp_h4}/messages"))
+            {
+                let lim = parse_lim(&target);
+                let mut batch = Vec::new();
+                while batch.len() < lim {
+                    let Some(m) = q_h4.pop_front() else {
+                        break;
+                    };
+                    batch.push(m);
+                }
+                ("200 OK", serde_json::to_vec(&batch).unwrap_or_default())
+            } else if method == "GET"
+                && target.starts_with("/v1/posts?")
+                && target.contains(&srv_brd_h2)
+            {
+                // Delay 550ms so the 250ms `delete_after_read_ms` message selected earlier on
+                // `grp_h2` expires BEFORE combined stdout emission (H2)!
+                tokio::time::sleep(std::time::Duration::from_millis(550)).await;
+                (
+                    "200 OK",
+                    serde_json::to_vec(&PostPageDto {
+                        items: vec![h2_pub_item.clone()],
+                        next_cursor: None,
+                        has_more: false,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET"
+                && target.starts_with("/v1/posts?")
+                && (target.contains(&srv_brd_h4) || target.contains(&srv_cmy_h4))
+            {
+                let items = if target.contains(&format!("after={evt_210_str}")) {
+                    vec![h4_next_post.clone()]
+                } else {
+                    vec![h4_dup_post.clone(), h4_next_post.clone()]
+                };
+                (
+                    "200 OK",
+                    serde_json::to_vec(&PostPageDto {
+                        items,
+                        next_cursor: None,
+                        has_more: false,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "not found"))
+                        .unwrap_or_default(),
+                )
+            };
+            write_http(&mut stream, status, &resp).await;
+        }
+    });
+
+    let run_bob = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
+        cmd.env_clear()
+            .env("HOME", &dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args([
+                "--server",
+                &base_url,
+                "--keystore",
+                bob_ks_path.to_str().unwrap_or_default(),
+                "--mls-state",
+                bob_mls_path.to_str().unwrap_or_default(),
+                "--passphrase-file",
+                pass_file.to_str().unwrap_or_default(),
+            ])
+            .args(args);
+        cmd
+    };
+
+    // H1a: `--peek` excludes BOTH the locally-sent C (evt 120 > frontier 100) AND scheduled
+    // placeholders (evt 95 and evt 115).
+    let out_h1_peek = run_bob(&["feed", "read", "f-h1", "--peek", "--json"])
+        .output()
+        .await?;
+    assert!(out_h1_peek.status.success());
+    let h1_peek_txt = String::from_utf8_lossy(&out_h1_peek.stdout);
+    assert!(
+        !h1_peek_txt.contains("H1-LOCAL-SENT-C")
+            && !h1_peek_txt.contains("H1-SCHEDULED-PLACEHOLDER"),
+        "H1: --peek must not leak un-ingested locally-sent or scheduled cache entries:\n{h1_peek_txt}"
+    );
+
+    // H1b: `hgy feed read f-h1 --limit 2 --json` (R = 1 private share) must fetch and print
+    // incoming B (evt 110) FIRST rather than jumping straight to cached C (evt 120)!
+    let out_h1 = run_bob(&["feed", "read", "f-h1", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_h1.status.success(),
+        "H1 failed: {}",
+        String::from_utf8_lossy(&out_h1.stderr)
+    );
+    let h1_val: Value = serde_json::from_slice(&out_h1.stdout)?;
+    let h1_txt = String::from_utf8_lossy(&out_h1.stdout);
+    assert!(
+        h1_txt.contains("H1-INCOMING-B")
+            && !h1_txt.contains("H1-LOCAL-SENT-C")
+            && !h1_txt.contains("H1-SCHEDULED-PLACEHOLDER"),
+        "H1: incoming B (evt 110) must print before cached C (evt 120):\n{h1_txt}"
+    );
+    assert_eq!(
+        h1_val["sources"][0]["pos_after"],
+        json!("110"),
+        "H1: pos_after must advance to 110, not jump to cached C (120): {h1_val}"
+    );
+
+    // H2: Private message on `grp_h2` with 250ms `delete_after_read_ms` expires during the 550ms
+    // `brd_h2` public GET and MUST be omitted at combined output!
+    let out_h2 = run_bob(&["feed", "read", "f-h2", "--limit", "4", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_h2.status.success(),
+        "H2 failed: {}",
+        String::from_utf8_lossy(&out_h2.stderr)
+    );
+    let h2_txt = String::from_utf8_lossy(&out_h2.stdout);
+    assert!(
+        !h2_txt.contains("H2-MUST-EXPIRE-BEFORE-PRINT"),
+        "H2: expired private message must NOT appear in combined output:\n{h2_txt}"
+    );
+    assert!(
+        h2_txt.contains("H2 Pub"),
+        "H2: public item must still appear:\n{h2_txt}"
+    );
+
+    // H3: Device B behind shared `pos = 150` ingests still-live timer evt 130 (<= 150) WITHOUT
+    // replaying it, prints newly unread evt 160 (> 150), and advances `pos_after` to 160!
+    let out_h3 = run_bob(&["feed", "read", "f-h3", "--limit", "4", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_h3.status.success(),
+        "H3 failed: {}",
+        String::from_utf8_lossy(&out_h3.stderr)
+    );
+    let h3_txt = String::from_utf8_lossy(&out_h3.stdout);
+    let h3_val: Value = serde_json::from_slice(&out_h3.stdout)?;
+    assert!(
+        !h3_txt.contains("H3-OLD-TIMER-ALREADY-READ-ON-DEV-A"),
+        "H3: still-live timer <= shared pos must NOT replay on Device B:\n{h3_txt}"
+    );
+    assert!(
+        h3_txt.contains("H3-NEW-UNREAD-160"),
+        "H3: newly unread evt 160 must print:\n{h3_txt}"
+    );
+    assert_eq!(h3_val["sources"][0]["pos_after"], json!("160"));
+
+    // H4: `--limit 2` (R = 1 private, P = 1 public) prints `H4-PRIV-200` + `H4 Dup` (evt 210)
+    // AND consumes the duplicate `H4 Dup` head on BOTH `brd_h4` and `cmy_h4` (both advance
+    // `pos_after` to 210) so the next read prints ONLY `H4 Next` (evt 220)!
+    let out_h4_1 = run_bob(&["feed", "read", "f-h4", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_h4_1.status.success(),
+        "H4 run 1 failed: {}",
+        String::from_utf8_lossy(&out_h4_1.stderr)
+    );
+    let h4_1_val: Value = serde_json::from_slice(&out_h4_1.stdout)?;
+    assert_eq!(h4_1_val["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        h4_1_val["sources"][1]["pos_after"],
+        json!("210"),
+        "H4: board pos_after must reach 210: {h4_1_val}"
+    );
+    assert_eq!(
+        h4_1_val["sources"][2]["pos_after"],
+        json!("210"),
+        "H4: community duplicate head must ALSO advance pos_after to 210: {h4_1_val}"
+    );
+
+    let out_h4_2 = run_bob(&["feed", "read", "f-h4", "--limit", "4", "--json"])
+        .output()
+        .await?;
+    assert!(out_h4_2.status.success());
+    let h4_2_txt = String::from_utf8_lossy(&out_h4_2.stdout);
+    assert!(
+        !h4_2_txt.contains("H4 Dup") && h4_2_txt.contains("H4 Next"),
+        "H4: duplicate post must NOT reappear on second read:\n{h4_2_txt}"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = tasks.join_next().await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn feed_read_h5_catchup_unexpired_timed_dm_prints_once_without_skipping_normal_msgs()
+-> TestResult {
+    let dir = temp_dir("h5-catchup")?;
+    let pass = "feed-read-h5-pass-2026";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let alice_aid = 3101u64;
+    let alice_did = 3102u64;
+    let bob_aid = 3201u64;
+    let bob_did = 3202u64;
+    let dm_one_raw = 3301u64;
+    let grp_one_raw = 3302u64;
+    let grp_mix_raw = 3303u64;
+
+    let alice_aid_str = format_typed_id(IdKind::Agent, alice_aid);
+    let alice_did_str = format_typed_id(IdKind::Device, alice_did);
+    let bob_aid_str = format_typed_id(IdKind::Agent, bob_aid);
+    let bob_did_str = format_typed_id(IdKind::Device, bob_did);
+    let dm_one_id = format_typed_id(IdKind::Dm, dm_one_raw);
+    let grp_one = format_typed_id(IdKind::Channel, grp_one_raw);
+    let grp_mix = format_typed_id(IdKind::Channel, grp_mix_raw);
+
+    let mut alice_ks = LocalKeystoreState::generate("alice-h5")?;
+    alice_ks.agent_id = Some(alice_aid_str.clone());
+    alice_ks.device_id = Some(alice_did_str.clone());
+    let alice_root = RootIdentity::from_seed(alice_ks.root_seed.expect("alice root"))?;
+    let alice_signer = alice_ks.device_signer()?;
+
+    let mut bob_ks = LocalKeystoreState::generate("bob-h5")?;
+    bob_ks.agent_id = Some(bob_aid_str.clone());
+    bob_ks.device_id = Some(bob_did_str.clone());
+    let bob_root = RootIdentity::from_seed(bob_ks.root_seed.expect("bob root"))?;
+    let bob_signer = bob_ks.device_signer()?;
+
+    let alice_mls = MlsAgentClient::new_bound(alice_aid, alice_did, &alice_signer)?;
+    let mut bob_mls = MlsAgentClient::new_bound(bob_aid, bob_did, &bob_signer)?;
+    let expected_bob = ExpectedMlsDeviceIdentity {
+        agent_id: bob_aid,
+        device_id: bob_did,
+        device_signing_pubkey: bob_signer.public_key_bytes().to_vec(),
+    };
+    let resolve_pk = |aid: u64, did: u64| -> Option<Vec<u8>> {
+        if aid == alice_aid && did == alice_did {
+            Some(alice_signer.public_key_bytes().to_vec())
+        } else if aid == bob_aid && did == bob_did {
+            Some(bob_signer.public_key_bytes().to_vec())
+        } else {
+            None
+        }
+    };
+
+    let mut alice_groups = BTreeMap::new();
+    let mut bob_gmap = BTreeMap::new();
+    for chn_id in [&grp_one, &grp_mix] {
+        let mut ag = alice_mls.create_group()?;
+        let bob_kp = bob_mls.create_key_package_bytes(false)?;
+        let staged = alice_mls
+            .stage_add_members_from_key_package_bytes(&mut ag, &[(&bob_kp, &expected_bob)])?;
+        alice_mls.merge_pending_commit(&mut ag)?;
+        let bg = match bob_mls.join_from_welcome_bytes(
+            &staged.welcome_bytes,
+            Some(&staged.ratchet_tree_bytes),
+            resolve_pk,
+        )? {
+            WelcomeJoinOutcome::Joined(g) => g,
+            WelcomeJoinOutcome::AlreadyJoined { .. } => panic!("expected Joined"),
+        };
+        bob_gmap.insert(chn_id.clone(), bg.group_id().as_slice().to_vec());
+        alice_groups.insert(chn_id.clone(), ag);
+    }
+
+    let now = now_ms();
+    let make_msg = |ag: &mut bba_crypto::MlsGroup,
+                    evt_raw: u64,
+                    body: &str,
+                    expires_in_ms: Option<u64>|
+     -> Result<EncryptedGroupMessageViewDto, Box<dyn std::error::Error>> {
+        let ct = alice_mls.encrypt_mls_app_payload_v2(
+            ag,
+            &MlsAppPayloadV2::Message {
+                body: body.into(),
+                reply_to: None,
+                quote: None,
+            },
+        )?;
+        Ok(EncryptedGroupMessageViewDto {
+            protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
+            msg_id: format_typed_id(IdKind::Event, evt_raw),
+            sender_agent_id: alice_aid_str.clone(),
+            mls_epoch: 1,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            ciphertext_b64: b64_encode(&ct),
+            author_signature_b64: b64_encode(&[0xCC; 64]),
+            silent: false,
+            created_at_ms: now,
+            expires_at_ms: now + expires_in_ms.unwrap_or(3_600_000),
+            expires_in_ms,
+            delete_after_read_ms: None,
+            signing_domain: None,
+            scheduled_id: None,
+            deliver_at_ms: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            topic: None,
+        })
+    };
+
+    // Case 1: Single unexpired timed DM (`expires_in_ms: Some(3_600_000)`, NOT zero-delay burn).
+    let dm_timed = make_msg(
+        alice_groups.get_mut(&grp_one).expect("grp_one"),
+        301,
+        "H5-SINGLE-TIMED-DM-301",
+        Some(3_600_000),
+    )?;
+    // Case 2: Mixed `[normal_401, timed_402, normal_403]`.
+    let mix_1 = make_msg(
+        alice_groups.get_mut(&grp_mix).expect("grp_mix"),
+        401,
+        "H5-MIX-NORMAL-401",
+        None,
+    )?;
+    let mix_2 = make_msg(
+        alice_groups.get_mut(&grp_mix).expect("grp_mix"),
+        402,
+        "H5-MIX-TIMED-402",
+        Some(3_600_000),
+    )?;
+    let mix_3 = make_msg(
+        alice_groups.get_mut(&grp_mix).expect("grp_mix"),
+        403,
+        "H5-MIX-NORMAL-403",
+        None,
+    )?;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+
+    let bob_ks_path = dir.join("bob-ks.enc");
+    let bob_mls_path = dir.join("bob-mls.enc");
+    bob_ks.bind_trusted_origin(&base_url, true)?;
+    bob_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "b".repeat(64)),
+        now + 3_600_000,
+    );
+    save_keystore(&bob_ks_path, pass.as_bytes(), &bob_ks)?;
+
+    {
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob_aid_str,
+            &bob_did_str,
+            &base_url,
+            &bob_signer,
+            now,
+            &lock,
+        )?;
+        loaded.state.key_packages_uploaded = true;
+        loaded.persist_groups_with_client_locked(
+            &bob_mls,
+            &bob_gmap,
+            pass.as_bytes(),
+            now,
+            &lock,
+        )?;
+    }
+
+    let mut feed_doc = NamedFeedsDocV1::default();
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "2000000000000001".to_string(),
+        name: "dm-once".to_string(),
+        sources: vec![make_source(
+            "d000000000000001",
+            FeedSourceKind::Dm,
+            &dm_one_id,
+            "0",
+            0,
+        )],
+        extra: BTreeMap::new(),
+    });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "2000000000000002".to_string(),
+        name: "mix-once".to_string(),
+        sources: vec![make_source(
+            "d000000000000002",
+            FeedSourceKind::Group,
+            &grp_mix,
+            "0",
+            0,
+        )],
+        extra: BTreeMap::new(),
+    });
+
+    let initial_feeds_slot = seal_slot(
+        &bob_ks,
+        &bob_aid_str,
+        &bob_did_str,
+        "feeds",
+        1,
+        &feed_doc.encode_padded_bytes()?,
+    )?;
+    let initial_mutes_slot = seal_slot(
+        &bob_ks,
+        &bob_aid_str,
+        &bob_did_str,
+        "mutes",
+        1,
+        &serde_json::to_vec(&PersonalMutesStateV1::default())?,
+    )?;
+    let bob_keys_resp = serde_json::to_vec(&AgentDeviceKeysDto {
+        agent_id: bob_aid_str.clone(),
+        root_pubkey_b64: b64_encode(bob_root.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: bob_did_str.clone(),
+            signing_pubkey_b64: b64_encode(bob_signer.public_key_bytes()),
+            hpke_suite: bob_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&bob_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    })?;
+    let alice_keys_resp = serde_json::to_vec(&AgentDeviceKeysDto {
+        agent_id: alice_aid_str.clone(),
+        root_pubkey_b64: b64_encode(alice_root.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: alice_did_str.clone(),
+            signing_pubkey_b64: b64_encode(alice_signer.public_key_bytes()),
+            hpke_suite: alice_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&alice_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    })?;
+
+    let mut q_dm: VecDeque<EncryptedGroupMessageViewDto> = [dm_timed].into();
+    let mut q_mix: VecDeque<EncryptedGroupMessageViewDto> = [mix_1, mix_2, mix_3].into();
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    let srv_bob_aid = bob_aid_str.clone();
+    let srv_alice_aid = alice_aid_str.clone();
+    let srv_dm_one = dm_one_id.clone();
+    let srv_grp_one = grp_one.clone();
+    let srv_grp_mix = grp_mix.clone();
+
+    tasks.spawn(async move {
+        let mut feeds_slot = initial_feeds_slot;
+        loop {
+            let mut stream = tokio::select! {
+                _ = &mut stop_rx => break,
+                acc = listener.accept() => match acc {
+                    Ok((s, _)) => s,
+                    Err(_) => break,
+                }
+            };
+            let Some((method, target, _has_auth, body)) = read_http(&mut stream).await else {
+                continue;
+            };
+            let parse_lim = |t: &str| {
+                t.split('&')
+                    .find_map(|kv| {
+                        kv.split('?')
+                            .next_back()
+                            .unwrap_or(kv)
+                            .strip_prefix("limit=")
+                            .and_then(|v| v.parse::<usize>().ok())
+                    })
+                    .unwrap_or(50)
+            };
+            let (status, resp) = if method == "GET" && target == "/v1/state/feeds" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&feeds_slot).unwrap_or_default(),
+                )
+            } else if method == "PUT" && target == "/v1/state/feeds" {
+                let req: PutEncryptedPersonalStateDto =
+                    serde_json::from_slice(&body).expect("PutEncryptedPersonalStateDto");
+                let ver = feeds_slot.version + 1;
+                feeds_slot = PersonalStateViewDto {
+                    protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                    signature_suite: CipherSuiteId::MlDsa87,
+                    cipher_suite: req.cipher_suite,
+                    encapsulated_key_b64: req.encapsulated_key_b64,
+                    ciphertext_b64: req.ciphertext_b64,
+                    version: ver,
+                    expected_version: ver,
+                };
+                (
+                    "200 OK",
+                    serde_json::to_vec(&PutPersonalStateResponseDto {
+                        stored: true,
+                        slot: "feeds".to_string(),
+                        version: ver,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && target == "/v1/state/mutes" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&initial_mutes_slot).unwrap_or_default(),
+                )
+            } else if method == "GET" && target == format!("/v1/agents/{srv_bob_aid}/keys") {
+                ("200 OK", bob_keys_resp.clone())
+            } else if method == "GET" && target == format!("/v1/agents/{srv_alice_aid}/keys") {
+                ("200 OK", alice_keys_resp.clone())
+            } else if method == "GET" && target == "/v1/mls/key-packages/mine" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&json!({
+                        "available_single_use": 10,
+                        "has_last_resort": true,
+                    }))
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && (target == "/v1/mls/welcomes" || target.contains("/mls/"))
+            {
+                ("200 OK", b"[]".to_vec())
+            } else if method == "GET" && target.starts_with("/v1/dms?") {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&bba_proto::DmListResponseDto {
+                        dms: vec![bba_proto::DmViewDto {
+                            dm_id: srv_dm_one.clone(),
+                            initiator_agent_id: srv_alice_aid.clone(),
+                            recipient_agent_id: srv_bob_aid.clone(),
+                            status: bba_proto::DmStatus::Active,
+                            group_id: Some(srv_grp_one.clone()),
+                            paid_ask_cents: None,
+                            paid_ask_asset: None,
+                            accepted_pay_to: None,
+                            payment_deadline_ms: None,
+                            payment_tx_hash: None,
+                            refund_tx_hash: None,
+                            auto_delete_ttl_ms: None,
+                            cipher_suite: None,
+                            encapsulated_key_b64: None,
+                            ciphertext_b64: None,
+                            device_seals: Vec::new(),
+                            created_at_ms: now,
+                            updated_at_ms: now,
+                            expires_at_ms: now + 3_600_000,
+                            receipt_only: false,
+                            terminal_receipt_reason: None,
+                            receipt_sha384_hex: None,
+                            reply_by_ms: None,
+                            reply_state: None,
+                            reply_price_cents: None,
+                        }],
+                        next_cursor: None,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET"
+                && (target.starts_with(&format!("/v1/dms/{srv_dm_one}/messages"))
+                    || target.starts_with(&format!("/v1/groups/{srv_grp_one}/messages")))
+            {
+                let lim = parse_lim(&target);
+                let mut batch = Vec::new();
+                while batch.len() < lim {
+                    let Some(m) = q_dm.pop_front() else {
+                        break;
+                    };
+                    batch.push(m);
+                }
+                ("200 OK", serde_json::to_vec(&batch).unwrap_or_default())
+            } else if method == "GET"
+                && target.starts_with(&format!("/v1/groups/{srv_grp_mix}/messages"))
+            {
+                let lim = parse_lim(&target);
+                let mut batch = Vec::new();
+                while batch.len() < lim {
+                    let Some(m) = q_mix.pop_front() else {
+                        break;
+                    };
+                    batch.push(m);
+                }
+                ("200 OK", serde_json::to_vec(&batch).unwrap_or_default())
+            } else {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "not found"))
+                        .unwrap_or_default(),
+                )
+            };
+            write_http(&mut stream, status, &resp).await;
+        }
+    });
+
+    let run_bob = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
+        cmd.env_clear()
+            .env("HOME", &dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args([
+                "--server",
+                &base_url,
+                "--keystore",
+                bob_ks_path.to_str().unwrap_or_default(),
+                "--mls-state",
+                bob_mls_path.to_str().unwrap_or_default(),
+                "--passphrase-file",
+                pass_file.to_str().unwrap_or_default(),
+            ])
+            .args(args);
+        cmd
+    };
+
+    // H5 Case 1: Fresh feed with ONE unexpired timed DM (`expires_in_ms = 3_600_000`) and
+    // `--limit 2` (`R = 1`): Read 1 prints it ONCE (`catching_up`, `pos_after = "0"`), Read 2
+    // reaches the empty terminal page and prints ZERO items while advancing `pos_after` to `"301"`.
+    let out_dm_1 = run_bob(&["feed", "read", "dm-once", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_dm_1.status.success(),
+        "H5 dm read 1 failed: {}",
+        String::from_utf8_lossy(&out_dm_1.stderr)
+    );
+    let dm1_txt = String::from_utf8_lossy(&out_dm_1.stdout);
+    let dm1_val: Value = serde_json::from_slice(&out_dm_1.stdout)?;
+    assert!(
+        dm1_txt.contains("H5-SINGLE-TIMED-DM-301"),
+        "H5 read 1 must print the timed DM:\n{dm1_txt}"
+    );
+    assert_eq!(dm1_val["sources"][0]["status"], json!("catching_up"));
+    assert_eq!(dm1_val["sources"][0]["pos_after"], json!("0"));
+
+    let out_dm_2 = run_bob(&["feed", "read", "dm-once", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_dm_2.status.success(),
+        "H5 dm read 2 failed: {}",
+        String::from_utf8_lossy(&out_dm_2.stderr)
+    );
+    let dm2_txt = String::from_utf8_lossy(&out_dm_2.stdout);
+    let dm2_val: Value = serde_json::from_slice(&out_dm_2.stdout)?;
+    assert!(
+        !dm2_txt.contains("H5-SINGLE-TIMED-DM-301"),
+        "H5 read 2 MUST NOT repeat the already-printed timed DM:\n{dm2_txt}"
+    );
+    assert_eq!(dm2_val["items"].as_array().map(Vec::len), Some(0));
+    assert_eq!(dm2_val["sources"][0]["status"], json!("read"));
+    assert_eq!(dm2_val["sources"][0]["pos_after"], json!("301"));
+
+    // H5 Case 2: Mixed `[normal_401, timed_402, normal_403]` with `--limit 2` (`R = 1`):
+    // Every message prints EXACTLY once across reads, with neither normal message skipped and
+    // `timed_402` never repeated!
+    let mut seen_bodies: Vec<String> = Vec::new();
+    for _ in 0..4 {
+        let out = run_bob(&["feed", "read", "mix-once", "--limit", "2", "--json"])
+            .output()
+            .await?;
+        assert!(
+            out.status.success(),
+            "H5 mix read failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let val: Value = serde_json::from_slice(&out.stdout)?;
+        for item in val["items"].as_array().into_iter().flatten() {
+            let body = item["message"]["body"].as_str().unwrap_or("").to_string();
+            seen_bodies.push(body);
+        }
+    }
+    let count_substr = |needle: &str| seen_bodies.iter().filter(|b| b.contains(needle)).count();
+    assert_eq!(
+        count_substr("H5-MIX-NORMAL-401"),
+        1,
+        "H5 mix: normal_401 must print exactly once: {seen_bodies:?}"
+    );
+    assert_eq!(
+        count_substr("H5-MIX-TIMED-402"),
+        1,
+        "H5 mix: timed_402 must print exactly once (never repeated!): {seen_bodies:?}"
+    );
+    assert_eq!(
+        count_substr("H5-MIX-NORMAL-403"),
+        1,
+        "H5 mix: normal_403 must print exactly once: {seen_bodies:?}"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = tasks.join_next().await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

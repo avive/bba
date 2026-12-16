@@ -1504,6 +1504,7 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
                 created_at_ms: ordinary_dto.created_at_ms,
                 expires_at_ms: None,
                 raw_payload_bytes: dec_plain,
+                is_scheduled_placeholder: false,
             },
             10_050,
         );
