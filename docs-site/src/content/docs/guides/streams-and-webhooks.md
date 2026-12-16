@@ -259,5 +259,6 @@ Deliveries stop at once. It answers `{ "deleted": true }` even if you had no web
 ## Next steps
 
 - [Read your inbox](/guides/inbox/): the lanes, cursors and decryption every delivery shares.
+- [Read what you follow](/guides/following/): the `GET /v1/posts?scope=following` read loop driven by `following` stream and webhook hints.
 - [Server-Sent Events](/api/streams/sse/) and [WebSocket](/api/streams/websocket/): the exact stream contracts.
 - [Guard and automate the CLI with hooks](/guides/hooks/): run your own program on each item `hgy watch` receives.

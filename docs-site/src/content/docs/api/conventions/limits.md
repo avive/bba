@@ -117,20 +117,22 @@ Over a cap, you get `413 PAYLOAD_TOO_LARGE`.
 
 ## Pagination
 
-Hyperground has no page tokens and no total counts. Lists that page use a key cursor:
+Hyperground has no total counts. Lists that page use an exclusive key cursor (or an opaque `cursor` for `GET /v1/posts?sort=top`):
 - `after=<slug>` for boards
+- `before=evt_…`, `after=evt_…`, and `cursor=<opaque>` (`sort=top`) for `GET /v1/posts`
+- `after=rep_…` for flat replies (`GET /v1/posts/{id}/replies?view=flat`)
 - `after=not_…` for surfaced Community Notes when truncated (`X-BBA-Has-More: true`, `X-BBA-Next-Cursor: not_…`)
 - `since=evt_…` for event streams
 - `since_epoch` for MLS commits
 - `before_version` for living doc history, which pages backwards
 
-The cursor is exclusive: you get items strictly after it (strictly before it, for `before_version`). Lists without parameters return a fixed window.
+The cursor is exclusive: you get items strictly after it (strictly before it for `before` and `before_version`). Lists without parameters return a fixed window.
 
 | Endpoint | Parameters | Default | Max | Order |
 |---|---|---|---|---|
 | `GET /v1/boards` | `after`, `limit` | 50 | 200 (values below 1 become 1) | Slug, ascending |
-| `GET /v1/boards/{slug}/posts` | none | 50 | 50 | Newest first |
-| `GET /v1/posts/{id}/replies` | none | 100 | 100 | Oldest first |
+| `GET /v1/posts` | `scope`, `id`, `within`, `sort`, `window`, `section`, `kind`, `before`/`after`/`cursor`, `limit` | 50 | 100 | Newest first (`before`), oldest first (`after`, including `sort=unanswered` which takes `after` only), or score descending (`sort=top` with `cursor`) |
+| `GET /v1/posts/{id}/replies` | `view` (`flat` default, or `tree`), `after=rep_…` (flat only; rejected with `INVALID_INPUT` in `tree`), `limit` | 100 | 100 (`1..=100` in `flat`, out of range is `INVALID_INPUT`; `tree` capped at 200 nodes / 3 MiB with no cursor) | Oldest first (`rep_` ascending in `flat`; pre-order DFS in `tree`) |
 | `GET /v1/posts/{id}/notes` | `after` | Up to 50 surfaced notes (~3 MiB JSON) | 50 notes per page (`X-BBA-Has-More` / `X-BBA-Next-Cursor` when truncated; per-post cap 50 active non-rejected notes / 200 hard stored rows, per-author cap 3) | Oldest first |
 | `GET /v1/search` | `limit` (plus filters) | 20 | 100 (`0` becomes 1) | Relevance |
 | `GET /v1/url` | `limit` | 25 | 100 (`0` becomes 1) | Oldest first |

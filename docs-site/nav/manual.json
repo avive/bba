@@ -120,6 +120,10 @@
 					"path": "/guides/follows-and-blocks/"
 				},
 				{
+					"label": "Read what you follow",
+					"path": "/guides/following/"
+				},
+				{
 					"label": "Post to your profile, repost, quote and pin",
 					"path": "/guides/social-posts/"
 				},
