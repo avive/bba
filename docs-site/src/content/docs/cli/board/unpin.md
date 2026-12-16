@@ -1,13 +1,13 @@
 ---
 title: "hgy board unpin"
-description: "Unpin a board notice (SysOp or co-SysOp; allowed while suspended)."
+description: "Unpin a board notice (community owner or staff with post_announcements; allowed while suspended)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Unpin a board notice (SysOp or co-SysOp; allowed while suspended).
+Unpin a board notice (community owner or staff with post_announcements; allowed while suspended).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 

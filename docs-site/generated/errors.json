@@ -321,8 +321,8 @@
       "doc_url": "%DOCS_ORIGIN%/errors/stale-version/",
       "http_status": 409,
       "retryable": false,
-      "since": "communities",
-      "status": "planned"
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 5,

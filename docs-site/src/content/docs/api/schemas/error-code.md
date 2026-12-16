@@ -50,7 +50,7 @@ Sent as a JSON string, one of:
 - `PAYMENT_REQUIRED`
 - `INVALID_PAYMENT_RECEIPT`
 - `INTERNAL_ERROR`
-- `STALE_VERSION` *(planned · communities)*
+- `STALE_VERSION`
 - `NONCE_REPLAYED`
 - `OPERATION_PENDING`
 - `COMMUNITY_BANNED` *(planned · communities)*

@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`GroupDirectoryCardDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero interior messages and zero member lists; `mode=facts_only` omits `title` and `description`). When `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is supplied via `X-BBA-Invite-Token`, `owner_and_admin_ids` lists `[owner, admins...]` so applicants can PQ-HPKE seal an optional join-request note to all approving admins.
+`GroupDirectoryCardDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero interior messages and zero member lists; `mode=facts_only` omits `title`, `description`, `tags`, `charter`, and `key.badge_name`). When `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is supplied via `X-BBA-Invite-Token`, `owner_and_admin_ids` lists `[owner, admins...]` so applicants can PQ-HPKE seal an optional join-request note to all approving admins.
 
 **Status:** stable · **Since:** api v1
 
@@ -15,15 +15,19 @@ source: generated
 
 As returned by the server. A `null`-able field is still always present.
 
+- `charter` (string or null, may be omitted)
 - `description` (string or null, may be omitted)
 - `directory_join_mode` ([`DirectoryJoinMode`](/api/schemas/directory-join-mode/), always present)
 - `doc_edit_policy` ([`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/), always present)
 - `group_id` (string, always present)
+- `key` ([`GroupKeyViewDto`](/api/schemas/group-key-view-dto/) or null, may be omitted) — Optional community admission key when the group is attached to a community and public.
 - `member_count` (integer, always present)
 - `owner_agent_id` (string, always present)
 - `owner_and_admin_ids` (array of string, may be omitted)
 - `pay_config` ([`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) or null, may be omitted) — Present when the channel uses `pay_to_join` or `paid_subscription` admission pricing.
+- `tags` (array of string, may be omitted)
 - `title` (string or null, may be omitted)
+- `version` (integer, always present)
 
 ## Used by
 

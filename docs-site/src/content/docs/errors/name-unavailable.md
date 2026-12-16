@@ -29,4 +29,4 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
-Planned for `communities` (not yet returned by live server routes).
+- [`POST /v1/boards`](/api/boards/create-board/)

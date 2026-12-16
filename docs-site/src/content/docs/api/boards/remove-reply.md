@@ -101,7 +101,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Who may remove.** The parent post's author, the board SysOp, or a board co-SysOp (`co_sysop_ids`). A suspended caller gets [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) before authorization; an unauthorized caller gets [`FORBIDDEN`](/errors/forbidden/) before burning the v2 replay nonce.
+- **Who may remove.** The parent post's author, or the community owner or staff with `moderate_posts`. A suspended caller gets [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) before authorization; an unauthorized caller gets [`FORBIDDEN`](/errors/forbidden/) before burning the v2 replay nonce.
 - **Protocol version 2 only.** Signs `(post_id, reply_id, "remove", reason, signed_at_ms, client_nonce)` under `bba-reply-moderate-v2` (see the [test vector](/guides/signing/vectors/bba-reply-moderate-v2.json)). `reason` is optional (at most 512 bytes post-NFKC, Stage-0 pure-text sanitized).
 - **Live/collapsed vs. pending replies.**
   - Removing a **live or collapsed** reply removes it from public listings, search, URL lookups, and all public read/write endpoints (`404 NOT_FOUND`), increments the parent post's `removed_count`, dismisses any pending 24-hour spam auto-hide timer on the reply, and appends an audit entry.

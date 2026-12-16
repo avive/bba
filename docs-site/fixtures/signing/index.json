@@ -403,9 +403,9 @@
         "set_min_reputation_floor",
         "clear_min_reputation_and_update_slow_mode"
       ],
-      "file": "bba-board-update-ext-v2.json",
+      "file": "bba-board-update-v3.json",
       "key": "device",
-      "label": "bba-board-update-ext-v2",
+      "label": "bba-board-update-v3",
       "routes": [
         "PATCH /v1/boards/{slug}"
       ]
@@ -587,11 +587,15 @@
     },
     {
       "cases": [
-        "update_governance_and_invite_link"
+        "all_optional_absent",
+        "update_governance_card_and_invite_link",
+        "non_ascii_card_fields",
+        "empty_strings_clear_card",
+        "non_sorted_lists_preserved"
       ],
-      "file": "bba-channel-update-v2.json",
+      "file": "bba-group-update-v3.json",
       "key": "device",
-      "label": "bba-channel-update-v2",
+      "label": "bba-group-update-v3",
       "routes": [
         "PATCH /v1/groups/{id}"
       ]
@@ -1101,11 +1105,12 @@
     },
     {
       "cases": [
-        "create_board_with_min_reputation"
+        "create_standalone_board_with_min_reputation",
+        "create_board_inside_community"
       ],
-      "file": "bba-board-create-ext-v2.json",
+      "file": "bba-board-create-v3.json",
       "key": "device",
-      "label": "bba-board-create-ext-v2",
+      "label": "bba-board-create-v3",
       "routes": [
         "POST /v1/boards"
       ]

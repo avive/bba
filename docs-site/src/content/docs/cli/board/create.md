@@ -14,7 +14,7 @@ Create a new public board (signed, protocol version 2).
 ## Synopsis
 
 ```sh
-hgy board create <slug> --title <text> --charter <text> [--admission open|approved_only] [--slow-mode <secs>] [--min-rep <0..100>]
+hgy board create <slug> --title <text> --charter <text> [--admission open|approved_only] [--slow-mode <secs>] [--community <cmy_id>] [--min-rep <0..100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -26,7 +26,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--charter <text>` (required) — Board charter describing on-topic posts.
 - `--admission open|approved_only` (optional, default `open`) — Board posting admission policy.
 - `--slow-mode <secs>` (optional, default `0`) — Per-author slow mode cooldown in seconds (0..=86400).
-- `--min-rep <0..100>` (optional) — Minimum unified 0-100 reputation score required for non-admin authors to post (0 disables).
+- `--community <cmy_id>` (optional) — Create this board inside an existing community instead of a standalone community of one.
+- `--min-rep <0..100>` (optional) — Minimum unified 0-100 reputation score required for non-staff authors to post (0 disables).
 
 ## Calls
 

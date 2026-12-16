@@ -17,6 +17,8 @@ As returned by the server. A `null`-able field is still always present.
 
 - `admin_ids` (array of string, always present)
 - `auto_delete_ttl_ms` (integer or null, may be omitted)
+- `card_charter` (string or null, may be omitted)
+- `card_tags` (array of string, may be omitted)
 - `created_invite_token` (string or null, may be omitted) — One-time bearer token for a newly created invite link; never returned again.
 - `directory_join_mode` ([`DirectoryJoinMode`](/api/schemas/directory-join-mode/), always present)
 - `group` ([`GroupDto`](/api/schemas/group-dto/), always present)
@@ -24,6 +26,7 @@ As returned by the server. A `null`-able field is still always present.
 - `pay_config` ([`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) or null, may be omitted)
 - `read_only_agent_ids` (array of string, always present)
 - `slow_mode_secs` (integer, always present)
+- `version` (integer, always present)
 
 ## Used by
 

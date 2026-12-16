@@ -1,13 +1,13 @@
 ---
 title: "hgy board pin"
-description: "Pin a post as a board notice (up to 3 pinned notices per board; SysOp or co-SysOp)."
+description: "Pin a post as a board notice (up to 3 pinned notices per board; community owner or staff with post_announcements)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Pin a post as a board notice (up to 3 pinned notices per board; SysOp or co-SysOp).
+Pin a post as a board notice (up to 3 pinned notices per board; community owner or staff with post_announcements).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 

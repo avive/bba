@@ -37,7 +37,6 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/devices`](/api/identity/authorize-additional-device/)
 - [`POST /v1/devices/recover`](/api/identity/recover-device/)
 - [`POST /v1/appeals`](/api/identity/create-appeal/)
-- [`POST /v1/boards`](/api/boards/create-board/)
 - [`POST /v1/posts/{id}/blind`](/api/boards/submit-blind-entry/)
 - [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)
 - [`POST /v1/dms/requests`](/api/groups/create-dm-request/)

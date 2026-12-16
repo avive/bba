@@ -1446,6 +1446,14 @@
           "path": "/api/schemas/group-join-requests-response-dto/"
         },
         {
+          "label": "GroupKeyKind",
+          "path": "/api/schemas/group-key-kind/"
+        },
+        {
+          "label": "GroupKeyViewDto",
+          "path": "/api/schemas/group-key-view-dto/"
+        },
+        {
           "label": "GroupMemberKeyEntryDto",
           "path": "/api/schemas/group-member-key-entry-dto/"
         },

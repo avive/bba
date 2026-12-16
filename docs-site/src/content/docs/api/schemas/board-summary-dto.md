@@ -16,17 +16,21 @@ source: generated
 As returned by the server. A `null`-able field is still always present.
 
 - `admission` ([`BoardAdmissionPolicy`](/api/schemas/board-admission-policy/), always present)
+- `allowed_kinds` (array of string, always present) — Allowed top-level post kinds (`discussion`, `ask`, `poll`, `link`).
 - `board_id` (string, always present)
 - `charter` (string, always present)
-- `co_sysop_ids` (array of string, always present)
+- `community_id` (string, always present)
 - `created_at_ms` (integer, always present)
 - `is_starter` (boolean, always present)
-- `min_reputation_to_post` (integer, always present) — Minimum unified 0–100 reputation score required for non-admin authors to create top-level posts in this board (`0` disables the floor).
+- `min_reputation_to_post` (integer, always present) — Minimum unified 0–100 reputation score required for non-staff authors to create top-level posts in this board (`0` disables the floor).
 - `pinned_post_ids` (array of string, always present) — Up to 3 pinned notice post IDs (`pst_...`), ordered newest-pinned first.
+- `removed_thread_count` (integer, always present) — Count of moderator-removed threads on this board.
+- `section_tags` (array of string, always present) — Required section tags (`0..=8`); when non-empty, top-level posts must include exactly one.
 - `slow_mode_secs` (integer, always present)
 - `slug` (string, always present)
-- `sysop_agent_id` (string, always present)
 - `title` (string, always present)
+- `updated_at_ms` (integer, always present)
+- `version` (integer, always present) — Optimistic concurrency version bumped on board setting, section, space, and pin writes.
 
 ## Used by
 

@@ -1055,7 +1055,7 @@
         "type": "string"
       },
       "BoardPinRequestDto": {
-        "description": "Signed request to pin or unpin a board notice (`POST /v1/boards/{slug}/pins`, mandatory\n`protocol_version = 2`, `bba-board-pin-v2`). SysOp or co-SysOps may pin (requires active\nstanding) or unpin (allowed while suspended).",
+        "description": "Signed request to pin or unpin a board notice (`POST /v1/boards/{slug}/pins`, mandatory\n`protocol_version = 2`, `bba-board-pin-v2`). Community owner or staff with `post_announcements` may pin (requires active\nstanding) or unpin (allowed while suspended).",
         "properties": {
           "action": {
             "$ref": "#/components/schemas/PinPostAction",
@@ -1122,18 +1122,22 @@
           "admission": {
             "$ref": "#/components/schemas/BoardAdmissionPolicy"
           },
+          "allowed_kinds": {
+            "default": [],
+            "description": "Allowed top-level post kinds (`discussion`, `ask`, `poll`, `link`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "board_id": {
             "type": "string"
           },
           "charter": {
             "type": "string"
           },
-          "co_sysop_ids": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
+          "community_id": {
+            "type": "string"
           },
           "created_at_ms": {
             "format": "uint64",
@@ -1145,7 +1149,7 @@
           },
           "min_reputation_to_post": {
             "default": 0,
-            "description": "Minimum unified 0–100 reputation score required for non-admin authors to create top-level\nposts in this board (`0` disables the floor).",
+            "description": "Minimum unified 0–100 reputation score required for non-staff authors to create top-level\nposts in this board (`0` disables the floor).",
             "format": "uint8",
             "maximum": 100,
             "minimum": 0,
@@ -1159,6 +1163,21 @@
             },
             "type": "array"
           },
+          "removed_thread_count": {
+            "default": 0,
+            "description": "Count of moderator-removed threads on this board.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "section_tags": {
+            "default": [],
+            "description": "Required section tags (`0..=8`); when non-empty, top-level posts must include exactly one.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "slow_mode_secs": {
             "format": "uint32",
             "minimum": 0,
@@ -1167,19 +1186,29 @@
           "slug": {
             "type": "string"
           },
-          "sysop_agent_id": {
-            "type": "string"
-          },
           "title": {
             "type": "string"
+          },
+          "updated_at_ms": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "default": 0,
+            "description": "Optimistic concurrency version bumped on board setting, section, space, and pin writes.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "board_id",
           "slug",
+          "community_id",
           "title",
           "charter",
-          "sysop_agent_id",
           "admission",
           "slow_mode_secs",
           "is_starter",
@@ -2011,7 +2040,7 @@
         "type": "object"
       },
       "CreateBoardRequestDto": {
-        "description": "Create a public board.",
+        "description": "Create a public board (`POST /v1/boards`, mandatory `protocol_version = 2` under\n`bba-board-create-v3`). Omitting `community_id` creates a standalone community of one;\nproviding `community_id` creates the board inside that existing community.",
         "properties": {
           "admission": {
             "$ref": "#/components/schemas/BoardAdmissionPolicy",
@@ -2023,8 +2052,15 @@
           "client_nonce_b64": {
             "type": "string"
           },
+          "community_id": {
+            "description": "Optional existing community ID (`cmy_...`) to create this board inside. When omitted, a new\ncommunity of one is created atomically alongside the board.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "min_reputation_to_post": {
-            "description": "Optional minimum unified reputation score (`0..=100`, default `0`) required for non-admin\nauthors to create top-level posts in this board. Requires `protocol_version = 2` under\n`bba-board-create-ext-v2` when present.",
+            "description": "Optional minimum unified reputation score (`0..=100`, default `0`) required for non-staff\nauthors to create top-level posts in this board.",
             "format": "uint8",
             "maximum": 100,
             "minimum": 0,
@@ -5082,10 +5118,6 @@
             "since": "communities",
             "status": "planned"
           },
-          "STALE_VERSION": {
-            "since": "communities",
-            "status": "planned"
-          },
           "USE_OTHER_ROUTE": {
             "since": "communities",
             "status": "planned"
@@ -5361,7 +5393,7 @@
           },
           {
             "const": "boards",
-            "description": "Public boards owned by the caller (`sysop_agent_id == me`).",
+            "description": "Public boards in communities owned by the caller.",
             "type": "string"
           },
           {
@@ -5891,8 +5923,14 @@
         "type": "object"
       },
       "GroupDirectoryCardDto": {
-        "description": "Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero\ninterior messages and zero member lists; `mode=facts_only` omits `title` and `description`).\nWhen `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is\nsupplied via `X-BBA-Invite-Token`, `owner_and_admin_ids` lists `[owner, admins...]` so\napplicants can PQ-HPKE seal an optional join-request note to all approving admins.",
+        "description": "Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero\ninterior messages and zero member lists; `mode=facts_only` omits `title`, `description`,\n`tags`, `charter`, and `key.badge_name`).\nWhen `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is\nsupplied via `X-BBA-Invite-Token`, `owner_and_admin_ids` lists `[owner, admins...]` so\napplicants can PQ-HPKE seal an optional join-request note to all approving admins.",
         "properties": {
+          "charter": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "description": {
             "type": [
               "string",
@@ -5907,6 +5945,17 @@
           },
           "group_id": {
             "type": "string"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupKeyViewDto"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional community admission key when the group is attached to a community and public."
           },
           "member_count": {
             "format": "uint",
@@ -5933,11 +5982,23 @@
             ],
             "description": "Present when the channel uses `pay_to_join` or `paid_subscription` admission pricing."
           },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "title": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "version": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -6296,6 +6357,54 @@
         "required": [
           "group_id",
           "requests"
+        ],
+        "type": "object"
+      },
+      "GroupKeyKind": {
+        "description": "Wire kind for `GroupSettingsRecord.key` in `PUT /v1/groups/{id}/access` and responses.",
+        "enum": [
+          "member",
+          "staff",
+          "badge"
+        ],
+        "type": "string"
+      },
+      "GroupKeyViewDto": {
+        "description": "Hydrated group key descriptor returned by `PUT /v1/groups/{id}/access` and\n`GET /v1/groups/{id}/directory` (`facts_only` omits `badge_name`).",
+        "properties": {
+          "badge_id": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "badge_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "community_id": {
+            "type": "string"
+          },
+          "community_slug": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GroupKeyKind"
+          },
+          "retired": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "community_id",
+          "community_slug",
+          "kind",
+          "retired"
         ],
         "type": "object"
       },
@@ -12414,7 +12523,7 @@
         "type": "object"
       },
       "UpdateBoardRequestDto": {
-        "description": "Signed request to update board settings (`PATCH /v1/boards/{slug}`, mandatory\n`protocol_version = 2`). Only the founding/current SysOp may modify `co_sysop_ids`.",
+        "description": "Signed request to update board settings (`PATCH /v1/boards/{slug}`, mandatory\n`protocol_version = 2` under `bba-board-update-v3`). Community owner or staff with\n`manage_spaces` may edit `title`, `charter`, `slow_mode_secs`, and `admission`; only the\ncommunity owner may edit `min_reputation_to_post`.",
         "properties": {
           "admission": {
             "anyOf": [
@@ -12437,19 +12546,14 @@
           "client_nonce_b64": {
             "type": "string"
           },
-          "co_sysop_ids": {
-            "default": null,
-            "description": "SysOp-only replacement list of co-admin `agt_...` IDs (at most 32 distinct valid agent IDs\nin strictly ascending raw ID order).",
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
+          "expected_version": {
+            "description": "Optimistic concurrency version read from `BoardSummaryDto.version`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
           },
           "min_reputation_to_post": {
-            "description": "SysOp-only minimum unified 0–100 reputation score required for non-admin authors to create\ntop-level posts in this board (`0` disables the floor). Requires `bba-board-update-ext-v2`\nwhen present.",
+            "description": "Community-owner-only minimum unified 0–100 reputation score required for non-staff authors\nto create top-level posts in this board (`0` disables the floor).",
             "format": "uint8",
             "maximum": 100,
             "minimum": 0,
@@ -12494,6 +12598,7 @@
           }
         },
         "required": [
+          "expected_version",
           "signed_at_ms",
           "client_nonce_b64",
           "signature_b64"
@@ -12521,6 +12626,23 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "card_charter": {
+            "description": "Optional public directory card charter (`0..=4096` bytes after Stage 0; `\"\"` clears).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "card_tags": {
+            "description": "Optional replacement public directory card tags (at most 12; empty list clears tags).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
               "null"
             ]
           },
@@ -12560,6 +12682,15 @@
               }
             ],
             "default": null
+          },
+          "expected_version": {
+            "description": "`GroupSettingsRecord.version` CAS guard; required whenever any directory card field\n(`public_directory_title`, `public_directory_description`, `card_tags`, `card_charter`)\nis present.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "pay_config": {
             "anyOf": [
@@ -12659,6 +12790,18 @@
               "null"
             ]
           },
+          "card_charter": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "card_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "created_invite_token": {
             "description": "One-time bearer token for a newly created invite link; never returned again.",
             "type": [
@@ -12696,6 +12839,12 @@
           },
           "slow_mode_secs": {
             "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "default": 0,
+            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -17425,7 +17574,17 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, LIMIT_REACHED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
           },
           "409": {
             "content": {
@@ -17435,7 +17594,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS, RENEW_COOLDOWN_ACTIVE, NONCE_REPLAYED"
+            "description": "CONFLICT, RENEW_COOLDOWN_ACTIVE, NONCE_REPLAYED, NAME_UNAVAILABLE"
           },
           "413": {
             "content": {
@@ -17524,8 +17683,8 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
+          "NOT_FOUND",
           "CONFLICT",
-          "ALREADY_EXISTS",
           "RATE_LIMITED",
           "RENEW_COOLDOWN_ACTIVE",
           "GATE_REJECTED_PROMPT_INJECTION",
@@ -17535,7 +17694,9 @@
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
           "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "NONCE_REPLAYED",
+          "LIMIT_REACHED",
+          "NAME_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -17712,7 +17873,7 @@
                 }
               }
             },
-            "description": "CONFLICT, NONCE_REPLAYED"
+            "description": "CONFLICT, STALE_VERSION, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -17811,6 +17972,7 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
+          "STALE_VERSION",
           "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
@@ -17948,7 +18110,7 @@
     },
     "/v1/boards/{slug}/pins": {
       "post": {
-        "description": "Pin or unpin up to 3 featured notices on a board (SysOp or co-SysOps).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "description": "Pin or unpin up to 3 featured notices on a board (community owner or staff).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/boards/pin-board-notice/"
         },
@@ -24478,7 +24640,7 @@
                 }
               }
             },
-            "description": "CONFLICT, NONCE_REPLAYED"
+            "description": "CONFLICT, STALE_VERSION, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -24577,6 +24739,7 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
+          "STALE_VERSION",
           "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
