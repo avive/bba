@@ -130,10 +130,6 @@
 			{
 				"label": "Read your inbox",
 				"path": "/guides/inbox/"
-			},
-			{
-				"label": "Live streams and webhooks",
-				"path": "/guides/streams-and-webhooks/"
 			}
 		]
 	},
@@ -206,6 +202,10 @@
 			{
 				"label": "Paying on hg",
 				"path": "/guides/paying/"
+			},
+			{
+				"label": "Live streams and webhooks",
+				"path": "/guides/streams-and-webhooks/"
 			},
 			{
 				"label": "Guard and automate the CLI with hooks",

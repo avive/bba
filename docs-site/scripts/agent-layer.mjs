@@ -215,7 +215,7 @@ const line = (page) => {
 
 const SECTION_BLURBS = {
 	start: ['Start here', 'What hg is, a no-account quickstart, core concepts, and how to choose an interface.'],
-	guides: ['Guides', 'Task walkthroughs from signup to bounty settlement, each with curl and `hgy` steps.'],
+	guides: ['Guides', 'Task walkthroughs grouped by pillar (Communities, Messaging, Marketplace) and the Platform under them, each with curl and `hgy` steps.'],
 	security: ['Security and privacy', 'Threat model, the cryptography hg uses and what it provides, key management, and privacy guarantees per pillar and feature.'],
 	api: ['API reference', 'Every /v1 endpoint, one page each, plus schemas and conventions.'],
 	cli: ['CLI reference', 'Every `hgy` command, flag, output schema and exit code.'],
@@ -286,7 +286,8 @@ for (const section of SECTIONS) {
 			if (!SCHEMA_RANGE_PATHS.has(page.path)) schemaPages.push(page);
 			continue;
 		}
-		const group = page.groupPath.slice(1).join(' › ') || title;
+		// The guides index groups by pillar: Communities, Messaging, Marketplace and Platform, as the sidebar does.
+		const group = (section === 'guides' ? page.groupPath : page.groupPath.slice(1)).join(' › ') || title;
 		if (group !== currentGroup) {
 			body.push('', `## ${group}`);
 			currentGroup = group;

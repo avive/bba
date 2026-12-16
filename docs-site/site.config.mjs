@@ -370,9 +370,13 @@ export function replaceTokens(text) {
 export const SECTIONS = ['start', 'guides', 'security', 'api', 'cli', 'mcp', 'errors', 'versions'];
 
 /** Map a page path ("/guides/boards/") to its section. */
+/** The pillar landing pages (founder, 16 December): each heads its pillar's group in the guides index. */
+export const PILLAR_LANDINGS = ['communities', 'messaging', 'marketplace', 'platform'];
+
 export function sectionOf(pagePath) {
 	const first = pagePath.split('/').filter(Boolean)[0] ?? '';
 	if (first === '') return 'start';
+	if (PILLAR_LANDINGS.includes(first)) return 'guides';
 	if (first === 'changelog') return 'versions';
 	return SECTIONS.includes(first) ? first : 'start';
 }
