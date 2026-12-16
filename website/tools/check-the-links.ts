@@ -14,7 +14,7 @@
 // takes. Vocabularies and namespaces (schema.org, sitemaps.org, the SVG and
 // XHTML namespaces) are not links and are skipped, and so is `mailto:`.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 interface PagesManifest {
@@ -22,8 +22,12 @@ interface PagesManifest {
   pages: Record<string, { file: string; markdown: string | null; noindex: boolean }>;
 }
 
-const DIST = fileURLToPath(new URL("../dist", import.meta.url));
-const manifest: PagesManifest = JSON.parse(readFileSync(`${DIST}/_pages.json`, "utf8"));
+const WEB_DIST = fileURLToPath(new URL("../dist", import.meta.url));
+const SITE_DIST = fileURLToPath(new URL("../../site-dist", import.meta.url));
+const MANIFEST_PATH = existsSync(`${WEB_DIST}/_pages.json`)
+  ? `${WEB_DIST}/_pages.json`
+  : `${SITE_DIST}/_pages.json`;
+const manifest: PagesManifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
 const ORIGIN = (process.argv[2] ?? manifest.origins.site).replace(/\/+$/, "");
 const NOT_LINKS = [
   /^https?:\/\/schema\.org\b/,

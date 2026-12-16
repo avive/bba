@@ -13,15 +13,17 @@
 //    The docs' agent-skills discovery files move to the root's .well-known/; their robots.txt,
 //    SKILL.md and api-catalog are dropped, since bba-server serves those itself.
 // 3. Writes one _csp.json (every page's policy, keyed by its URL path) and one _redirects.json, and
-//    compresses every text file (.br and .gz), the docs' included.
-// 4. Checks every root-relative link and asset in every HTML page of the bundle resolves inside it,
-//    apart from the paths bba-server answers itself (/v1/, /mcp, /SKILL.md, /health, …).
+//    packages every compressible text file strictly as `.br` (no raw copy and no `.gz` copy).
+// 4. Verifies the `.br`-only packaging invariant and checks every root-relative link and asset in
+//    every HTML page, Markdown twin and llms.txt of the bundle resolves inside it, apart from the
+//    paths bba-server answers itself (/v1/, /mcp, /SKILL.md, /health, …).
 //
 // bba-server serves site-dist/ with --site-dir. A docs change ships by rebuilding and redeploying it.
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { brotliDecompressSync } from 'node:zlib';
 
 const OPEN = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(OPEN, 'site-dist');
@@ -68,10 +70,12 @@ cpSync(join(OPEN, 'website', 'dist'), OUT, { recursive: true, preserveTimestamps
 cpSync(join(OPEN, 'docs-site', 'dist'), join(OUT, 'docs'), { recursive: true, preserveTimestamps: true });
 // bba-server answers /SKILL.md, /robots.txt and every /.well-known/ route itself, with the skills
 // indexes' digest over the bytes it serves (spec §2.0), so the docs' copies are dropped. Keep a
-// root copy of SKILL.md so compress-the-build.ts precompresses SKILL.md.br and SKILL.md.gz for
-// GET /SKILL.md (bba-server verifies byte equality with its embedded SKILL.md before serving).
+// root copy of SKILL.md so compress-the-build.ts ships SKILL.md.br for GET /SKILL.md (bba-server
+// verifies SHA3-256 identity equality with its embedded SKILL.md before serving). Drop `.vite/`
+// build metadata and `docs/404.html` (bba-server renders docs 404 dynamically).
 if (existsSync(join(OUT, 'docs', 'SKILL.md'))) cpSync(join(OUT, 'docs', 'SKILL.md'), join(OUT, 'SKILL.md'));
-for (const rel of ['.well-known', 'robots.txt', 'SKILL.md', 'chrome']) rmSync(join(OUT, 'docs', rel), { recursive: true, force: true });
+rmSync(join(OUT, '.vite'), { recursive: true, force: true });
+for (const rel of ['.well-known', 'robots.txt', 'SKILL.md', 'chrome', '404.html']) rmSync(join(OUT, 'docs', rel), { recursive: true, force: true });
 
 // 3. One CSP map and one redirect map.
 const pages = JSON.parse(readFileSync(join(OUT, '_pages.json'), 'utf8'));
@@ -94,16 +98,18 @@ const docsRedirects = JSON.parse(readFileSync(join(OUT, 'docs', '_redirects.json
 writeFileSync(join(OUT, '_redirects.json'), `${JSON.stringify({ ...siteRedirects, ...docsRedirects }, null, 2)}\n`);
 for (const rel of ['_csp.json', '_redirects.json']) rmSync(join(OUT, 'docs', rel), { force: true });
 
-// 3b. A .br and a .gz beside every text file in the bundle, the docs' included (website-spec §6.1,
-// audit #27). cpSync keeps the website's copies' times, so they aren't redone.
-execFileSync(process.execPath, [join(OPEN, 'website', 'tools', 'compress-the-build.ts'), OUT], { stdio: 'inherit' });
+// 3b. Package every compressible text file in the bundle strictly as `.br` (no raw copy and no
+// `.gz` copy). cpSync kept the website's `.br` mtimes, so unchanged website files aren't redone.
+execFileSync(process.execPath, [join(OPEN, 'website', 'tools', 'compress-the-build.ts'), OUT, '--strip-raw'], { stdio: 'inherit' });
 }
 const csp = JSON.parse(readFileSync(join(OUT, '_csp.json'), 'utf8'));
 
-// 4. One link check across the bundle: HTML pages, Markdown twins and llms.txt indexes; root-relative
-// and absolute same-site links; fragments; the CSP and redirect keys. It checks what a link means,
-// not only that its target exists: a docs page may leave /docs only for the site's own pages and
-// files and for the paths bba-server answers (spec §2.0).
+// 4. One packaging + link check across the bundle: verify `.br`-only layout (zero `.gz` files and
+// zero raw copies of compressible text files other than the three root server manifests), then
+// check HTML pages, Markdown twins and llms.txt indexes; root-relative and absolute same-site
+// links; fragments; and the CSP and redirect keys. It checks what a link means, not only that its
+// target exists: a docs page may leave /docs only for the site's own pages and files and for the
+// paths bba-server answers (spec §2.0).
 const SERVER_PATH = /^\/(index\.md$|v1(\/|$)|mcp(\/|$)|SKILL\.md$|health(\/|$)|ready(\/|$)|openapi\.json$|robots\.txt$|\.well-known\/|docs\/mcp(\/server-card)?$)/;
 const SITE_PATH_FROM_DOCS = /^\/($|llms\.txt$|sitemap\.xml$|plugin\.json$|mcp\.json$|privacy\/|terms\/|open-source\/|chrome\/|favicon|apple-touch-icon\.png$|icon-|site\.webmanifest$)/;
 // /index.md is the server's agent home (§9.1), which the website links; from a docs page it is the
@@ -112,16 +118,65 @@ const allowedFromDocs = (path) => path.startsWith('/docs/') || path === '/docs' 
 // Fixture: a link that exists but means the wrong page must fail.
 if (allowedFromDocs('/index.md') || allowedFromDocs('/guides/boards/') || !allowedFromDocs('/docs/index.md')) throw new Error('build-site.mjs: link-meaning rule is broken');
 
-const files = [];
+const TEXT_EXT = /\.(html|md|txt|json|xml|css|js|svg|webmanifest)$/;
+const ROOT_MANIFESTS = new Set(['/_pages.json', '/_csp.json', '/_redirects.json']);
+
+const diskFiles = [];
+let totalDiskBytes = 0;
 const walk = (dir) => {
 	for (const name of readdirSync(dir)) {
 		const full = join(dir, name);
-		if (statSync(full).isDirectory()) walk(full);
-		else files.push(`/${relative(OUT, full)}`);
+		const st = statSync(full);
+		if (st.isDirectory()) walk(full);
+		else {
+			diskFiles.push(`/${relative(OUT, full)}`);
+			totalDiskBytes += st.size;
+		}
 	}
 };
 walk(OUT);
-const present = new Set(files);
+
+const packagingErrors = [];
+const logicalFiles = new Map();
+let brCount = 0;
+for (const diskFile of diskFiles) {
+	if (diskFile.endsWith('.gz')) {
+		packagingErrors.push(`${diskFile}: .gz files are forbidden in site-dist/`);
+		continue;
+	}
+	if (diskFile.endsWith('.br')) {
+		const logical = diskFile.slice(0, -3);
+		if (ROOT_MANIFESTS.has(logical)) {
+			packagingErrors.push(`${diskFile}: root manifest must remain uncompressed`);
+			continue;
+		}
+		if (!TEXT_EXT.test(logical)) {
+			packagingErrors.push(`${diskFile}: .br variant is forbidden for non-text file`);
+			continue;
+		}
+		logicalFiles.set(logical, { diskFile, isBr: true });
+		brCount += 1;
+	} else {
+		if (TEXT_EXT.test(diskFile) && !ROOT_MANIFESTS.has(diskFile)) {
+			packagingErrors.push(`${diskFile}: raw compressible text file must ship as ${diskFile}.br only`);
+			continue;
+		}
+		logicalFiles.set(diskFile, { diskFile, isBr: false });
+	}
+}
+if (packagingErrors.length) {
+	console.error(`build-site.mjs: ${packagingErrors.length} packaging violation(s) in site-dist/:\n  ${packagingErrors.slice(0, Number(process.env.BUILD_SITE_SHOW || 40)).join('\n  ')}`);
+	process.exit(1);
+}
+
+const readLogicalUtf8 = (logicalPath) => {
+	const entry = logicalFiles.get(logicalPath);
+	if (!entry) throw new Error(`build-site.mjs: missing logical file ${logicalPath}`);
+	const raw = readFileSync(join(OUT, entry.diskFile));
+	return (entry.isBr ? brotliDecompressSync(raw) : raw).toString('utf8');
+};
+
+const present = new Set(logicalFiles.keys());
 const fileFor = (path) => {
 	if (path.endsWith('/')) return present.has(`${path}index.html`) ? `${path}index.html` : present.has(`${path.slice(0, -1)}.html`) ? `${path.slice(0, -1)}.html` : null;
 	if (present.has(path)) return path;
@@ -129,7 +184,7 @@ const fileFor = (path) => {
 };
 const idsCache = new Map();
 const idsIn = (file) => {
-	if (!idsCache.has(file)) idsCache.set(file, new Set([...readFileSync(join(OUT, file), 'utf8').matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])));
+	if (!idsCache.has(file)) idsCache.set(file, new Set([...readLogicalUtf8(file).matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])));
 	return idsCache.get(file);
 };
 const broken = [];
@@ -146,12 +201,12 @@ const checkLink = (from, raw) => {
 	if (fragment && target.endsWith('.html') && !idsIn(target).has(decodeURIComponent(fragment))) broken.push(`${from}: ${raw} (no #${fragment})`);
 };
 const SAME_SITE = new RegExp(`${SITE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^\\s)"'<>\x60]*`, 'g');
-for (const file of files) {
+for (const file of present) {
 	if (file.endsWith('.html')) {
-		const html = readFileSync(join(OUT, file), 'utf8');
+		const html = readLogicalUtf8(file);
 		for (const [, raw] of html.matchAll(/\s(?:href|src|poster)="([^"]*)"/g)) checkLink(file, raw);
 	} else if ((file.endsWith('.md') && file !== '/SKILL.md') || file.endsWith('llms.txt')) {
-		const text = readFileSync(join(OUT, file), 'utf8');
+		const text = readLogicalUtf8(file);
 		for (const [, raw] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
 			if (raw.startsWith('/') || raw.startsWith(SITE)) checkLink(file, raw);
 			// llms.txt links are relative to its `Base URL:` line (llmstxt.org), which names the docs root.
@@ -171,4 +226,5 @@ if (broken.length) {
 	console.error(`build-site.mjs: ${broken.length} broken link(s) in the bundle:\n  ${[...new Set(broken)].slice(0, Number(process.env.BUILD_SITE_SHOW || 40)).join('\n  ')}`);
 	process.exit(1);
 }
-console.log(`build-site.mjs: site-dist/ holds ${files.length} files (website at /, docs at /docs/), ${Object.keys(csp).length} CSP entries, links OK`);
+const totalMiB = (totalDiskBytes / (1024 * 1024)).toFixed(1);
+console.log(`build-site.mjs: site-dist/ holds ${diskFiles.length} files (${brCount} .br-only text, ${diskFiles.length - brCount} media/manifests, ${totalMiB} MiB; website at /, docs at /docs/), ${Object.keys(csp).length} CSP entries, links OK`);

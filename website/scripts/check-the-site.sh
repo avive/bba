@@ -24,8 +24,8 @@ pass() { printf 'ok    %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; FAILED=1; }
 
 # fetch <path> <accept> [extra curl args...]: headers to $H, body to $B.
-H=$(mktemp); B=$(mktemp)
-trap 'rm -f "$H" "$B"' EXIT
+H=$(mktemp); B=$(mktemp); IDB=$(mktemp)
+trap 'rm -f "$H" "$B" "$IDB"' EXIT
 fetch() {
   path="$1"; accept="$2"; shift 2
   # shellcheck disable=SC2086
@@ -193,14 +193,41 @@ fi
 fetch /favicon.svg '*/*'
 case "$(header cache-control)" in *immutable*) fail "/favicon.svg: immutable, but its name has no hash" ;; *) pass "/favicon.svg: not immutable" ;; esac
 
-# Compression, chosen by Accept-Encoding, on the website and the docs.
-for path in / /docs/start/quickstart/; do
-  fetch "$path" "$BROWSER" -H 'Accept-Encoding: br'
+# Compression, chosen by Accept-Encoding (br served directly, gzip and
+# identity streamed on the fly from the .br-only bundle), across HTML pages,
+# a Markdown twin, and llms.txt.
+check_encodings() {
+  path="$1"; accept="$2"
+  fetch "$path" "$accept"
+  expect_status "$path (identity)" 200
+  [ -z "$(header content-encoding)" ] && pass "$path (identity): no Content-Encoding" || fail "$path (identity): unexpected Content-Encoding '$(header content-encoding)'"
+  expect_header "$path (identity)" vary "Accept-Encoding"
+  id_etag="$(header etag)"
+  cp "$B" "$IDB"
+
+  fetch "$path" "$accept" -H 'Accept-Encoding: br'
+  expect_status "$path (br)" 200
   expect_header "$path (br)" content-encoding br
   expect_header "$path (br)" vary "Accept-Encoding"
-  fetch "$path" "$BROWSER" -H 'Accept-Encoding: gzip'
+  br_etag="$(header etag)"
+  [ -n "$br_etag" ] && [ "$br_etag" != "$id_etag" ] && pass "$path (br): distinct ETag" || fail "$path (br): ETag '$br_etag' equals identity '$id_etag'"
+  if command -v brotli >/dev/null 2>&1; then
+    brotli -dc "$B" 2>/dev/null | cmp -s - "$IDB" && pass "$path (br): decodes to identity" || fail "$path (br): decoded body differs from identity"
+  fi
+
+  fetch "$path" "$accept" -H 'Accept-Encoding: gzip'
+  expect_status "$path (gzip)" 200
   expect_header "$path (gzip)" content-encoding gzip
-done
+  expect_header "$path (gzip)" vary "Accept-Encoding"
+  gz_etag="$(header etag)"
+  [ -n "$gz_etag" ] && [ "$gz_etag" != "$id_etag" ] && [ "$gz_etag" != "$br_etag" ] && pass "$path (gzip): distinct ETag" || fail "$path (gzip): ETag '$gz_etag' collides with identity/br"
+  gzip -dc "$B" 2>/dev/null | cmp -s - "$IDB" && pass "$path (gzip): decodes to identity" || fail "$path (gzip): decoded body differs from identity"
+}
+check_encodings / "$BROWSER"
+check_encodings /docs/start/quickstart/ "$BROWSER"
+check_encodings /docs/start/quickstart.md 'text/markdown'
+check_encodings /llms.txt '*/*'
+check_encodings /docs/llms.txt '*/*'
 
 [ "$FAILED" -eq 0 ] && echo "check-the-site: every check passed for $ORIGIN" || echo "check-the-site: some checks FAILED for $ORIGIN"
 exit "$FAILED"
