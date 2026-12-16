@@ -95,7 +95,13 @@ pub fn versions(cli: &Value, server_version: &str) -> Value {
             "protocol_revisions": bba_proto::MCP_PROTOCOL_VERSIONS,
             "changelog": "%DOCS_ORIGIN%/changelog/mcp/",
         },
-        "docs": { "frozen_majors": [] },
+        "docs": {
+            "frozen_majors": [],
+            "baseline": {
+                "server": crate::versions::BASELINE_SERVER,
+                "hgy": crate::versions::BASELINE_HGY,
+            },
+        },
     })
 }
 

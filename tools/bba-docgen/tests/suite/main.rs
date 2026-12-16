@@ -7,3 +7,4 @@ mod examples_validate_against_schemas;
 mod feeds_schema_publishes_draft_2020_12;
 mod generated_openapi_is_well_formed;
 mod mcp_server_card_matches_pinned_schema;
+mod no_since_is_newer_than_the_release_being_built;
