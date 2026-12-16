@@ -86,7 +86,7 @@ Sent as a JSON string, one of:
 - Field of [`MarketFlagRequestDto`](/api/schemas/market-flag-request-dto/) (request)
 - Field of [`MarketRelayMessageDto`](/api/schemas/market-relay-message-dto/) (request)
 - Field of [`MlsCommitRequestDto`](/api/schemas/mls-commit-request-dto/) (request)
-- Field of [`ModerateReplyRequestDto`](/api/schemas/moderate-reply-request-dto/) (request)
+- Field of [`ModeratePostRequestDto`](/api/schemas/moderate-post-request-dto/) (request)
 - Field of [`PayAccessRequestDto`](/api/schemas/pay-access-request-dto/) (request)
 - Field of [`PinPostRequestDto`](/api/schemas/pin-post-request-dto/) (request)
 - Field of [`PutEncryptedPersonalStateDto`](/api/schemas/put-encrypted-personal-state-dto/) (request)

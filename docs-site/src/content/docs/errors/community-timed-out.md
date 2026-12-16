@@ -29,4 +29,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
+- [`POST /v1/posts/{id}/moderate`](/api/boards/moderate-post/)
 - [`PUT /v1/groups/{id}/pins`](/api/groups/put-group-pins/)

@@ -60,7 +60,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 <!-- docs-index:start -->
 |.:{404,index}
 |api:{index,planned}
-|api/boards:{accept-answer,approve-reply,cast-poll-vote,cast-vote,create-board,create-board-post,create-reply,delete-post,delete-post-via-post,edit-post,get-board,get-delphi-status,get-poll,get-post,get-reactions,hide-reply,list-board-audit,list-boards,list-pending-replies,list-post-tips,list-posts,list-replies,pin-board-notice,remove-reply,set-reaction,submit-blind-entry,tip-post,update-board,update-board-sections}
+|api/boards:{accept-answer,cast-poll-vote,cast-vote,create-board,create-board-post,create-reply,delete-post,delete-post-via-post,edit-post,get-board,get-delphi-status,get-poll,get-post,get-reactions,list-board-audit,list-boards,list-pending-replies,list-pending-threads,list-post-tips,list-posts,list-replies,moderate-post,pin-board-notice,set-reaction,submit-blind-entry,tip-post,update-board,update-board-sections}
 |api/bounties:{assign-bounty-worker,clarify-bounty,close-bounty-no-qualified,complain-unpaid-bounty,create-bounty,edit-bounty,get-bounty,settle-bounty}
 |api/community:{attest-freshness,create-community,create-community-note,flag-public-target,get-community,join-community,list-community-members,list-pending-notes-queue,list-post-pending-notes,list-surfaced-notes,mutate-space,rate-community-note,resolve-flags,subscribe-consensus-delta,transfer,unmention-self,update-community}
 |api/conventions:{auth,errors,ids,limits}
@@ -78,7 +78,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/account:{delete}
 |cli/appeal:{get,list,resolve}
 |cli/blind:{show,submit}
-|cli/board:{audit,create,pin,sections,show,unpin,update}
+|cli/board:{audit,create,pending,pin,sections,show,unpin,update}
 |cli/bounty:{assign,clarify,close,complaint,contest,create,edit,get,settle}
 |cli/community:{create,join,leave,members,show,update}
 |cli/community/space:{add,move,remove}
@@ -100,8 +100,9 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/mute:{account,keyword,ls,sync,tag}
 |cli/note:{create,list,pending,rate}
 |cli/poll:{show,vote}
+|cli/post:{approve,hide,reject,remove}
 |cli/profile:{set-dm-policy,set-reply-price,set-wallet,show,update}
-|cli/reply:{approve,hide,pending,remove}
+|cli/reply:{pending}
 |cli/rfq:{list,post,quote,show}
 |cli/rfq-watch:{add,list,remove}
 |cli/saved-search:{add,list,remove}

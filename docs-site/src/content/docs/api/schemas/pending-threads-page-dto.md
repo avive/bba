@@ -1,0 +1,30 @@
+---
+title: "PendingThreadsPageDto"
+description: "Wire type PendingThreadsPageDto: `GET /v1/boards/{slug}/pending` paginated response."
+kind: schema
+status: stable
+since: "api v1"
+source: generated
+---
+
+`PendingThreadsPageDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/boards/{slug}/pending` paginated response.
+
+**Status:** stable · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `has_more` (boolean, always present)
+- `items` (array of [`PostViewDto`](/api/schemas/post-view-dto/), always present)
+- `next_cursor` (string or null, may be omitted)
+
+## Used by
+
+- Response of [`GET /v1/boards/{slug}/pending`](/api/boards/list-pending-threads/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/PendingThreadsPageDto`
+- [REST API overview](/api/)

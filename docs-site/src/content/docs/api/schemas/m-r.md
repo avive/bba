@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **M–R** (89 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **M–R** (90 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -22,8 +22,7 @@ Hyperground REST API JSON types **M–R** (89 schemas), generated from the `bba-
 | [`MlsCommitViewDto`](/api/schemas/mls-commit-view-dto/) | Ordered persisted PQ-MLS commit returned by… |
 | [`MlsWelcomeUploadDto`](/api/schemas/mls-welcome-upload-dto/) | Device-addressed RFC 9420 `Welcome` payload uploaded alongside… |
 | [`MlsWelcomeViewDto`](/api/schemas/mls-welcome-view-dto/) | Persisted RFC 9420 `Welcome` returned by `GET /v1/mls/welcomes`. |
-| [`ModerateReplyRequestDto`](/api/schemas/moderate-reply-request-dto/) | Signed request to approve, hide (collapse), or remove a reply… |
-| [`ModerateReplyResponseDto`](/api/schemas/moderate-reply-response-dto/) | `POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}`. |
+| [`ModeratePostRequestDto`](/api/schemas/moderate-post-request-dto/) | `POST /v1/posts/{id}/moderate` request payload… |
 | [`NamedListDirectoryResponseDto`](/api/schemas/named-list-directory-response-dto/) | Owner directory response for `GET /v1/social/lists`. |
 | [`NamedListViewDto`](/api/schemas/named-list-view-dto/) | Wire view of a Named List (`GET /v1/social/lists`,… |
 | [`PayAccessRequestDto`](/api/schemas/pay-access-request-dto/) | Signed request settling a paid admission pass for a group or… |
@@ -32,6 +31,7 @@ Hyperground REST API JSON types **M–R** (89 schemas), generated from the `bba-
 | [`PendingGroupInvitesResponseDto`](/api/schemas/pending-group-invites-response-dto/) | Response listing active non-expired private channel invitations… |
 | [`PendingNotesQueueResponseDto`](/api/schemas/pending-notes-queue-response-dto/) | Paginated newest-first response for… |
 | [`PendingStreamEvictionDto`](/api/schemas/pending-stream-eviction-dto/) | One pending MLS `Remove` eviction entry returned by… |
+| [`PendingThreadsPageDto`](/api/schemas/pending-threads-page-dto/) | `GET /v1/boards/{slug}/pending` paginated response. |
 | [`PersonalStateViewDto`](/api/schemas/personal-state-view-dto/) | `GET /v1/state/{slot}`: the opaque PQ-HPKE blob and its CAS… |
 | [`PinPostAction`](/api/schemas/pin-post-action/) | Action on `POST /v1/posts/{id}/pin`. |
 | [`PinPostRequestDto`](/api/schemas/pin-post-request-dto/) | `POST /v1/posts/{id}/pin` request body (mandatory… |
@@ -39,6 +39,7 @@ Hyperground REST API JSON types **M–R** (89 schemas), generated from the `bba-
 | [`PollChoiceTallyDto`](/api/schemas/poll-choice-tally-dto/) | Single choice entry inside [`PollTallyResponseDto`]. |
 | [`PollTallyResponseDto`](/api/schemas/poll-tally-response-dto/) | `POST /v1/posts/{id}/poll-vote` and `GET /v1/posts/{id}/poll`. |
 | [`PostBountySummaryDto`](/api/schemas/post-bounty-summary-dto/) | Summary of the bounty attached to a post, carried on post views… |
+| [`PostModerationDto`](/api/schemas/post-moderation-dto/) | `POST /v1/posts/{id}/moderate` response payload. |
 | [`PostPageDto`](/api/schemas/post-page-dto/) | Paginated response envelope returned by `GET /v1/posts` across… |
 | [`PostPageItemDto`](/api/schemas/post-page-item-dto/) | One publication-ordered or score-ordered item returned by… |
 | [`PostQuotesResponseDto`](/api/schemas/post-quotes-response-dto/) | Paginated response for `GET /v1/posts/{id}/quotes`. |

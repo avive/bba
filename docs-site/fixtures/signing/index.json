@@ -385,17 +385,16 @@
     },
     {
       "cases": [
-        "approve_no_reason",
-        "hide_with_reason",
-        "remove_with_reason"
+        "approve_thread_no_reason",
+        "hide_thread_with_reason",
+        "remove_reply_with_reason",
+        "reject_thread_with_non_ascii_reason"
       ],
-      "file": "bba-reply-moderate-v2.json",
+      "file": "bba-post-moderate-v2.json",
       "key": "device",
-      "label": "bba-reply-moderate-v2",
+      "label": "bba-post-moderate-v2",
       "routes": [
-        "POST /v1/posts/{id}/replies/{rep_id}/approve",
-        "POST /v1/posts/{id}/replies/{rep_id}/hide",
-        "POST /v1/posts/{id}/replies/{rep_id}/remove"
+        "POST /v1/posts/{id}/moderate"
       ]
     },
     {

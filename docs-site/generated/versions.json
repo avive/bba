@@ -7,15 +7,13 @@
         2
       ],
       "v2_accepted_on": [
-        "boards.approve_reply",
         "boards.cast_poll_vote",
         "boards.create_board",
         "boards.create_board_post",
         "boards.create_reply",
         "boards.edit_post",
-        "boards.hide_reply",
+        "boards.moderate_post",
         "boards.pin_board_notice",
-        "boards.remove_reply",
         "boards.set_reaction",
         "boards.submit_blind_entry",
         "boards.tip_post",

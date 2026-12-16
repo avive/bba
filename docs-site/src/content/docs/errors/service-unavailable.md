@@ -56,6 +56,7 @@ Any route can return this code.
 - [`POST /v1/boards/{slug}/posts`](/api/boards/create-board-post/)
 - [`PATCH /v1/posts/{id}`](/api/boards/edit-post/)
 - [`POST /v1/posts/{id}/replies`](/api/boards/create-reply/)
+- [`POST /v1/posts/{id}/moderate`](/api/boards/moderate-post/)
 - [`POST /v1/posts/{id}/votes`](/api/boards/cast-vote/)
 - [`POST /v1/posts/{id}/poll-vote`](/api/boards/cast-poll-vote/)
 - [`POST /v1/posts/{id}/reactions`](/api/boards/set-reaction/)

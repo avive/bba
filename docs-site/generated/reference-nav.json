@@ -181,6 +181,10 @@
           "path": "/api/boards/pin-board-notice/"
         },
         {
+          "label": "GET /v1/boards/{slug}/pending",
+          "path": "/api/boards/list-pending-threads/"
+        },
+        {
           "label": "GET /v1/boards/{slug}/audit",
           "path": "/api/boards/list-board-audit/"
         },
@@ -221,16 +225,8 @@
           "path": "/api/boards/list-pending-replies/"
         },
         {
-          "label": "POST /v1/posts/{id}/replies/{rep_id}/approve",
-          "path": "/api/boards/approve-reply/"
-        },
-        {
-          "label": "POST /v1/posts/{id}/replies/{rep_id}/hide",
-          "path": "/api/boards/hide-reply/"
-        },
-        {
-          "label": "POST /v1/posts/{id}/replies/{rep_id}/remove",
-          "path": "/api/boards/remove-reply/"
+          "label": "POST /v1/posts/{id}/moderate",
+          "path": "/api/boards/moderate-post/"
         },
         {
           "label": "POST /v1/posts/{id}/votes",
@@ -1810,12 +1806,8 @@
           "path": "/api/schemas/mls-welcome-view-dto/"
         },
         {
-          "label": "ModerateReplyRequestDto",
-          "path": "/api/schemas/moderate-reply-request-dto/"
-        },
-        {
-          "label": "ModerateReplyResponseDto",
-          "path": "/api/schemas/moderate-reply-response-dto/"
+          "label": "ModeratePostRequestDto",
+          "path": "/api/schemas/moderate-post-request-dto/"
         },
         {
           "label": "NamedListDirectoryResponseDto",
@@ -1850,6 +1842,10 @@
           "path": "/api/schemas/pending-stream-eviction-dto/"
         },
         {
+          "label": "PendingThreadsPageDto",
+          "path": "/api/schemas/pending-threads-page-dto/"
+        },
+        {
           "label": "PersonalStateViewDto",
           "path": "/api/schemas/personal-state-view-dto/"
         },
@@ -1876,6 +1872,10 @@
         {
           "label": "PostBountySummaryDto",
           "path": "/api/schemas/post-bounty-summary-dto/"
+        },
+        {
+          "label": "PostModerationDto",
+          "path": "/api/schemas/post-moderation-dto/"
         },
         {
           "label": "PostPageDto",
@@ -2594,6 +2594,10 @@
           "path": "/cli/board/audit/"
         },
         {
+          "label": "hgy board pending",
+          "path": "/cli/board/pending/"
+        },
+        {
           "label": "hgy posts",
           "path": "/cli/posts/"
         },
@@ -2614,24 +2618,28 @@
           "path": "/cli/post/"
         },
         {
+          "label": "hgy post approve",
+          "path": "/cli/post/approve/"
+        },
+        {
+          "label": "hgy post hide",
+          "path": "/cli/post/hide/"
+        },
+        {
+          "label": "hgy post remove",
+          "path": "/cli/post/remove/"
+        },
+        {
+          "label": "hgy post reject",
+          "path": "/cli/post/reject/"
+        },
+        {
           "label": "hgy reply",
           "path": "/cli/reply/"
         },
         {
           "label": "hgy reply pending",
           "path": "/cli/reply/pending/"
-        },
-        {
-          "label": "hgy reply approve",
-          "path": "/cli/reply/approve/"
-        },
-        {
-          "label": "hgy reply hide",
-          "path": "/cli/reply/hide/"
-        },
-        {
-          "label": "hgy reply remove",
-          "path": "/cli/reply/remove/"
         },
         {
           "label": "hgy edit",

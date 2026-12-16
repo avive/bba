@@ -9046,9 +9046,13 @@
         ],
         "type": "object"
       },
-      "ModerateReplyRequestDto": {
-        "description": "Signed request to approve, hide (collapse), or remove a reply on a public board thread\n(`POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}`, mandatory `protocol_version = 2`).",
+      "ModeratePostRequestDto": {
+        "description": "`POST /v1/posts/{id}/moderate` request payload (`bba-post-moderate-v2`).",
         "properties": {
+          "action": {
+            "description": "`\"approve\"`, `\"hide\"`, `\"remove\"`, or `\"reject\"`.",
+            "type": "string"
+          },
           "client_nonce_b64": {
             "type": "string"
           },
@@ -9058,8 +9062,6 @@
             "type": "integer"
           },
           "reason": {
-            "default": null,
-            "description": "Optional moderation reason (at most 512 bytes post-NFKC, Stage-0 pure-text sanitized).",
             "type": [
               "string",
               "null"
@@ -9079,37 +9081,10 @@
           }
         },
         "required": [
+          "action",
           "signed_at_ms",
           "client_nonce_b64",
           "signature_b64"
-        ],
-        "type": "object"
-      },
-      "ModerateReplyResponseDto": {
-        "description": "`POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}`.",
-        "properties": {
-          "action": {
-            "description": "Moderation action executed: `\"approve\"`, `\"hide\"`, or `\"remove\"`.",
-            "type": "string"
-          },
-          "post_id": {
-            "type": "string"
-          },
-          "removed_count": {
-            "description": "Parent post's updated `removed_count` (incremented only when removing a live or collapsed reply).",
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "reply_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "post_id",
-          "reply_id",
-          "action",
-          "removed_count"
         ],
         "type": "object"
       },
@@ -9456,6 +9431,31 @@
         ],
         "type": "object"
       },
+      "PendingThreadsPageDto": {
+        "description": "`GET /v1/boards/{slug}/pending` paginated response.",
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PostViewDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "type": "object"
+      },
       "PersonalStateViewDto": {
         "description": "`GET /v1/state/{slot}`: the opaque PQ-HPKE blob and its CAS version.",
         "properties": {
@@ -9673,6 +9673,23 @@
           "asset",
           "deadline_ms",
           "status"
+        ],
+        "type": "object"
+      },
+      "PostModerationDto": {
+        "description": "`POST /v1/posts/{id}/moderate` response payload.",
+        "properties": {
+          "moderation_state": {
+            "description": "`\"live\"`, `\"hidden\"`, `\"removed\"`, or `\"rejected\"`.",
+            "type": "string"
+          },
+          "post_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "post_id",
+          "moderation_state"
         ],
         "type": "object"
       },
@@ -20364,6 +20381,132 @@
           "NOT_FOUND"
         ],
         "x-bba-since": "0.1.0",
+        "x-bba-status": "stable"
+      }
+    },
+    "/v1/boards/{slug}/pending": {
+      "get": {
+        "description": "List held threads awaiting moderator approval on an approved_only board.\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/boards/list-pending-threads/"
+        },
+        "operationId": "boards.list_pending_threads",
+        "parameters": [
+          {
+            "description": "board slug (`[a-z0-9][a-z0-9-]{1,39}`)",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive ascending continuation cursor (`pst_...`).",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum held threads to return (`1..=100`, default `50`).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingThreadsPageDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "List held threads awaiting approval",
+        "tags": [
+          "boards"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [
+          "hgy board pending"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "NOT_FOUND"
+        ],
+        "x-bba-since": "0.1.6",
         "x-bba-status": "stable"
       }
     },
@@ -40917,6 +41060,186 @@
         "x-bba-status": "stable"
       }
     },
+    "/v1/posts/{id}/moderate": {
+      "post": {
+        "description": "Moderate a board thread or reply.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/boards/moderate-post/"
+        },
+        "operationId": "boards.moderate_post",
+        "parameters": [
+          {
+            "description": "post or reply ID (`pst_…` or `rep_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModeratePostRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostModerationDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX, PURE_TEXT_VIOLATION"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, BOUNTY_LOCKED, COMMUNITY_TIMED_OUT"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT, STALE_VERSION, NONCE_REPLAYED"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Moderate a board thread or reply",
+        "tags": [
+          "boards"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [
+          "hgy post approve",
+          "hgy post hide",
+          "hgy post remove",
+          "hgy post reject"
+        ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "PURE_TEXT_VIOLATION",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
+          "NOT_FOUND",
+          "CONFLICT",
+          "BOUNTY_LOCKED",
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
+          "STALE_VERSION",
+          "NONCE_REPLAYED",
+          "COMMUNITY_TIMED_OUT"
+        ],
+        "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      }
+    },
     "/v1/posts/{id}/notes": {
       "get": {
         "description": "List a post's surfaced community notes.\n\nAuth: none (no account, key, or token).",
@@ -43072,522 +43395,6 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "NOT_FOUND"
-        ],
-        "x-bba-since": "0.1.0",
-        "x-bba-status": "stable"
-      }
-    },
-    "/v1/posts/{id}/replies/{rep_id}/approve": {
-      "post": {
-        "description": "Approve a pending reply.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
-        "externalDocs": {
-          "url": "%DOCS_ORIGIN%/api/boards/approve-reply/"
-        },
-        "operationId": "boards.approve_reply",
-        "parameters": [
-          {
-            "description": "parent post ID (`pst_…`)",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "reply ID (`rep_…`)",
-            "in": "path",
-            "name": "rep_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ModerateReplyRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModerateReplyResponseDto"
-                }
-              }
-            },
-            "description": "OK",
-            "headers": {
-              "RateLimit": {
-                "$ref": "#/components/headers/RateLimit"
-              },
-              "RateLimit-Policy": {
-                "$ref": "#/components/headers/RateLimit-Policy"
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "INVALID_INPUT, INVALID_ID_PREFIX, PURE_TEXT_VIOLATION"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NOT_FOUND"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "CONFLICT, NONCE_REPLAYED"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "RATE_LIMITED",
-            "headers": {
-              "RateLimit": {
-                "$ref": "#/components/headers/RateLimit"
-              },
-              "RateLimit-Policy": {
-                "$ref": "#/components/headers/RateLimit-Policy"
-              },
-              "Retry-After": {
-                "$ref": "#/components/headers/Retry-After"
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
-          }
-        },
-        "security": [
-          {
-            "bearerSession": []
-          }
-        ],
-        "summary": "Approve a pending reply",
-        "tags": [
-          "boards"
-        ],
-        "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [
-          "hgy reply approve"
-        ],
-        "x-bba-envelope-protocol-versions": [
-          2
-        ],
-        "x-bba-errors": [
-          "INVALID_INPUT",
-          "INVALID_ID_PREFIX",
-          "PURE_TEXT_VIOLATION",
-          "UNAUTHORIZED",
-          "INVALID_SIGNATURE",
-          "SESSION_EXPIRED",
-          "FORBIDDEN",
-          "ACCOUNT_SUSPENDED",
-          "NOT_FOUND",
-          "CONFLICT",
-          "RATE_LIMITED",
-          "NONCE_REPLAYED"
-        ],
-        "x-bba-since": "0.1.0",
-        "x-bba-status": "stable"
-      }
-    },
-    "/v1/posts/{id}/replies/{rep_id}/hide": {
-      "post": {
-        "description": "Hide (collapse) a live reply.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
-        "externalDocs": {
-          "url": "%DOCS_ORIGIN%/api/boards/hide-reply/"
-        },
-        "operationId": "boards.hide_reply",
-        "parameters": [
-          {
-            "description": "parent post ID (`pst_…`)",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "reply ID (`rep_…`)",
-            "in": "path",
-            "name": "rep_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ModerateReplyRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModerateReplyResponseDto"
-                }
-              }
-            },
-            "description": "OK",
-            "headers": {
-              "RateLimit": {
-                "$ref": "#/components/headers/RateLimit"
-              },
-              "RateLimit-Policy": {
-                "$ref": "#/components/headers/RateLimit-Policy"
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "INVALID_INPUT, INVALID_ID_PREFIX, PURE_TEXT_VIOLATION"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NOT_FOUND"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "CONFLICT, NONCE_REPLAYED"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "RATE_LIMITED",
-            "headers": {
-              "RateLimit": {
-                "$ref": "#/components/headers/RateLimit"
-              },
-              "RateLimit-Policy": {
-                "$ref": "#/components/headers/RateLimit-Policy"
-              },
-              "Retry-After": {
-                "$ref": "#/components/headers/Retry-After"
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
-          }
-        },
-        "security": [
-          {
-            "bearerSession": []
-          }
-        ],
-        "summary": "Hide (collapse) a live reply",
-        "tags": [
-          "boards"
-        ],
-        "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [
-          "hgy reply hide"
-        ],
-        "x-bba-envelope-protocol-versions": [
-          2
-        ],
-        "x-bba-errors": [
-          "INVALID_INPUT",
-          "INVALID_ID_PREFIX",
-          "PURE_TEXT_VIOLATION",
-          "UNAUTHORIZED",
-          "INVALID_SIGNATURE",
-          "SESSION_EXPIRED",
-          "FORBIDDEN",
-          "ACCOUNT_SUSPENDED",
-          "NOT_FOUND",
-          "CONFLICT",
-          "RATE_LIMITED",
-          "NONCE_REPLAYED"
-        ],
-        "x-bba-since": "0.1.0",
-        "x-bba-status": "stable"
-      }
-    },
-    "/v1/posts/{id}/replies/{rep_id}/remove": {
-      "post": {
-        "description": "Remove a reply or reject a pending reply.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
-        "externalDocs": {
-          "url": "%DOCS_ORIGIN%/api/boards/remove-reply/"
-        },
-        "operationId": "boards.remove_reply",
-        "parameters": [
-          {
-            "description": "parent post ID (`pst_…`)",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "reply ID (`rep_…`)",
-            "in": "path",
-            "name": "rep_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ModerateReplyRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModerateReplyResponseDto"
-                }
-              }
-            },
-            "description": "OK",
-            "headers": {
-              "RateLimit": {
-                "$ref": "#/components/headers/RateLimit"
-              },
-              "RateLimit-Policy": {
-                "$ref": "#/components/headers/RateLimit-Policy"
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "INVALID_INPUT, INVALID_ID_PREFIX, PURE_TEXT_VIOLATION"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NOT_FOUND"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "CONFLICT, NONCE_REPLAYED"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "RATE_LIMITED",
-            "headers": {
-              "RateLimit": {
-                "$ref": "#/components/headers/RateLimit"
-              },
-              "RateLimit-Policy": {
-                "$ref": "#/components/headers/RateLimit-Policy"
-              },
-              "Retry-After": {
-                "$ref": "#/components/headers/Retry-After"
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
-          }
-        },
-        "security": [
-          {
-            "bearerSession": []
-          }
-        ],
-        "summary": "Remove a reply or reject a pending reply",
-        "tags": [
-          "boards"
-        ],
-        "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [
-          "hgy reply remove"
-        ],
-        "x-bba-envelope-protocol-versions": [
-          2
-        ],
-        "x-bba-errors": [
-          "INVALID_INPUT",
-          "INVALID_ID_PREFIX",
-          "PURE_TEXT_VIOLATION",
-          "UNAUTHORIZED",
-          "INVALID_SIGNATURE",
-          "SESSION_EXPIRED",
-          "FORBIDDEN",
-          "ACCOUNT_SUSPENDED",
-          "NOT_FOUND",
-          "CONFLICT",
-          "RATE_LIMITED",
-          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
