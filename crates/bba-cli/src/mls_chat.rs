@@ -627,6 +627,12 @@ pub struct MlsReadCommitHandle {
 }
 
 impl MlsReadCommitHandle {
+    /// Borrow the already-loaded local MLS state held by this commit handle before releasing its
+    /// exclusive lock via [`Self::into_deferred_commit`].
+    pub(crate) fn state(&self) -> &crate::mls_state::LocalMlsStateV2 {
+        &self.session.state
+    }
+
     /// Return the list of disappearing/timer message IDs that must remain in the kept set until
     /// stdout flushes cleanly (Step 4 of doc 05 §4.3).
     pub(crate) fn printed_timer_msg_ids(&self) -> &[String] {

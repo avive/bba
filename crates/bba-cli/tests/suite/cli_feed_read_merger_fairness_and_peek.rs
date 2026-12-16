@@ -2444,6 +2444,9 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
     let grp_both = format_typed_id(IdKind::Channel, 4305);
     let grp_m1 = format_typed_id(IdKind::Channel, 4306);
     let grp_m2 = format_typed_id(IdKind::Channel, 4307);
+    let grp_empty_kept = format_typed_id(IdKind::Channel, 4308);
+    let grp_decstat = format_typed_id(IdKind::Channel, 4309);
+    let grp_lockfail = format_typed_id(IdKind::Channel, 4310);
     let budget_groups: Vec<String> = (0u64..16)
         .map(|i| format_typed_id(IdKind::Channel, 4400 + i))
         .collect();
@@ -2490,6 +2493,9 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         grp_both.clone(),
         grp_m1.clone(),
         grp_m2.clone(),
+        grp_empty_kept.clone(),
+        grp_decstat.clone(),
+        grp_lockfail.clone(),
     ];
     all_groups.extend(budget_groups.iter().cloned());
 
@@ -2663,6 +2669,94 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
             )?,
         ],
     );
+    server_messages.insert(
+        grp_decstat.clone(),
+        vec![
+            make_enc_msg(
+                alice_groups.get_mut(&grp_decstat).expect("grp_decstat"),
+                1001,
+                "DS-HOOK-1001",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+            make_enc_msg(
+                alice_groups.get_mut(&grp_decstat).expect("grp_decstat"),
+                1002,
+                "DS-CACHED-1002",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+            make_enc_msg(
+                alice_groups.get_mut(&grp_decstat).expect("grp_decstat"),
+                1003,
+                "DS-CACHED-1003",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+            // Past-epoch ciphertext (`mls_epoch = 0 < group_epoch 1`) yields non-cached
+            // `decrypt_status = "unavailable_past_epoch_forward_secrecy"` in `page.output_items`.
+            EncryptedGroupMessageViewDto {
+                protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
+                msg_id: format_typed_id(IdKind::Event, 1004),
+                sender_agent_id: alice_aid_str.clone(),
+                mls_epoch: 0,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(b"past-epoch-ct-1004"),
+                author_signature_b64: b64_encode(&[0xCC; 64]),
+                silent: false,
+                created_at_ms: now,
+                expires_at_ms: now + 3_600_000,
+                expires_in_ms: None,
+                delete_after_read_ms: None,
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+                signed_at_ms: None,
+                client_nonce_b64: None,
+                topic: None,
+            },
+        ],
+    );
+    server_messages.insert(
+        grp_lockfail.clone(),
+        vec![
+            make_enc_msg(
+                alice_groups.get_mut(&grp_lockfail).expect("grp_lockfail"),
+                1101,
+                "LF-HOOK-1101",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+            make_enc_msg(
+                alice_groups.get_mut(&grp_lockfail).expect("grp_lockfail"),
+                1102,
+                "LF-CACHED-1102",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+            make_enc_msg(
+                alice_groups.get_mut(&grp_lockfail).expect("grp_lockfail"),
+                1103,
+                "LF-CACHED-1103",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+            make_enc_msg(
+                alice_groups.get_mut(&grp_lockfail).expect("grp_lockfail"),
+                1104,
+                "LF-NEW-1104",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+        ],
+    );
     for (idx, g) in budget_groups.iter().enumerate() {
         let base_evt = 10_000u64 + (idx as u64) * 10 + 1;
         let second_evt = if idx == 15 { 20_500u64 } else { base_evt + 1 };
@@ -2760,6 +2854,15 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         loaded
             .state
             .record_unfiltered_read_watermark(&grp_m2, 1, 700);
+        loaded
+            .state
+            .record_unfiltered_read_watermark(&grp_empty_kept, 1, 900);
+        loaded
+            .state
+            .record_unfiltered_read_watermark(&grp_decstat, 1, 1000);
+        loaded
+            .state
+            .record_unfiltered_read_watermark(&grp_lockfail, 1, 1100);
         for g in &budget_groups {
             loaded.state.record_unfiltered_read_watermark(g, 1, 10_000);
         }
@@ -2851,6 +2954,21 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
             &make_burn_dto(920),
             encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
                 body: "M1-TOPIC-KEPT-920".into(),
+                reply_to: None,
+                quote: None,
+            })?,
+            Some(alice_did_str.clone()),
+            false,
+            now,
+            None,
+        );
+
+        // grp_empty_kept: kept burn-on-read 950 ABOVE unfiltered frontier 900 with empty server
+        loaded.state.store_decrypted_kept_message(
+            &grp_empty_kept,
+            &make_burn_dto(950),
+            encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+                body: "EMPTY-KEPT-950".into(),
                 reply_to: None,
                 quote: None,
             })?,
@@ -2987,6 +3105,42 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         )],
         extra: BTreeMap::new(),
     });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "4000000000000009".to_string(),
+        name: "f-empty-kept".to_string(),
+        sources: vec![make_source(
+            "d000000000000009",
+            FeedSourceKind::Group,
+            &grp_empty_kept,
+            "900",
+            10,
+        )],
+        extra: BTreeMap::new(),
+    });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "400000000000000a".to_string(),
+        name: "f-decstat".to_string(),
+        sources: vec![make_source(
+            "d00000000000000a",
+            FeedSourceKind::Group,
+            &grp_decstat,
+            "1000",
+            10,
+        )],
+        extra: BTreeMap::new(),
+    });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "400000000000000b".to_string(),
+        name: "f-lockfail".to_string(),
+        sources: vec![make_source(
+            "d00000000000000b",
+            FeedSourceKind::Group,
+            &grp_lockfail,
+            "1100",
+            10,
+        )],
+        extra: BTreeMap::new(),
+    });
 
     let initial_feeds_slot = seal_slot(
         &bob_ks,
@@ -3032,13 +3186,19 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
     let g0_msg_gets = Arc::new(AtomicUsize::new(0));
     let feed_puts = Arc::new(AtomicUsize::new(0));
     let m2_release_704 = Arc::new(AtomicUsize::new(0));
+    let ds_release_1004 = Arc::new(AtomicUsize::new(0));
+    let lf_release_1104 = Arc::new(AtomicUsize::new(0));
     let srv_http_reqs = Arc::clone(&total_http_reqs);
     let srv_msg_gets = Arc::clone(&total_msg_gets);
     let srv_g0_gets = Arc::clone(&g0_msg_gets);
     let srv_feed_puts = Arc::clone(&feed_puts);
     let srv_m2_release_704 = Arc::clone(&m2_release_704);
+    let srv_ds_release_1004 = Arc::clone(&ds_release_1004);
+    let srv_lf_release_1104 = Arc::clone(&lf_release_1104);
     let srv_g0_id = budget_groups[0].clone();
     let srv_m2_id = grp_m2.clone();
+    let srv_decstat_id = grp_decstat.clone();
+    let srv_lockfail_id = grp_lockfail.clone();
     let srv_budget_set: std::collections::HashSet<String> = budget_groups.iter().cloned().collect();
     let srv_bob_aid = bob_aid_str.clone();
     let srv_alice_aid = alice_aid_str.clone();
@@ -3150,6 +3310,8 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
                 let mut burned_ids: Vec<String> = Vec::new();
                 if let Some(msgs) = server_messages.get_mut(grp_id) {
                     let release_704 = srv_m2_release_704.load(Ordering::Relaxed) > 0;
+                    let release_1004 = srv_ds_release_1004.load(Ordering::Relaxed) > 0;
+                    let release_1104 = srv_lf_release_1104.load(Ordering::Relaxed) > 0;
                     for msg in msgs.iter() {
                         if batch.len() >= lim {
                             break;
@@ -3159,6 +3321,12 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
                             continue;
                         }
                         if grp_id == srv_m2_id && evt_raw == 704 && !release_704 {
+                            continue;
+                        }
+                        if grp_id == srv_decstat_id && evt_raw == 1004 && !release_1004 {
+                            continue;
+                        }
+                        if grp_id == srv_lockfail_id && evt_raw == 1104 && !release_1104 {
                             continue;
                         }
                         if msg.delete_after_read_ms == Some(0) {
@@ -3671,6 +3839,261 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
     assert_eq!(count_body(&m2_3_val, "M2-HOOK-701"), 0);
     assert_eq!(count_body(&m2_3_val, "M2-CACHED-702"), 0);
     assert_eq!(m2_3_val["sources"][0]["pos_after"], json!("704"));
+
+    // 9. Empty server page with a kept burn-on-read timer (`950`) above `initial_frontier` (`900`)
+    //    must advance both `pos_after` and `cur_frontier` to `950` and settle cleanly as `"read"`
+    //    instead of reporting a spurious one-time `"behind"`.
+    assert_eq!(kept_count_on_disk(&grp_empty_kept)?, 1);
+    let out_ek = run_bob(&["feed", "read", "f-empty-kept", "--limit", "4", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_ek.status.success(),
+        "f-empty-kept read failed: {}",
+        String::from_utf8_lossy(&out_ek.stderr)
+    );
+    let ek_val: Value = serde_json::from_slice(&out_ek.stdout)?;
+    assert_eq!(items_len(&ek_val), 1);
+    assert_eq!(count_body(&ek_val, "EMPTY-KEPT-950"), 1);
+    assert_eq!(ek_val["sources"][0]["pos_after"], json!("950"));
+    assert_eq!(
+        ek_val["sources"][0]["status"],
+        json!("read"),
+        "empty server page with kept timer above frontier must report read, not behind: {ek_val}"
+    );
+    assert_eq!(kept_count_on_disk(&grp_empty_kept)?, 0);
+
+    // 10. Non-cached `decrypt_status` item (`unavailable_past_epoch_forward_secrecy` on `1004`)
+    //     arriving in Step C while unblocked cached items (`1001`, `1002`) fill `R = 2` (leaving
+    //     cached `1003` unprinted) must STILL print immediately because it is not saved in
+    //     `cached_messages`, while `pos_after` stays at `1002` below `1003`.
+    let fail_ds_marker = dir.join("fail-1001.flag");
+    write_mode(&fail_ds_marker, b"1", 0o600)?;
+    let pd_ds_script = dir.join("pd-hook-ds.sh");
+    write_mode(
+        &pd_ds_script,
+        format!(
+            "#!/bin/sh\nbody=$(cat)\nif [ -f \"{}\" ] && printf '%s' \"$body\" | grep -q 'DS-HOOK-1001'; then\n  printf 'not-json'\n  exit 0\nfi\nprintf '{{\"quarantine\":false}}'\n",
+            fail_ds_marker.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    let hooks_ds = dir.join("hooks-ds.toml");
+    write_mode(
+        &hooks_ds,
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\n",
+            pd_ds_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let hooks_ds_str = hooks_ds.to_str().unwrap_or_default();
+
+    let out_ds_1 = run_bob(&[
+        "--hooks-config",
+        hooks_ds_str,
+        "feed",
+        "read",
+        "f-decstat",
+        "--limit",
+        "8",
+        "--json",
+    ])
+    .output()
+    .await?;
+    assert!(
+        out_ds_1.status.success(),
+        "f-decstat read 1 failed: {}",
+        String::from_utf8_lossy(&out_ds_1.stderr)
+    );
+    let ds_1_val: Value = serde_json::from_slice(&out_ds_1.stdout)?;
+    assert_eq!(items_len(&ds_1_val), 0);
+    assert_eq!(ds_1_val["sources"][0]["pos_after"], json!("1000"));
+
+    let _ = fs::remove_file(&fail_ds_marker);
+    ds_release_1004.store(1, Ordering::Relaxed);
+
+    let out_ds_2 = run_bob(&[
+        "--hooks-config",
+        hooks_ds_str,
+        "feed",
+        "read",
+        "f-decstat",
+        "--limit",
+        "4",
+        "--json",
+    ])
+    .output()
+    .await?;
+    assert!(
+        out_ds_2.status.success(),
+        "f-decstat read 2 failed: {}",
+        String::from_utf8_lossy(&out_ds_2.stderr)
+    );
+    let ds_2_val: Value = serde_json::from_slice(&out_ds_2.stdout)?;
+    assert_eq!(
+        items_len(&ds_2_val),
+        3,
+        "expected 1001, 1002, and decrypt_status 1004: {ds_2_val}"
+    );
+    assert_eq!(count_body(&ds_2_val, "DS-HOOK-1001"), 1);
+    assert_eq!(count_body(&ds_2_val, "DS-CACHED-1002"), 1);
+    assert_eq!(count_body(&ds_2_val, "DS-CACHED-1003"), 0);
+    let has_past_epoch_1004 = ds_2_val["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|it| {
+            it["event_id"] == json!(format_typed_id(IdKind::Event, 1004))
+                && it["message"]["decrypt_status"]
+                    == json!("unavailable_past_epoch_forward_secrecy")
+        });
+    assert!(
+        has_past_epoch_1004,
+        "non-cached decrypt_status item 1004 must print immediately during set-aside recovery: {ds_2_val}"
+    );
+    assert_eq!(ds_2_val["sources"][0]["status"], json!("behind"));
+    assert_eq!(ds_2_val["sources"][0]["pos_after"], json!("1002"));
+
+    let out_ds_3 = run_bob(&[
+        "--hooks-config",
+        hooks_ds_str,
+        "feed",
+        "read",
+        "f-decstat",
+        "--limit",
+        "4",
+        "--json",
+    ])
+    .output()
+    .await?;
+    assert!(out_ds_3.status.success());
+    let ds_3_val: Value = serde_json::from_slice(&out_ds_3.stdout)?;
+    assert_eq!(items_len(&ds_3_val), 1);
+    assert_eq!(count_body(&ds_3_val, "DS-CACHED-1003"), 1);
+    assert_eq!(ds_3_val["sources"][0]["status"], json!("read"));
+    assert_eq!(ds_3_val["sources"][0]["pos_after"], json!("1003"));
+
+    // 11. Set-aside recovery cache reload must read directly from the already-locked
+    //     `MlsReadCommitHandle` session rather than reopening `.bba-mls-state.lock`: replacing
+    //     `.bba-mls-state.lock` with a directory during `[post_decrypt]` as `1101` clears would
+    //     make any redundant `MlsSession::open_if_exists` fail immediately, yet cached `1102` and
+    //     `1103` still unblock cleanly and `pos_after` never jumps over them to `1104`.
+    let fail_lf_marker = dir.join("fail-1101.flag");
+    let break_lock_marker = dir.join("break-lock-1101.flag");
+    let mls_lock_path = dir.join(".bba-mls-state.lock");
+    write_mode(&fail_lf_marker, b"1", 0o600)?;
+    let pd_lf_script = dir.join("pd-hook-lf.sh");
+    write_mode(
+        &pd_lf_script,
+        format!(
+            "#!/bin/sh\nbody=$(cat)\nif [ -f \"{}\" ] && printf '%s' \"$body\" | grep -q 'LF-HOOK-1101'; then\n  printf 'not-json'\n  exit 0\nfi\nif [ -f \"{}\" ] && printf '%s' \"$body\" | grep -q 'LF-HOOK-1101'; then\n  rm -f \"{}\"\n  rm -f \"{}\" && mkdir \"{}\"\nfi\nprintf '{{\"quarantine\":false}}'\n",
+            fail_lf_marker.display(),
+            break_lock_marker.display(),
+            break_lock_marker.display(),
+            mls_lock_path.display(),
+            mls_lock_path.display(),
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    let hooks_lf = dir.join("hooks-lf.toml");
+    write_mode(
+        &hooks_lf,
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\n",
+            pd_lf_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let hooks_lf_str = hooks_lf.to_str().unwrap_or_default();
+
+    let out_lf_1 = run_bob(&[
+        "--hooks-config",
+        hooks_lf_str,
+        "feed",
+        "read",
+        "f-lockfail",
+        "--limit",
+        "8",
+        "--json",
+    ])
+    .output()
+    .await?;
+    assert!(
+        out_lf_1.status.success(),
+        "f-lockfail read 1 failed: {}",
+        String::from_utf8_lossy(&out_lf_1.stderr)
+    );
+    let lf_1_val: Value = serde_json::from_slice(&out_lf_1.stdout)?;
+    assert_eq!(items_len(&lf_1_val), 0);
+    assert_eq!(lf_1_val["sources"][0]["pos_after"], json!("1100"));
+
+    let _ = fs::remove_file(&fail_lf_marker);
+    write_mode(&break_lock_marker, b"1", 0o600)?;
+    lf_release_1104.store(1, Ordering::Relaxed);
+
+    let out_lf_2 = run_bob(&[
+        "--hooks-config",
+        hooks_lf_str,
+        "feed",
+        "read",
+        "f-lockfail",
+        "--limit",
+        "4",
+        "--json",
+    ])
+    .output()
+    .await?;
+    assert!(
+        out_lf_2.status.success(),
+        "f-lockfail read 2 failed: {}",
+        String::from_utf8_lossy(&out_lf_2.stderr)
+    );
+    assert!(
+        mls_lock_path.is_dir(),
+        "test hook must have replaced .bba-mls-state.lock with a directory before Step C reload"
+    );
+    let lf_2_val: Value = serde_json::from_slice(&out_lf_2.stdout)?;
+    assert_eq!(items_len(&lf_2_val), 2);
+    assert_eq!(count_body(&lf_2_val, "LF-HOOK-1101"), 1);
+    assert_eq!(count_body(&lf_2_val, "LF-CACHED-1102"), 1);
+    assert_eq!(count_body(&lf_2_val, "LF-CACHED-1103"), 0);
+    assert_eq!(count_body(&lf_2_val, "LF-NEW-1104"), 0);
+    assert_eq!(lf_2_val["sources"][0]["status"], json!("behind"));
+    assert_eq!(
+        lf_2_val["sources"][0]["pos_after"],
+        json!("1102"),
+        "set-aside cache reload must not fail open when .bba-mls-state.lock cannot be reopened: {lf_2_val}"
+    );
+
+    fs::remove_dir(&mls_lock_path)?;
+    let out_lf_3 = run_bob(&[
+        "--hooks-config",
+        hooks_lf_str,
+        "feed",
+        "read",
+        "f-lockfail",
+        "--limit",
+        "4",
+        "--json",
+    ])
+    .output()
+    .await?;
+    assert!(
+        out_lf_3.status.success(),
+        "f-lockfail read 3 failed: {}",
+        String::from_utf8_lossy(&out_lf_3.stderr)
+    );
+    let lf_3_val: Value = serde_json::from_slice(&out_lf_3.stdout)?;
+    assert_eq!(items_len(&lf_3_val), 2);
+    assert_eq!(count_body(&lf_3_val, "LF-CACHED-1103"), 1);
+    assert_eq!(count_body(&lf_3_val, "LF-NEW-1104"), 1);
+    assert_eq!(lf_3_val["sources"][0]["status"], json!("read"));
+    assert_eq!(lf_3_val["sources"][0]["pos_after"], json!("1104"));
 
     let _ = stop_tx.send(());
     let _ = tasks.join_next().await;

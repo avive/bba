@@ -598,11 +598,11 @@ pub(super) async fn read_private_feed_sources(
                             .iter()
                             .cloned()
                             .collect();
-                        let deferred_commit = page.commit_handle.into_deferred_commit();
 
                         if let Some(err) = sync_or_fatal_err {
                             // Never mark timer messages as flushed when the drain aborted on error.
-                            deferred_commit
+                            page.commit_handle
+                                .into_deferred_commit()
                                 .finish(ctx.opts, ctx.pass, false, &[], false)
                                 .await;
                             if err.parsed_from_api_error && err.body.code == ErrorCode::RateLimited
@@ -613,13 +613,31 @@ pub(super) async fn read_private_feed_sources(
                                 skipped_err = Some((error_code_str(err.body.code), err.body.hint));
                             }
                         } else {
-                            ctx.deferred_commits.push(deferred_commit);
                             malformed_ids.extend(page.malformed_ids);
                             expired_undecrypted_ids.extend(page.expired_undecrypted_ids);
                             oldest_set_aside_raw = page
                                 .oldest_set_aside_msg_id
                                 .as_deref()
                                 .and_then(|id| parse_typed_id(IdKind::Event, id).ok());
+                            // Read newly unblocked cached entries directly from the already-locked
+                            // session BEFORE releasing `.bba-mls-state.lock` so concurrent lock
+                            // contention can never fail open and skip cached messages.
+                            if set_aside_bound_rose(prev_set_aside_raw, oldest_set_aside_raw) {
+                                let (reloaded_entries, reloaded_bodies) =
+                                    load_cached_channel_entries(
+                                        page.commit_handle.state(),
+                                        &channel_id,
+                                        pos_before,
+                                        Some(initial_frontier),
+                                        oldest_set_aside_raw,
+                                        ctx.now_ms,
+                                    );
+                                cached_before_fetch = reloaded_entries;
+                                cached_bodies_before = reloaded_bodies;
+                            }
+                            prev_set_aside_raw = oldest_set_aside_raw;
+                            ctx.deferred_commits
+                                .push(page.commit_handle.into_deferred_commit());
 
                             let emit_now = now_unix_ms();
                             for (deadline_opt, val) in page.output_items {
@@ -671,23 +689,6 @@ pub(super) async fn read_private_feed_sources(
                                     }
                                 }
                             }
-                            if set_aside_bound_rose(prev_set_aside_raw, oldest_set_aside_raw)
-                                && let Ok(Some(session)) =
-                                    MlsSession::open_if_exists(ctx.opts, ctx.ks, ctx.pass)
-                            {
-                                let (reloaded_entries, reloaded_bodies) =
-                                    load_cached_channel_entries(
-                                        &session.state,
-                                        &channel_id,
-                                        pos_before,
-                                        Some(initial_frontier),
-                                        oldest_set_aside_raw,
-                                        ctx.now_ms,
-                                    );
-                                cached_before_fetch = reloaded_entries;
-                                cached_bodies_before = reloaded_bodies;
-                            }
-                            prev_set_aside_raw = oldest_set_aside_raw;
                         }
                     }
                     Err(err) => {
@@ -805,11 +806,11 @@ pub(super) async fn read_private_feed_sources(
                             .iter()
                             .cloned()
                             .collect();
-                        let deferred_commit = page.commit_handle.into_deferred_commit();
 
                         if let Some(err) = sync_or_fatal_err {
                             // Never mark timer messages as flushed when this page aborted on error.
-                            deferred_commit
+                            page.commit_handle
+                                .into_deferred_commit()
                                 .finish(ctx.opts, ctx.pass, false, &[], false)
                                 .await;
                             if err.parsed_from_api_error && err.body.code == ErrorCode::RateLimited
@@ -825,7 +826,6 @@ pub(super) async fn read_private_feed_sources(
                             }
                             break;
                         }
-                        ctx.deferred_commits.push(deferred_commit);
 
                         malformed_ids.extend(page.malformed_ids);
                         expired_undecrypted_ids.extend(page.expired_undecrypted_ids);
@@ -843,16 +843,15 @@ pub(super) async fn read_private_feed_sources(
                             page_cursor_raw.map_or(cur_frontier, |ns| cur_frontier.max(ns));
 
                         // When a previously set-aside message (e.g. a `[post_decrypt]` hook
-                        // failure or deferred-epoch ciphertext) clears on this page, reload any
+                        // failure or deferred-epoch ciphertext) clears on this page, read any
                         // cached messages between `new_pos` and `frontier_before_page` that were
-                        // hidden below the old set-aside bound so `pos` never jumps over them.
+                        // hidden below the old set-aside bound directly from the already-locked
+                        // session BEFORE releasing `.bba-mls-state.lock` so concurrent lock
+                        // contention can never fail open and jump `pos` over them.
                         let (unblocked_cached, unblocked_bodies) =
-                            if set_aside_bound_rose(prev_set_aside_raw, oldest_set_aside_raw)
-                                && let Ok(Some(session)) =
-                                    MlsSession::open_if_exists(ctx.opts, ctx.ks, ctx.pass)
-                            {
+                            if set_aside_bound_rose(prev_set_aside_raw, oldest_set_aside_raw) {
                                 load_cached_channel_entries(
-                                    &session.state,
+                                    page.commit_handle.state(),
                                     &channel_id,
                                     new_pos.max(pos_before),
                                     Some(frontier_before_page),
@@ -863,6 +862,8 @@ pub(super) async fn read_private_feed_sources(
                                 (Vec::new(), BTreeMap::new())
                             };
                         prev_set_aside_raw = oldest_set_aside_raw;
+                        ctx.deferred_commits
+                            .push(page.commit_handle.into_deferred_commit());
 
                         enum StepCItem {
                             FromPage {
@@ -904,8 +905,9 @@ pub(super) async fn read_private_feed_sources(
                                 continue;
                             };
                             let is_timer = timer_id_set.contains(mid);
-                            let must_print_now =
-                                is_timer || val["quarantined"].as_bool() == Some(true);
+                            let must_print_now = is_timer
+                                || val["quarantined"].as_bool() == Some(true)
+                                || val["decrypt_status"].is_string();
                             page_item_ids.insert(mid.to_string());
                             merged_items.push(StepCItem::FromPage {
                                 evt_raw,
@@ -1047,6 +1049,17 @@ pub(super) async fn read_private_feed_sources(
 
                         if let Some(ns_raw) = page_cursor_raw {
                             cur_frontier = cur_frontier.max(ns_raw);
+                        }
+                        // On an empty server page with no remaining cached items, match
+                        // `mls_chat::ingest_mls_channel_page` (which advances
+                        // `unfiltered_read_watermark` to the merged high-water mark) so a
+                        // drained kept timer above `initial_frontier` settles cleanly as
+                        // `"read"` instead of reporting a spurious one-time `"behind"`.
+                        if page.server_page_empty
+                            && !had_cached_remaining
+                            && first_unprinted_raw.is_none()
+                        {
+                            cur_frontier = cur_frontier.max(new_pos);
                         }
                         last_next_since = page.effective_next_since;
                         if had_cached_remaining
