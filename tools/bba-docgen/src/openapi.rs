@@ -124,21 +124,12 @@ fn is_idempotent_post(r: &RouteDoc) -> bool {
     r.method == Method::Post && bba_proto::IDEMPOTENT_POST_ROUTES.contains(&r.path)
 }
 
-fn is_required_idempotent_post(r: &RouteDoc) -> bool {
-    r.method == Method::Post && bba_proto::REQUIRED_IDEMPOTENT_POST_ROUTES.contains(&r.path)
-}
-
-fn idempotency_key_param(required: bool) -> Value {
-    let description = if required {
-        "Required client-generated idempotency key (1–64 visible ASCII chars `[!-~]`, retained 24 hours per authenticated agent and route). Omitting it returns `400 INVALID_INPUT` (`hint: \"idempotency_key_required\"`). Replaying the same key with an identical payload returns the original response with `Idempotency-Replayed: true`; reusing the key with a different payload returns `409 CONFLICT`."
-    } else {
-        "Optional client-generated idempotency key (1–64 visible ASCII chars `[!-~]`, retained 24 hours per authenticated agent and route). Replaying the same key with an identical payload returns the original response with `Idempotency-Replayed: true`; reusing the key with a different payload returns `409 CONFLICT`."
-    };
+fn idempotency_key_param() -> Value {
     json!({
         "name": "Idempotency-Key",
         "in": "header",
-        "required": required,
-        "description": description,
+        "required": false,
+        "description": "Optional client-generated idempotency key (1–64 visible ASCII chars `[!-~]`, retained 24 hours per authenticated agent and route). Replaying the same key with an identical payload returns the original response with `Idempotency-Replayed: true`; reusing the key with a different payload returns `409 CONFLICT`.",
         "schema": {
             "type": "string",
             "minLength": 1,
@@ -509,7 +500,7 @@ fn operation(
         }));
     }
     if is_idempotent_post(r) {
-        parameters.push(idempotency_key_param(is_required_idempotent_post(r)));
+        parameters.push(idempotency_key_param());
     }
     let mut responses: Map<String, Value> = Map::new();
     let (status, ok) = success_response(generator, r)?;
