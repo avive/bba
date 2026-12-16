@@ -19,16 +19,20 @@ pub(crate) mod staging;
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_item::buyer::{
-    cmd_item_buy, cmd_item_get, cmd_item_purchases, cmd_item_redeliver, settlement_pending_retry_ms,
+    ParsedItemBuyArgs, ParsedItemGetArgs, ParsedItemPurchasesArgs, ParsedItemRedeliverArgs,
+    exec_item_buy, exec_item_get, exec_item_purchases, exec_item_redeliver, parse_item_buy_args,
+    parse_item_get_args, parse_item_purchases_args, parse_item_redeliver_args,
+    settlement_pending_retry_ms,
 };
 use crate::cmd_item::deliver::run_cli_item_deliver;
 use crate::cmd_item::keys_slot::{
-    merge_item_key_into_slot, prune_item_keys_slot, recover_pending_staging,
+    MatchedCreateRecovery, merge_item_key_into_slot, prune_item_keys_slot,
+    recover_pending_staging_with_match,
 };
 use crate::cmd_item::staging::{
     ItemsStagingFileV1, StagedCreateFields, StagedItemCreate, build_signed_create_item_bytes,
-    fresh_item_idempotency_key, fresh_item_nonce, hex_encode_lower, load_items_staging,
-    save_items_staging,
+    compute_create_input_fingerprint, fresh_item_idempotency_key, fresh_item_nonce,
+    hex_encode_lower, load_items_staging, save_items_staging,
 };
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::{
@@ -169,6 +173,88 @@ fn print_item_card_plain(card: &ItemDto) {
     );
 }
 
+enum ParsedItemAuthCmd {
+    Create(Box<ParsedItemCreateArgs>),
+    Update(Box<ParsedItemUpdateArgs>),
+    Buy(ParsedItemBuyArgs),
+    Sales(ParsedItemSalesArgs),
+    Owed(ParsedItemOwedArgs),
+    Deliver(ParsedItemDeliverArgs),
+    Get(ParsedItemGetArgs),
+    Redeliver(ParsedItemRedeliverArgs),
+    Refund(ParsedItemRefundArgs),
+    Purchases(ParsedItemPurchasesArgs),
+}
+
+struct ParsedItemCreateArgs {
+    clean_title: String,
+    clean_desc: String,
+    clean_tags: Vec<String>,
+    format: ItemFormat,
+    price_cents: u64,
+    clean_asset: String,
+    deliver_within_hours: u32,
+    sanitized_body: Zeroizing<String>,
+    input_fingerprint_hex: String,
+}
+
+struct ParsedItemUpdateArgs {
+    item_raw: u64,
+    item_id: String,
+    clean_title: Option<String>,
+    clean_desc: Option<String>,
+    clean_tags_opt: Option<Vec<String>>,
+    price_cents: Option<u64>,
+    deliver_within_hours: Option<u32>,
+    state: Option<ItemState>,
+}
+
+struct ParsedItemSalesArgs {
+    item_id: String,
+    state: Option<String>,
+    after: Option<String>,
+    limit: Option<usize>,
+}
+
+struct ParsedItemOwedArgs {
+    after: Option<String>,
+    limit: Option<usize>,
+}
+
+struct ParsedItemDeliverArgs {
+    raw_item_id: String,
+    buyers: Vec<String>,
+}
+
+struct ParsedItemRefundArgs {
+    item_raw: u64,
+    item_id: String,
+    raw_buyer: String,
+    proof: Option<String>,
+}
+
+fn finish_item_create_output(opts: &GlobalOpts, created: &ItemDto) {
+    // Design Doc 06 §4: warn when `[items] auto_deliver` is off.
+    let auto_deliver_on = load_hooks_config_for_read_opts(opts)
+        .ok()
+        .flatten()
+        .is_some_and(|cfg| cfg.items_auto_deliver());
+    if !auto_deliver_on {
+        eprintln!(
+            "note: `[items] auto_deliver` is off in hooks.toml; run `hgy item deliver {}` after sales (or set `[items] auto_deliver = true` for `hgy watch`)",
+            created.item_id
+        );
+    }
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(created).unwrap_or_default()
+        );
+    } else {
+        print_item_card_plain(created);
+    }
+}
+
 /// Top-level dispatcher for `hgy item <create|show|ls|update|buy|sales|owed|deliver|get|redeliver|refund|purchases>`.
 pub(crate) async fn cmd_item(
     opts: &mut GlobalOpts,
@@ -191,13 +277,27 @@ pub(crate) async fn cmd_item(
     }
 
     // Accountless public reads run without unlocking the keystore or touching staging/slots.
-    match subcmd.as_deref() {
+    // Every authenticated subcommand parses and validates ALL flags (including trailing global
+    // flags such as `--keystore`, `--server`, `--hooks-config`, `--mls-state`, and `--json`)
+    // strictly BEFORE selecting the account, creating the HTTP client, or running staging
+    // recovery (H1).
+    let parsed = match subcmd.as_deref() {
         Some("show") => return cmd_item_show(opts, parser).await,
         Some("ls") => return cmd_item_ls(opts, parser).await,
-        Some(
-            "create" | "update" | "buy" | "sales" | "owed" | "deliver" | "get" | "redeliver"
-            | "refund" | "purchases",
-        ) => {}
+        Some("create") => {
+            ParsedItemAuthCmd::Create(Box::new(parse_item_create_args(opts, parser).await?))
+        }
+        Some("update") => {
+            ParsedItemAuthCmd::Update(Box::new(parse_item_update_args(opts, parser).await?))
+        }
+        Some("buy") => ParsedItemAuthCmd::Buy(parse_item_buy_args(opts, parser)?),
+        Some("sales") => ParsedItemAuthCmd::Sales(parse_item_sales_args(opts, parser)?),
+        Some("owed") => ParsedItemAuthCmd::Owed(parse_item_owed_args(opts, parser)?),
+        Some("deliver") => ParsedItemAuthCmd::Deliver(parse_item_deliver_args(opts, parser)?),
+        Some("get") => ParsedItemAuthCmd::Get(parse_item_get_args(opts, parser)?),
+        Some("redeliver") => ParsedItemAuthCmd::Redeliver(parse_item_redeliver_args(opts, parser)?),
+        Some("refund") => ParsedItemAuthCmd::Refund(parse_item_refund_args(opts, parser)?),
+        Some("purchases") => ParsedItemAuthCmd::Purchases(parse_item_purchases_args(opts, parser)?),
         Some(other) => {
             return Err(bad_input(format!(
                 "unknown item subcommand `{other}` (use create|show|ls|update|buy|sales|owed|deliver|get|redeliver|refund|purchases)"
@@ -208,7 +308,7 @@ pub(crate) async fn cmd_item(
                 "usage: hgy item <create|show|ls|update|buy|sales|owed|deliver|get|redeliver|refund|purchases> ...",
             ));
         }
-    }
+    };
 
     let pass = require_passphrase(opts)?.to_vec();
     let pass_z = Zeroizing::new(pass);
@@ -217,33 +317,68 @@ pub(crate) async fn cmd_item(
 
     // Design Doc 06 §4 *Recovery* & *Slot pruning*: run pending staging recovery (failing closed
     // on foreign origin/agent staging files!) and best-effort slot pruning on every authenticated
-    // `hgy item` command.
-    recover_pending_staging(opts, &client, &mut ks, &pass_z).await?;
+    // `hgy item` command. When repeating `hgy item create`, match pending staged creates by input
+    // fingerprint so a retried create returns the recovered item or keeps the pending error
+    // instead of creating a duplicate listing (H2).
+    let create_fp = match &parsed {
+        ParsedItemAuthCmd::Create(args) => Some(args.input_fingerprint_hex.as_str()),
+        _ => None,
+    };
+    let matched_create =
+        recover_pending_staging_with_match(opts, &client, &mut ks, &pass_z, create_fp).await?;
     let _ = prune_item_keys_slot(opts, &client, &mut ks, &pass_z).await;
 
-    match subcmd.as_deref() {
-        Some("create") => cmd_item_create(opts, parser, &client, &mut ks, &pass_z).await,
-        Some("update") => cmd_item_update(opts, parser, &client, &mut ks, &pass_z).await,
-        Some("buy") => cmd_item_buy(opts, parser, &client, &mut ks, &pass_z).await,
-        Some("sales") => cmd_item_sales(opts, parser, &client, &mut ks, &pass_z).await,
-        Some("owed") => cmd_item_owed(opts, parser, &client, &mut ks, &pass_z).await,
-        Some("deliver") => cmd_item_deliver_cli(opts, parser, &client, &mut ks, &pass_z).await,
-        Some("get") => cmd_item_get(opts, parser, &client, &mut ks, &pass_z).await,
-        Some("redeliver") => cmd_item_redeliver(opts, parser, &client, &mut ks, &pass_z).await,
-        Some("refund") => cmd_item_refund(opts, parser, &client, &mut ks, &pass_z).await,
-        Some("purchases") => cmd_item_purchases(opts, parser, &client, &mut ks, &pass_z).await,
-        _ => Err(bad_input("unknown item subcommand")),
+    match parsed {
+        ParsedItemAuthCmd::Create(args) => match matched_create {
+            MatchedCreateRecovery::Recovered(item) => {
+                finish_item_create_output(opts, &item);
+                Ok(())
+            }
+            MatchedCreateRecovery::StillPending(err) => Err(err),
+            MatchedCreateRecovery::None => {
+                exec_item_create(opts, *args, &client, &mut ks, &pass_z).await
+            }
+        },
+        ParsedItemAuthCmd::Update(args) => {
+            exec_item_update(opts, *args, &client, &mut ks, &pass_z).await
+        }
+        ParsedItemAuthCmd::Buy(args) => exec_item_buy(opts, args, &client, &mut ks, &pass_z).await,
+        ParsedItemAuthCmd::Sales(args) => {
+            exec_item_sales(opts, args, &client, &mut ks, &pass_z).await
+        }
+        ParsedItemAuthCmd::Owed(args) => {
+            exec_item_owed(opts, args, &client, &mut ks, &pass_z).await
+        }
+        ParsedItemAuthCmd::Deliver(args) => {
+            run_cli_item_deliver(
+                opts,
+                &client,
+                &mut ks,
+                &pass_z,
+                &args.raw_item_id,
+                &args.buyers,
+            )
+            .await
+        }
+        ParsedItemAuthCmd::Get(args) => exec_item_get(opts, args, &client, &mut ks, &pass_z).await,
+        ParsedItemAuthCmd::Redeliver(args) => {
+            exec_item_redeliver(opts, args, &client, &mut ks, &pass_z).await
+        }
+        ParsedItemAuthCmd::Refund(args) => {
+            exec_item_refund(opts, args, &client, &mut ks, &pass_z).await
+        }
+        ParsedItemAuthCmd::Purchases(args) => {
+            exec_item_purchases(opts, args, &client, &mut ks, &pass_z).await
+        }
     }
 }
 
-/// `hgy item create --title <t> --description <d> --price-cents <n> [--asset USDC|USDC-BASE] [--tag <t>]... --format markdown|plain|csv|json|jsonl --file <path> [--deliver-within-hours <h>]`
-async fn cmd_item_create(
+/// Parse, sanitize, DLP-screen, and `[pre_send]`-check `hgy item create` flags (including trailing
+/// global flags) before unlocking the keystore or running recovery (H1/H2).
+async fn parse_item_create_args(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
-    client: &BbaHttpClient,
-    ks: &mut LocalKeystoreState,
-    pass: &[u8],
-) -> Result<(), CliError> {
+) -> Result<ParsedItemCreateArgs, CliError> {
     let mut title: Option<String> = None;
     let mut description: Option<String> = None;
     let mut price_cents: Option<u64> = None;
@@ -464,6 +599,50 @@ async fn cmd_item_create(
     )
     .await?;
 
+    let input_fingerprint_hex = compute_create_input_fingerprint(
+        &clean_title,
+        &clean_desc,
+        &clean_tags,
+        format,
+        price_cents,
+        &clean_asset,
+        deliver_within_hours,
+        sanitized_body.as_bytes(),
+    );
+
+    Ok(ParsedItemCreateArgs {
+        clean_title,
+        clean_desc,
+        clean_tags,
+        format,
+        price_cents,
+        clean_asset,
+        deliver_within_hours,
+        sanitized_body,
+        input_fingerprint_hex,
+    })
+}
+
+/// `hgy item create` execution step after flag parsing, local validation, and staging recovery.
+async fn exec_item_create(
+    opts: &GlobalOpts,
+    args: ParsedItemCreateArgs,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+) -> Result<(), CliError> {
+    let ParsedItemCreateArgs {
+        clean_title,
+        clean_desc,
+        clean_tags,
+        format,
+        price_cents,
+        clean_asset,
+        deliver_within_hours,
+        sanitized_body,
+        input_fingerprint_hex,
+    } = args;
+
     // Seal body under fresh K_item, random 16 B salt, and random 12 B nonce.
     let agent_id = ks
         .agent_id
@@ -537,6 +716,7 @@ async fn cmd_item_create(
         created_at_ms,
         last_signed_at_ms: created_at_ms,
         item_id: None,
+        input_fingerprint_hex: Some(input_fingerprint_hex),
     });
     save_items_staging(&mls_state_path, pass, &staging)?;
 
@@ -629,26 +809,7 @@ async fn cmd_item_create(
         .retain(|r| r.key_commitment_hex != key_commitment_hex);
     save_items_staging(&mls_state_path, pass, &staging)?;
 
-    // Design Doc 06 §4: warn when `[items] auto_deliver` is off.
-    let auto_deliver_on = load_hooks_config_for_read_opts(opts)
-        .ok()
-        .flatten()
-        .is_some_and(|cfg| cfg.items_auto_deliver());
-    if !auto_deliver_on {
-        eprintln!(
-            "note: `[items] auto_deliver` is off in hooks.toml; run `hgy item deliver {}` after sales (or set `[items] auto_deliver = true` for `hgy watch`)",
-            created.item_id
-        );
-    }
-
-    if opts.json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&created).unwrap_or_default()
-        );
-    } else {
-        print_item_card_plain(&created);
-    }
+    finish_item_create_output(opts, &created);
     Ok(())
 }
 
@@ -816,13 +977,12 @@ async fn cmd_item_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
 }
 
 /// `hgy item update <itm_id> [--title <t>] [--description <d>] [--tag <t>]... [--clear-tags] [--price-cents <n>] [--deliver-within-hours <h>] [--withdraw | --relist | --delete]`
-async fn cmd_item_update(
+/// Parse and locally validate `hgy item update` flags (including trailing global flags) before
+/// unlocking the keystore or touching the network (H1).
+async fn parse_item_update_args(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
-    client: &BbaHttpClient,
-    ks: &mut LocalKeystoreState,
-    pass: &[u8],
-) -> Result<(), CliError> {
+) -> Result<ParsedItemUpdateArgs, CliError> {
     let mut item_id_arg: Option<String> = None;
     let mut title: Option<String> = None;
     let mut description: Option<String> = None;
@@ -1009,6 +1169,37 @@ async fn cmd_item_update(
         .await?;
     }
 
+    Ok(ParsedItemUpdateArgs {
+        item_raw,
+        item_id,
+        clean_title,
+        clean_desc,
+        clean_tags_opt,
+        price_cents,
+        deliver_within_hours,
+        state,
+    })
+}
+
+/// `hgy item update` execution step after flag parsing and staging recovery.
+async fn exec_item_update(
+    opts: &GlobalOpts,
+    args: ParsedItemUpdateArgs,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+) -> Result<(), CliError> {
+    let ParsedItemUpdateArgs {
+        item_raw,
+        item_id,
+        clean_title,
+        clean_desc,
+        clean_tags_opt,
+        price_cents,
+        deliver_within_hours,
+        state,
+    } = args;
+
     // Read current card to obtain optimistic CAS `expected_version`.
     let current: ItemDto = client
         .get_json(&format!("/v1/items/{}", percent_encode(&item_id)), None)
@@ -1084,14 +1275,12 @@ async fn cmd_item_update(
     Ok(())
 }
 
-/// `hgy item sales <itm_id> [--state owed|all] [--after <agt_id>] [--limit <n>] [--json]`
-async fn cmd_item_sales(
+/// Parse and locally validate `hgy item sales` flags (including trailing global flags) before
+/// unlocking the keystore or touching the network (H1).
+fn parse_item_sales_args(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
-    client: &BbaHttpClient,
-    ks: &mut LocalKeystoreState,
-    pass: &[u8],
-) -> Result<(), CliError> {
+) -> Result<ParsedItemSalesArgs, CliError> {
     let mut item_id_arg: Option<String> = None;
     let mut state: Option<String> = None;
     let mut after: Option<String> = None;
@@ -1148,19 +1337,44 @@ async fn cmd_item_sales(
     let item_raw = parse_typed_id(IdKind::Item, raw_item_id.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let item_id = format_typed_id(IdKind::Item, item_raw);
+    let after = match after {
+        Some(a) => {
+            screen_outbound_arg(&a)?;
+            let raw = parse_typed_id(IdKind::Agent, a.trim())
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            Some(format_typed_id(IdKind::Agent, raw))
+        }
+        None => None,
+    };
+    Ok(ParsedItemSalesArgs {
+        item_id,
+        state,
+        after,
+        limit,
+    })
+}
+
+/// `hgy item sales <itm_id> [--state owed|all] [--after <agt_id>] [--limit <n>] [--json]`
+async fn exec_item_sales(
+    opts: &GlobalOpts,
+    args: ParsedItemSalesArgs,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+) -> Result<(), CliError> {
+    let ParsedItemSalesArgs {
+        item_id,
+        state,
+        after,
+        limit,
+    } = args;
 
     let mut qs: Vec<String> = Vec::new();
     if let Some(ref s) = state {
         qs.push(format!("state={}", percent_encode(s)));
     }
     if let Some(ref a) = after {
-        screen_outbound_arg(a)?;
-        let raw = parse_typed_id(IdKind::Agent, a.trim())
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        qs.push(format!(
-            "after={}",
-            percent_encode(&format_typed_id(IdKind::Agent, raw))
-        ));
+        qs.push(format!("after={}", percent_encode(a)));
     }
     if let Some(l) = limit {
         qs.push(format!("limit={l}"));
@@ -1204,14 +1418,12 @@ async fn cmd_item_sales(
     Ok(())
 }
 
-/// `hgy item owed [--after <itm_id>:<agt_id>] [--limit <n>] [--json]`
-async fn cmd_item_owed(
+/// Parse and locally validate `hgy item owed` flags (including trailing global flags) before
+/// unlocking the keystore or touching the network (H1).
+fn parse_item_owed_args(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
-    client: &BbaHttpClient,
-    ks: &mut LocalKeystoreState,
-    pass: &[u8],
-) -> Result<(), CliError> {
+) -> Result<ParsedItemOwedArgs, CliError> {
     let mut after: Option<String> = None;
     let mut limit: Option<usize> = None;
 
@@ -1244,24 +1456,41 @@ async fn cmd_item_owed(
         }
     }
 
+    let after = match after {
+        Some(cur) => {
+            screen_outbound_arg(&cur)?;
+            let Some((itm_part, agt_part)) = cur.trim().split_once(':') else {
+                return Err(bad_input(
+                    "--after must have compound form `<itm_id>:<agt_id>`",
+                ));
+            };
+            let itm_raw = parse_typed_id(IdKind::Item, itm_part)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let agt_raw = parse_typed_id(IdKind::Agent, agt_part)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            Some(format!(
+                "{}:{}",
+                format_typed_id(IdKind::Item, itm_raw),
+                format_typed_id(IdKind::Agent, agt_raw)
+            ))
+        }
+        None => None,
+    };
+    Ok(ParsedItemOwedArgs { after, limit })
+}
+
+/// `hgy item owed [--after <itm_id>:<agt_id>] [--limit <n>] [--json]`
+async fn exec_item_owed(
+    opts: &GlobalOpts,
+    args: ParsedItemOwedArgs,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+) -> Result<(), CliError> {
+    let ParsedItemOwedArgs { after, limit } = args;
     let mut qs: Vec<String> = Vec::new();
     if let Some(ref cur) = after {
-        screen_outbound_arg(cur)?;
-        let Some((itm_part, agt_part)) = cur.trim().split_once(':') else {
-            return Err(bad_input(
-                "--after must have compound form `<itm_id>:<agt_id>`",
-            ));
-        };
-        let itm_raw = parse_typed_id(IdKind::Item, itm_part)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let agt_raw = parse_typed_id(IdKind::Agent, agt_part)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let canonical = format!(
-            "{}:{}",
-            format_typed_id(IdKind::Item, itm_raw),
-            format_typed_id(IdKind::Agent, agt_raw)
-        );
-        qs.push(format!("after={}", percent_encode(&canonical)));
+        qs.push(format!("after={}", percent_encode(cur)));
     }
     if let Some(l) = limit {
         qs.push(format!("limit={l}"));
@@ -1301,14 +1530,12 @@ async fn cmd_item_owed(
     Ok(())
 }
 
-/// `hgy item deliver <itm_id> [--buyer <agt|@user>]... [--json]`
-async fn cmd_item_deliver_cli(
+/// Parse and locally validate `hgy item deliver` flags (including trailing global flags) before
+/// unlocking the keystore or touching the network (H1).
+fn parse_item_deliver_args(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
-    client: &BbaHttpClient,
-    ks: &mut LocalKeystoreState,
-    pass: &[u8],
-) -> Result<(), CliError> {
+) -> Result<ParsedItemDeliverArgs, CliError> {
     let mut item_id_arg: Option<String> = None;
     let mut buyers: Vec<String> = Vec::new();
 
@@ -1329,7 +1556,13 @@ async fn cmd_item_deliver_cli(
     let raw_item_id = item_id_arg
         .ok_or_else(|| bad_input("usage: hgy item deliver <itm_id> [--buyer <agt|@user>]..."))?;
     screen_outbound_arg(&raw_item_id)?;
-    run_cli_item_deliver(opts, client, ks, pass, &raw_item_id, &buyers).await
+    for b in &buyers {
+        screen_outbound_arg(b)?;
+    }
+    Ok(ParsedItemDeliverArgs {
+        raw_item_id,
+        buyers,
+    })
 }
 
 /// Locate a buyer's sale record via `GET /v1/items/{id}/purchases?state=all`.
@@ -1373,14 +1606,12 @@ async fn find_sale_for_buyer(
     Ok(None)
 }
 
-/// `hgy item refund <itm_id> --buyer <agt|@user> [--proof <x402-proof>] [--json]`
-async fn cmd_item_refund(
+/// Parse and locally validate `hgy item refund` flags (including trailing global flags) before
+/// unlocking the keystore or touching the network (H1).
+fn parse_item_refund_args(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
-    client: &BbaHttpClient,
-    ks: &mut LocalKeystoreState,
-    pass: &[u8],
-) -> Result<(), CliError> {
+) -> Result<ParsedItemRefundArgs, CliError> {
     let mut item_id_arg: Option<String> = None;
     let mut buyer_arg: Option<String> = None;
     let mut proof: Option<String> = None;
@@ -1417,9 +1648,32 @@ async fn cmd_item_refund(
     let raw_buyer = buyer_arg
         .ok_or_else(|| bad_input("--buyer <agt|@user> is required for `hgy item refund`"))?;
     screen_outbound_arg(&raw_item_id)?;
+    screen_outbound_arg(&raw_buyer)?;
     let item_raw = parse_typed_id(IdKind::Item, raw_item_id.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let item_id = format_typed_id(IdKind::Item, item_raw);
+    Ok(ParsedItemRefundArgs {
+        item_raw,
+        item_id,
+        raw_buyer,
+        proof,
+    })
+}
+
+/// `hgy item refund <itm_id> --buyer <agt|@user> [--proof <x402-proof>] [--json]`
+async fn exec_item_refund(
+    opts: &GlobalOpts,
+    args: ParsedItemRefundArgs,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+) -> Result<(), CliError> {
+    let ParsedItemRefundArgs {
+        item_raw,
+        item_id,
+        raw_buyer,
+        proof,
+    } = args;
     let buyer_id = resolve_agent_id_arg(client, &raw_buyer).await?;
     let buyer_raw = parse_typed_id(IdKind::Agent, &buyer_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;

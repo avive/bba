@@ -202,6 +202,7 @@ pub async fn run_from_env() -> ExitCode {
                 || err.terminal_direct_pay_receipt().is_some()
                 || err.confirmed_payment_ledger_error().is_some()
                 || err.partial_mls_add_progress().is_some()
+                || err.item_card_preview().is_some()
             {
                 let mut val = serde_json::to_value(&err.body).unwrap_or_else(|_| {
                     json!({
@@ -218,6 +219,9 @@ pub async fn run_from_env() -> ExitCode {
                         {
                             obj.insert("payment_required_decoded".into(), decoded);
                         }
+                    }
+                    if let Some(preview) = err.item_card_preview() {
+                        obj.insert("card_preview".into(), preview.clone());
                     }
                     if let Some(settled) = err.settled_access_pass() {
                         obj.insert("payment_settled".into(), Value::Bool(true));

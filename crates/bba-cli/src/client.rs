@@ -168,6 +168,10 @@ pub struct CliErrorExtra {
     /// Structured partial-progress evidence preserved when multi-batch `hgy group add-member`
     /// fails after earlier batches already succeeded or encounters keyless recipients.
     pub partial_mls_add_progress: Option<PartialMlsAddProgressContext>,
+    /// Optional fenced paid-item card preview attached by `hgy item buy` so `--json` callers
+    /// see the untrusted card text fenced even on `402 PAYMENT_REQUIRED` or `STALE_VERSION`
+    /// responses (Design Doc 06 §4).
+    pub item_card_preview: Option<serde_json::Value>,
     /// `true` when this error originated from prerequisite or `401 SESSION_EXPIRED` refresh
     /// device authentication (`/v1/auth/challenge` or `/v1/auth/session`) rather than from the
     /// target business endpoint itself.
@@ -228,6 +232,22 @@ impl CliError {
                 .payment_required = Some(pr);
         } else if let Some(extra) = self.extra.as_deref_mut() {
             extra.payment_required = None;
+        }
+    }
+
+    pub fn item_card_preview(&self) -> Option<&serde_json::Value> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.item_card_preview.as_ref())
+    }
+
+    pub fn set_item_card_preview(&mut self, value: Option<serde_json::Value>) {
+        if let Some(preview) = value {
+            self.extra
+                .get_or_insert_with(|| Box::new(CliErrorExtra::default()))
+                .item_card_preview = Some(preview);
+        } else if let Some(extra) = self.extra.as_deref_mut() {
+            extra.item_card_preview = None;
         }
     }
 

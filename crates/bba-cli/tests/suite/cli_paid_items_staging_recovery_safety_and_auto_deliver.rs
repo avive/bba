@@ -33,12 +33,14 @@ use bba_crypto::{
     seal_item_content_with_nonce, seal_item_key_to_device, seal_mls_state, sha384,
 };
 use bba_proto::{
-    AgentDeviceKeysDto, ApiErrorBody, CipherSuiteId, CreateItemRequestDto, DeliverItemRequestDto,
-    DeliverItemResponseDto, DeliveredBuyerDto, DeviceInboxSealDto, ErrorCode, IdKind,
-    ItemContentDto, ItemDto, ItemFormat, ItemListResponseDto, ItemPurchaseState,
-    ItemPurchaseSummaryDto, ItemReceivedResponseDto, ItemSalesCountersDto, ItemState,
-    MyPurchasesResponseDto, OwedDeliveriesResponseDto, OwedDeliveryDto, PersonalStateViewDto,
-    PublicDeviceKeyDto, PutEncryptedPersonalStateDto, PutPersonalStateResponseDto,
+    AgentDeviceKeysDto, ApiErrorBody, BuyItemRequestDto, CipherSuiteId, CreateItemRequestDto,
+    DeliverItemRequestDto, DeliverItemResponseDto, DeliveredBuyerDto, DeviceInboxSealDto,
+    ErrorChallengeDetailsDto, ErrorCode, ErrorDetailsDto, IdKind, ItemContentDto, ItemDto,
+    ItemFormat, ItemListResponseDto, ItemPurchaseEntitlementDto, ItemPurchaseReceiptDetailsDto,
+    ItemPurchaseReceiptDto, ItemPurchaseState, ItemPurchaseSummaryDto, ItemReceivedResponseDto,
+    ItemSalesCountersDto, ItemState, MyPurchasesResponseDto, OwedDeliveriesResponseDto,
+    OwedDeliveryDto, PersonalStateViewDto, PublicDeviceKeyDto, PutEncryptedPersonalStateDto,
+    PutPersonalStateResponseDto, SkippedDeliveryBuyerDto, TerminalReceiptReason,
     WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
 };
 use serde_json::{Value, json};
@@ -1157,7 +1159,7 @@ async fn paid_item_buyer_get_sanitizes_enforces_post_decrypt_quarantine_and_retr
     assert!(dir.join("items-staging.enc").exists());
     assert_eq!(mock.query(|st| st.received_calls).await?, 1);
 
-    // 3. Overwrite without `--force` is refused.
+    // 3. Overwrite without `--force` is refused locally before touching network or recovery (H1).
     let res_overwrite = run_hgy(
         &dir,
         &server_url,
@@ -1173,9 +1175,7 @@ async fn paid_item_buyer_get_sanitizes_enforces_post_decrypt_quarantine_and_retr
     )
     .await?;
     assert!(!res_overwrite.status.success());
-    // Step 3's `hgy item` entry retried `pending_received` while server still returned 503,
-    // leaving `items-staging.enc` intact until a retry succeeds.
-    assert_eq!(mock.query(|st| st.received_calls).await?, 2);
+    assert_eq!(mock.query(|st| st.received_calls).await?, 1);
     assert!(dir.join("items-staging.enc").exists());
 
     // 4. Next `hgy item purchases` retries `pending_received` -> 200 and cleans up `items-staging.enc`.
@@ -1189,7 +1189,7 @@ async fn paid_item_buyer_get_sanitizes_enforces_post_decrypt_quarantine_and_retr
     )
     .await?;
     assert!(res_retry.status.success());
-    assert_eq!(mock.query(|st| st.received_calls).await?, 3);
+    assert_eq!(mock.query(|st| st.received_calls).await?, 2);
     assert!(!dir.join("items-staging.enc").exists());
 
     mock.stop();
@@ -1414,7 +1414,11 @@ async fn paid_item_hooks_floor_pruning_auto_deliver_skip_and_wipe_local() -> Tes
                             buyer_agent_id: buyer_id_c.clone(),
                             generation: 1,
                         }],
-                        skipped: Vec::new(),
+                        skipped: vec![SkippedDeliveryBuyerDto {
+                            buyer_agent_id: format_typed_id(IdKind::Agent, 499),
+                            reason: "device_set_mismatch".to_string(),
+                            device_ids: None,
+                        }],
                     },
                 )
             }
@@ -1490,6 +1494,24 @@ async fn paid_item_hooks_floor_pruning_auto_deliver_skip_and_wipe_local() -> Tes
         out_watch.status.success(),
         "watch --once failed: {}",
         String::from_utf8_lossy(&out_watch.stderr)
+    );
+    // H5: verify `hgy watch` surfaces bounded diagnostics on stderr for BOTH local skips
+    // (`item_key_missing`) and server skips (`device_set_mismatch`) while keeping cursor progress.
+    let watch_stderr = String::from_utf8_lossy(&out_watch.stderr);
+    assert!(
+        watch_stderr.contains("item auto-deliver skipped (local):")
+            && watch_stderr.contains(&missing_item_id)
+            && watch_stderr.contains(&buyer_id)
+            && watch_stderr.contains("item_key_missing"),
+        "watch stderr must surface local auto-deliver skip diagnostics (H5): {watch_stderr}"
+    );
+    let skipped_buyer_id = format_typed_id(IdKind::Agent, 499);
+    assert!(
+        watch_stderr.contains("item auto-deliver skipped (server):")
+            && watch_stderr.contains(&live_item_id)
+            && watch_stderr.contains(&skipped_buyer_id)
+            && watch_stderr.contains("device_set_mismatch"),
+        "watch stderr must surface server auto-deliver skip diagnostics (H5): {watch_stderr}"
     );
 
     // Verify `deleted_key` was pruned from `item_keys` slot at startup while `live_key` stayed.
@@ -1588,6 +1610,716 @@ async fn paid_item_hooks_floor_pruning_auto_deliver_skip_and_wipe_local() -> Tes
             "--wipe-local must remove owned items-deliver-cursor.json"
         );
     }
+
+    mock.stop();
+    Ok(())
+}
+
+fn make_eip3009_proof(nonce_hex: &str, pay_to: &str, atomic_value: &str) -> String {
+    let payload = json!({
+        "x402Version": 2,
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "payload": {
+            "signature": "0x11223344",
+            "authorization": {
+                "from": "0x1111111111111111111111111111111111111111",
+                "to": pay_to,
+                "value": atomic_value,
+                "validAfter": "0",
+                "validBefore": "4102444800",
+                "nonce": nonce_hex
+            }
+        }
+    });
+    b64_encode(payload.to_string().as_bytes())
+}
+
+#[tokio::test]
+async fn paid_item_trailing_globals_retried_create_dedup_and_buy_reconcile_h1_h2_h3() -> TestResult
+{
+    let dir = temp_dir("h1-h2-h3")?;
+    let pass = "h123-pass-999";
+    let seller_id = format_typed_id(IdKind::Agent, 600);
+    let seller_dev = format_typed_id(IdKind::Device, 601);
+    let buyer_id = format_typed_id(IdKind::Agent, 610);
+    let buyer_dev = format_typed_id(IdKind::Device, 611);
+    let item_id = format_typed_id(IdKind::Item, 620);
+    let pay_to = "0x2222222222222222222222222222222222222222";
+
+    let salt = [0x44u8; 16];
+    let sha_hex = hex_lower(&sha384(b"sealed-h3-body"));
+    let commit_hex = hex_lower(&item_key_commitment(&[0x55u8; 32]));
+
+    #[derive(Default)]
+    struct H123State {
+        // Create mode: 0 = accept POST & return 201; 1 = accept POST internally then return 503
+        // (lost response), then return 200 on ?commitment=; 2 = return 503 on both POST and
+        // ?commitment=.
+        create_mode: u8,
+        created_commit: Option<String>,
+        create_posts: Vec<(Option<String>, CreateItemRequestDto)>,
+        slot: Option<PersonalStateViewDto>,
+        seller_keys: Option<AgentDeviceKeysDto>,
+        // Buy mode: 0 = 402 discovery; 1 = 200 refunded historical receipt at 500; 2 = 200
+        // receipt_only CounterpartyDeleted at 500; 3 = 409 STALE_VERSION item_terms.
+        buy_mode: u8,
+        card_price_cents: u64,
+        buy_posts: Vec<BuyItemRequestDto>,
+        purchases_seen_auth: Vec<String>,
+    }
+
+    let seller_id_c = seller_id.clone();
+    let buyer_id_c = buyer_id.clone();
+    let item_id_c = item_id.clone();
+    let salt_hex = hex_lower(&salt);
+    let sha_hex_c = sha_hex.clone();
+    let commit_hex_c = commit_hex.clone();
+
+    let mock = start_mock_server(
+        H123State {
+            card_price_cents: 900,
+            ..Default::default()
+        },
+        move |st, req| match (req.method.as_str(), req.path.as_str()) {
+            ("GET", p) if p.starts_with("/v1/agents/me/purchases") => {
+                if let Some(auth) = req.headers.get("authorization") {
+                    st.purchases_seen_auth.push(auth.clone());
+                }
+                MockResp::json(
+                    200,
+                    &MyPurchasesResponseDto {
+                        items: vec![ItemPurchaseSummaryDto {
+                            item_id: item_id_c.clone(),
+                            seller_agent_id: seller_id_c.clone(),
+                            state: ItemPurchaseState::Owed,
+                            generation: 1,
+                            amount_cents: 500,
+                            asset: "USDC-BASE".to_string(),
+                            paid_at_ms: now_ms(),
+                            owed_by_ms: Some(now_ms() + 3_600_000),
+                            first_delivered_at_ms: None,
+                            delivered_late: false,
+                            redeliveries: 0,
+                            received_at_ms: None,
+                            refunded_at_ms: None,
+                            content_sha384_hex: sha_hex_c.clone(),
+                            key_commitment_hex: commit_hex_c.clone(),
+                            receipt_sha384_hex: "aa".repeat(48),
+                            refund_receipt_sha384_hex: None,
+                        }],
+                        next_cursor: None,
+                        has_more: false,
+                    },
+                )
+            }
+            ("GET", "/v1/state/item_keys") => match st.slot.clone() {
+                Some(v) => MockResp::json(200, &v),
+                None => MockResp::err(404, ErrorCode::NotFound, "absent"),
+            },
+            ("PUT", "/v1/state/item_keys") => {
+                let put: PutEncryptedPersonalStateDto =
+                    serde_json::from_slice(&req.body).expect("put");
+                let ver = put.expected_version.unwrap_or(0) + 1;
+                st.slot = Some(PersonalStateViewDto {
+                    protocol_version: put.protocol_version,
+                    signature_suite: put.signature_suite,
+                    cipher_suite: put.cipher_suite,
+                    encapsulated_key_b64: put.encapsulated_key_b64,
+                    ciphertext_b64: put.ciphertext_b64,
+                    version: ver,
+                    expected_version: ver,
+                });
+                MockResp::json(
+                    200,
+                    &PutPersonalStateResponseDto {
+                        stored: true,
+                        slot: "item_keys".to_string(),
+                        version: ver,
+                    },
+                )
+            }
+            ("GET", p) if p.ends_with("/keys") => {
+                MockResp::json(200, &st.seller_keys.clone().expect("keys"))
+            }
+            ("GET", p) if p.starts_with("/v1/agents/me/items?commitment=") => {
+                if st.create_mode == 2 {
+                    return MockResp::err(
+                        503,
+                        ErrorCode::ServiceUnavailable,
+                        "transient lookup 503",
+                    );
+                }
+                let q = p.trim_start_matches("/v1/agents/me/items?commitment=");
+                if st.created_commit.as_deref() == Some(q) {
+                    let dto = sample_item_dto(
+                        &item_id_c,
+                        &seller_id_c,
+                        ItemState::Listed,
+                        500,
+                        &salt_hex,
+                        &sha_hex_c,
+                        q,
+                        64,
+                    );
+                    MockResp::json(200, &dto)
+                } else {
+                    MockResp::err(404, ErrorCode::NotFound, "not found")
+                }
+            }
+            ("GET", p) if p.starts_with("/v1/agents/me/items") => {
+                let items = if let Some(ref c) = st.created_commit {
+                    vec![sample_item_dto(
+                        &item_id_c,
+                        &seller_id_c,
+                        ItemState::Listed,
+                        500,
+                        &salt_hex,
+                        &sha_hex_c,
+                        c,
+                        64,
+                    )]
+                } else {
+                    Vec::new()
+                };
+                MockResp::json(
+                    200,
+                    &ItemListResponseDto {
+                        items,
+                        next_cursor: None,
+                        has_more: false,
+                    },
+                )
+            }
+            ("POST", "/v1/items") => {
+                let idem = req.headers.get("idempotency-key").cloned();
+                let create: CreateItemRequestDto =
+                    serde_json::from_slice(&req.body).expect("create dto");
+                let commit = create.key_commitment_hex.clone();
+                st.create_posts.push((idem, create));
+                if st.create_mode == 1 {
+                    // Simulate committed on server but response lost (503).
+                    st.created_commit = Some(commit);
+                    return MockResp::err(
+                        503,
+                        ErrorCode::ServiceUnavailable,
+                        "lost create response",
+                    );
+                }
+                if st.create_mode == 2 {
+                    return MockResp::err(503, ErrorCode::ServiceUnavailable, "outage on POST");
+                }
+                st.created_commit = Some(commit.clone());
+                let dto = sample_item_dto(
+                    &item_id_c,
+                    &seller_id_c,
+                    ItemState::Listed,
+                    500,
+                    &salt_hex,
+                    &sha_hex_c,
+                    &commit,
+                    64,
+                );
+                MockResp::json(201, &dto)
+            }
+            ("GET", p) if p == format!("/v1/items/{item_id_c}") => {
+                let mut dto = sample_item_dto(
+                    &item_id_c,
+                    &seller_id_c,
+                    ItemState::Listed,
+                    st.card_price_cents,
+                    &salt_hex,
+                    &sha_hex_c,
+                    &commit_hex_c,
+                    64,
+                );
+                dto.title = Some("Seller Card Title".to_string());
+                dto.description = Some("Card description text".to_string());
+                MockResp::json(200, &dto)
+            }
+            ("POST", p) if p == format!("/v1/items/{item_id_c}/buy") => {
+                let buy_req: BuyItemRequestDto =
+                    serde_json::from_slice(&req.body).expect("buy dto");
+                st.buy_posts.push(buy_req);
+                match st.buy_mode {
+                    0 => {
+                        let mut body =
+                            ApiErrorBody::new(ErrorCode::PaymentRequired, "payment required");
+                        let details = ErrorDetailsDto {
+                            challenge: Some(ErrorChallengeDetailsDto {
+                                pay_to: Some(pay_to.to_string()),
+                                amount_cents: st.card_price_cents,
+                                asset: "USDC-BASE".to_string(),
+                                network: Some("eip155:8453".to_string()),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        };
+                        body = body.with_details(details);
+                        MockResp::json(402, &body)
+                    }
+                    1 => MockResp::json(
+                        200,
+                        &ItemPurchaseReceiptDto {
+                            purchase: ItemPurchaseReceiptDetailsDto {
+                                item_id: item_id_c.clone(),
+                                buyer_agent_id: buyer_id_c.clone(),
+                                seller_agent_id: seller_id_c.clone(),
+                                pay_to: pay_to.to_string(),
+                                amount_cents: 500,
+                                asset: "USDC-BASE".to_string(),
+                                network: "eip155:8453".to_string(),
+                                tx_hash: "0xaaaa1111".to_string(),
+                                paid_at_ms: now_ms(),
+                                deliver_by_ms: now_ms() + 3_600_000,
+                                content_sha384_hex: sha_hex_c.clone(),
+                                key_commitment_hex: commit_hex_c.clone(),
+                            },
+                            entitlement: Some(ItemPurchaseEntitlementDto {
+                                state: ItemPurchaseState::Refunded,
+                                owed_by_ms: None,
+                                delivered_at_ms: None,
+                                received_at_ms: None,
+                            }),
+                            receipt_only: false,
+                            terminal_receipt_reason: None,
+                            receipt_sha384_hex: "bb".repeat(48),
+                        },
+                    ),
+                    2 => MockResp::json(
+                        200,
+                        &ItemPurchaseReceiptDto {
+                            purchase: ItemPurchaseReceiptDetailsDto {
+                                item_id: item_id_c.clone(),
+                                buyer_agent_id: buyer_id_c.clone(),
+                                seller_agent_id: seller_id_c.clone(),
+                                pay_to: pay_to.to_string(),
+                                amount_cents: 500,
+                                asset: "USDC-BASE".to_string(),
+                                network: "eip155:8453".to_string(),
+                                tx_hash: "0xbbbb2222".to_string(),
+                                paid_at_ms: now_ms(),
+                                deliver_by_ms: now_ms() + 3_600_000,
+                                content_sha384_hex: sha_hex_c.clone(),
+                                key_commitment_hex: commit_hex_c.clone(),
+                            },
+                            entitlement: None,
+                            receipt_only: true,
+                            terminal_receipt_reason: Some(
+                                TerminalReceiptReason::CounterpartyDeleted,
+                            ),
+                            receipt_sha384_hex: "cc".repeat(48),
+                        },
+                    ),
+                    _ => {
+                        let body = ApiErrorBody::new(
+                            ErrorCode::StaleVersion,
+                            "item price changed on server",
+                        )
+                        .with_hint("item_terms");
+                        MockResp::json(409, &body)
+                    }
+                }
+            }
+            _ => MockResp::err(404, ErrorCode::NotFound, "unexpected"),
+        },
+    )
+    .await?;
+    let server_url = mock.url.clone();
+
+    let (seller_ks_path, seller_ks) = make_enrolled_keystore(
+        &dir,
+        "seller-h123.json",
+        pass,
+        &server_url,
+        &seller_id,
+        &seller_dev,
+        "seller",
+    )?;
+    let (buyer_ks_path, _) = make_enrolled_keystore(
+        &dir,
+        "buyer-h123.json",
+        pass,
+        &server_url,
+        &buyer_id,
+        &buyer_dev,
+        "buyer",
+    )?;
+    let seller_keys_dto = device_keys_dto(&seller_id, &seller_dev, &seller_ks);
+    mock.query(move |st| st.seller_keys = Some(seller_keys_dto))
+        .await?;
+
+    // === H1: trailing `--keystore` and `--server` placed AFTER `hgy item purchases` ===
+    // Default HOME has NO keystore and NO `--server` before `item`, so honoring trailing globals
+    // is the only way this succeeds.
+    let empty_home = dir.join("empty-home");
+    fs::create_dir_all(&empty_home)?;
+    let mut cmd_h1 = Command::new(env!("CARGO_BIN_EXE_hgy"));
+    cmd_h1
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &empty_home)
+        .env("HGY_PASSPHRASE", pass)
+        .args([
+            "item",
+            "purchases",
+            "--keystore",
+            buyer_ks_path.to_str().expect("ks"),
+            "--server",
+            &server_url,
+            "--json",
+        ]);
+    let out_h1 = cmd_h1.output().await?;
+    assert!(
+        out_h1.status.success(),
+        "H1 trailing globals on `item purchases` failed: {}",
+        String::from_utf8_lossy(&out_h1.stderr)
+    );
+    let h1_json: Value = serde_json::from_slice(&out_h1.stdout)?;
+    assert_eq!(
+        h1_json["items"][0]["item_id"].as_str(),
+        Some(item_id.as_str())
+    );
+    assert_eq!(mock.query(|st| st.purchases_seen_auth.len()).await?, 1);
+
+    // === H2a: repeating the EXACT same `hgy item create` after a lost response recovers the
+    // committed item and NEVER sends a second POST ===
+    let body_file = dir.join("h2-body.txt");
+    write_mode(
+        &body_file,
+        b"Deterministic paid text payload for H2.\n",
+        0o600,
+    )?;
+    mock.query(|st| st.create_mode = 1).await?;
+    // Also place `--server` and `--keystore` trailing here to double-verify H1 on `item create`!
+    let mut cmd_h2_first = Command::new(env!("CARGO_BIN_EXE_hgy"));
+    cmd_h2_first
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &empty_home)
+        .env("HGY_PASSPHRASE", pass)
+        .args([
+            "item",
+            "create",
+            "--title",
+            "H2 Dedup Pack",
+            "--description",
+            "Should never list twice",
+            "--price-cents",
+            "500",
+            "--format",
+            "plain",
+            "--file",
+            body_file.to_str().expect("body"),
+            "--keystore",
+            seller_ks_path.to_str().expect("ks"),
+            "--server",
+            &server_url,
+            "--json",
+        ]);
+    let out_h2_first = cmd_h2_first.output().await?;
+    assert!(
+        !out_h2_first.status.success(),
+        "first create hits lost-response 503"
+    );
+    assert_eq!(mock.query(|st| st.create_posts.len()).await?, 1);
+    assert!(dir.join("items-staging.enc").exists());
+
+    // Repeat the exact same `hgy item create` command!
+    let mut cmd_h2_retry = Command::new(env!("CARGO_BIN_EXE_hgy"));
+    cmd_h2_retry
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &empty_home)
+        .env("HGY_PASSPHRASE", pass)
+        .args([
+            "item",
+            "create",
+            "--title",
+            "H2 Dedup Pack",
+            "--description",
+            "Should never list twice",
+            "--price-cents",
+            "500",
+            "--format",
+            "plain",
+            "--file",
+            body_file.to_str().expect("body"),
+            "--keystore",
+            seller_ks_path.to_str().expect("ks"),
+            "--server",
+            &server_url,
+            "--json",
+        ]);
+    let out_h2_retry = cmd_h2_retry.output().await?;
+    assert!(
+        out_h2_retry.status.success(),
+        "H2 retried create must return recovered item: {}",
+        String::from_utf8_lossy(&out_h2_retry.stderr)
+    );
+    let recovered_val: Value = serde_json::from_slice(&out_h2_retry.stdout)?;
+    assert_eq!(recovered_val["item_id"].as_str(), Some(item_id.as_str()));
+    assert_eq!(
+        mock.query(|st| st.create_posts.len()).await?,
+        1,
+        "H2 retried create must NOT send a second POST /v1/items"
+    );
+    assert!(!dir.join("items-staging.enc").exists());
+
+    // === H2b: transient `?commitment=` lookup 503 keeps the first staged create pending and
+    // blocks a duplicate listing on repeated `item create` ===
+    mock.query(|st| {
+        st.create_posts.clear();
+        st.created_commit = None;
+        st.create_mode = 2;
+    })
+    .await?;
+    let out_h2b_1 = run_hgy(
+        &dir,
+        &server_url,
+        &seller_ks_path,
+        pass,
+        &[
+            "item",
+            "create",
+            "--title",
+            "H2 Outage Pack",
+            "--description",
+            "Stays pending during lookup 503",
+            "--price-cents",
+            "500",
+            "--format",
+            "plain",
+            "--file",
+            body_file.to_str().expect("body"),
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(!out_h2b_1.status.success());
+    assert_eq!(mock.query(|st| st.create_posts.len()).await?, 1);
+    assert!(dir.join("items-staging.enc").exists());
+
+    let out_h2b_2 = run_hgy(
+        &dir,
+        &server_url,
+        &seller_ks_path,
+        pass,
+        &[
+            "item",
+            "create",
+            "--title",
+            "H2 Outage Pack",
+            "--description",
+            "Stays pending during lookup 503",
+            "--price-cents",
+            "500",
+            "--format",
+            "plain",
+            "--file",
+            body_file.to_str().expect("body"),
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(!out_h2b_2.status.success());
+    assert_eq!(
+        mock.query(|st| st.create_posts.len()).await?,
+        1,
+        "H2b transient lookup failure must NOT stage or POST a second listing"
+    );
+    let _ = fs::remove_file(dir.join("items-staging.enc"));
+
+    // === H3 + card-in-JSON: discovery vs `--proof` reconciliation after seller price change ===
+    // 1. Discovery without `--proof` at old price 500 vs card 900 fails locally with STALE_VERSION
+    //    AND includes fenced `card_preview` in JSON error output.
+    mock.query(|st| {
+        st.buy_mode = 0;
+        st.buy_posts.clear();
+    })
+    .await?;
+    let out_stale = run_hgy(
+        &dir,
+        &server_url,
+        &buyer_ks_path,
+        pass,
+        &[
+            "item",
+            "buy",
+            &item_id,
+            "--expect-price-cents",
+            "500",
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(!out_stale.status.success());
+    assert_eq!(mock.query(|st| st.buy_posts.len()).await?, 0);
+    let stale_err: Value = serde_json::from_slice(&out_stale.stderr)?;
+    assert_eq!(stale_err["code"].as_str(), Some("STALE_VERSION"));
+    assert_eq!(stale_err["hint"].as_str(), Some("item_terms"));
+    assert!(
+        stale_err["card_preview"]["title"]
+            .as_str()
+            .is_some_and(|s| s.contains("<bba-untrusted-data ") && s.contains("Seller Card Title")),
+        "JSON discovery error must include fenced card_preview: {stale_err}"
+    );
+
+    // 2. Discovery without `--proof` at current price 900 returns 402 with challenge AND fenced
+    //    `card_preview` in JSON stderr.
+    let out_402 = run_hgy(
+        &dir,
+        &server_url,
+        &buyer_ks_path,
+        pass,
+        &[
+            "item",
+            "buy",
+            &item_id,
+            "--expect-price-cents",
+            "900",
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_402.status.code(),
+        Some(i32::from(ErrorCode::PaymentRequired.cli_exit_code()))
+    );
+    let err_402: Value = serde_json::from_slice(&out_402.stderr)?;
+    assert_eq!(err_402["code"].as_str(), Some("PAYMENT_REQUIRED"));
+    assert_eq!(
+        err_402["details"]["challenge"]["amount_cents"].as_u64(),
+        Some(900)
+    );
+    assert!(
+        err_402["card_preview"]["description"]
+            .as_str()
+            .is_some_and(
+                |s| s.contains("<bba-untrusted-data ") && s.contains("Card description text")
+            ),
+        "402 JSON error must include fenced card_preview: {err_402}"
+    );
+
+    // 3. H3 reconciliation: seller raised price to 900, buyer retries original 500-cent `--proof`
+    //    with `--expect-price-cents 500`. CLI submits `expected_price_cents: 500` instead of
+    //    failing locally; server returns historical Refunded receipt!
+    mock.query(|st| {
+        st.buy_mode = 1;
+        st.buy_posts.clear();
+    })
+    .await?;
+    let proof_500_a = make_eip3009_proof("0xaa01", pay_to, "5000000");
+    let out_reconcile_json = run_hgy(
+        &dir,
+        &server_url,
+        &buyer_ks_path,
+        pass,
+        &[
+            "item",
+            "buy",
+            &item_id,
+            "--expect-price-cents",
+            "500",
+            "--proof",
+            &proof_500_a,
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(
+        out_reconcile_json.status.success(),
+        "H3 proof reconciliation after price change failed: {}",
+        String::from_utf8_lossy(&out_reconcile_json.stderr)
+    );
+    let sent_buy = mock.query(|st| st.buy_posts.clone()).await?;
+    assert_eq!(sent_buy.len(), 1);
+    assert_eq!(sent_buy[0].expected_price_cents, 500);
+    let rec_json: Value = serde_json::from_slice(&out_reconcile_json.stdout)?;
+    assert_eq!(rec_json["purchase"]["amount_cents"].as_u64(), Some(500));
+    assert_eq!(rec_json["entitlement"]["state"].as_str(), Some("refunded"));
+    assert!(
+        rec_json["card_preview"]["title"]
+            .as_str()
+            .is_some_and(|s| s.contains("<bba-untrusted-data ") && s.contains("Seller Card Title")),
+        "JSON buy receipt must include fenced card_preview: {rec_json}"
+    );
+
+    // 4. Plain-text output distinguishes Refunded entitlement AND `receipt_only: true`.
+    let proof_500_b = make_eip3009_proof("0xaa02", pay_to, "5000000");
+    let out_refunded_plain = run_hgy(
+        &dir,
+        &server_url,
+        &buyer_ks_path,
+        pass,
+        &[
+            "item",
+            "buy",
+            &item_id,
+            "--expect-price-cents",
+            "500",
+            "--proof",
+            &proof_500_b,
+        ],
+    )
+    .await?;
+    assert!(out_refunded_plain.status.success());
+    let refunded_txt = String::from_utf8_lossy(&out_refunded_plain.stdout);
+    assert!(
+        refunded_txt.contains("state=refunded") && refunded_txt.contains("no delivery owed"),
+        "refunded plain output must not claim delivery owed: {refunded_txt}"
+    );
+
+    mock.query(|st| st.buy_mode = 2).await?;
+    let proof_500_c = make_eip3009_proof("0xaa03", pay_to, "5000000");
+    let out_receipt_only_plain = run_hgy(
+        &dir,
+        &server_url,
+        &buyer_ks_path,
+        pass,
+        &[
+            "item",
+            "buy",
+            &item_id,
+            "--expect-price-cents",
+            "500",
+            "--proof",
+            &proof_500_c,
+        ],
+    )
+    .await?;
+    assert!(out_receipt_only_plain.status.success());
+    let receipt_only_txt = String::from_utf8_lossy(&out_receipt_only_plain.stdout);
+    assert!(
+        receipt_only_txt.contains("receipt_only=true")
+            && receipt_only_txt.contains("no delivery entitlement"),
+        "receipt_only plain output must distinguish terminal receipt: {receipt_only_txt}"
+    );
+
+    // 5. Fresh proof on changed terms is rejected server-side with `409 STALE_VERSION` `item_terms`.
+    mock.query(|st| st.buy_mode = 3).await?;
+    let proof_500_d = make_eip3009_proof("0xaa04", pay_to, "5000000");
+    let out_fresh_stale = run_hgy(
+        &dir,
+        &server_url,
+        &buyer_ks_path,
+        pass,
+        &[
+            "item",
+            "buy",
+            &item_id,
+            "--expect-price-cents",
+            "500",
+            "--proof",
+            &proof_500_d,
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(!out_fresh_stale.status.success());
+    let fresh_stale_err: Value = serde_json::from_slice(&out_fresh_stale.stderr)?;
+    assert_eq!(fresh_stale_err["code"].as_str(), Some("STALE_VERSION"));
+    assert_eq!(fresh_stale_err["hint"].as_str(), Some("item_terms"));
 
     mock.stop();
     Ok(())

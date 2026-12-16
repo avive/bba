@@ -898,7 +898,7 @@ async fn cmd_watch_inner(
                     eprintln!("hgy watch: item auto-deliver failed to load keystore");
                     return;
                 };
-                if let Err(err) = crate::cmd_item::deliver::run_watch_auto_deliver_round(
+                match crate::cmd_item::deliver::run_watch_auto_deliver_round(
                     &item_cursor_path,
                     &item_server_url,
                     &item_client,
@@ -908,10 +908,41 @@ async fn cmd_watch_inner(
                 )
                 .await
                 {
-                    eprintln!(
-                        "hgy watch: item auto-deliver round failed: {}",
-                        err.body.message
-                    );
+                    Ok(report) => {
+                        const MAX_WATCH_SKIP_DIAGNOSTICS: usize = 16;
+                        for skip in report.local_skipped.iter().take(MAX_WATCH_SKIP_DIAGNOSTICS) {
+                            eprintln!(
+                                "hgy watch: item auto-deliver skipped (local): item={} buyer={} reason={}",
+                                skip.item_id, skip.buyer_agent_id, skip.reason
+                            );
+                        }
+                        if report.local_skipped.len() > MAX_WATCH_SKIP_DIAGNOSTICS {
+                            eprintln!(
+                                "hgy watch: item auto-deliver skipped (local): ... and {} more",
+                                report.local_skipped.len() - MAX_WATCH_SKIP_DIAGNOSTICS
+                            );
+                        }
+                        for (item_id, skip) in
+                            report.server_skipped.iter().take(MAX_WATCH_SKIP_DIAGNOSTICS)
+                        {
+                            eprintln!(
+                                "hgy watch: item auto-deliver skipped (server): item={} buyer={} reason={}",
+                                item_id, skip.buyer_agent_id, skip.reason
+                            );
+                        }
+                        if report.server_skipped.len() > MAX_WATCH_SKIP_DIAGNOSTICS {
+                            eprintln!(
+                                "hgy watch: item auto-deliver skipped (server): ... and {} more",
+                                report.server_skipped.len() - MAX_WATCH_SKIP_DIAGNOSTICS
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "hgy watch: item auto-deliver round failed: {}",
+                            err.body.message
+                        );
+                    }
                 }
             };
             run_once().await;

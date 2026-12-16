@@ -14,7 +14,7 @@
 use crate::client::CliError;
 use crate::hooks_state::normalize_origin_key;
 use crate::mls_state::LocalFileWipeOutcome;
-use bba_crypto::{SealedKeystore, open_mls_state, random_bytes, seal_mls_state};
+use bba_crypto::{SealedKeystore, open_mls_state, random_bytes, seal_mls_state, sha384};
 use bba_proto::{ErrorCode, ItemFormat, b64_encode};
 use serde::{Deserialize, Serialize};
 use std::io::Write as _;
@@ -65,6 +65,53 @@ pub(crate) struct StagedItemCreate {
     pub last_signed_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_id: Option<String>,
+    /// Deterministic SHA-384 hex fingerprint over the canonicalized `hgy item create` inputs
+    /// (card metadata + sanitized plaintext body) so repeating the same `item create` after a
+    /// lost response or transient lookup failure recovers/holds the existing staged attempt
+    /// instead of generating a second key and publishing a duplicate listing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_fingerprint_hex: Option<String>,
+}
+
+/// Compute a deterministic SHA-384 hex fingerprint over the canonical `hgy item create` inputs
+/// (card metadata and sanitized plaintext body bytes) so retried `item create` invocations match
+/// their pending staging record across restarts.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "hashes all canonical fields of a single paid item create invocation"
+)]
+#[must_use]
+pub(crate) fn compute_create_input_fingerprint(
+    title: &str,
+    description: &str,
+    tags: &[String],
+    format: ItemFormat,
+    price_cents: u64,
+    asset: &str,
+    deliver_within_hours: u32,
+    sanitized_body_bytes: &[u8],
+) -> String {
+    let body_hash = sha384(sanitized_body_bytes);
+    let mut buf = Vec::with_capacity(
+        32 + title.len() + description.len() + asset.len() + tags.len() * 16 + body_hash.len(),
+    );
+    let push_lp = |out: &mut Vec<u8>, bytes: &[u8]| {
+        out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        out.extend_from_slice(bytes);
+    };
+    buf.extend_from_slice(b"hgy-item-create-fp-v1\0");
+    push_lp(&mut buf, title.as_bytes());
+    push_lp(&mut buf, description.as_bytes());
+    buf.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+    for tag in tags {
+        push_lp(&mut buf, tag.as_bytes());
+    }
+    push_lp(&mut buf, format.as_str().as_bytes());
+    buf.extend_from_slice(&price_cents.to_be_bytes());
+    push_lp(&mut buf, asset.as_bytes());
+    buf.extend_from_slice(&deliver_within_hours.to_be_bytes());
+    buf.extend_from_slice(&body_hash);
+    hex_encode_lower(&sha384(&buf))
 }
 
 /// Pending buyer `POST /v1/items/{id}/received` acknowledgement retained after `--out` was written

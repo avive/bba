@@ -30,7 +30,7 @@ use bba_crypto::{
 };
 use bba_proto::{
     BuyItemRequestDto, CipherSuiteId, ErrorCode, IdKind, ItemContentDto, ItemDto,
-    ItemPurchaseReceiptDto, ItemPurchaseSummaryDto, ItemRedeliverRequestDto,
+    ItemPurchaseReceiptDto, ItemPurchaseState, ItemPurchaseSummaryDto, ItemRedeliverRequestDto,
     ItemRedeliverResponseDto, MAX_ITEM_LIST_LIMIT, MyPurchasesResponseDto,
     WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
@@ -64,14 +64,19 @@ pub(super) fn settlement_pending_retry_ms(err: &CliError) -> Option<u64> {
     Some(wait_ms)
 }
 
-/// `hgy item buy <itm_id> --expect-price-cents <n> [--proof <x402-proof>] [--json]`
-pub(super) async fn cmd_item_buy(
+pub(super) struct ParsedItemBuyArgs {
+    pub(super) item_raw: u64,
+    pub(super) item_id: String,
+    pub(super) expect_price_cents: u64,
+    pub(super) proof: Option<String>,
+}
+
+/// Parse and locally validate `hgy item buy` flags (including trailing global flags) before
+/// unlocking the keystore, creating the HTTP client, or running staging recovery (H1).
+pub(super) fn parse_item_buy_args(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
-    client: &BbaHttpClient,
-    ks: &mut LocalKeystoreState,
-    pass: &[u8],
-) -> Result<(), CliError> {
+) -> Result<ParsedItemBuyArgs, CliError> {
     let mut item_id_arg: Option<String> = None;
     let mut expect_price_cents: Option<u64> = None;
     let mut proof: Option<String> = None;
@@ -112,34 +117,66 @@ pub(super) async fn cmd_item_buy(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let item_id = format_typed_id(IdKind::Item, item_raw);
 
-    // Design Doc 06 §4: read the card first, show its text fenced as untrusted data, and sign the
-    // price, asset, window, and both hashes from the card.
+    Ok(ParsedItemBuyArgs {
+        item_raw,
+        item_id,
+        expect_price_cents,
+        proof,
+    })
+}
+
+/// `hgy item buy <itm_id> --expect-price-cents <n> [--proof <x402-proof>] [--json]`
+pub(super) async fn exec_item_buy(
+    opts: &GlobalOpts,
+    args: ParsedItemBuyArgs,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+) -> Result<(), CliError> {
+    let ParsedItemBuyArgs {
+        item_raw,
+        item_id,
+        expect_price_cents,
+        proof,
+    } = args;
+
+    // Design Doc 06 §4: read the card first, show its text fenced as untrusted data (in both plain
+    // and `--json` output), and sign the expected price, asset, window, and both hashes.
     let card: ItemDto = client
         .get_json(&format!("/v1/items/{}", percent_encode(&item_id)), None)
         .await?;
+    let fenced_title = card
+        .title
+        .as_deref()
+        .map(|t| {
+            if opts.unsafe_raw {
+                Ok(t.to_string())
+            } else {
+                frame_untrusted_field(&format!("{item_id}:title"), t)
+            }
+        })
+        .transpose()?;
+    let fenced_desc = card
+        .description
+        .as_deref()
+        .map(|d| {
+            if opts.unsafe_raw {
+                Ok(d.to_string())
+            } else {
+                frame_untrusted_field(&format!("{item_id}:description"), d)
+            }
+        })
+        .transpose()?;
+    let card_preview = json!({
+        "item_id": card.item_id,
+        "seller_agent_id": card.seller_agent_id,
+        "price_cents": card.price_cents,
+        "asset": card.asset,
+        "deliver_within_hours": card.deliver_within_hours,
+        "title": fenced_title,
+        "description": fenced_desc,
+    });
     if !opts.json_output {
-        let fenced_title = card
-            .title
-            .as_deref()
-            .map(|t| {
-                if opts.unsafe_raw {
-                    Ok(t.to_string())
-                } else {
-                    frame_untrusted_field(&format!("{item_id}:title"), t)
-                }
-            })
-            .transpose()?;
-        let fenced_desc = card
-            .description
-            .as_deref()
-            .map(|d| {
-                if opts.unsafe_raw {
-                    Ok(d.to_string())
-                } else {
-                    frame_untrusted_field(&format!("{item_id}:description"), d)
-                }
-            })
-            .transpose()?;
         eprintln!(
             "Item {} by {} — {} cents {} (deliver within {}h)",
             card.item_id,
@@ -148,15 +185,22 @@ pub(super) async fn cmd_item_buy(
             card.asset,
             card.deliver_within_hours
         );
-        if let Some(t) = fenced_title {
+        if let Some(ref t) = fenced_title {
             eprintln!("  title: {t}");
         }
-        if let Some(d) = fenced_desc {
+        if let Some(ref d) = fenced_desc {
             eprintln!("  description: {d}");
         }
     }
 
-    if card.price_cents != expect_price_cents {
+    let effective_proof = proof.as_deref().map(str::trim).unwrap_or("");
+    // Without `--proof` (402 discovery for a new purchase), fail fast locally if the card price
+    // differs from `--expect-price-cents`. With `--proof`, still submit `expect_price_cents` so a
+    // buyer reconciling an already-settled proof or pinned in-flight hold after a seller price
+    // change can retrieve the original receipt or finish the pinned hold (Design Doc 06 §3.2),
+    // while any fresh sale on changed terms is rejected server-side with `409 STALE_VERSION`
+    // (`item_terms`) before calling the facilitator (H3).
+    if effective_proof.is_empty() && card.price_cents != expect_price_cents {
         let mut err = CliError::local(
             ErrorCode::StaleVersion,
             format!(
@@ -165,6 +209,9 @@ pub(super) async fn cmd_item_buy(
             ),
         );
         err.body = err.body.with_hint("item_terms");
+        if opts.json_output {
+            err.set_item_card_preview(Some(card_preview));
+        }
         return Err(err);
     }
 
@@ -177,12 +224,11 @@ pub(super) async fn cmd_item_buy(
     let agent_raw = parse_typed_id(IdKind::Agent, &agent_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let effective_proof = proof.as_deref().map(str::trim).unwrap_or("");
     let pre_pay_receipt = if !effective_proof.is_empty() {
         let resolved_pay = resolve_authoritative_payment_details(
             &opts.server_url,
             effective_proof,
-            Some(card.price_cents),
+            Some(expect_price_cents),
             true,
         )?;
         check_pre_pay_guardrail(
@@ -211,7 +257,7 @@ pub(super) async fn cmd_item_buy(
             suite: CipherSuiteId::MlDsa87,
             agent_id: agent_raw,
             item_id: item_raw,
-            expected_price_cents: card.price_cents,
+            expected_price_cents: expect_price_cents,
             asset: &card.asset,
             deliver_within_hours: card.deliver_within_hours,
             content_sha384: &content_sha384,
@@ -235,7 +281,7 @@ pub(super) async fn cmd_item_buy(
         let req = BuyItemRequestDto {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
             signature_suite: CipherSuiteId::MlDsa87,
-            expected_price_cents: card.price_cents,
+            expected_price_cents: expect_price_cents,
             asset: card.asset.clone(),
             deliver_within_hours: card.deliver_within_hours,
             content_sha384_hex: card.content_sha384_hex.clone(),
@@ -257,7 +303,7 @@ pub(super) async fn cmd_item_buy(
             .await
         {
             Ok(v) => break v,
-            Err(err) => {
+            Err(mut err) => {
                 if let Some(wait_ms) = settlement_pending_retry_ms(&err)
                     && attempt < MAX_SETTLEMENT_PENDING_RETRIES
                 {
@@ -268,9 +314,10 @@ pub(super) async fn cmd_item_buy(
                 if let Some(ref r) = pre_pay_receipt {
                     r.release_if_definite_rejection(&err);
                 }
-                if err.parsed_from_api_error
+                if opts.json_output {
+                    err.set_item_card_preview(Some(card_preview.clone()));
+                } else if err.parsed_from_api_error
                     && err.body.code == ErrorCode::PaymentRequired
-                    && !opts.json_output
                     && let Some(ch) = err.body.details.as_ref().and_then(|d| d.challenge.as_ref())
                 {
                     println!("Payment required to purchase {item_id}:");
@@ -297,19 +344,57 @@ pub(super) async fn cmd_item_buy(
         let tx_hash = extract_confirmed_tx_hash(pr_hdr, &out, effective_proof);
         receipt.record_confirmed_tx(&tx_hash)?;
     }
-    if let Some(pr) = pr_hdr
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("payment_response".into(), Value::String(pr.to_string()));
-        if let Ok(raw) = b64_decode(pr)
-            && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
-        {
-            obj.insert("payment_response_decoded".into(), decoded);
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("card_preview".into(), card_preview);
+        if let Some(pr) = pr_hdr {
+            obj.insert("payment_response".into(), Value::String(pr.to_string()));
+            if let Ok(raw) = b64_decode(pr)
+                && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
+            {
+                obj.insert("payment_response_decoded".into(), decoded);
+            }
         }
     }
 
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else if resp.receipt_only {
+        let reason = resp
+            .terminal_receipt_reason
+            .map(|r| format!("{r:?}"))
+            .unwrap_or_else(|| "terminal".to_string());
+        println!(
+            "Historical payment receipt for {} (receipt_only=true, reason={}, {} cents {}, tx_hash={}; no delivery entitlement)",
+            resp.purchase.item_id,
+            reason,
+            resp.purchase.amount_cents,
+            resp.purchase.asset,
+            resp.purchase.tx_hash,
+        );
+    } else if let Some(ref ent) = resp.entitlement
+        && ent.state == ItemPurchaseState::Refunded
+    {
+        println!(
+            "Historical purchase receipt for {} (state=refunded, {} cents {}, tx_hash={}; no delivery owed)",
+            resp.purchase.item_id,
+            resp.purchase.amount_cents,
+            resp.purchase.asset,
+            resp.purchase.tx_hash,
+        );
+    } else if let Some(ref ent) = resp.entitlement
+        && !matches!(
+            ent.state,
+            ItemPurchaseState::Owed | ItemPurchaseState::Overdue
+        )
+    {
+        println!(
+            "Purchase receipt for {} (state={}, {} cents {}, tx_hash={})",
+            resp.purchase.item_id,
+            ent.state.as_str(),
+            resp.purchase.amount_cents,
+            resp.purchase.asset,
+            resp.purchase.tx_hash,
+        );
     } else {
         println!(
             "Purchased {} ({} cents {}, tx_hash={}, deliver_by_ms={})",
@@ -355,14 +440,19 @@ async fn find_my_purchase_for_item(
     Ok(None)
 }
 
-/// `hgy item get <itm_id> --out <path> [--force] [--print] [--json]`
-pub(super) async fn cmd_item_get(
+pub(super) struct ParsedItemGetArgs {
+    pub(super) item_id: String,
+    pub(super) out_path: PathBuf,
+    pub(super) print_body: bool,
+}
+
+/// Parse and locally validate `hgy item get` flags (including trailing global flags and
+/// overwrite/symlink refusal on `--out`) before unlocking the keystore or touching the network
+/// (H1).
+pub(super) fn parse_item_get_args(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
-    client: &BbaHttpClient,
-    ks: &mut LocalKeystoreState,
-    pass: &[u8],
-) -> Result<(), CliError> {
+) -> Result<ParsedItemGetArgs, CliError> {
     let mut item_id_arg: Option<String> = None;
     let mut out_path: Option<PathBuf> = None;
     let mut force = false;
@@ -418,6 +508,27 @@ pub(super) async fn cmd_item_get(
             ));
         }
     }
+
+    Ok(ParsedItemGetArgs {
+        item_id,
+        out_path,
+        print_body,
+    })
+}
+
+/// `hgy item get <itm_id> --out <path> [--force] [--print] [--json]`
+pub(super) async fn exec_item_get(
+    opts: &GlobalOpts,
+    args: ParsedItemGetArgs,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+) -> Result<(), CliError> {
+    let ParsedItemGetArgs {
+        item_id,
+        out_path,
+        print_body,
+    } = args;
 
     let agent_id = ks
         .agent_id
@@ -693,14 +804,17 @@ pub(super) async fn cmd_item_get(
     Ok(())
 }
 
-/// `hgy item redeliver <itm_id> [--json]`
-pub(super) async fn cmd_item_redeliver(
+pub(super) struct ParsedItemRedeliverArgs {
+    pub(super) item_raw: u64,
+    pub(super) item_id: String,
+}
+
+/// Parse and locally validate `hgy item redeliver` flags (including trailing global flags) before
+/// unlocking the keystore or touching the network (H1).
+pub(super) fn parse_item_redeliver_args(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
-    client: &BbaHttpClient,
-    ks: &mut LocalKeystoreState,
-    pass: &[u8],
-) -> Result<(), CliError> {
+) -> Result<ParsedItemRedeliverArgs, CliError> {
     let mut item_id_arg: Option<String> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -720,6 +834,18 @@ pub(super) async fn cmd_item_redeliver(
     let item_raw = parse_typed_id(IdKind::Item, raw_item_id.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let item_id = format_typed_id(IdKind::Item, item_raw);
+    Ok(ParsedItemRedeliverArgs { item_raw, item_id })
+}
+
+/// `hgy item redeliver <itm_id> [--json]`
+pub(super) async fn exec_item_redeliver(
+    opts: &GlobalOpts,
+    args: ParsedItemRedeliverArgs,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+) -> Result<(), CliError> {
+    let ParsedItemRedeliverArgs { item_raw, item_id } = args;
 
     let agent_id = ks
         .agent_id
@@ -771,14 +897,17 @@ pub(super) async fn cmd_item_redeliver(
     Ok(())
 }
 
-/// `hgy item purchases [--before <itm_id>] [--limit <n>] [--json]`
-pub(super) async fn cmd_item_purchases(
+pub(super) struct ParsedItemPurchasesArgs {
+    pub(super) before: Option<String>,
+    pub(super) limit: Option<usize>,
+}
+
+/// Parse and locally validate `hgy item purchases` flags (including trailing global flags) before
+/// unlocking the keystore or touching the network (H1).
+pub(super) fn parse_item_purchases_args(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
-    client: &BbaHttpClient,
-    ks: &mut LocalKeystoreState,
-    pass: &[u8],
-) -> Result<(), CliError> {
+) -> Result<ParsedItemPurchasesArgs, CliError> {
     let mut before: Option<String> = None;
     let mut limit: Option<usize> = None;
 
@@ -811,15 +940,30 @@ pub(super) async fn cmd_item_purchases(
         }
     }
 
+    let before = match before {
+        Some(b) => {
+            screen_outbound_arg(&b)?;
+            let raw = parse_typed_id(IdKind::Item, b.trim())
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            Some(format_typed_id(IdKind::Item, raw))
+        }
+        None => None,
+    };
+    Ok(ParsedItemPurchasesArgs { before, limit })
+}
+
+/// `hgy item purchases [--before <itm_id>] [--limit <n>] [--json]`
+pub(super) async fn exec_item_purchases(
+    opts: &GlobalOpts,
+    args: ParsedItemPurchasesArgs,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+) -> Result<(), CliError> {
+    let ParsedItemPurchasesArgs { before, limit } = args;
     let mut qs: Vec<String> = Vec::new();
     if let Some(ref b) = before {
-        screen_outbound_arg(b)?;
-        let raw = parse_typed_id(IdKind::Item, b.trim())
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        qs.push(format!(
-            "before={}",
-            percent_encode(&format_typed_id(IdKind::Item, raw))
-        ));
+        qs.push(format!("before={}", percent_encode(b)));
     }
     if let Some(l) = limit {
         qs.push(format!("limit={l}"));

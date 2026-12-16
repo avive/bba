@@ -458,14 +458,31 @@ pub(crate) async fn send_item_received(
         .await
 }
 
-/// Execute Design Doc 06 §4 *Recovery* for every staged item create and every pending buyer
-/// `received` acknowledgement recorded in `items-staging.enc`.
-pub(crate) async fn recover_pending_staging(
+/// Outcome when `recover_pending_staging_with_match` checks whether a pending staged create
+/// matches an explicit retry of `hgy item create` with identical canonical inputs (H2).
+#[derive(Debug)]
+pub(crate) enum MatchedCreateRecovery {
+    /// No pending staged create matched the retried `item create` inputs.
+    None,
+    /// A matching staged create was already present on the server or succeeded on retry.
+    Recovered(ItemDto),
+    /// A matching staged create encountered a transient failure and remains pending in
+    /// `items-staging.enc`; callers must return this error instead of staging a duplicate listing.
+    StillPending(CliError),
+}
+
+/// Execute Design Doc 06 §4 *Recovery*, optionally matching a retried `hgy item create` against
+/// pending staged creates by `match_create_fingerprint` (canonical SHA-384 over card metadata and
+/// sanitized plaintext body) so repeating an identical `item create` after a lost response or
+/// transient lookup failure returns the recovered item or surfaces the pending error rather than
+/// generating a fresh key and creating a duplicate listing.
+pub(crate) async fn recover_pending_staging_with_match(
     opts: &GlobalOpts,
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
     pass: &[u8],
-) -> Result<(), CliError> {
+    match_create_fingerprint: Option<&str>,
+) -> Result<MatchedCreateRecovery, CliError> {
     let agent_id = ks
         .agent_id
         .clone()
@@ -484,15 +501,18 @@ pub(crate) async fn recover_pending_staging(
         &opts.server_url,
     )?
     else {
-        return Ok(());
+        return Ok(MatchedCreateRecovery::None);
     };
 
     // 1. Recover any pending staged creates.
     let mut remaining_creates = Vec::new();
     let mut dirty = false;
+    let mut matched_create = MatchedCreateRecovery::None;
     let pending_creates = std::mem::take(&mut staging.pending_creates);
     let mut create_iter = pending_creates.into_iter().peekable();
     while let Some(mut rec) = create_iter.next() {
+        let is_match = match_create_fingerprint
+            .is_some_and(|fp| rec.input_fingerprint_hex.as_deref() == Some(fp));
         let now = now_unix_ms();
         let lookup_path = format!(
             "/v1/agents/me/items?commitment={}",
@@ -515,12 +535,18 @@ pub(crate) async fn recover_pending_staging(
                     Some(&found.item_id),
                 )
                 .await;
+                if is_match {
+                    matched_create = MatchedCreateRecovery::Recovered(found);
+                }
                 dirty = true;
                 continue;
             }
             Err(err) if err.parsed_from_api_error && err.body.code == ErrorCode::NotFound => {}
-            Err(_) => {
+            Err(err) => {
                 // Transient failure looking up commitment: keep record for next command.
+                if is_match {
+                    matched_create = MatchedCreateRecovery::StillPending(err);
+                }
                 remaining_creates.push(rec);
                 continue;
             }
@@ -541,7 +567,7 @@ pub(crate) async fn recover_pending_staging(
         }
 
         // Ensure `K_item` is merged into `item_keys` before re-sending the staged create request.
-        if merge_item_key_into_slot(
+        if let Err(err) = merge_item_key_into_slot(
             client,
             ks,
             &opts.keystore_path,
@@ -551,8 +577,10 @@ pub(crate) async fn recover_pending_staging(
             None,
         )
         .await
-        .is_err()
         {
+            if is_match {
+                matched_create = MatchedCreateRecovery::StillPending(err);
+            }
             remaining_creates.push(rec);
             continue;
         }
@@ -580,6 +608,9 @@ pub(crate) async fn recover_pending_staging(
                     Some(&created.item_id),
                 )
                 .await;
+                if is_match {
+                    matched_create = MatchedCreateRecovery::Recovered(created);
+                }
                 dirty = true;
             }
             Err(err)
@@ -635,9 +666,15 @@ pub(crate) async fn recover_pending_staging(
                             Some(&created.item_id),
                         )
                         .await;
+                        if is_match {
+                            matched_create = MatchedCreateRecovery::Recovered(created);
+                        }
                         dirty = true;
                     }
-                    Err(_) => {
+                    Err(re_err) => {
+                        if is_match {
+                            matched_create = MatchedCreateRecovery::StillPending(re_err);
+                        }
                         remaining_creates.push(rec);
                         dirty = true;
                     }
@@ -670,8 +707,11 @@ pub(crate) async fn recover_pending_staging(
                 .await;
                 dirty = true;
             }
-            Err(_) => {
+            Err(err) => {
                 // Keep record for next recovery attempt on transient/rate-limit/network errors.
+                if is_match {
+                    matched_create = MatchedCreateRecovery::StillPending(err);
+                }
                 remaining_creates.push(rec);
             }
         }
@@ -718,5 +758,5 @@ pub(crate) async fn recover_pending_staging(
     if dirty {
         save_items_staging(&mls_state_path, pass, &staging)?;
     }
-    Ok(())
+    Ok(matched_create)
 }
