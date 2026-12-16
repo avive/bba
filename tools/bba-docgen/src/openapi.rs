@@ -13,8 +13,8 @@ use serde_json::{Map, Value, json};
 
 use crate::catalog::{Auth, Method, ROUTES, RouteDoc, Status};
 use crate::render::{
-    GROUP_ORDER, auth_sentence, cli_commands_for, endpoint_path, group_label, group_slug,
-    method_str, path_param_description, path_param_names, route_errors,
+    GROUP_ORDER, cli_commands_for, endpoint_path, group_label, group_slug, method_str,
+    path_param_description, path_param_names, route_auth_sentence, route_errors,
 };
 use crate::schemas::lookup;
 
@@ -537,7 +537,7 @@ fn operation(
     let mut description = format!(
         "{}.\n\nAuth: {}.",
         r.summary.trim_end_matches('.'),
-        auth_sentence(r.auth)
+        route_auth_sentence(r)
     );
     if !r.envelope_protocol_versions.is_empty() {
         description

@@ -978,6 +978,37 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         }
     }
 
+    // `GET /v1/posts` (`boards.list_posts`) must document its per-scope auth rule consistently in
+    // BOTH OpenAPI and its rendered Markdown page (never generic `OptionalBearer` prose claiming
+    // optional caller fields or mandatory validation of any supplied token on public reads).
+    let list_posts_desc = doc["paths"]["/v1/posts"]["get"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    let list_posts_md = find_page("api/boards/list-posts.md")?;
+    for (label, text) in [
+        ("openapi GET /v1/posts", list_posts_desc),
+        ("api/boards/list-posts.md", list_posts_md),
+    ] {
+        if text.contains("reveals caller-scoped fields")
+            || text.contains("a session that is sent must be valid")
+            || text.contains("With it you also get the fields scoped to you")
+        {
+            problems.push(format!(
+                "{label}: uses generic OptionalBearer prose instead of per-scope auth contract"
+            ));
+        }
+        for needle in [
+            "scope=following",
+            "private lists",
+            "Authorization",
+            "ignored",
+        ] {
+            if !text.contains(needle) {
+                problems.push(format!("{label}: missing per-scope auth detail `{needle}`"));
+            }
+        }
+    }
+
     // `/api/schemas/` index is split into 4 alphabetical range pages so every Markdown twin stays
     // well below the 50,000-character docs-site build cap.
     let schemas_index = find_page("api/schemas/index.md")?;

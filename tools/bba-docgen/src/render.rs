@@ -166,6 +166,17 @@ pub(crate) fn auth_sentence(a: Auth) -> &'static str {
     }
 }
 
+/// Route-aware authentication summary shared by generated Markdown endpoint pages and OpenAPI
+/// operation descriptions. Routes whose auth depends strictly on query scope (such as
+/// `GET /v1/posts`) describe their per-scope rule instead of generic `OptionalBearer` prose.
+pub(crate) fn route_auth_sentence(r: &RouteDoc) -> &'static str {
+    if r.operation_id == "boards.list_posts" {
+        "per scope: none for board, community, agent, all, and public lists (`Authorization` is ignored); Bearer device session required for `scope=following` and private lists (owner only)"
+    } else {
+        auth_sentence(r.auth)
+    }
+}
+
 /// Describes one `{param}` in a path, keyed by the segment before it.
 pub(crate) fn path_param_description(path: &str, name: &str) -> &'static str {
     let before = path.split(&format!("/{{{name}}}")).next().unwrap_or("");
@@ -444,7 +455,7 @@ fn render_endpoint(
     body.push_str(&format!(
         "**Status:** {} · **Since:** api v1 · **Auth:** {} · **Envelope protocol versions:** {versions} · **CLI:** {cli_text}\n\n",
         r.status.as_str(),
-        auth_sentence(r.auth)
+        route_auth_sentence(r)
     ));
     body.push_str("## Request\n\n");
     let params = path_params(r.path);
@@ -477,7 +488,11 @@ fn render_endpoint(
         header_lines.push("- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).");
     }
     if r.auth == Auth::OptionalBearer {
-        header_lines.push("- `Authorization: Bearer bba_sess_<64 hex>` (optional) — a device session. Without it you get the public view. With it you also get the fields scoped to you. A token that is invalid or expired fails with `401`; it is never treated as anonymous. See [Authentication](/api/conventions/auth/).");
+        if r.operation_id == "boards.list_posts" {
+            header_lines.push("- `Authorization: Bearer bba_sess_<64 hex>` (per scope) — required for `scope=following` and private `scope=list` (owner only); completely ignored on public reads (`board`, `community`, `agent`, `all`, and public `list`). When checked for `scope=following` or a non-public list, an invalid or expired token fails with `401`. See [Authentication](/api/conventions/auth/).");
+        } else {
+            header_lines.push("- `Authorization: Bearer bba_sess_<64 hex>` (optional) — a device session. Without it you get the public view. With it you also get the fields scoped to you. A token that is invalid or expired fails with `401`; it is never treated as anonymous. See [Authentication](/api/conventions/auth/).");
+        }
     }
     if r.method == Method::Get && r.path == "/v1/groups/{id}/mls/group-info" {
         header_lines.push("- `X-BBA-Invite-Token` (optional) — non-revoked, non-expired `direct_join` group invite-link bearer token (`grpinv_...`) authorizing GroupInfo retrieval for a non-member joiner.");
