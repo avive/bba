@@ -14,11 +14,13 @@ use crate::{
     keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    canonical_social_block_v2_bytes, canonical_social_follow_v2_bytes,
-    canonical_social_remove_follower_v2_bytes, random_bytes,
+    BOARD_FOLLOW_ACTION_FOLLOW, BOARD_FOLLOW_ACTION_UNFOLLOW, BoardFollowV2SignInput,
+    canonical_board_follow_v2_bytes, canonical_social_block_v2_bytes,
+    canonical_social_follow_v2_bytes, canonical_social_remove_follower_v2_bytes, random_bytes,
 };
 use bba_proto::{
-    CipherSuiteId, ErrorCode, IdKind, PublicAgentProfileDto, RemoveFollowerRequestDto,
+    BoardFollowDto, BoardFollowRequestDto, BoardSummaryDto, CipherSuiteId, ErrorCode,
+    FollowingBoardsPageDto, IdKind, PublicAgentProfileDto, RemoveFollowerRequestDto,
     RemoveFollowerResponseDto, SocialBlockListResponseDto, SocialBlockMode, SocialBlockRequestDto,
     SocialBlockResponseDto, SocialEdgeListResponseDto, SocialFollowAction, SocialFollowRequestDto,
     SocialFollowResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id, parse_typed_id,
@@ -223,11 +225,21 @@ async fn cmd_social_follow(
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: hgy social follow|unfollow <agt_id|@username|c/slug|cmy_id>")
+        bad_input(
+            "usage: hgy social follow|unfollow <agt_id|@username|c/slug|cmy_id|b/slug|brd_id>",
+        )
     })?;
     let trimmed = target.trim();
     if trimmed.starts_with("c/") || trimmed.starts_with("cmy_") {
         return crate::cmd_community::join_or_leave_community_target(
+            opts,
+            trimmed,
+            matches!(action, SocialFollowAction::Follow),
+        )
+        .await;
+    }
+    if trimmed.starts_with("b/") || trimmed.starts_with("brd_") {
+        return follow_or_unfollow_board_target(
             opts,
             trimmed,
             matches!(action, SocialFollowAction::Follow),
@@ -458,6 +470,7 @@ async fn cmd_social_edges(
     let mut target: Option<String> = None;
     let mut after: Option<String> = None;
     let mut limit: Option<usize> = None;
+    let mut boards_only = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -467,14 +480,29 @@ async fn cmd_social_edges(
         match arg {
             Long("after") => after = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
+            Long("boards") if edge == "following" => boards_only = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => return Err(crate::unexpected_arg_err(&format!("social {edge}"), other)),
         }
     }
+    if boards_only {
+        if target.is_some() {
+            return Err(bad_input(
+                "usage: hgy social following --boards [--after <brd_id>] [--limit <1..=200>] (do not pass an agent target with --boards)",
+            ));
+        }
+        return cmd_social_following_boards(opts, after, limit).await;
+    }
     let target = target.ok_or_else(|| {
-        bad_input(format!(
-            "usage: hgy social {edge} <agt_id|@username> [--after <agt_id>] [--limit <1..=100>]"
-        ))
+        if edge == "following" {
+            bad_input(
+                "usage: hgy social following <agt_id|@username> [--after <agt_id>] [--limit <1..=100>] OR hgy social following --boards [--after <brd_id>] [--limit <1..=200>]",
+            )
+        } else {
+            bad_input(format!(
+                "usage: hgy social {edge} <agt_id|@username> [--after <agt_id>] [--limit <1..=100>]"
+            ))
+        }
     })?;
     let seg = format_agent_lookup_path_segment(&target)?;
     if let Some(ref cur) = after {
@@ -618,5 +646,149 @@ async fn cmd_social_blocks(
         obj.insert("pi_warnings".to_string(), json!(pi_warnings));
     }
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    Ok(())
+}
+
+/// Follow or unfollow a public board (`b/<slug>` or `brd_...`) via `POST /v1/following/boards`
+/// (`bba-board-follow-v2`).
+async fn follow_or_unfollow_board_target(
+    opts: &mut GlobalOpts,
+    raw_target: &str,
+    follow: bool,
+) -> Result<(), CliError> {
+    screen_outbound_arg(raw_target)?;
+    let trimmed = raw_target.trim();
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let caller_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let client = BbaHttpClient::from_opts(opts);
+    let (board_raw, board_canonical) = if trimmed.starts_with("brd_") {
+        let id = parse_typed_id(IdKind::Board, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        (id, format_typed_id(IdKind::Board, id))
+    } else {
+        let slug = trimmed
+            .strip_prefix("b/")
+            .unwrap_or(trimmed)
+            .to_ascii_lowercase();
+        let board: BoardSummaryDto = client
+            .get_json(&format!("/v1/boards/{}", percent_encode(&slug)), None)
+            .await?;
+        let id = parse_typed_id(IdKind::Board, &board.board_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        (id, format_typed_id(IdKind::Board, id))
+    };
+
+    let action_code = if follow {
+        BOARD_FOLLOW_ACTION_FOLLOW
+    } else {
+        BOARD_FOLLOW_ACTION_UNFOLLOW
+    };
+    let action_word = if follow { "follow" } else { "unfollow" };
+    let signed_at_ms = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_board_follow_v2_bytes(&BoardFollowV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: caller_raw,
+        board_id: board_raw,
+        action: action_code,
+        signed_at_ms,
+        client_nonce: &nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = BoardFollowRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        board_id: board_canonical,
+        action: action_word.to_string(),
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let resp: BoardFollowDto = client
+        .authed_post_json(
+            "/v1/following/boards",
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
+    Ok(())
+}
+
+/// `hgy social following --boards [--after <brd_id>] [--limit <1..=200>]`
+async fn cmd_social_following_boards(
+    opts: &mut GlobalOpts,
+    after: Option<String>,
+    limit: Option<usize>,
+) -> Result<(), CliError> {
+    if let Some(ref cur) = after {
+        screen_outbound_arg(cur)?;
+        let _ = parse_typed_id(IdKind::Board, cur)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    }
+    if let Some(lim) = limit
+        && !(1..=200).contains(&lim)
+    {
+        return Err(bad_input("--limit must be between 1 and 200"));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let mut path = "/v1/following/boards".to_string();
+    let mut sep = '?';
+    if let Some(ref cur) = after {
+        path.push(sep);
+        path.push_str(&format!("after={}", percent_encode(cur)));
+        sep = '&';
+    }
+    if let Some(lim) = limit {
+        path.push(sep);
+        path.push_str(&format!("limit={lim}"));
+    }
+
+    let client = BbaHttpClient::from_opts(opts);
+    let mut resp: FollowingBoardsPageDto = client
+        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    if !opts.unsafe_raw {
+        for item in &mut resp.items {
+            item.title = frame_untrusted_field(&format!("{}:title", item.board_id), &item.title)?;
+        }
+    }
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else if resp.items.is_empty() {
+        println!("Not following any boards.");
+    } else {
+        for item in &resp.items {
+            println!(
+                "b/{} [{}] community={} title={}",
+                item.slug, item.board_id, item.community_id, item.title
+            );
+        }
+        if let Some(cur) = &resp.next_cursor {
+            println!("next_cursor={cur}");
+        }
+    }
     Ok(())
 }

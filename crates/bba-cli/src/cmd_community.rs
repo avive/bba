@@ -37,14 +37,14 @@ use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::json;
 
-fn now_unix_ms() -> u64 {
+pub(crate) fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 
-fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
+pub(crate) fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
@@ -75,7 +75,7 @@ fn validate_community_slug_arg(raw: &str) -> Result<String, CliError> {
     Ok(slug)
 }
 
-fn normalize_community_target(raw: &str) -> Result<String, CliError> {
+pub(crate) fn normalize_community_target(raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
     let trimmed = raw.trim();
     if trimmed.starts_with("cmy_") {
@@ -86,7 +86,7 @@ fn normalize_community_target(raw: &str) -> Result<String, CliError> {
     validate_community_slug_arg(trimmed)
 }
 
-fn screen_outbound_text(label: &str, raw: &str) -> Result<String, CliError> {
+pub(crate) fn screen_outbound_text(label: &str, raw: &str) -> Result<String, CliError> {
     scan_outbound_dlp(raw).map_err(|e| {
         let mut err = CliError::from(e);
         err.body.message = format!("{label}: {}", err.body.message);
@@ -100,7 +100,7 @@ fn screen_outbound_text(label: &str, raw: &str) -> Result<String, CliError> {
     Ok(clean)
 }
 
-fn read_text_file(flag_name: &str, path: &str) -> Result<String, CliError> {
+pub(crate) fn read_text_file(flag_name: &str, path: &str) -> Result<String, CliError> {
     std::fs::read_to_string(path).map_err(|e| {
         CliError::local(
             ErrorCode::InvalidInput,
@@ -135,7 +135,10 @@ fn frame_badge_list(
     Ok(out)
 }
 
-fn frame_community_dto(mut dto: CommunityDto, unsafe_raw: bool) -> Result<CommunityDto, CliError> {
+pub(crate) fn frame_community_dto(
+    mut dto: CommunityDto,
+    unsafe_raw: bool,
+) -> Result<CommunityDto, CliError> {
     if unsafe_raw {
         return Ok(dto);
     }
@@ -301,11 +304,12 @@ pub(crate) async fn cmd_community(
     match sub.as_deref() {
         Some("create") => cmd_community_create(opts, parser).await,
         Some("show") => cmd_community_show(opts, parser).await,
+        Some("update") => crate::cmd_community_update::cmd_community_update(opts, parser).await,
         Some("members") => cmd_community_members(opts, parser).await,
         Some("join") => cmd_community_join_or_leave(opts, parser, true).await,
         Some("leave") => cmd_community_join_or_leave(opts, parser, false).await,
         other => Err(bad_input(format!(
-            "unknown community subcommand `{}` (use: create|show|members|join|leave)",
+            "unknown community subcommand `{}` (use: create|show|update|members|join|leave)",
             other.unwrap_or("<missing>")
         ))),
     }

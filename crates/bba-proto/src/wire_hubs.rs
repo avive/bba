@@ -463,6 +463,18 @@ pub struct BoardFollowDto {
     pub follower_count: u64,
 }
 
+/// `GET /v1/following/boards` query parameters.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct FollowingBoardsQuery {
+    /// Board ID cursor (`brd_...`): return followed boards strictly after this board ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// Maximum boards to return: default 100, clamped to 1..=200.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
 /// One followed board entry in `GET /v1/following/boards`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

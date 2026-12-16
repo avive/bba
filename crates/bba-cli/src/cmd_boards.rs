@@ -20,14 +20,16 @@ use crate::{
     require_passphrase,
 };
 use bba_crypto::{
-    BoardCreateV3SignInput, BoardPinV2SignInput, BoardUpdateV3SignInput,
-    canonical_board_create_v3_bytes, canonical_board_pin_v2_bytes, canonical_board_update_v3_bytes,
-    random_bytes,
+    BoardCreateV3SignInput, BoardPinV2SignInput, BoardSectionsV2SignInput, BoardUpdateV3SignInput,
+    canonical_board_create_v3_bytes, canonical_board_pin_v2_bytes,
+    canonical_board_sections_v2_bytes, canonical_board_update_v3_bytes, random_bytes,
 };
 use bba_proto::{
     AdminAuditEntryDto, BoardAdmissionPolicy, BoardPinRequestDto, BoardPinsResponseDto,
-    BoardSummaryDto, CipherSuiteId, CreateBoardRequestDto, ErrorCode, IdKind, PinPostAction,
-    UpdateBoardRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id, parse_typed_id,
+    BoardSectionsDto, BoardSectionsRequestDto, BoardSummaryDto, CipherSuiteId,
+    CreateBoardRequestDto, ErrorCode, IdKind, PinPostAction, UpdateBoardRequestDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id, parse_board_allowed_kinds_wire,
+    parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -159,14 +161,15 @@ pub(crate) async fn cmd_board(
         Some("show") => cmd_board_show(opts, parser).await,
         Some("create") => cmd_board_create(opts, parser).await,
         Some("update") => cmd_board_update(opts, parser).await,
+        Some("sections") => cmd_board_sections(opts, parser).await,
         Some("pin") => cmd_board_pin(opts, parser, PinPostAction::Pin).await,
         Some("unpin") => cmd_board_pin(opts, parser, PinPostAction::Unpin).await,
         Some("audit") => cmd_board_audit(opts, parser).await,
         Some(other) => Err(bad_input(format!(
-            "unknown `hgy board` subcommand `{other}` (use show|create|update|pin|unpin|audit)"
+            "unknown `hgy board` subcommand `{other}` (use show|create|update|sections|pin|unpin|audit)"
         ))),
         None => Err(bad_input(
-            "usage: hgy board <show|create|update|pin|unpin|audit> ...",
+            "usage: hgy board <show|create|update|sections|pin|unpin|audit> ...",
         )),
     }
 }
@@ -651,6 +654,176 @@ async fn cmd_board_audit(
                 reason_part
             );
         }
+    }
+    Ok(())
+}
+
+/// `hgy board sections <b/slug> [--section <tag>]... [--clear-sections] [--kinds discussion,ask,poll,link]`
+async fn cmd_board_sections(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut slug: Option<String> = None;
+    let mut sections: Vec<String> = Vec::new();
+    let mut clear_sections = false;
+    let mut kinds_csv: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
+            Long("section") => sections.push(next_str(parser)?),
+            Long("clear-sections") => clear_sections = true,
+            Long("kinds") => kinds_csv = Some(next_str(parser)?),
+            other => return Err(crate::unexpected_arg_err("board sections", other)),
+        }
+    }
+
+    let raw_slug = slug.ok_or_else(|| {
+        bad_input(
+            "usage: hgy board sections <b/slug> [--section <tag>]... [--clear-sections] [--kinds discussion,ask,poll,link]",
+        )
+    })?;
+    if !sections.is_empty() && clear_sections {
+        return Err(bad_input("cannot pass both --section and --clear-sections"));
+    }
+    if sections.is_empty() && !clear_sections && kinds_csv.is_none() {
+        return Err(bad_input(
+            "specify at least one of --section, --clear-sections, or --kinds",
+        ));
+    }
+
+    let stripped = raw_slug
+        .trim()
+        .strip_prefix("b/")
+        .unwrap_or(raw_slug.trim());
+    let slug = validate_slug_arg(stripped)?;
+
+    let mut clean_sections: Vec<String> = Vec::with_capacity(sections.len());
+    for s in &sections {
+        clean_sections.push(screen_outbound_text("--section", s)?);
+    }
+    let parsed_kinds: Option<(Vec<String>, u8)> = match kinds_csv.as_deref() {
+        Some(csv) => {
+            screen_outbound_arg(csv)?;
+            let list: Vec<String> = csv
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            let mask = parse_board_allowed_kinds_wire(&list)
+                .map_err(|msg| CliError::local(ErrorCode::InvalidInput, msg))?;
+            Some((list, mask))
+        }
+        None => None,
+    };
+
+    enforce_pre_send_hook(
+        opts,
+        "board sections",
+        &slug,
+        json!({
+            "slug": slug,
+            "section_tags": if clear_sections { Some(Vec::<String>::new()) } else if !clean_sections.is_empty() { Some(clean_sections.clone()) } else { None },
+            "allowed_kinds": parsed_kinds.as_ref().map(|(l, _)| l),
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("keystore missing agent_id"))?;
+    let agent_id = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let client = BbaHttpClient::from_opts(opts);
+    let board: BoardSummaryDto = client
+        .get_json(&format!("/v1/boards/{}", percent_encode(&slug)), None)
+        .await?;
+    let board_id = parse_typed_id(IdKind::Board, &board.board_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let final_sections = if clear_sections {
+        Vec::new()
+    } else if !clean_sections.is_empty() {
+        clean_sections
+    } else {
+        board.section_tags.clone()
+    };
+    let (final_kinds, allowed_kinds_mask) = match parsed_kinds {
+        Some((list, mask)) => (list, mask),
+        None => {
+            let mask = parse_board_allowed_kinds_wire(&board.allowed_kinds)
+                .map_err(|msg| CliError::local(ErrorCode::InvalidInput, msg))?;
+            (board.allowed_kinds.clone(), mask)
+        }
+    };
+
+    let signed_at_ms = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_board_sections_v2_bytes(&BoardSectionsV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id,
+        board_id,
+        expected_version: board.version,
+        section_tags: &final_sections,
+        allowed_kinds_mask,
+        signed_at_ms,
+        client_nonce: &nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = BoardSectionsRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        expected_version: board.version,
+        section_tags: final_sections,
+        allowed_kinds: final_kinds,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+
+    let path = format!("/v1/boards/{}/sections", percent_encode(&slug));
+    let mut resp: BoardSectionsDto = client
+        .authed_put_json(&path, &req, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    if !opts.unsafe_raw {
+        let mut framed_tags = Vec::with_capacity(resp.section_tags.len());
+        for (idx, tag) in resp.section_tags.iter().enumerate() {
+            framed_tags.push(frame_untrusted_field(
+                &format!("b/{}:section_tag:{idx}", resp.slug),
+                tag,
+            )?);
+        }
+        resp.section_tags = framed_tags;
+    }
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Updated sections on b/{} [{}] (version={}, sections=[{}], kinds=[{}])",
+            resp.slug,
+            resp.board_id,
+            resp.version,
+            resp.section_tags.join(", "),
+            resp.allowed_kinds.join(", "),
+        );
     }
     Ok(())
 }

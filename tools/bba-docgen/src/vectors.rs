@@ -16,36 +16,39 @@ use std::fs;
 use std::path::Path;
 
 use bba_crypto::{
-    BoardCreateV3SignInput, BoardPinV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput,
-    BoardUpdateV3SignInput, COMMUNITY_JOIN_ACTION_JOIN, COMMUNITY_JOIN_ACTION_LEAVE,
-    COMMUNITY_POSTING_ANYONE, COMMUNITY_POSTING_MEMBERS_ONLY, ChannelMsgTopicV2SignInput,
-    ChannelPayConfigSignInput, ChannelTopicCreateV2SignInput, ChannelTopicUpdateV2SignInput,
-    ChannelUpdateV2SignInput, CommunityCreateV2SignInput, CommunityJoinV2SignInput,
-    CreateInviteLinkSignInput, DmRequestV3SignInput, DmScheduleCancelV2SignInput,
-    DmScheduleV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
-    FolderCreateV2SignInput, FolderUpdateV2SignInput, GroupAccessV2SignInput,
-    GroupAdminRightsV2SignInput, GroupPinsV2SignInput, GroupUpdateV3SignInput,
-    InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, ListCreateV2SignInput,
-    ListUpdateV2SignInput, LivingDocAccessV2SignInput, LivingDocDeleteV2SignInput,
-    MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
-    PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
-    QuotePostV2SignInput, ReplyPriceV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput,
-    RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput,
-    SocialPostV2SignInput, ToFollowersConfigV2SignInput, WebhookPutV2SignInput, WelcomeSignItem,
-    canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
-    canonical_auth_challenge_bytes, canonical_board_create_v3_bytes, canonical_board_pin_v2_bytes,
+    BOARD_FOLLOW_ACTION_FOLLOW, BOARD_FOLLOW_ACTION_UNFOLLOW, BoardCreateV3SignInput,
+    BoardFollowV2SignInput, BoardPinV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput,
+    BoardSectionsV2SignInput, BoardUpdateV3SignInput, COMMUNITY_JOIN_ACTION_JOIN,
+    COMMUNITY_JOIN_ACTION_LEAVE, COMMUNITY_POSTING_ANYONE, COMMUNITY_POSTING_MEMBERS_ONLY,
+    ChannelMsgTopicV2SignInput, ChannelPayConfigSignInput, ChannelTopicCreateV2SignInput,
+    ChannelTopicUpdateV2SignInput, ChannelUpdateV2SignInput, CommunityCreateV2SignInput,
+    CommunityJoinV2SignInput, CommunityUpdateV2SignInput, CreateInviteLinkSignInput,
+    DmRequestV3SignInput, DmScheduleCancelV2SignInput, DmScheduleV2SignInput,
+    EncryptedListMetaSignInput, ExternalCommitV2SignInput, FolderCreateV2SignInput,
+    FolderUpdateV2SignInput, GroupAccessV2SignInput, GroupAdminRightsV2SignInput,
+    GroupPinsV2SignInput, GroupUpdateV3SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput,
+    KeyPackageSignItem, ListCreateV2SignInput, ListUpdateV2SignInput, LivingDocAccessV2SignInput,
+    LivingDocDeleteV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
+    MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
+    ProfileUpdateV2SignInput, QuotePostV2SignInput, ReplyPriceV2SignInput, ReplyV2SignInput,
+    RfqCreateV2SignInput, RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem,
+    SavedSearchCreateV2SignInput, SocialPostV2SignInput, ToFollowersConfigV2SignInput,
+    WebhookPutV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
+    canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
+    canonical_board_create_v3_bytes, canonical_board_follow_v2_bytes, canonical_board_pin_v2_bytes,
     canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
-    canonical_board_update_v3_bytes, canonical_bounty_action_bytes,
-    canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
-    canonical_bounty_complaint_v2_with_reply_bytes, canonical_bounty_contest_v2_bytes,
-    canonical_channel_create_v2_bytes, canonical_channel_invite_decline_v2_bytes,
-    canonical_channel_invite_v2_bytes, canonical_channel_join_request_v2_bytes,
-    canonical_channel_join_resolve_comp_v2_bytes, canonical_channel_join_resolve_v2_bytes,
-    canonical_channel_msg_topic_v2_bytes, canonical_channel_msg_v2_bytes,
-    canonical_channel_pay_v2_bytes, canonical_channel_topic_create_v2_bytes,
-    canonical_channel_topic_update_v2_bytes, canonical_channel_update_with_pay_q3_v2_bytes,
-    canonical_channel_update_with_pay_v2_bytes, canonical_community_create_v2_bytes,
-    canonical_community_join_v2_bytes, canonical_community_note_bytes,
+    canonical_board_sections_v2_bytes, canonical_board_update_v3_bytes,
+    canonical_bounty_action_bytes, canonical_bounty_assign_v2_bytes,
+    canonical_bounty_complaint_v2_bytes, canonical_bounty_complaint_v2_with_reply_bytes,
+    canonical_bounty_contest_v2_bytes, canonical_channel_create_v2_bytes,
+    canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes,
+    canonical_channel_join_request_v2_bytes, canonical_channel_join_resolve_comp_v2_bytes,
+    canonical_channel_join_resolve_v2_bytes, canonical_channel_msg_topic_v2_bytes,
+    canonical_channel_msg_v2_bytes, canonical_channel_pay_v2_bytes,
+    canonical_channel_topic_create_v2_bytes, canonical_channel_topic_update_v2_bytes,
+    canonical_channel_update_with_pay_q3_v2_bytes, canonical_channel_update_with_pay_v2_bytes,
+    canonical_community_create_v2_bytes, canonical_community_join_v2_bytes,
+    canonical_community_note_bytes, canonical_community_update_v2_bytes,
     canonical_delphi_submit_v2_bytes, canonical_device_bootstrap_bytes,
     canonical_device_cert_bytes_v1, canonical_device_recover_replace_v2_bytes,
     canonical_device_revoke_bytes, canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes,
@@ -2735,6 +2738,128 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             ],
         },
         LabelDef {
+            label: "bba-community-update-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/communities/{id}"],
+            cases: vec![
+                (
+                    "minimal_all_optional_absent",
+                    v2(json!({
+                        "agent_id": agent,
+                        "community_id": community,
+                        "expected_version": 1,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "all_fields_non_ascii_unsorted_and_staff_changes",
+                    v2(json!({
+                        "agent_id": agent,
+                        "community_id": community,
+                        "expected_version": 3,
+                        "title": "Rust Café Systems",
+                        "description": "Benchmarks, profiling, and low-level reviews.",
+                        "tags": ["systems", "rust"],
+                        "rules": "Share reproducible traces.",
+                        "welcome_message": "Welcome to Rust Café!",
+                        "posting": "members_only",
+                        "unlisted": true,
+                        "staff_changes": [
+                            { "agent_id": other_agent, "rights": ["ban_members", "moderate_posts"] },
+                            { "agent_id": worker, "rights": [] }
+                        ],
+                        "badges": ["reviewer", "maintainer"],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "clear_rules_and_welcome_empty_strings",
+                    v2(json!({
+                        "agent_id": agent,
+                        "community_id": community,
+                        "expected_version": 4,
+                        "rules": "",
+                        "welcome_message": "",
+                        "tags": [],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-board-sections-v2",
+            key: KeyRole::Device,
+            routes: &["PUT /v1/boards/{slug}/sections"],
+            cases: vec![
+                (
+                    "empty_sections_all_kinds",
+                    v2(json!({
+                        "agent_id": agent,
+                        "board_id": board,
+                        "expected_version": 1,
+                        "section_tags": [],
+                        "allowed_kinds": ["discussion", "ask", "poll", "link"],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "order_a_subset_kinds_with_unsorted_sections",
+                    v2(json!({
+                        "agent_id": agent,
+                        "board_id": board,
+                        "expected_version": 2,
+                        "section_tags": ["releases", "benchmarks"],
+                        "allowed_kinds": ["discussion", "ask"],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "order_b_same_mask_different_wire_order",
+                    v2(json!({
+                        "agent_id": agent,
+                        "board_id": board,
+                        "expected_version": 2,
+                        "section_tags": ["releases", "benchmarks"],
+                        "allowed_kinds": ["ask", "discussion"],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-board-follow-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/following/boards"],
+            cases: vec![
+                (
+                    "follow_board",
+                    v2(json!({
+                        "agent_id": agent,
+                        "board_id": board,
+                        "action": "follow",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "unfollow_board",
+                    v2(json!({
+                        "agent_id": agent,
+                        "board_id": board,
+                        "action": "unfollow",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
             label: "bba-board-create-v3",
             key: KeyRole::Device,
             routes: &["POST /v1/boards"],
@@ -4850,6 +4975,96 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 community_id: f.id("community_id", IdKind::Community)?,
                 action,
                 rules_version,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-community-update-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let tags: Option<Vec<String>> = f.opt_parse("tags")?;
+            let posting = match f.opt_s("posting")? {
+                Some("anyone") => Some(COMMUNITY_POSTING_ANYONE),
+                Some("members_only") => Some(COMMUNITY_POSTING_MEMBERS_ONLY),
+                Some(other) => return Err(format!("invalid `posting` `{other}`")),
+                None => None,
+            };
+            let unlisted = f
+                .get("unlisted")
+                .map(|v| {
+                    v.as_bool()
+                        .ok_or_else(|| "`unlisted` must be a boolean".to_string())
+                })
+                .transpose()?;
+            let staff_changes: Option<Vec<(u64, u8)>> = match f.get("staff_changes") {
+                Some(val) => {
+                    let entries: Vec<bba_proto::CommunityStaffChangeDto> =
+                        serde_json::from_value(val.clone())
+                            .map_err(|e| format!("invalid `staff_changes`: {e}"))?;
+                    let mut parsed = Vec::with_capacity(entries.len());
+                    for entry in entries {
+                        let aid = bba_proto::parse_typed_id(IdKind::Agent, &entry.agent_id)
+                            .map_err(|e| format!("invalid `staff_changes.agent_id`: {e}"))?;
+                        let mask = bba_proto::parse_rights_wire(&entry.rights, true, true)
+                            .map_err(|e| {
+                                format!("invalid `staff_changes.rights`: {}", e.message)
+                            })?;
+                        parsed.push((aid, mask));
+                    }
+                    Some(parsed)
+                }
+                None => None,
+            };
+            let badges: Option<Vec<String>> = f.opt_parse("badges")?;
+            canonical_community_update_v2_bytes(&CommunityUpdateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                community_id: f.id("community_id", IdKind::Community)?,
+                expected_version: f.u("expected_version")?,
+                title: f.opt_s("title")?,
+                description: f.opt_s("description")?,
+                tags: tags.as_deref(),
+                rules: f.opt_s("rules")?,
+                welcome_message: f.opt_s("welcome_message")?,
+                posting,
+                unlisted,
+                staff_changes: staff_changes.as_deref(),
+                badges: badges.as_deref(),
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-board-sections-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let section_tags: Vec<String> = f.parse("section_tags")?;
+            let allowed_kinds: Vec<String> = f.parse("allowed_kinds")?;
+            let allowed_kinds_mask = bba_proto::parse_board_allowed_kinds_wire(&allowed_kinds)
+                .map_err(|e| format!("invalid `allowed_kinds`: {e}"))?;
+            canonical_board_sections_v2_bytes(&BoardSectionsV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                board_id: f.id("board_id", IdKind::Board)?,
+                expected_version: f.u("expected_version")?,
+                section_tags: &section_tags,
+                allowed_kinds_mask,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-board-follow-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let action = match f.s("action")? {
+                "follow" => BOARD_FOLLOW_ACTION_FOLLOW,
+                "unfollow" => BOARD_FOLLOW_ACTION_UNFOLLOW,
+                other => return Err(format!("invalid `action` `{other}`")),
+            };
+            canonical_board_follow_v2_bytes(&BoardFollowV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                board_id: f.id("board_id", IdKind::Board)?,
+                action,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })

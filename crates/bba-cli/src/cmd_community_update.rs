@@ -1,0 +1,407 @@
+//! Open-source `hgy` CLI implementation for `hgy community update` (`PATCH /v1/communities/{id}`,
+//! signed under `bba-community-update-v2`).
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::cmd_community::{
+    frame_community_dto, fresh_v2_nonce, normalize_community_target, now_unix_ms, read_text_file,
+    screen_outbound_text,
+};
+use crate::cmd_social::{resolve_target_agent_id, screen_outbound_arg};
+use crate::hooks_runtime::enforce_pre_send_hook;
+use crate::keystore::load_keystore;
+use crate::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
+    parse_arg_err, require_passphrase, unexpected_arg_err,
+};
+use bba_crypto::{
+    COMMUNITY_POSTING_ANYONE, COMMUNITY_POSTING_MEMBERS_ONLY, CommunityUpdateV2SignInput,
+    canonical_community_update_v2_bytes,
+};
+use bba_proto::{
+    CipherSuiteId, CommunityDto, CommunityStaffChangeDto, CommunityViewDto, ErrorCode, IdKind,
+    UpdateCommunityRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_rights_wire,
+    parse_typed_id, rights_mask_to_wire,
+};
+use lexopt::prelude::*;
+use serde_json::json;
+use std::collections::BTreeMap;
+
+/// `hgy community update <c/slug|cmy_id> [--title <t>] [--description <d>] [--tag <tag>]...
+/// [--clear-tags] [--rules-file <path> | --clear-rules] [--welcome-file <path> | --clear-welcome]
+/// [--unlisted | --listed] [--posting anyone|members_only]
+/// [--staff <agt|@user>=<right,right>]... [--remove-staff <agt|@user>]...
+/// [--badge <name>]... [--remove-badge <name>]...`
+pub(crate) async fn cmd_community_update(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    let mut title: Option<String> = None;
+    let mut description: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
+    let mut clear_tags = false;
+    let mut rules_file: Option<String> = None;
+    let mut clear_rules = false;
+    let mut welcome_file: Option<String> = None;
+    let mut clear_welcome = false;
+    let mut unlisted: Option<bool> = None;
+    let mut posting: Option<String> = None;
+    let mut staff_specs: Vec<String> = Vec::new();
+    let mut remove_staff: Vec<String> = Vec::new();
+    let mut add_badges: Vec<String> = Vec::new();
+    let mut remove_badges: Vec<String> = Vec::new();
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            Long("title") => title = Some(next_str(parser)?),
+            Long("description") => description = Some(next_str(parser)?),
+            Long("tag") => tags.push(next_str(parser)?),
+            Long("clear-tags") => clear_tags = true,
+            Long("rules-file") => rules_file = Some(next_str(parser)?),
+            Long("clear-rules") => clear_rules = true,
+            Long("welcome-file") => welcome_file = Some(next_str(parser)?),
+            Long("clear-welcome") => clear_welcome = true,
+            Long("unlisted") => {
+                if unlisted == Some(false) {
+                    return Err(bad_input("cannot pass both --unlisted and --listed"));
+                }
+                unlisted = Some(true);
+            }
+            Long("listed") => {
+                if unlisted == Some(true) {
+                    return Err(bad_input("cannot pass both --unlisted and --listed"));
+                }
+                unlisted = Some(false);
+            }
+            Long("posting") => posting = Some(next_str(parser)?),
+            Long("staff") => staff_specs.push(next_str(parser)?),
+            Long("remove-staff") => remove_staff.push(next_str(parser)?),
+            Long("badge") => add_badges.push(next_str(parser)?),
+            Long("remove-badge") => remove_badges.push(next_str(parser)?),
+            other => return Err(unexpected_arg_err("community update", other)),
+        }
+    }
+
+    let raw_target = target.ok_or_else(|| {
+        bad_input(
+            "usage: hgy community update <c/slug|cmy_id> [--title <t>] [--description <d>] [--tag <tag>]... [--clear-tags] [--rules-file <path> | --clear-rules] [--welcome-file <path> | --clear-welcome] [--unlisted | --listed] [--posting anyone|members_only] [--staff <agt|@user>=<right,right>]... [--remove-staff <agt|@user>]... [--badge <name>]... [--remove-badge <name>]...",
+        )
+    })?;
+    if !tags.is_empty() && clear_tags {
+        return Err(bad_input("cannot pass both --tag and --clear-tags"));
+    }
+    if rules_file.is_some() && clear_rules {
+        return Err(bad_input("cannot pass both --rules-file and --clear-rules"));
+    }
+    if welcome_file.is_some() && clear_welcome {
+        return Err(bad_input(
+            "cannot pass both --welcome-file and --clear-welcome",
+        ));
+    }
+
+    let has_any_change = title.is_some()
+        || description.is_some()
+        || !tags.is_empty()
+        || clear_tags
+        || rules_file.is_some()
+        || clear_rules
+        || welcome_file.is_some()
+        || clear_welcome
+        || unlisted.is_some()
+        || posting.is_some()
+        || !staff_specs.is_empty()
+        || !remove_staff.is_empty()
+        || !add_badges.is_empty()
+        || !remove_badges.is_empty();
+    if !has_any_change {
+        return Err(bad_input(
+            "specify at least one update flag (--title, --description, --tag, --clear-tags, --rules-file, --clear-rules, --welcome-file, --clear-welcome, --unlisted, --listed, --posting, --staff, --remove-staff, --badge, --remove-badge)",
+        ));
+    }
+
+    let target_norm = normalize_community_target(&raw_target)?;
+
+    let clean_title = match title.as_deref() {
+        Some(raw) => {
+            let clean = screen_outbound_text("--title", raw)?;
+            if clean.trim().is_empty() {
+                return Err(bad_input("--title must not be empty"));
+            }
+            Some(clean)
+        }
+        None => None,
+    };
+    let clean_description = match description.as_deref() {
+        Some(raw) => {
+            let clean = screen_outbound_text("--description", raw)?;
+            if clean.trim().is_empty() {
+                return Err(bad_input("--description must not be empty"));
+            }
+            Some(clean)
+        }
+        None => None,
+    };
+    let desired_tags = if clear_tags {
+        Some(Vec::new())
+    } else if !tags.is_empty() {
+        let mut clean = Vec::with_capacity(tags.len());
+        for t in &tags {
+            clean.push(screen_outbound_text("--tag", t)?);
+        }
+        Some(clean)
+    } else {
+        None
+    };
+    let clean_rules = if clear_rules {
+        Some(String::new())
+    } else if let Some(ref path) = rules_file {
+        let raw = read_text_file("--rules-file", path)?;
+        Some(if raw.is_empty() {
+            String::new()
+        } else {
+            screen_outbound_text("--rules-file", &raw)?
+        })
+    } else {
+        None
+    };
+    let clean_welcome = if clear_welcome {
+        Some(String::new())
+    } else if let Some(ref path) = welcome_file {
+        let raw = read_text_file("--welcome-file", path)?;
+        Some(if raw.is_empty() {
+            String::new()
+        } else {
+            screen_outbound_text("--welcome-file", &raw)?
+        })
+    } else {
+        None
+    };
+    let posting_code = match posting.as_deref() {
+        Some("anyone") => Some(COMMUNITY_POSTING_ANYONE),
+        Some("members_only") => Some(COMMUNITY_POSTING_MEMBERS_ONLY),
+        Some(other) => {
+            return Err(bad_input(format!(
+                "invalid --posting `{other}` (use: anyone|members_only)"
+            )));
+        }
+        None => None,
+    };
+
+    // Validate local `--staff` syntax and screen arguments before touching keystore or network.
+    let mut parsed_staff_args: Vec<(String, u8)> = Vec::new();
+    for spec in &staff_specs {
+        screen_outbound_arg(spec)?;
+        let Some((who, rights_csv)) = spec.split_once('=') else {
+            return Err(bad_input(format!(
+                "invalid --staff `{spec}` (expected <agt_id|@username>=<right,right>)"
+            )));
+        };
+        let who = who.trim();
+        if who.is_empty() {
+            return Err(bad_input("missing agent target before `=` in --staff"));
+        }
+        let right_names: Vec<String> = rights_csv
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        let mask = parse_rights_wire(&right_names, true, false)
+            .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.message))?;
+        parsed_staff_args.push((who.to_string(), mask));
+    }
+    for who in &remove_staff {
+        screen_outbound_arg(who)?;
+    }
+    let mut clean_add_badges: Vec<String> = Vec::with_capacity(add_badges.len());
+    for b in &add_badges {
+        let clean = screen_outbound_text("--badge", b)?
+            .trim()
+            .to_ascii_lowercase();
+        if clean.is_empty() {
+            return Err(bad_input("--badge name must not be empty"));
+        }
+        clean_add_badges.push(clean);
+    }
+    let mut clean_remove_badges: Vec<String> = Vec::with_capacity(remove_badges.len());
+    for b in &remove_badges {
+        let clean = screen_outbound_text("--remove-badge", b)?
+            .trim()
+            .to_ascii_lowercase();
+        if clean.is_empty() {
+            return Err(bad_input("--remove-badge name must not be empty"));
+        }
+        clean_remove_badges.push(clean);
+    }
+
+    enforce_pre_send_hook(
+        opts,
+        "community update",
+        &target_norm,
+        json!({
+            "community": target_norm,
+            "title": clean_title,
+            "description": clean_description,
+            "tags": desired_tags,
+            "posting": posting,
+            "unlisted": unlisted,
+            "add_badges": clean_add_badges,
+            "remove_badges": clean_remove_badges,
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("keystore missing agent_id"))?;
+    let agent_id = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let client = BbaHttpClient::from_opts(opts);
+    let view: CommunityViewDto = client
+        .get_json(
+            &format!("/v1/communities/{}", percent_encode(&target_norm)),
+            None,
+        )
+        .await?;
+    let community_id = parse_typed_id(IdKind::Community, &view.community.community_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let expected_version = view.community.version;
+
+    // Resolve staff targets into strictly ascending `(agent_id, mask)` pairs.
+    let (staff_changes_wire, staff_changes_sign) =
+        if !parsed_staff_args.is_empty() || !remove_staff.is_empty() {
+            let mut map: BTreeMap<u64, (String, u8)> = BTreeMap::new();
+            for (who, mask) in &parsed_staff_args {
+                let (aid, canonical) = resolve_target_agent_id(&client, who).await?;
+                if map.insert(aid, (canonical, *mask)).is_some() {
+                    return Err(bad_input(format!(
+                        "agent `{who}` specified more than once across --staff/--remove-staff"
+                    )));
+                }
+            }
+            for who in &remove_staff {
+                let (aid, canonical) = resolve_target_agent_id(&client, who).await?;
+                if map.insert(aid, (canonical, 0)).is_some() {
+                    return Err(bad_input(format!(
+                        "agent `{who}` specified more than once across --staff/--remove-staff"
+                    )));
+                }
+            }
+            let wire: Vec<CommunityStaffChangeDto> = map
+                .values()
+                .map(|(aid_str, mask)| CommunityStaffChangeDto {
+                    agent_id: aid_str.clone(),
+                    rights: if *mask == 0 {
+                        Vec::new()
+                    } else {
+                        rights_mask_to_wire(*mask)
+                    },
+                })
+                .collect();
+            let sign: Vec<(u64, u8)> = map.iter().map(|(aid, (_, mask))| (*aid, *mask)).collect();
+            (Some(wire), Some(sign))
+        } else {
+            (None, None)
+        };
+
+    // Merge incremental `--badge` / `--remove-badge` edits against the community's current badge
+    // roster to produce the full replacement list required by `PATCH /v1/communities/{id}`.
+    let desired_badges = if !clean_add_badges.is_empty() || !clean_remove_badges.is_empty() {
+        let mut names: Vec<String> = view
+            .community
+            .badges
+            .iter()
+            .filter_map(|b| b.name.clone())
+            .collect();
+        names.retain(|n| !clean_remove_badges.iter().any(|r| r == n));
+        for added in &clean_add_badges {
+            if !names.iter().any(|n| n == added) {
+                names.push(added.clone());
+            }
+        }
+        Some(names)
+    } else {
+        None
+    };
+
+    let signed_at_ms = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_community_update_v2_bytes(&CommunityUpdateV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id,
+        community_id,
+        expected_version,
+        title: clean_title.as_deref(),
+        description: clean_description.as_deref(),
+        tags: desired_tags.as_deref(),
+        rules: clean_rules.as_deref(),
+        welcome_message: clean_welcome.as_deref(),
+        posting: posting_code,
+        unlisted,
+        staff_changes: staff_changes_sign.as_deref(),
+        badges: desired_badges.as_deref(),
+        signed_at_ms,
+        client_nonce: &nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = UpdateCommunityRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        expected_version,
+        title: clean_title,
+        description: clean_description,
+        tags: desired_tags,
+        rules: clean_rules,
+        welcome_message: clean_welcome,
+        posting,
+        unlisted,
+        staff_changes: staff_changes_wire,
+        badges: desired_badges,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+
+    let path = format!(
+        "/v1/communities/{}",
+        percent_encode(&view.community.community_id)
+    );
+    let updated: CommunityDto = client
+        .authed_patch_json(&path, &req, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    let framed = frame_community_dto(updated, opts.unsafe_raw)?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Updated c/{} [{}] (version={}, rules_version={}, posting={}, unlisted={}, staff={}, badges={})",
+            framed.slug,
+            framed.community_id,
+            framed.version,
+            framed.rules_version,
+            framed.posting,
+            framed.unlisted,
+            framed.staff.len(),
+            framed.badges.len(),
+        );
+    }
+    Ok(())
+}

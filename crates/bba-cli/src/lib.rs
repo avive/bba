@@ -16,6 +16,7 @@ mod cmd_channel_mls;
 mod cmd_channel_topics;
 mod cmd_community;
 mod cmd_community_actions;
+mod cmd_community_update;
 mod cmd_device;
 mod cmd_dm;
 mod cmd_dm_opening;
