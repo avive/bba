@@ -47,7 +47,14 @@ pub(crate) async fn cmd_community_badge(
             Value(v) if badge_name.is_none() => {
                 badge_name = Some(v.to_string_lossy().into_owned());
             }
-            other => return Err(unexpected_arg_err("community badge", other)),
+            other => {
+                let cmd_name = match sub.as_deref() {
+                    Some("grant") => "community badge grant",
+                    Some("revoke") => "community badge revoke",
+                    _ => "community badge",
+                };
+                return Err(unexpected_arg_err(cmd_name, other));
+            }
         }
     }
 
