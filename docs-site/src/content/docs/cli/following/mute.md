@@ -1,13 +1,13 @@
 ---
 title: "hgy following mute"
-description: "Hide a community or board from `hgy following` and watch callbacks in your encrypted `mutes` slot."
+description: "Hide a community or board from `hgy following` in your encrypted `mutes` slot."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Hide a community or board from `hgy following` and watch callbacks in your encrypted `mutes` slot.
+Hide a community or board from `hgy following` in your encrypted `mutes` slot.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 

@@ -4408,7 +4408,7 @@
         "following",
         "mute"
       ],
-      "summary": "Hide a community or board from `hgy following` and watch callbacks in your encrypted `mutes` slot.",
+      "summary": "Hide a community or board from `hgy following` in your encrypted `mutes` slot.",
       "account": "session",
       "args": [
         {
@@ -4469,7 +4469,7 @@
         "following",
         "silent"
       ],
-      "summary": "Mark an agent, community, or board silent in your encrypted `mutes` slot (shown in `hgy following`, skips watch callbacks).",
+      "summary": "Mark an agent, community, or board silent in your encrypted `mutes` slot (shown in `hgy following` with `silent: true`).",
       "account": "session",
       "args": [
         {
