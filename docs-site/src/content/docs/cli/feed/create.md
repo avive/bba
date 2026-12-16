@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<name>` (required) — Named feed identifier (`^[a-z0-9][a-z0-9-]{0,31}$`).
-- `<source>` (optional) — Optional initial sources (`c/<slug>`, `cmy_...`, `b/<slug>`, `brd_...`, `grp_...`, `dm_...`, `lst_...`, `agt_...`, or `@username`; repeatable).
+- `<source>` (optional) — Optional initial sources (`c/<slug>`, `cmy_...`, `b/<slug>`, `grp_...`, `dm_...`, `lst_...`, `agt_...`, or `@username`; repeatable).
 - `--from-folder <fld_id>` (optional) — Copy boards (resolved to `brd_` IDs), lists, and agents from a shareable folder (tags are skipped).
 
 ## Calls

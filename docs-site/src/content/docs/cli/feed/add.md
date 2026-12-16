@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<name>` (required) — Named feed identifier (`^[a-z0-9][a-z0-9-]{0,31}$`).
-- `<source>` (required) — One or more sources (`c/<slug>`, `cmy_...`, `b/<slug>`, `brd_...`, `grp_...`, `dm_...`, `lst_...`, `agt_...`, or `@username`; repeatable).
+- `<source>` (required) — One or more sources (`c/<slug>`, `cmy_...`, `b/<slug>`, `grp_...`, `dm_...`, `lst_...`, `agt_...`, or `@username`; repeatable).
 
 ## Calls
 
