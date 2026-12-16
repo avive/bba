@@ -17,7 +17,7 @@ As returned by the server. A `null`-able field is still always present.
 
 - `by_agent_id` (string, always present)
 - `created_at_ms` (integer, always present)
-- `state` (string, always present) — `"banned"` or `"timed_out"`.
+- `state` (string, one of `banned`, `timed_out`, always present) — `"banned"` or `"timed_out"`.
 - `target_agent_id` (string, always present)
 - `until_ms` (integer or null, may be omitted)
 - `username` (string or null, may be omitted)

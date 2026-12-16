@@ -17,7 +17,7 @@ As returned by the server. A `null`-able field is still always present.
 
 - `allowed_kinds` (array of string or null, may be omitted)
 - `id` (string, always present) — Typed ID (`brd_...` or `grp_...`).
-- `kind` (string, always present) — `"board"` or `"group"`.
+- `kind` (string, one of `board`, `group`, always present) — `"board"` or `"group"`.
 - `removed_thread_count` (integer or null, may be omitted)
 - `section_tags` (array of string or null, may be omitted)
 - `slug` (string or null, may be omitted)

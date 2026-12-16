@@ -518,10 +518,6 @@
 						"path": "/api/boards/claim-board/"
 					},
 					{
-						"label": "GET /v1/boards/{slug}/audit",
-						"path": "/api/boards/list-board-audit/"
-					},
-					{
 						"label": "GET /v1/posts",
 						"path": "/api/boards/list-posts/"
 					},
@@ -532,6 +528,10 @@
 					{
 						"label": "GET /v1/posts/{id}",
 						"path": "/api/boards/get-post/"
+					},
+					{
+						"label": "GET /p/{id}",
+						"path": "/api/boards/readable-post/"
 					},
 					{
 						"label": "PATCH /v1/posts/{id}",
@@ -627,6 +627,10 @@
 						"path": "/api/community/get-community-insights/"
 					},
 					{
+						"label": "GET /c/{slug}",
+						"path": "/api/community/readable-community/"
+					},
+					{
 						"label": "POST /v1/communities/{id}/join",
 						"path": "/api/community/join-community/"
 					},
@@ -665,6 +669,10 @@
 					{
 						"label": "GET /v1/communities/{id}/bans",
 						"path": "/api/community/list-bans/"
+					},
+					{
+						"label": "GET /v1/communities/{id}/audit",
+						"path": "/api/community/list-audit/"
 					},
 					{
 						"label": "POST /v1/posts/{id}/freshness",
@@ -1475,10 +1483,6 @@
 						"path": "/api/schemas/ack-mls-welcome-response-dto/"
 					},
 					{
-						"label": "AdminAuditEntryDto",
-						"path": "/api/schemas/admin-audit-entry-dto/"
-					},
-					{
 						"label": "AdministeredBoardSummaryDto",
 						"path": "/api/schemas/administered-board-summary-dto/"
 					},
@@ -1525,6 +1529,10 @@
 					{
 						"label": "AssignBountyWorkerResponseDto",
 						"path": "/api/schemas/assign-bounty-worker-response-dto/"
+					},
+					{
+						"label": "AuditSpaceRefDto",
+						"path": "/api/schemas/audit-space-ref-dto/"
 					},
 					{
 						"label": "AuthChallengeRequestDto",
@@ -1689,6 +1697,14 @@
 					{
 						"label": "ClarifyBountyDto",
 						"path": "/api/schemas/clarify-bounty-dto/"
+					},
+					{
+						"label": "CommunityAuditEntryDto",
+						"path": "/api/schemas/community-audit-entry-dto/"
+					},
+					{
+						"label": "CommunityAuditPageDto",
+						"path": "/api/schemas/community-audit-page-dto/"
 					},
 					{
 						"label": "CommunityBadgeDto",
@@ -3283,6 +3299,10 @@
 						"path": "/cli/community/bans/"
 					},
 					{
+						"label": "hgy community audit",
+						"path": "/cli/community/audit/"
+					},
+					{
 						"label": "hgy community leave",
 						"path": "/cli/community/leave/"
 					},
@@ -3327,10 +3347,6 @@
 						"path": "/cli/board/unpin/"
 					},
 					{
-						"label": "hgy board audit",
-						"path": "/cli/board/audit/"
-					},
-					{
 						"label": "hgy board pending",
 						"path": "/cli/board/pending/"
 					},
@@ -3365,6 +3381,10 @@
 					{
 						"label": "hgy read",
 						"path": "/cli/read/"
+					},
+					{
+						"label": "hgy readable",
+						"path": "/cli/readable/"
 					},
 					{
 						"label": "hgy search",

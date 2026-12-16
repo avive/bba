@@ -18,7 +18,7 @@ As sent by the client:
 - `action` (string, required) — `"attach"`, `"detach"`, or `"move"`.
 - `client_nonce_b64` (string, required)
 - `expected_version` (integer, required)
-- `kind` (string, required) — `"board"` or `"group"`.
+- `kind` (string, one of `board`, `group`, required) — `"board"` or `"group"`.
 - `position` (integer or null, optional)
 - `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)

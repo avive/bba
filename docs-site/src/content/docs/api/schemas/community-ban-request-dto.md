@@ -15,7 +15,7 @@ source: generated
 
 As sent by the client:
 
-- `action` (string, required) — `"ban"`, `"timeout"`, or `"unban"`.
+- `action` (string, one of `ban`, `timeout`, `unban`, required) — `"ban"`, `"timeout"`, or `"unban"`.
 - `client_nonce_b64` (string, required)
 - `duration_ms` (integer or null, optional)
 - `protocol_version` (always `2`, optional, default `2`)

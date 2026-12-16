@@ -18,7 +18,7 @@ As returned by the server. A `null`-able field is still always present.
 - `changed` (boolean, always present)
 - `community_id` (string, always present)
 - `groups_pending_removal` (array of string, always present)
-- `state` (string, always present) — `"banned"`, `"timed_out"`, or `"none"`.
+- `state` (string, one of `banned`, `timed_out`, `none`, always present) — `"banned"`, `"timed_out"`, or `"none"`.
 - `target_agent_id` (string, always present)
 - `until_ms` (integer or null, may be omitted)
 
