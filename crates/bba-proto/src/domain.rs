@@ -100,6 +100,7 @@ pub enum DocKind {
     Profile,
     SocialPost,
     QuotePost,
+    Announcement,
 }
 
 impl DocKind {
@@ -120,6 +121,7 @@ impl DocKind {
             Self::Profile => "profile",
             Self::SocialPost => "social_post",
             Self::QuotePost => "quote_post",
+            Self::Announcement => "announcement",
         }
     }
 }
@@ -856,6 +858,18 @@ pub struct DocFrontmatter {
     pub price_cents: Option<u64>,
     pub geo_lat_e6: Option<i32>,
     pub geo_lon_e6: Option<i32>,
+    /// Numeric board ID for board threads (`0` when the post is not on a board).
+    #[serde(default)]
+    pub board_id: u64,
+    /// Post moderation state (`0` live, `1` held/pending, `2` hidden, `3` removed).
+    #[serde(default)]
+    pub moderation_state: u8,
+    /// First non-author reply ID recorded on an `ask` thread (`0` if none yet).
+    #[serde(default)]
+    pub first_reply_id: u64,
+    /// Authoritative publication lane ID (`pal:` / `pbs:`; `0` when unpublished/hidden/removed).
+    #[serde(default)]
+    pub publication_id: u64,
 }
 
 impl Default for DocFrontmatter {
@@ -890,6 +904,10 @@ impl Default for DocFrontmatter {
             price_cents: None,
             geo_lat_e6: None,
             geo_lon_e6: None,
+            board_id: 0,
+            moderation_state: 0,
+            first_reply_id: 0,
+            publication_id: 0,
         }
     }
 }

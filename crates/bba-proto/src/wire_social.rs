@@ -2,8 +2,8 @@
 //! and Public Social Posts, Reposts, Quotes, Pin & Agent Timelines (`atl:`, `rpo:`, `qtm:`, `pin:`).
 
 use crate::{
-    GroupPayConfigDto, CipherSuiteId, ExistingMembersPolicy, GroundingKind, PostViewDto,
-    ReadMode, ReadTier, ReplyPolicy, WIRE_PROTOCOL_VERSION_V2,
+    CipherSuiteId, ExistingMembersPolicy, GroundingKind, GroupPayConfigDto, PostViewDto, ReadMode,
+    ReadTier, ReplyPolicy, WIRE_PROTOCOL_VERSION_V2,
 };
 use serde::{Deserialize, Serialize};
 
@@ -674,8 +674,8 @@ impl ToFollowersAdmissionPolicy {
     }
 }
 
-/// Closed reason tag explaining why a former `to_followers` stream member is awaiting owner MLS
-/// `Remove` eviction (`living_docs/tfp:`).
+/// Closed reason tag explaining why a group or followers-only stream member is awaiting admin MLS
+/// `Remove` eviction (`living_docs/tfp:` and `bbs/pda:` kind 32).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -684,6 +684,8 @@ pub enum ToFollowersEvictionReason {
     FullBlock = 1,
     RemoveFollower = 2,
     Unfollow = 3,
+    CommunityBan = 4,
+    PassLapsed = 5,
 }
 
 impl ToFollowersEvictionReason {
@@ -698,6 +700,8 @@ impl ToFollowersEvictionReason {
             1 => Some(Self::FullBlock),
             2 => Some(Self::RemoveFollower),
             3 => Some(Self::Unfollow),
+            4 => Some(Self::CommunityBan),
+            5 => Some(Self::PassLapsed),
             _ => None,
         }
     }
@@ -708,6 +712,8 @@ impl ToFollowersEvictionReason {
             Self::FullBlock => "full_block",
             Self::RemoveFollower => "remove_follower",
             Self::Unfollow => "unfollow",
+            Self::CommunityBan => "community_ban",
+            Self::PassLapsed => "pass_lapsed",
         }
     }
 }

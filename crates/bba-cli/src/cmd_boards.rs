@@ -61,7 +61,7 @@ fn validate_slug_arg(raw: &str) -> Result<String, CliError> {
     let slug = raw.trim().to_ascii_lowercase();
     if !is_valid_board_slug(&slug) {
         return Err(bad_input(
-            "board slug must be 1..=64 lowercase ASCII alphanumeric or hyphen characters",
+            "board slug must be 2..=40 lowercase ASCII alphanumeric or hyphen characters",
         ));
     }
     Ok(slug)

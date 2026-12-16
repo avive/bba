@@ -3,8 +3,10 @@
 //!
 //! Licensed under `MIT OR Apache-2.0` as part of the open-source auditable BBA client stack.
 
+pub mod bytes48;
 pub mod docs;
 pub mod domain;
+pub mod domain_epic2;
 pub mod error;
 pub mod geo;
 pub mod id;
@@ -25,7 +27,9 @@ pub mod wire_responses;
 pub mod wire_social;
 pub mod wire_webhooks;
 
+pub use bytes48::{bytes48_serde, opt_bytes48_serde};
 pub use domain::*;
+pub use domain_epic2::*;
 pub use error::*;
 pub use geo::*;
 pub use id::*;

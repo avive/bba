@@ -11,12 +11,12 @@ use bba_proto::{
     AccountDeletionBlockerDto, AccountDeletionBlockerKind, AccountDeletionReceiptDto,
     AccountDeletionReceiptRequestDto, AccountDeletionReceiptState, AccountDeletionState,
     AccountDeletionStatusDto, AccountDeletionTrigger, CancelAccountDeletionRequestDto,
-    CancelAccountDeletionResponseDto, GroupAccessPassDto, GroupPayMode, CipherSuiteId,
-    ConfirmAccountDeletionRequestDto, DirectPayKind, DirectPayReceiptLookupRequestDto, DmStatus,
-    DmViewDto, ErrorCode, RequestAccountDeletionRequestDto, RequestAccountDeletionResponseDto,
-    RetryAccountDeletionNoticeRequestDto, TerminalReceiptReason, WIRE_PROTOCOL_VERSION,
-    WIRE_PROTOCOL_VERSION_V2, WipeLocalAccountMode, WipeLocalAccountResultDto,
-    format_deletion_generation, parse_deletion_generation,
+    CancelAccountDeletionResponseDto, CipherSuiteId, ConfirmAccountDeletionRequestDto,
+    DirectPayKind, DirectPayReceiptLookupRequestDto, DmStatus, DmViewDto, ErrorCode,
+    GroupAccessPassDto, GroupPayMode, RequestAccountDeletionRequestDto,
+    RequestAccountDeletionResponseDto, RetryAccountDeletionNoticeRequestDto, TerminalReceiptReason,
+    WIRE_PROTOCOL_VERSION, WIRE_PROTOCOL_VERSION_V2, WipeLocalAccountMode,
+    WipeLocalAccountResultDto, format_deletion_generation, parse_deletion_generation,
 };
 
 fn assert_generation_serde_contract<T>(
@@ -67,7 +67,13 @@ fn assert_generation_serde_contract<T>(
 fn deletion_generation_canonical_decimal_contract() {
     assert!(format_deletion_generation(0).is_err());
     // High-bit u64 values beyond JavaScript's 2^53 - 1 safe integer limit round-trip losslessly.
-    for val in [1u64, 42, (1u64 << 53) + 1, 7_538_397_413_376_000_001, u64::MAX] {
+    for val in [
+        1u64,
+        42,
+        (1u64 << 53) + 1,
+        7_538_397_413_376_000_001,
+        u64::MAX,
+    ] {
         let s = format_deletion_generation(val).unwrap();
         assert_eq!(parse_deletion_generation(&s), Ok(val));
     }
@@ -197,22 +203,57 @@ fn direct_pay_kind_json_and_u8_mappings() {
         "\"group_paid_access\""
     );
     assert_eq!(DirectPayKind::from_u8(0), None);
-    assert_eq!(DirectPayKind::from_u8(1), Some(DirectPayKind::DmPaidAskSettle));
-    assert_eq!(DirectPayKind::from_u8(2), Some(DirectPayKind::DmPaidAskRefund));
-    assert_eq!(DirectPayKind::from_u8(3), Some(DirectPayKind::ChannelPaidAccess));
-    assert_eq!(DirectPayKind::from_u8(4), None);
+    assert_eq!(
+        DirectPayKind::from_u8(1),
+        Some(DirectPayKind::DmPaidAskSettle)
+    );
+    assert_eq!(
+        DirectPayKind::from_u8(2),
+        Some(DirectPayKind::DmPaidAskRefund)
+    );
+    assert_eq!(
+        DirectPayKind::from_u8(3),
+        Some(DirectPayKind::ChannelPaidAccess)
+    );
+    assert_eq!(
+        DirectPayKind::from_u8(4),
+        Some(DirectPayKind::CommunityAdmission)
+    );
+    assert_eq!(DirectPayKind::from_u8(5), Some(DirectPayKind::ItemPurchase));
+    assert_eq!(DirectPayKind::from_u8(6), Some(DirectPayKind::ItemRefund));
+    assert_eq!(DirectPayKind::from_u8(7), None);
 
     // Golden-bytes Postcard contract: `DirectPayKind` encodes as its numeric `u8` discriminant
-    // (`1`, `2`, `3`) when `!is_human_readable()` while JSON keeps the canonical `snake_case`
+    // (`1..=6`) when `!is_human_readable()` while JSON keeps the canonical `snake_case`
     // words and rejects numeric discriminants or unknown words.
     for (kind, expected_byte, expected_json) in [
-        (DirectPayKind::DmPaidAskSettle, 1u8, "\"dm_paid_ask_settle\""),
-        (DirectPayKind::DmPaidAskRefund, 2u8, "\"dm_paid_ask_refund\""),
-        (DirectPayKind::ChannelPaidAccess, 3u8, "\"group_paid_access\""),
+        (
+            DirectPayKind::DmPaidAskSettle,
+            1u8,
+            "\"dm_paid_ask_settle\"",
+        ),
+        (
+            DirectPayKind::DmPaidAskRefund,
+            2u8,
+            "\"dm_paid_ask_refund\"",
+        ),
+        (
+            DirectPayKind::ChannelPaidAccess,
+            3u8,
+            "\"group_paid_access\"",
+        ),
+        (
+            DirectPayKind::CommunityAdmission,
+            4u8,
+            "\"community_admission\"",
+        ),
+        (DirectPayKind::ItemPurchase, 5u8, "\"item_purchase\""),
+        (DirectPayKind::ItemRefund, 6u8, "\"item_refund\""),
     ] {
         let raw = postcard::to_allocvec(&kind).unwrap();
         assert_eq!(raw, vec![expected_byte]);
         assert_eq!(postcard::from_bytes::<DirectPayKind>(&raw).unwrap(), kind);
+        assert_eq!(kind.hold_kind(), expected_byte + 2);
         assert_eq!(serde_json::to_string(&kind).unwrap(), expected_json);
         assert_eq!(
             serde_json::from_str::<DirectPayKind>(expected_json).unwrap(),
@@ -220,7 +261,7 @@ fn direct_pay_kind_json_and_u8_mappings() {
         );
     }
     assert!(postcard::from_bytes::<DirectPayKind>(&[0]).is_err());
-    assert!(postcard::from_bytes::<DirectPayKind>(&[4]).is_err());
+    assert!(postcard::from_bytes::<DirectPayKind>(&[7]).is_err());
     assert!(serde_json::from_str::<DirectPayKind>("1").is_err());
     assert!(serde_json::from_str::<DirectPayKind>("\"channel_paid_access\"").is_err());
 }

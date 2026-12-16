@@ -2,9 +2,7 @@
 //! enforcing local outbound pure-text + DLP filtering, PQ-HPKE multi-device sealing (`bba-dm-request-v1`),
 //! and `NonceFence` untrusted framing + prompt-injection tagging on decrypted DM requests.
 
-use crate::client::{
-    BbaHttpClient, CliError, ConfirmedPaymentLedgerErrorContext, percent_encode,
-};
+use crate::client::{BbaHttpClient, CliError, ConfirmedPaymentLedgerErrorContext, percent_encode};
 use crate::cmd_dm_opening::{
     DmLookupId, ResolvedDmForRead, decrypt_and_render_dm_opening, enrich_dm_already_exists_error,
     parse_dm_or_channel_lookup, render_pending_dm_read, resolve_dm_for_read,
@@ -276,9 +274,7 @@ async fn cmd_dm_request(
 /// Strip unfenced peer-supplied Base64 ciphertext fields from `DmViewDto` JSON unless
 /// `--unsafe-raw` is explicitly passed.
 fn strip_untrusted_dm_wire_fields(val: &mut Value, unsafe_raw: bool) {
-    if !unsafe_raw
-        && let Some(obj) = val.as_object_mut()
-    {
+    if !unsafe_raw && let Some(obj) = val.as_object_mut() {
         obj.remove("ciphertext_b64");
         obj.remove("encapsulated_key_b64");
         obj.remove("device_seals");
@@ -769,11 +765,9 @@ async fn cmd_dm_payment(
                 .or(resp.refund_tx_hash.as_deref())
         }
         .unwrap_or("confirmed");
-        let reason_label = match resp.terminal_receipt_reason {
-            Some(bba_proto::TerminalReceiptReason::CounterpartyDeleted) => "counterparty_deleted",
-            Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "group_deleted",
-            None => "deleted",
-        };
+        let reason_label = resp
+            .terminal_receipt_reason
+            .map_or("deleted", bba_proto::TerminalReceiptReason::as_str);
         println!(
             "Confirmed terminal DM {label} receipt for {} (receipt_only=true, reason={reason_label}, tx_hash={tx_display}): payment settled on-chain; no DM thread was opened or granted (do not send a fresh payment proof).",
             resp.dm_id

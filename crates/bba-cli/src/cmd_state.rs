@@ -22,9 +22,7 @@ use crate::{
     next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::MAX_PERSONAL_STATE_CIPHERTEXT_BYTES;
-use bba_proto::{
-    ErrorCode, PersonalStateViewDto, PutPersonalStateResponseDto, b64_encode,
-};
+use bba_proto::{ErrorCode, PersonalStateViewDto, PutPersonalStateResponseDto, b64_encode};
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::{Value, json};
@@ -40,6 +38,9 @@ const VALID_SLOTS: &[&str] = &[
     "folders",
     "market_prefs",
     "sync_keys",
+    "profile_hidden",
+    "item_keys",
+    "feeds",
 ];
 
 /// Slots owned by structured CLI workflows (`hgy mute`, `hgy inbox filter`, `hgy dm archive|mute`).
@@ -51,7 +52,7 @@ const PURE_TEXT_OVERLAP_BYTES: usize = 256;
 fn validate_slot_name(slot: &str) -> Result<(), CliError> {
     if !VALID_SLOTS.contains(&slot) {
         return Err(bad_input(format!(
-            "personal state slot `{slot}` is invalid; use one of: bookmarks, mutes, dm_prefs, folders, market_prefs, sync_keys"
+            "personal state slot `{slot}` is invalid; use one of: bookmarks, mutes, dm_prefs, folders, market_prefs, sync_keys, profile_hidden, item_keys, feeds"
         )));
     }
     Ok(())
@@ -63,8 +64,12 @@ fn guard_managed_slot_write(slot: &str, force: bool) -> Result<(), CliError> {
             "refusing raw overwrite of CLI-managed personal state slot `{slot}` without --force"
         ));
         let hint = match slot {
-            "mutes" => "use `hgy mute`, `hgy unmute`, or `hgy inbox filter` for `mutes` (or pass `--force` to overwrite raw bytes intentionally)",
-            _ => "use `hgy dm archive`, `hgy dm unarchive`, `hgy dm mute`, or `hgy dm unmute` for DM preference slots (or pass `--force` to overwrite raw bytes intentionally)",
+            "mutes" => {
+                "use `hgy mute`, `hgy unmute`, or `hgy inbox filter` for `mutes` (or pass `--force` to overwrite raw bytes intentionally)"
+            }
+            _ => {
+                "use `hgy dm archive`, `hgy dm unarchive`, `hgy dm mute`, or `hgy dm unmute` for DM preference slots (or pass `--force` to overwrite raw bytes intentionally)"
+            }
         };
         err.body = err.body.with_hint(hint);
         return Err(err);
@@ -75,13 +80,12 @@ fn guard_managed_slot_write(slot: &str, force: bool) -> Result<(), CliError> {
 /// Read a regular, non-symlink file capped at `max_bytes` into a zeroizing buffer, defending
 /// against symlinks, FIFOs, and stat-to-open identity swaps (`O_NOFOLLOW | O_NONBLOCK` + post-open
 /// `fstat` type/size/dev+ino verification).
-fn read_regular_file_bounded(path: &Path, max_bytes: usize) -> Result<Zeroizing<Vec<u8>>, CliError> {
-    let lmeta = std::fs::symlink_metadata(path).map_err(|e| {
-        bad_input(format!(
-            "cannot stat --file `{}`: {e}",
-            path.display()
-        ))
-    })?;
+fn read_regular_file_bounded(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<Zeroizing<Vec<u8>>, CliError> {
+    let lmeta = std::fs::symlink_metadata(path)
+        .map_err(|e| bad_input(format!("cannot stat --file `{}`: {e}", path.display())))?;
     if lmeta.file_type().is_symlink() || !lmeta.file_type().is_file() {
         return Err(bad_input(format!(
             "--file `{}` must be a regular file (not a symlink or directory)",
@@ -105,18 +109,12 @@ fn read_regular_file_bounded(path: &Path, max_bytes: usize) -> Result<Zeroizing<
         use std::os::unix::fs::OpenOptionsExt as _;
         open_opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let f = open_opts.open(path).map_err(|e| {
-        bad_input(format!(
-            "cannot open --file `{}`: {e}",
-            path.display()
-        ))
-    })?;
-    let fmeta = f.metadata().map_err(|e| {
-        bad_input(format!(
-            "cannot fstat --file `{}`: {e}",
-            path.display()
-        ))
-    })?;
+    let f = open_opts
+        .open(path)
+        .map_err(|e| bad_input(format!("cannot open --file `{}`: {e}", path.display())))?;
+    let fmeta = f
+        .metadata()
+        .map_err(|e| bad_input(format!("cannot fstat --file `{}`: {e}", path.display())))?;
     if !fmeta.is_file() {
         return Err(bad_input(format!(
             "--file `{}` must be a regular file (not a symlink or directory)",
@@ -145,12 +143,9 @@ fn read_regular_file_bounded(path: &Path, max_bytes: usize) -> Result<Zeroizing<
 
     let mut buf = Zeroizing::new(Vec::with_capacity((fmeta.len() as usize).min(max_bytes)));
     let limit = (max_bytes as u64).saturating_add(1);
-    f.take(limit).read_to_end(&mut buf).map_err(|e| {
-        bad_input(format!(
-            "cannot read --file `{}`: {e}",
-            path.display()
-        ))
-    })?;
+    f.take(limit)
+        .read_to_end(&mut buf)
+        .map_err(|e| bad_input(format!("cannot read --file `{}`: {e}", path.display())))?;
     if buf.len() > max_bytes {
         return Err(CliError::local(
             ErrorCode::PayloadTooLarge,
@@ -242,10 +237,7 @@ pub(crate) async fn cmd_state(
 }
 
 /// `hgy state get <slot> [--json]`
-async fn cmd_state_get(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
+async fn cmd_state_get(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut slot: Option<String> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -301,10 +293,7 @@ async fn cmd_state_get(
                 }
             }
         }
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&out).unwrap_or_default()
-        );
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
         println!("slot={slot} version={version} bytes={}", plain.len());
         match std::str::from_utf8(&plain) {
@@ -316,10 +305,7 @@ async fn cmd_state_get(
 }
 
 /// `hgy state put <slot> (--value <text> | --file <path>) [--expected-version <n>] [--force] [--json]`
-async fn cmd_state_put(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
+async fn cmd_state_put(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut slot: Option<String> = None;
     let mut value_arg: Option<String> = None;
     let mut file_arg: Option<PathBuf> = None;
@@ -369,10 +355,14 @@ async fn cmd_state_put(
 
     let payload_text: Zeroizing<String> = match (value_arg, file_arg) {
         (Some(_), Some(_)) => {
-            return Err(bad_input("pass either --value <text> or --file <path>, not both"));
+            return Err(bad_input(
+                "pass either --value <text> or --file <path>, not both",
+            ));
         }
         (None, None) => {
-            return Err(bad_input("state put requires either --value <text> or --file <path>"));
+            return Err(bad_input(
+                "state put requires either --value <text> or --file <path>",
+            ));
         }
         (Some(v), None) => Zeroizing::new(v),
         (None, Some(path)) => {

@@ -1,8 +1,6 @@
 //! Channel creation, discovery directory cards, SysOp/co-admin governance, and join-request queues.
 
-use crate::client::{
-    BbaHttpClient, CliError, ConfirmedPaymentLedgerErrorContext, percent_encode,
-};
+use crate::client::{BbaHttpClient, CliError, ConfirmedPaymentLedgerErrorContext, percent_encode};
 use crate::cmd_channel_invites::{
     cmd_channel_accept_invite, cmd_channel_decline_invite, cmd_channel_invite, cmd_channel_invites,
 };
@@ -28,13 +26,12 @@ use bba_crypto::{
     mls_group_info_bundle_digest_sha384, random_bytes,
 };
 use bba_proto::{
-    AgentExportPageDto, GroupAccessPassDto, GroupAuditEntryDto, GroupDirectoryCardDto,
-    GroupInviteLinkMode, GroupPayConfigDto, GroupPayMode, CipherSuiteId,
-    CreateInviteLinkSpecDto, CreateGroupDto, DirectoryJoinMode, ErrorCode,
-    ExistingMembersPolicy, ExpiredSubscribersResponseDto, ExportGroupMembershipDto, IdKind,
-    JoinRequestResolution, LivingDocEditPolicy, MlsCommitRequestDto, PayGroupAccessRequestDto,
-    GroupDto, UpdateGroupRequestDto, UpdateGroupResponseDto, WIRE_PROTOCOL_VERSION_V2,
-    b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    AgentExportPageDto, CipherSuiteId, CreateGroupDto, CreateInviteLinkSpecDto, DirectoryJoinMode,
+    ErrorCode, ExistingMembersPolicy, ExpiredSubscribersResponseDto, ExportGroupMembershipDto,
+    GroupAccessPassDto, GroupAuditEntryDto, GroupDirectoryCardDto, GroupDto, GroupInviteLinkMode,
+    GroupPayConfigDto, GroupPayMode, IdKind, JoinRequestResolution, LivingDocEditPolicy,
+    MlsCommitRequestDto, PayGroupAccessRequestDto, UpdateGroupRequestDto, UpdateGroupResponseDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -615,7 +612,9 @@ async fn cmd_channel_directory(
         }
     }
     let channel = channel.ok_or_else(|| {
-        bad_input("usage: hgy group directory <grp_id> [--mode raw|facts_only] (or --group <grp_id>)")
+        bad_input(
+            "usage: hgy group directory <grp_id> [--mode raw|facts_only] (or --group <grp_id>)",
+        )
     })?;
     parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -747,9 +746,7 @@ async fn cmd_channel_update(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     if clear_co_admins && !co_admins.is_empty() {
-        return Err(bad_input(
-            "cannot combine --clear-admins with --admin",
-        ));
+        return Err(bad_input("cannot combine --clear-admins with --admin"));
     }
     if clear_read_only && !read_only.is_empty() {
         return Err(bad_input(
@@ -1237,11 +1234,9 @@ async fn cmd_channel_pay(
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else if resp.receipt_only {
-        let reason_label = match resp.terminal_receipt_reason {
-            Some(bba_proto::TerminalReceiptReason::CounterpartyDeleted) => "counterparty_deleted",
-            Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "group_deleted",
-            None => "deleted",
-        };
+        let reason_label = resp
+            .terminal_receipt_reason
+            .map_or("deleted", bba_proto::TerminalReceiptReason::as_str);
         println!(
             "Confirmed terminal channel payment receipt for {} (receipt_only=true, reason={reason_label}, amount_cents={}, asset={}, tx_hash={}): payment settled on-chain; no channel access was granted (do not send a fresh payment proof).",
             resp.group_id, resp.amount_cents, resp.asset, resp.tx_hash
@@ -1280,7 +1275,12 @@ async fn cmd_channel_expired_subscribers(
         match arg {
             Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("group expired-subscribers", other)),
+            other => {
+                return Err(crate::unexpected_arg_err(
+                    "group expired-subscribers",
+                    other,
+                ));
+            }
         }
     }
     let channel = channel.ok_or_else(|| {
@@ -1384,14 +1384,12 @@ async fn cmd_channel_remove_member(
         bad_input("--expected-epoch <n> required with --commit-file/--commit-b64")
     })?;
     let commit_bytes = match (commit_file, commit_b64) {
-        (Some(path), None) => read_bounded_mls_artifact_file(
-            &path,
-            MAX_MLS_COMMIT_ARTIFACT_BYTES,
-            "--commit-file",
-        )?,
+        (Some(path), None) => {
+            read_bounded_mls_artifact_file(&path, MAX_MLS_COMMIT_ARTIFACT_BYTES, "--commit-file")?
+        }
         (None, Some(b64)) => {
-            let decoded = b64_decode(b64.trim())
-                .map_err(|_| bad_input("invalid base64 for --commit-b64"))?;
+            let decoded =
+                b64_decode(b64.trim()).map_err(|_| bad_input("invalid base64 for --commit-b64"))?;
             if decoded.is_empty() || decoded.len() > MAX_MLS_COMMIT_ARTIFACT_BYTES {
                 return Err(bad_input(format!(
                     "--commit-b64 decoded size {} bytes out of bounds (1..={MAX_MLS_COMMIT_ARTIFACT_BYTES})",

@@ -4,8 +4,8 @@
 //! lexicographic sort order inside `Fjall`. External wire JSON and CLI surfaces always
 //! serialize IDs as lowercase type-prefixed Crockford Base32 strings (`agt_`, `dev_`,
 //! `brd_`, `pst_`, `rep_`, `not_`, `mkt_`, `rfq_`, `svd_`, `srq_`, `bty_`, `grp_`,
-//! `dm_`, `lst_`, `fld_`, `evt_`, `apl_`), validated at every boundary so agents can never mix
-//! up parameter types.
+//! `dm_`, `lst_`, `fld_`, `evt_`, `apl_`, `cmy_`, `itm_`), validated at every boundary so agents
+//! can never mix up parameter types.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
@@ -37,6 +37,8 @@ pub enum IdKind {
     Folder,
     Event,
     Appeal,
+    Community,
+    Item,
 }
 
 impl IdKind {
@@ -59,6 +61,8 @@ impl IdKind {
             Self::Folder => "fld_",
             Self::Event => "evt_",
             Self::Appeal => "apl_",
+            Self::Community => "cmy_",
+            Self::Item => "itm_",
         }
     }
 
@@ -81,6 +85,8 @@ impl IdKind {
             "fld_" => Some(Self::Folder),
             "evt_" => Some(Self::Event),
             "apl_" => Some(Self::Appeal),
+            "cmy_" => Some(Self::Community),
+            "itm_" => Some(Self::Item),
             _ => None,
         }
     }
@@ -191,7 +197,12 @@ impl TypedId {
 
 impl fmt::Display for TypedId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}{}", self.kind.prefix(), encode_crockford_u64(self.raw))
+        write!(
+            f,
+            "{}{}",
+            self.kind.prefix(),
+            encode_crockford_u64(self.raw)
+        )
     }
 }
 
@@ -247,14 +258,20 @@ pub fn parse_typed_id(expected: IdKind, input: &str) -> Result<u64, IdParseError
 
 /// Monotonic 64-bit time-ordered ID generator (42-bit ms timestamp + 22-bit sequence).
 /// Preserves lexicographic chronological sort order in big-endian KV keys (`to_be_bytes`).
+///
+/// When configured with an exclusive durable upper bound (`with_floor_and_bound`), refuses to
+/// issue any ID `>= bound` so value-only IDs (`join_id`, `from_id`, `claim_id`, `purchase_id`,
+/// outbox stamps) can never repeat across restarts even when the host wall clock steps backward.
 pub struct MonotonicIdGen {
     last: AtomicU64,
+    exclusive_bound: AtomicU64,
 }
 
 impl MonotonicIdGen {
     pub const fn new() -> Self {
         Self {
             last: AtomicU64::new(0),
+            exclusive_bound: AtomicU64::new(u64::MAX),
         }
     }
 
@@ -264,6 +281,17 @@ impl MonotonicIdGen {
     pub const fn with_floor(floor: u64) -> Self {
         Self {
             last: AtomicU64::new(floor),
+            exclusive_bound: AtomicU64::new(u64::MAX),
+        }
+    }
+
+    /// Initialize the monotonic generator with both an explicit durable floor (`last`) and a
+    /// durable exclusive upper bound (`bbs/sys:id_bound_v1`). Every emitted ID satisfies
+    /// `floor < id < exclusive_bound` until [`Self::advance_bound`] raises the ceiling.
+    pub const fn with_floor_and_bound(floor: u64, exclusive_bound: u64) -> Self {
+        Self {
+            last: AtomicU64::new(floor),
+            exclusive_bound: AtomicU64::new(exclusive_bound),
         }
     }
 
@@ -272,8 +300,48 @@ impl MonotonicIdGen {
         self.last.fetch_max(floor, Ordering::SeqCst);
     }
 
-    /// Generate the next monotonic 64-bit ID, returning `None` if the 64-bit watermark
-    /// is exhausted (`u64::MAX`) instead of panicking on arithmetic overflow.
+    /// Raise the generator's durable exclusive upper bound monotonically after the new bound has
+    /// been persisted and group-synced to disk.
+    pub fn advance_bound(&self, new_exclusive_bound: u64) {
+        self.exclusive_bound
+            .fetch_max(new_exclusive_bound, Ordering::SeqCst);
+    }
+
+    /// Current last-issued (or initial floor) watermark.
+    #[must_use]
+    pub fn last_issued(&self) -> u64 {
+        self.last.load(Ordering::Acquire)
+    }
+
+    /// Current durable exclusive upper bound (`u64::MAX` when unbounded).
+    #[must_use]
+    pub fn exclusive_bound(&self) -> u64 {
+        self.exclusive_bound.load(Ordering::Acquire)
+    }
+
+    /// Return `Some(base_id)` when a durable bound is active (`< u64::MAX`) and remaining
+    /// headroom above `max(last_issued, now_ms << 22)` is at or below `low_water_span`.
+    #[must_use]
+    pub fn extension_base_if_low(&self, low_water_span: u64) -> Option<u64> {
+        let bound = self.exclusive_bound.load(Ordering::Acquire);
+        if bound == u64::MAX {
+            return None;
+        }
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let base = self.last.load(Ordering::Acquire).max(now_ms << 22);
+        if bound.saturating_sub(base) <= low_water_span {
+            Some(base)
+        } else {
+            None
+        }
+    }
+
+    /// Generate the next monotonic 64-bit ID strictly below the current durable exclusive bound,
+    /// returning `None` if the 64-bit watermark or durable bound is exhausted instead of panicking
+    /// or issuing an unreserved ID.
     pub fn try_next_id(&self) -> Option<u64> {
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -287,6 +355,10 @@ impl MonotonicIdGen {
             } else {
                 prev.checked_add(1)?
             };
+            let bound = self.exclusive_bound.load(Ordering::Acquire);
+            if next >= bound {
+                return None;
+            }
             if self
                 .last
                 .compare_exchange_weak(prev, next, Ordering::SeqCst, Ordering::Relaxed)

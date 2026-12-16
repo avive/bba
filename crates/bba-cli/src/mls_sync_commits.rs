@@ -22,11 +22,11 @@ use bba_crypto::{
     mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, sha384,
 };
 use bba_proto::{
-    GroupAccessPassDto, GroupDirectoryCardDto, CipherSuiteId, ClaimKeyPackagesRequestDto,
-    ClaimKeyPackagesResponseDto, DirectPayKind, DirectPayReceiptLookupRequestDto,
-    DirectoryJoinMode, ErrorCode, ExternalCommitRequestDto, IdKind, MlsCommitRequestDto,
-    MlsWelcomeUploadDto, PayGroupAccessRequestDto, GroupDto, WIRE_PROTOCOL_VERSION_V2,
-    b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    CipherSuiteId, ClaimKeyPackagesRequestDto, ClaimKeyPackagesResponseDto, DirectPayKind,
+    DirectPayReceiptLookupRequestDto, DirectoryJoinMode, ErrorCode, ExternalCommitRequestDto,
+    GroupAccessPassDto, GroupDirectoryCardDto, GroupDto, IdKind, MlsCommitRequestDto,
+    MlsWelcomeUploadDto, PayGroupAccessRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
+    b64_encode, format_typed_id, parse_typed_id,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
@@ -348,10 +348,7 @@ pub(crate) async fn ensure_channel_join_eligible_before_pay(
     if let Some(tok) = invite_token {
         extra_hdrs.push(("x-bba-invite-token", tok));
     }
-    let gi_path = format!(
-        "/v1/groups/{}/mls/group-info",
-        percent_encode(channel_id)
-    );
+    let gi_path = format!("/v1/groups/{}/mls/group-info", percent_encode(channel_id));
     match client
         .authed_get_json_with_headers_and_cap::<serde_json::Value>(
             &gi_path,
@@ -505,8 +502,7 @@ pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
     retry_without_proof: Option<&str>,
 ) -> Result<String, CliError> {
     let pass_val = serde_json::to_value(pass_resp).unwrap_or_else(|_| serde_json::json!({}));
-    let tx_hash =
-        crate::hooks_runtime::extract_confirmed_tx_hash(pr_hdr, &pass_val, payment_proof);
+    let tx_hash = crate::hooks_runtime::extract_confirmed_tx_hash(pr_hdr, &pass_val, payment_proof);
     if let Some(ref receipt) = pre_pay_receipt
         && let Err(mut err) = receipt.record_confirmed_tx(&tx_hash)
     {
@@ -522,8 +518,8 @@ pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
                 "payment already settled on-chain into a terminal receipt_only response (channel_id={}, tx_hash={tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
                 pass_resp.group_id
             );
-            return Err(err.with_terminal_direct_pay_receipt(
-                TerminalDirectPayReceiptContext {
+            return Err(
+                err.with_terminal_direct_pay_receipt(TerminalDirectPayReceiptContext {
                     receipt_only: true,
                     terminal_receipt_reason: pass_resp.terminal_receipt_reason,
                     receipt_channel_id: None,
@@ -531,8 +527,8 @@ pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
                     tx_hash,
                     access_pass: pass_resp.clone(),
                     payment_response: pr_hdr.map(str::to_string),
-                },
-            ));
+                }),
+            );
         }
         err.body.message = format!(
             "payment already settled on-chain (channel_id={}, tx_hash={tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
@@ -559,11 +555,9 @@ pub(crate) fn build_receipt_only_terminal_error(
     pr_hdr: Option<String>,
     tx_hash: String,
 ) -> CliError {
-    let reason_label = match pass.terminal_receipt_reason {
-        Some(bba_proto::TerminalReceiptReason::CounterpartyDeleted) => "counterparty_deleted",
-        Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "group_deleted",
-        None => "deleted",
-    };
+    let reason_label = pass
+        .terminal_receipt_reason
+        .map_or("deleted", bba_proto::TerminalReceiptReason::as_str);
     let mut err = CliError::local(
         ErrorCode::NotFound,
         format!(
@@ -707,7 +701,9 @@ pub(crate) async fn settle_channel_access_pay(
         Some(retry_without_proof),
     )?;
     if pass_resp.receipt_only {
-        return Err(build_receipt_only_terminal_error(pass_resp, pr_hdr, tx_hash));
+        return Err(build_receipt_only_terminal_error(
+            pass_resp, pr_hdr, tx_hash,
+        ));
     }
     Ok((pass_resp, pr_hdr))
 }
@@ -915,8 +911,8 @@ impl MlsSession {
             match res {
                 Ok((chan_dto, resp_headers)) => {
                     if let (Some(receipt), Some(pay)) = (pre_pay_receipt.take(), pay_opts) {
-                        let out_val =
-                            serde_json::to_value(&chan_dto).unwrap_or_else(|_| serde_json::json!({}));
+                        let out_val = serde_json::to_value(&chan_dto)
+                            .unwrap_or_else(|_| serde_json::json!({}));
                         let pr_hdr = resp_headers
                             .get("payment-response")
                             .and_then(|v| v.to_str().ok())
@@ -1010,12 +1006,8 @@ impl MlsSession {
     ) -> Result<Vec<ClaimedAddTarget>, CliError> {
         let ts = now_unix_ms();
         let nonce = fresh_v2_nonce()?;
-        let sign_bytes = canonical_mls_key_package_claim_v2_bytes(
-            CipherSuiteId::MlDsa87,
-            aid_raw,
-            ts,
-            &nonce,
-        );
+        let sign_bytes =
+            canonical_mls_key_package_claim_v2_bytes(CipherSuiteId::MlDsa87, aid_raw, ts, &nonce);
         let sig = ks
             .device_signer()
             .map_err(keystore_err)?
@@ -1337,12 +1329,7 @@ impl MlsSession {
                     // staged commit immediately so subsequent reads and sends stay unblocked.
                     if self
                         .settle_originating_non_cas_commit_refusal(
-                            client,
-                            ks,
-                            opts,
-                            passphrase,
-                            channel_id,
-                            group,
+                            client, ks, opts, passphrase, channel_id, group,
                         )
                         .await?
                     {
@@ -1483,9 +1470,11 @@ impl MlsSession {
             let rewrapped = if dm_peer_mode {
                 Vec::new()
             } else {
-                self.retry_pending_living_doc_rewraps(client, ks, opts, passphrase, channel_id, true)
-                    .await
-                    .unwrap_or_default()
+                self.retry_pending_living_doc_rewraps(
+                    client, ks, opts, passphrase, channel_id, true,
+                )
+                .await
+                .unwrap_or_default()
             };
             return Ok((
                 CommitGroupResult::from_reconciled_group(channel_id, &group),
@@ -1742,7 +1731,8 @@ impl MlsSession {
                             Self::group_has_agent_leaf(&group, aid_raw)
                         } else {
                             !known_active_devices.get(&aid_raw).is_some_and(|ids| {
-                                ids.iter().any(|&did| !post_leaves.contains(&(aid_raw, did)))
+                                ids.iter()
+                                    .any(|&did| !post_leaves.contains(&(aid_raw, did)))
                             })
                         };
                         if agent_satisfied {
@@ -1800,7 +1790,8 @@ impl MlsSession {
                             Self::group_has_agent_leaf(&group, aid_raw)
                         } else {
                             !known_active_devices.get(&aid_raw).is_some_and(|ids| {
-                                ids.iter().any(|&did| !post_leaves.contains(&(aid_raw, did)))
+                                ids.iter()
+                                    .any(|&did| !post_leaves.contains(&(aid_raw, did)))
                             })
                         };
                         if agent_satisfied {
@@ -1816,9 +1807,8 @@ impl MlsSession {
                         None => current_epoch > initial_epoch,
                     };
                     if advanced_past_prior {
-                        last_result = Some(CommitGroupResult::from_reconciled_group(
-                            channel_id, &group,
-                        ));
+                        last_result =
+                            Some(CommitGroupResult::from_reconciled_group(channel_id, &group));
                     }
                 }
                 Err(err) => {
@@ -2341,12 +2331,7 @@ impl MlsSession {
                     // staged state immediately so reads and sends on the channel stay unblocked.
                     if self
                         .settle_originating_non_cas_commit_refusal(
-                            client,
-                            ks,
-                            opts,
-                            passphrase,
-                            channel_id,
-                            &mut group,
+                            client, ks, opts, passphrase, channel_id, &mut group,
                         )
                         .await?
                     {
@@ -2394,7 +2379,8 @@ impl MlsSession {
                                     "missing group after pending commit reconciliation",
                                 )
                             })?;
-                            if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks)
+                            if self
+                                .apply_staged_doc_pending_marks(channel_id, &staged_pending_marks)
                             {
                                 let _ = self.save(passphrase);
                             }

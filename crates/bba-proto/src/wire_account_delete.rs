@@ -98,6 +98,9 @@ pub enum DirectPayKind {
     DmPaidAskRefund = 2,
     #[cfg_attr(feature = "json-schema", schemars(rename = "group_paid_access"))]
     ChannelPaidAccess = 3,
+    CommunityAdmission = 4,
+    ItemPurchase = 5,
+    ItemRefund = 6,
 }
 
 impl DirectPayKind {
@@ -106,12 +109,21 @@ impl DirectPayKind {
         self as u8
     }
 
+    /// Corresponding `bbs/aph:` account-deletion pending-hold kind (`direct_pay_kind + 2`).
+    #[must_use]
+    pub const fn hold_kind(self) -> u8 {
+        (self as u8) + 2
+    }
+
     #[must_use]
     pub const fn from_u8(raw: u8) -> Option<Self> {
         match raw {
             1 => Some(Self::DmPaidAskSettle),
             2 => Some(Self::DmPaidAskRefund),
             3 => Some(Self::ChannelPaidAccess),
+            4 => Some(Self::CommunityAdmission),
+            5 => Some(Self::ItemPurchase),
+            6 => Some(Self::ItemRefund),
             _ => None,
         }
     }
@@ -123,11 +135,14 @@ impl DirectPayKind {
             Self::DmPaidAskSettle => "dm_paid_ask_settle",
             Self::DmPaidAskRefund => "dm_paid_ask_refund",
             Self::ChannelPaidAccess => "group_paid_access",
+            Self::CommunityAdmission => "community_admission",
+            Self::ItemPurchase => "item_purchase",
+            Self::ItemRefund => "item_refund",
         }
     }
 }
 
-// Stored by numeric discriminant (1, 2, 3) in non-human-readable binary codecs so key bytes and
+// Stored by numeric discriminant (1..=6) in non-human-readable binary codecs so key bytes and
 // stored values agree and future enum gaps stay stable; JSON uses the canonical snake_case words.
 impl Serialize for DirectPayKind {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -147,12 +162,18 @@ impl<'de> Deserialize<'de> for DirectPayKind {
                 "dm_paid_ask_settle" => Ok(Self::DmPaidAskSettle),
                 "dm_paid_ask_refund" => Ok(Self::DmPaidAskRefund),
                 "group_paid_access" => Ok(Self::ChannelPaidAccess),
+                "community_admission" => Ok(Self::CommunityAdmission),
+                "item_purchase" => Ok(Self::ItemPurchase),
+                "item_refund" => Ok(Self::ItemRefund),
                 other => Err(serde::de::Error::unknown_variant(
                     other,
                     &[
                         "dm_paid_ask_settle",
                         "dm_paid_ask_refund",
                         "group_paid_access",
+                        "community_admission",
+                        "item_purchase",
+                        "item_refund",
                     ],
                 )),
             }
@@ -166,7 +187,7 @@ impl<'de> Deserialize<'de> for DirectPayKind {
 }
 
 /// Why an already-settled direct `x402` payment reconciled as a confirmed receipt-only record
-/// without granting live DM thread or group access.
+/// without granting live DM thread, group, community, or item access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -174,6 +195,7 @@ pub enum TerminalReceiptReason {
     CounterpartyDeleted,
     #[serde(rename = "group_deleted")]
     ChannelDeleted,
+    CommunityDeleted,
 }
 
 impl TerminalReceiptReason {
@@ -183,6 +205,7 @@ impl TerminalReceiptReason {
         match self {
             Self::CounterpartyDeleted => "counterparty_deleted",
             Self::ChannelDeleted => "group_deleted",
+            Self::CommunityDeleted => "community_deleted",
         }
     }
 }

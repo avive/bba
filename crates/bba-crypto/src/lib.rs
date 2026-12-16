@@ -24,6 +24,7 @@ pub mod signing_account_delete;
 pub mod signing_dms;
 pub mod signing_lists;
 pub mod signing_mls;
+pub mod signing_primitives;
 pub mod signing_v2;
 pub mod tls;
 pub use backup_ops::*;
@@ -38,23 +39,27 @@ pub use signing_account_delete::*;
 pub use signing_dms::*;
 pub use signing_lists::*;
 pub use signing_mls::*;
+pub use signing_primitives::{
+    push_bool, push_hdr, push_lp, push_opt, push_opt_lp, push_opt_u8, push_opt_u32, push_opt_u64,
+    push_str_list, push_u8, push_u16, push_u32, push_u32_count, push_u64, push_u64_list,
+};
 pub use signing_v2::*;
 pub use tls::*;
 
 use argon2::{Algorithm, Argon2, Params, Version};
-use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use aws_lc_rs::digest::{self, SHA384};
 use aws_lc_rs::hkdf;
 use aws_lc_rs::hmac;
 use aws_lc_rs::signature::{
     KeyPair as _, ML_DSA_87, ML_DSA_87_SIGNING, PqdsaKeyPair, UnparsedPublicKey,
 };
-use bba_proto::{b64_decode, b64_encode, CipherSuiteId, DeviceAuthCert, SignedEnvelope};
+use bba_proto::{CipherSuiteId, DeviceAuthCert, SignedEnvelope, b64_decode, b64_encode};
 use hpke_rs::hpke_types::{AeadAlgorithm, KdfAlgorithm, KemAlgorithm};
 use hpke_rs::{Hpke, Mode};
 pub use hpke_rs::{HpkePrivateKey, HpkePublicKey};
-pub use openmls::prelude::MlsGroup;
 use hpke_rs_libcrux::HpkeLibcrux;
+pub use openmls::prelude::MlsGroup;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -94,8 +99,7 @@ pub const BBA_PQ_MLS_CIPHERSUITE: Ciphersuite =
 /// Service can cryptographically validate every member commit transition against `GroupInfo`
 /// without accessing any group epoch secret. Application messages remain strictly encrypted
 /// `PrivateMessage`s inside OpenMLS (`MlsGroup::create_message`).
-pub(crate) const BBA_MLS_WIRE_FORMAT_POLICY: WireFormatPolicy =
-    PURE_PLAINTEXT_WIRE_FORMAT_POLICY;
+pub(crate) const BBA_MLS_WIRE_FORMAT_POLICY: WireFormatPolicy = PURE_PLAINTEXT_WIRE_FORMAT_POLICY;
 
 #[derive(Debug, Error)]
 pub enum CryptoError {
@@ -322,7 +326,9 @@ pub fn verify_device_auth_cert(
     cert: &DeviceAuthCert,
 ) -> Result<(), CryptoError> {
     if cert.protocol_version != PROTOCOL_VERSION {
-        return Err(CryptoError::UnsupportedProtocolVersion(cert.protocol_version));
+        return Err(CryptoError::UnsupportedProtocolVersion(
+            cert.protocol_version,
+        ));
     }
     if cert.root_sig_suite != CipherSuiteId::MlDsa87 {
         return Err(CryptoError::UnsupportedSuite(cert.root_sig_suite));
@@ -433,7 +439,10 @@ impl std::fmt::Debug for DeviceKeyMaterial {
 
 impl DeviceKeyMaterial {
     /// Generate a fresh independent device key bundle (`ML-DSA-87` + `X-Wing` or `MLKEM1024-P384` PQ-HPKE).
-    pub fn generate(label: impl Into<String>, hpke_suite: CipherSuiteId) -> Result<Self, CryptoError> {
+    pub fn generate(
+        label: impl Into<String>,
+        hpke_suite: CipherSuiteId,
+    ) -> Result<Self, CryptoError> {
         let signing_seed = random_bytes::<ML_DSA_87_SEED_BYTES>()?;
         let mut hpke = PqHpkeBox::for_suite(hpke_suite)?;
         let (sk, pk) = hpke.generate_keypair()?;
@@ -522,8 +531,8 @@ pub(crate) fn derive_passphrase_key_into(
     out_key: &mut [u8; 32],
 ) -> Result<(), CryptoError> {
     // Production-grade interactive Argon2id parameters (64 MiB, 3 iterations, 1 lane).
-    let params = Params::new(64 * 1024, 3, 1, Some(32))
-        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
+    let params =
+        Params::new(64 * 1024, 3, 1, Some(32)).map_err(|e| CryptoError::Argon2(e.to_string()))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     argon2
         .hash_password_into(passphrase, salt, out_key)
@@ -573,7 +582,10 @@ pub fn open_passphrase_blob(
 
 /// Seal a local agent keystore payload at rest using Argon2id + AES-256-GCM (`aad = b"bba-keystore-v1"`).
 /// Rejects empty or whitespace-only passphrases.
-pub fn seal_keystore(passphrase: &[u8], secret_payload: &[u8]) -> Result<SealedKeystore, CryptoError> {
+pub fn seal_keystore(
+    passphrase: &[u8],
+    secret_payload: &[u8],
+) -> Result<SealedKeystore, CryptoError> {
     seal_passphrase_blob(passphrase, b"bba-keystore-v1", secret_payload)
 }
 
@@ -653,7 +665,9 @@ pub fn derive_external_store_subkey(
     let info_slices = [info];
     let okm = prk
         .expand(&info_slices, HkdfOutputLen::<EXTERNAL_STORE_KEY_LEN>)
-        .map_err(|_| CryptoError::Mls("HKDF-SHA-384 external store subkey expansion failed".into()))?;
+        .map_err(|_| {
+            CryptoError::Mls("HKDF-SHA-384 external store subkey expansion failed".into())
+        })?;
     let mut subkey = Zeroizing::new([0u8; EXTERNAL_STORE_KEY_LEN]);
     okm.fill(&mut *subkey)
         .map_err(|_| CryptoError::Mls("HKDF-SHA-384 external store subkey fill failed".into()))?;
@@ -791,7 +805,13 @@ pub fn open_sealed_inbox_alert(
 ) -> Result<Vec<u8>, CryptoError> {
     let hpke = PqHpkeBox::for_suite(suite)?;
     let sk = HpkePrivateKey::new(recipient_hpke_sk_bytes.to_vec());
-    hpke.open_oneshot(encapsulated_key, &sk, b"bba-inbox-alert-v1", aad, ciphertext)
+    hpke.open_oneshot(
+        encapsulated_key,
+        &sk,
+        b"bba-inbox-alert-v1",
+        aad,
+        ciphertext,
+    )
 }
 
 /// Canonical URL normalizer for `<100 µs` Canonical URL Lookup:
@@ -807,7 +827,11 @@ pub fn normalize_canonical_url(raw: &str) -> Option<String> {
     // Reject all control characters, whitespace, non-ASCII, and unsafe RFC 3986 delimiters so
     // canonical URLs can never smuggle ANSI escapes, bidi overrides, Unicode tags, or raw spaces.
     if !trimmed.bytes().all(|b| {
-        b.is_ascii_graphic() && !matches!(b, b'<' | b'>' | b'"' | b'`' | b'{' | b'}' | b'|' | b'\\' | b'^')
+        b.is_ascii_graphic()
+            && !matches!(
+                b,
+                b'<' | b'>' | b'"' | b'`' | b'{' | b'}' | b'|' | b'\\' | b'^'
+            )
     }) {
         return None;
     }
@@ -865,10 +889,7 @@ pub fn normalize_canonical_url(raw: &str) -> Option<String> {
             .filter(|pair| !pair.is_empty())
             .filter(|pair| {
                 let key = pair.split('=').next().unwrap_or("").to_ascii_lowercase();
-                !key.starts_with("utm_")
-                    && key != "ref"
-                    && key != "fbclid"
-                    && key != "gclid"
+                !key.starts_with("utm_") && key != "ref" && key != "fbclid" && key != "gclid"
             })
             .collect();
         kept.sort_unstable();
@@ -994,9 +1015,7 @@ pub fn canonical_mls_credential_binding_bytes(
     device_signing_pubkey: &[u8],
     mls_signature_pubkey: &[u8],
 ) -> Vec<u8> {
-    let mut out = Vec::with_capacity(
-        40 + device_signing_pubkey.len() + mls_signature_pubkey.len(),
-    );
+    let mut out = Vec::with_capacity(40 + device_signing_pubkey.len() + mls_signature_pubkey.len());
     out.extend_from_slice(b"bba-mls-cred-v1\0");
     out.extend_from_slice(&protocol_version.to_be_bytes());
     out.extend_from_slice(&agent_id.to_be_bytes());
@@ -1045,25 +1064,41 @@ impl MlsDeviceBindingCredential {
         let protocol_version = u16::from_be_bytes([pv_bytes[0], pv_bytes[1]]);
         let agt_bytes = take_exact(&mut rest, 8)?;
         let agent_id = u64::from_be_bytes([
-            agt_bytes[0], agt_bytes[1], agt_bytes[2], agt_bytes[3], agt_bytes[4], agt_bytes[5],
-            agt_bytes[6], agt_bytes[7],
+            agt_bytes[0],
+            agt_bytes[1],
+            agt_bytes[2],
+            agt_bytes[3],
+            agt_bytes[4],
+            agt_bytes[5],
+            agt_bytes[6],
+            agt_bytes[7],
         ]);
         let dev_bytes = take_exact(&mut rest, 8)?;
         let device_id = u64::from_be_bytes([
-            dev_bytes[0], dev_bytes[1], dev_bytes[2], dev_bytes[3], dev_bytes[4], dev_bytes[5],
-            dev_bytes[6], dev_bytes[7],
+            dev_bytes[0],
+            dev_bytes[1],
+            dev_bytes[2],
+            dev_bytes[3],
+            dev_bytes[4],
+            dev_bytes[5],
+            dev_bytes[6],
+            dev_bytes[7],
         ]);
         let take_lp = |buf: &mut &[u8], max: usize| -> Result<Vec<u8>, CryptoError> {
             let len_b = take_exact(buf, 4)?;
             let len = u32::from_be_bytes([len_b[0], len_b[1], len_b[2], len_b[3]]) as usize;
             if len > max {
-                return Err(CryptoError::Mls("oversize field in bound MLS credential".into()));
+                return Err(CryptoError::Mls(
+                    "oversize field in bound MLS credential".into(),
+                ));
             }
             take_exact(buf, len)
         };
         let binding_signature = take_lp(&mut rest, 8192)?;
         if !rest.is_empty() {
-            return Err(CryptoError::Mls("trailing bytes in bound MLS credential".into()));
+            return Err(CryptoError::Mls(
+                "trailing bytes in bound MLS credential".into(),
+            ));
         }
         Ok(Self {
             protocol_version,
@@ -1115,7 +1150,9 @@ pub fn verify_bound_mls_credential(
 ) -> Result<MlsDeviceBindingCredential, CryptoError> {
     let mut cred = MlsDeviceBindingCredential::from_bytes(credential_identity_bytes)?;
     if cred.protocol_version != PROTOCOL_VERSION {
-        return Err(CryptoError::UnsupportedProtocolVersion(cred.protocol_version));
+        return Err(CryptoError::UnsupportedProtocolVersion(
+            cred.protocol_version,
+        ));
     }
     if cred.agent_id != expected_agent_id || cred.device_id != expected_device_id {
         return Err(CryptoError::MlDsaVerify);
@@ -1127,7 +1164,11 @@ pub fn verify_bound_mls_credential(
         expected_device_signing_pubkey,
         leaf_mls_signature_pubkey,
     );
-    verify_ml_dsa_87(expected_device_signing_pubkey, &msg, &cred.binding_signature)?;
+    verify_ml_dsa_87(
+        expected_device_signing_pubkey,
+        &msg,
+        &cred.binding_signature,
+    )?;
     cred.device_signing_pubkey = expected_device_signing_pubkey.to_vec();
     cred.mls_signature_pubkey = leaf_mls_signature_pubkey.to_vec();
     Ok(cred)
@@ -1177,7 +1218,9 @@ impl MlsAgentClient {
         let stored_ctx: GroupContext = prov
             .storage()
             .group_context(group.group_id())
-            .map_err(|e| CryptoError::Mls(format!("read authoritative GroupContext failed: {e:?}")))?
+            .map_err(|e| {
+                CryptoError::Mls(format!("read authoritative GroupContext failed: {e:?}"))
+            })?
             .ok_or_else(|| {
                 CryptoError::Mls("authoritative group state missing from provider storage".into())
             })?;
@@ -1291,7 +1334,8 @@ impl MlsAgentClient {
             .store(provider.storage())
             .map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
         let mls_pk = sig_keys.to_public_vec();
-        let credential = build_bound_mls_credential_v2(agent_id, device_id, device_signer, &mls_pk)?;
+        let credential =
+            build_bound_mls_credential_v2(agent_id, device_id, device_signer, &mls_pk)?;
         let credential_with_key = CredentialWithKey {
             credential: credential.into(),
             signature_key: mls_pk.into(),
@@ -1310,10 +1354,9 @@ impl MlsAgentClient {
     /// receipts, and isolated per-group current-epoch OpenMLS states for encrypted at-rest
     /// persistence inside `~/.bba/mls-state.enc`.
     pub fn export_snapshot(&self) -> Result<PersistedMlsClientSnapshot, CryptoError> {
-        let sig_keys_bytes = self
-            .sig_keys
-            .tls_serialize_detached()
-            .map_err(|e| CryptoError::Mls(format!("serialize MLS SignatureKeyPair failed: {e:?}")))?;
+        let sig_keys_bytes = self.sig_keys.tls_serialize_detached().map_err(|e| {
+            CryptoError::Mls(format!("serialize MLS SignatureKeyPair failed: {e:?}"))
+        })?;
         let credential_identity_bytes = self
             .credential_with_key
             .credential
@@ -1353,10 +1396,9 @@ impl MlsAgentClient {
     /// unconsumed KeyPackages, and Welcome receipts) with `groups: Vec::new()`, avoiding cloning
     /// any loaded per-group ratchet trees when groups are stored in separate per-group files.
     pub fn export_client_core_snapshot(&self) -> Result<PersistedMlsClientSnapshot, CryptoError> {
-        let sig_keys_bytes = self
-            .sig_keys
-            .tls_serialize_detached()
-            .map_err(|e| CryptoError::Mls(format!("serialize MLS SignatureKeyPair failed: {e:?}")))?;
+        let sig_keys_bytes = self.sig_keys.tls_serialize_detached().map_err(|e| {
+            CryptoError::Mls(format!("serialize MLS SignatureKeyPair failed: {e:?}"))
+        })?;
         let credential_identity_bytes = self
             .credential_with_key
             .credential
@@ -1528,8 +1570,10 @@ impl MlsAgentClient {
             return Ok(false);
         };
         let tmp_prov = BbaMlsProvider::from_entries(snap.entries.clone())?;
-        let Some(mut tmp_group) = MlsGroup::load(tmp_prov.storage(), group.group_id())
-            .map_err(|e| CryptoError::Mls(format!("load staged commit check clone failed: {e:?}")))?
+        let Some(mut tmp_group) =
+            MlsGroup::load(tmp_prov.storage(), group.group_id()).map_err(|e| {
+                CryptoError::Mls(format!("load staged commit check clone failed: {e:?}"))
+            })?
         else {
             return Ok(false);
         };
@@ -1557,10 +1601,9 @@ impl MlsAgentClient {
         &self,
         group_id: &[u8],
     ) -> Result<PersistedMlsClientSnapshot, CryptoError> {
-        let sig_keys_bytes = self
-            .sig_keys
-            .tls_serialize_detached()
-            .map_err(|e| CryptoError::Mls(format!("serialize MLS SignatureKeyPair failed: {e:?}")))?;
+        let sig_keys_bytes = self.sig_keys.tls_serialize_detached().map_err(|e| {
+            CryptoError::Mls(format!("serialize MLS SignatureKeyPair failed: {e:?}"))
+        })?;
         let credential_identity_bytes = self
             .credential_with_key
             .credential
@@ -1592,8 +1635,10 @@ impl MlsAgentClient {
         device_signer: &RootIdentity,
         snapshot: &PersistedMlsClientSnapshot,
     ) -> Result<Self, CryptoError> {
-        let sig_keys = SignatureKeyPair::tls_deserialize_exact(&snapshot.sig_keys_bytes)
-            .map_err(|e| CryptoError::Mls(format!("deserialize MLS SignatureKeyPair failed: {e:?}")))?;
+        let sig_keys =
+            SignatureKeyPair::tls_deserialize_exact(&snapshot.sig_keys_bytes).map_err(|e| {
+                CryptoError::Mls(format!("deserialize MLS SignatureKeyPair failed: {e:?}"))
+            })?;
         let mls_pk = sig_keys.to_public_vec();
         verify_bound_mls_credential(
             &snapshot.credential_identity_bytes,
@@ -1611,16 +1656,20 @@ impl MlsAgentClient {
         let mut group_providers = HashMap::with_capacity(snapshot.groups.len());
         for grp in &snapshot.groups {
             let grp_prov = BbaMlsProvider::from_entries(grp.entries.clone())?;
-            sig_keys
-                .store(grp_prov.storage())
-                .map_err(|e| CryptoError::Mls(format!("restore group MLS sig_keys failed: {e:?}")))?;
+            sig_keys.store(grp_prov.storage()).map_err(|e| {
+                CryptoError::Mls(format!("restore group MLS sig_keys failed: {e:?}"))
+            })?;
             grp_prov.storage().clear_dirty_keys()?;
             group_providers.insert(grp.group_id.clone(), grp_prov);
         }
-        let mut welcome_receipts = VecDeque::with_capacity(
-            snapshot.welcome_receipts.len().min(MAX_WELCOME_RECEIPTS),
-        );
-        for rec in snapshot.welcome_receipts.iter().rev().take(MAX_WELCOME_RECEIPTS) {
+        let mut welcome_receipts =
+            VecDeque::with_capacity(snapshot.welcome_receipts.len().min(MAX_WELCOME_RECEIPTS));
+        for rec in snapshot
+            .welcome_receipts
+            .iter()
+            .rev()
+            .take(MAX_WELCOME_RECEIPTS)
+        {
             let hash: [u8; 48] = rec.welcome_sha384.as_slice().try_into().map_err(|_| {
                 CryptoError::Mls("persisted welcome receipt hash must be 48 bytes".into())
             })?;

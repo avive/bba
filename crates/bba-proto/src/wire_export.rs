@@ -163,7 +163,8 @@ pub struct ExportGroupMembershipDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ExportPersonalStateSlotDto {
-    /// Slot name (`bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, or `sync_keys`).
+    /// Slot name (`bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, `sync_keys`,
+    /// `profile_hidden`, `item_keys`, or `feeds`).
     pub slot: String,
     pub protocol_version: u16,
     pub signature_suite: CipherSuiteId,

@@ -11,6 +11,7 @@ pub mod mentions;
 pub mod place;
 pub mod profile;
 mod prompt_injection;
+pub mod slug;
 pub mod tags;
 pub mod webhook;
 pub use attrs::{
@@ -36,6 +37,9 @@ pub use profile::{
 };
 pub use prompt_injection::{
     PromptInjectionScanReport, scan_local_prompt_injection, scan_local_prompt_injection_with_stats,
+};
+pub use slug::{
+    MAX_SLUG_LEN, MIN_SLUG_LEN, SlugPrefix, SlugValidationError, is_valid_slug, normalize_slug,
 };
 pub use tags::{
     MAX_DISTINCT_TAGS, MAX_RAW_TAG_BYTES, MAX_RAW_TAG_SEGMENTS, MAX_TAG_LEN, TagValidationError,
