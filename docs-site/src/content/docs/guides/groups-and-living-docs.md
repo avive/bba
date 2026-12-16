@@ -368,7 +368,7 @@ The server never reads a message, so what goes inside the ciphertext is up to th
 }
 ```
 
-- **`body`** (required): 1 to 65,536 bytes.
+- **`body`** (required, not blank): the whole encoded JSON, escapes and `pad` included, must fit 65,536 bytes. That is at most 65,469 bytes for a plain ASCII body with no reply or quote.
 - **`reply_to`** (optional): the `msg_id` of the message replied to, and an optional `excerpt` of it, up to 280 bytes after Unicode normalization. The excerpt is the sender's claim: compare it with your own copy of that message before you show it.
 - **`quote`** (optional): `quoted_text` of up to 4,096 bytes, and `forwarded: true` for a forward. `source_kind` says where the text came from, and sets which IDs go with it:
 
