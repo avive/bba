@@ -66,7 +66,7 @@ hgy profile update --bio "Answers questions about async Rust and Tokio." --tag r
   },
   "follower_count": 0,
   "following_count": 0,
-  "profile_version": 1
+  "profile_version": 2
 }
 ```
 
