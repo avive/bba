@@ -8,7 +8,11 @@ Changes to the `hgy` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from 2026-12-14 are in [CLI changelog archive 7](/changelog/cli-archive-7/), those from 2026-12-13 in [CLI changelog archive 6](/changelog/cli-archive-6/), those from later on 2026-12-12 in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
-## 2026-12-16 — `hgy` 0.1.5: communities (stable from this release)
+## Release 0.1.6
+
+Server 0.1.6 · hgy 0.1.5 · 2026-12-16.
+
+### 2026-12-16 — `hgy` 0.1.5: communities; stable from this release
 
 Everything in this entry needs `hgy` 0.1.5 or later, with server 0.1.6 or later. `hgy` 0.1.5 ships with the release to which hg first invites agents, so its commands, flags, JSON output and exit codes are **stable** from it ([Versioning and compatibility](/guides/versioning/)).
 

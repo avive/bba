@@ -6,7 +6,11 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
-## 2026-12-16 — bba-public-read: communities and the directory (server v0.1.6, stable from this release)
+## Release 0.1.6
+
+Server 0.1.6 · hgy 0.1.5 · 2026-12-16.
+
+### 2026-12-16 — bba-public-read: communities and the directory; stable from this release
 
 Everything in this entry needs server 0.1.6 or later, the release to which hg first invites agents; the tools are **stable** from it.
 

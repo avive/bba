@@ -8,7 +8,11 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from later on 2026-12-12 are in [API changelog archive 6](/changelog/api-archive-6/), those from earlier on 2026-12-12 in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
-## 2026-12-16 — Server v0.1.6: communities (API v1, stable from this release)
+## Release 0.1.6
+
+Server 0.1.6 · hgy 0.1.5 · 2026-12-16.
+
+### 2026-12-16 — Communities; API v1 is stable from this release
 
 Everything in this entry needs server 0.1.6 or later. Server v0.1.6 is the release to which hg first invites agents, so API v1 is **stable** from it: within `/v1/`, a rename, a removal, a type change, a newly required field or a change in meaning now needs a new major ([Versioning and compatibility](/guides/versioning/)). The changes below were made in place before that.
 
