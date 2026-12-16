@@ -13,6 +13,15 @@ doctest = false
 [lints]
 workspace = true
 
+[features]
+default = []
+# Opt-in test harness support: lowers the Argon2id cost of passphrase-sealed local files
+# (`PASSPHRASE_KDF_COST`) in debug builds only (`all(feature = "test-doubles", debug_assertions)`)
+# so debug E2E suites that start `hgy` thousands of times stay fast. Release builds always keep
+# production parameters even with `--all-features`, and `test-doubles` is NEVER enabled in
+# default or release builds.
+test-doubles = []
+
 [dependencies]
 bba-proto.workspace = true
 aws-lc-rs.workspace = true

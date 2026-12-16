@@ -25,8 +25,12 @@ default = []
 # Opt-in test harness support allowing E2E harnesses (such as the live docs guide runner)
 # to point `hgy`'s OS passwd-home floor at an isolated temp directory via `BBA_TEST_PASSWD_HOME`
 # without mutating the host user's `~/.config/hgy/hooks.toml` or `/etc/hgy/hooks.toml`.
+# It also turns on `bba-crypto/test-doubles`, which lowers the Argon2id cost for the keystore
+# and the other passphrase-sealed files in debug builds only (`debug_assertions`); release builds
+# always keep production parameters even with `--all-features`, and a debug test build's files
+# open only in debug test builds.
 # NEVER enabled in default or release builds.
-test-doubles = []
+test-doubles = ["bba-crypto/test-doubles"]
 
 [dependencies]
 bba-proto.workspace = true

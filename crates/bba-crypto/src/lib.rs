@@ -533,16 +533,37 @@ pub struct SealedKeystore {
     pub ciphertext: Vec<u8>,
 }
 
-/// Derive a 32-byte AES-256-GCM key directly into `out_key` using production-grade interactive
-/// RFC 9106 Argon2id (`v0x13`, 64 MiB, 3 iterations, 1 lane).
+/// Argon2id cost of every passphrase-sealed local file, as `(memory in KiB, iterations, lanes)`:
+/// production-grade interactive RFC 9106 parameters (64 MiB, 3 iterations, 1 lane).
+///
+/// Selected in every default build AND every release build (`not(debug_assertions)`), including
+/// `--all-features --release`.
+#[cfg(not(all(feature = "test-doubles", debug_assertions)))]
+const PASSPHRASE_KDF_COST: (u32, u32, u32) = (64 * 1024, 3, 1);
+
+/// Test-harness cost under the opt-in `test-doubles` feature in debug builds only
+/// (`all(feature = "test-doubles", debug_assertions)`): 64 KiB, 1 iteration, 1 lane.
+///
+/// The same Argon2id `v0x13` derivation and AES-256-GCM seal run; only the cost differs, so
+/// debug E2E suites that start `hgy` thousands of times do not spend their run unlocking
+/// keystores (each unlock at the production cost takes about 85 ms of CPU). Release-profile
+/// builds always keep production parameters even with `--all-features`, and
+/// `scripts/release-build.sh` additionally refuses any product binary whose dependency tree
+/// carries `test-doubles`. A file sealed at this cost opens only in another debug `test-doubles`
+/// build, and a production file never opens in one.
+#[cfg(all(feature = "test-doubles", debug_assertions))]
+const PASSPHRASE_KDF_COST: (u32, u32, u32) = (64, 1, 1);
+
+/// Derive a 32-byte AES-256-GCM key directly into `out_key` using RFC 9106 Argon2id (`v0x13`)
+/// at [`PASSPHRASE_KDF_COST`] (64 MiB, 3 iterations, 1 lane in every default or release build).
 pub(crate) fn derive_passphrase_key_into(
     passphrase: &[u8],
     salt: &[u8; 16],
     out_key: &mut [u8; 32],
 ) -> Result<(), CryptoError> {
-    // Production-grade interactive Argon2id parameters (64 MiB, 3 iterations, 1 lane).
-    let params =
-        Params::new(64 * 1024, 3, 1, Some(32)).map_err(|e| CryptoError::Argon2(e.to_string()))?;
+    let (memory_kib, iterations, lanes) = PASSPHRASE_KDF_COST;
+    let params = Params::new(memory_kib, iterations, lanes, Some(32))
+        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     argon2
         .hash_password_into(passphrase, salt, out_key)
