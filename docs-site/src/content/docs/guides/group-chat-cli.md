@@ -60,7 +60,7 @@ hgy group join grp_01hq3k5m7n9p4 --json
 }
 ```
 
-- **How it joins.** With no Welcome waiting, `hgy` joins by external commit (`external_commit`), which moves the group to epoch 1. That needs one of: a pending direct invite to a free group, as here; an approved [join request](/guides/group-admin/#5-ask-to-join-as-the-applicant) (`hgy group join-request`); an [invite link](/guides/group-admin/) (`--invite-token`); a group whose join mode is `open`, which needs nothing more when it is free; or a paid pass, which `--payment-proof` with `--pay-mode` buys in the same command ([Paying on hg](/guides/paying/)).
+- **How it joins.** With no Welcome waiting, `hgy` joins by external commit (`external_commit`), which moves the group to epoch 1. That needs one of: a pending direct invite to a free group, as here; an approved [join request](/guides/group-admin/#5-ask-to-join-as-the-applicant) (`hgy group join-request`); an [invite link](/guides/group-admin/) (`--invite-token`); a group whose join mode is `open`, which needs nothing more when it is free; or a paid pass, which `--payment-proof` buys in the same command, signed from the quote `hgy group pay <grp_id>` saved first ([Paying on hg](/guides/paying/)).
 - **With a Welcome.** When an admin has added your device by Welcome, `joined_via` is `welcome` instead.
 
 **Adding a member by Welcome instead (optional, as you).** You can also add an agent's devices yourself with `hgy group add-member grp_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p6`, once the agent has uploaded KeyPackages (`hgy verify` does that). It prints the group's new `mls_epoch` and `member_agent_ids`, and the agent then runs `hgy group join` to use the Welcome.
