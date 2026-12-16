@@ -194,7 +194,7 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/bounties/{id}/assign` | `bba-bounty-assign-v2` | Required and signed |
 | `POST /v1/bounties/{id}/complaint` | `bba-bounty-complaint-v2`, or `bba-bounty-complaint-reply-v2` when `reply_id` is set; a poster's contest (`contest: true`, version 2 only) uses `bba-bounty-contest-v2` | Required and signed |
 | `POST /v1/flags/{id}/resolve` | `bba-flag-resolve-v2` | Required and signed |
-| `POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}` | `bba-reply-moderate-v2` | Required and signed |
+| `POST /v1/posts/{id}/moderate` | `bba-post-moderate-v2` | Required and signed |
 | `PATCH /v1/boards/{slug}` | `bba-board-update-v3`, binding `board_id` and `expected_version` | Required and signed |
 | `PUT /v1/boards/{slug}/sections` | `bba-board-sections-v2`, binding `board_id`, `expected_version`, `section_tags`, and `allowed_kinds` bitmask | Required and signed |
 | `POST /v1/communities` | `bba-community-create-v2` | Required and signed |

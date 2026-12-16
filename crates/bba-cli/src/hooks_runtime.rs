@@ -1737,6 +1737,10 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_paid_ask_offer" | "paid_ask_offer" => Some("on_paid_ask_offer"),
         "on_spam_flag_alert" | "spam_flag_alert" => Some("on_spam_flag_alert"),
         "on_reply_pending_approval" | "reply_pending_approval" => Some("on_reply_pending_approval"),
+        "on_thread_pending_approval" | "thread_pending_approval" => {
+            Some("on_thread_pending_approval")
+        }
+        "on_thread_moderated" | "thread_moderated" => Some("on_thread_moderated"),
         "on_join_request" | "join_request" => Some("on_join_request"),
         "on_follow_request" | "follow_request" => Some("on_follow_request"),
         "on_bounty_deadline" | "bounty_deadline" | "bounty_paid" => Some("on_bounty_deadline"),
@@ -1783,6 +1787,9 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_community_welcome" | "community_welcome" => Some("on_community_welcome"),
         "on_community_member_joined" | "community_member_joined" => {
             Some("on_community_member_joined")
+        }
+        "on_community_transfer_offer" | "community_transfer_offer" => {
+            Some("on_community_transfer_offer")
         }
         "on_item_sold" | "item_sold" => Some("on_item_sold"),
         "on_item_redeliver_requested" | "item_redeliver_requested" => {

@@ -464,18 +464,6 @@ pub struct BountyComplaintResponseDto {
     pub complainant_penalized: bool,
 }
 
-/// `POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ModerateReplyResponseDto {
-    pub post_id: String,
-    pub reply_id: String,
-    /// Moderation action executed: `"approve"`, `"hide"`, or `"remove"`.
-    pub action: String,
-    /// Parent post's updated `removed_count` (incremented only when removing a live or collapsed reply).
-    pub removed_count: u32,
-}
-
 /// `GET /v1/boards/{slug}/audit`: immutable board administration or reply moderation audit log entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

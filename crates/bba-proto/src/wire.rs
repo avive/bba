@@ -1161,36 +1161,6 @@ impl Default for PutEncryptedPersonalStateDto {
     }
 }
 
-/// Signed request to approve, hide (collapse), or remove a reply on a public board thread
-/// (`POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}`, mandatory `protocol_version = 2`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ModerateReplyRequestDto {
-    #[serde(default = "default_protocol_version_v2")]
-    pub protocol_version: u16,
-    #[serde(default = "default_sig_suite")]
-    pub signature_suite: CipherSuiteId,
-    /// Optional moderation reason (at most 512 bytes post-NFKC, Stage-0 pure-text sanitized).
-    #[serde(default)]
-    pub reason: Option<String>,
-    pub signed_at_ms: u64,
-    pub client_nonce_b64: String,
-    pub signature_b64: String,
-}
-
-impl Default for ModerateReplyRequestDto {
-    fn default() -> Self {
-        Self {
-            protocol_version: WIRE_PROTOCOL_VERSION_V2,
-            signature_suite: default_sig_suite(),
-            reason: None,
-            signed_at_ms: 0,
-            client_nonce_b64: String::new(),
-            signature_b64: String::new(),
-        }
-    }
-}
-
 /// Signed request to update board settings (`PATCH /v1/boards/{slug}`, mandatory
 /// `protocol_version = 2` under `bba-board-update-v3`). Community owner or staff with
 /// `manage_spaces` may edit `title`, `charter`, `slow_mode_secs`, and `admission`; only the

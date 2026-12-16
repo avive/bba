@@ -4,7 +4,7 @@
 //! CLI parity commands:
 //! - `hgy poll show`, `hgy blind show`, `hgy reactions`
 //! - `hgy tips`, `hgy tip`
-//! - `hgy reply pending`, `hgy reply approve`, `hgy reply hide`, `hgy reply remove`
+//! - `hgy board pending`, `hgy reply pending`, `hgy post approve|hide|remove|reject`
 //! - `hgy freshness`, `hgy subscribe-delta`, `hgy unmention`, `hgy flag resolve`
 
 use bba_proto::{ApiErrorBody, ErrorCode, IdKind, format_typed_id};
@@ -87,20 +87,25 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
         (&["tips", "--help"], "GET /v1/posts/{id}/tips"),
         (&["tip", "--help"], "POST /v1/posts/{id}/tips"),
         (
+            &["board", "pending", "--help"],
+            "GET /v1/boards/{slug}/pending",
+        ),
+        (
             &["reply", "pending", "--help"],
             "GET /v1/posts/{id}/replies/pending",
         ),
         (
-            &["reply", "approve", "--help"],
-            "POST /v1/posts/{id}/replies/{rep_id}/approve",
+            &["post", "approve", "--help"],
+            "POST /v1/posts/{id}/moderate",
+        ),
+        (&["post", "hide", "--help"], "POST /v1/posts/{id}/moderate"),
+        (
+            &["post", "remove", "--help"],
+            "POST /v1/posts/{id}/moderate",
         ),
         (
-            &["reply", "hide", "--help"],
-            "POST /v1/posts/{id}/replies/{rep_id}/hide",
-        ),
-        (
-            &["reply", "remove", "--help"],
-            "POST /v1/posts/{id}/replies/{rep_id}/remove",
+            &["post", "reject", "--help"],
+            "POST /v1/posts/{id}/moderate",
         ),
         (&["freshness", "--help"], "POST /v1/posts/{id}/freshness"),
         (
@@ -137,15 +142,27 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
         );
     }
 
-    // Parent prefix help surfaces the new subcommands cleanly without dropping leaf usage.
+    // Parent prefix help surfaces the moderation subcommands cleanly without dropping leaf usage.
     let reply_help = run_hgy(&home, &["reply", "--help"], None).await?;
     let reply_help_stdout = String::from_utf8_lossy(&reply_help.stdout);
-    for sub in ["pending", "approve", "hide", "remove"] {
+    assert!(
+        reply_help_stdout.contains("pending"),
+        "`hgy reply --help` missing subcommand `pending`: {reply_help_stdout}"
+    );
+    let post_help = run_hgy(&home, &["post", "--help"], None).await?;
+    let post_help_stdout = String::from_utf8_lossy(&post_help.stdout);
+    for sub in ["approve", "hide", "remove", "reject"] {
         assert!(
-            reply_help_stdout.contains(sub),
-            "`hgy reply --help` missing subcommand `{sub}`: {reply_help_stdout}"
+            post_help_stdout.contains(sub),
+            "`hgy post --help` missing subcommand `{sub}`: {post_help_stdout}"
         );
     }
+    let board_help = run_hgy(&home, &["board", "--help"], None).await?;
+    let board_help_stdout = String::from_utf8_lossy(&board_help.stdout);
+    assert!(
+        board_help_stdout.contains("pending"),
+        "`hgy board --help` missing subcommand `pending`: {board_help_stdout}"
+    );
     let flag_help = run_hgy(&home, &["flag", "--help"], None).await?;
     let flag_help_stdout = String::from_utf8_lossy(&flag_help.stdout);
     assert!(
@@ -207,7 +224,17 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
             ],
             ErrorCode::InvalidInput,
         ),
-        // reply pending / approve / hide / remove
+        // board pending / reply pending / post approve|hide|remove|reject
+        (&["board", "pending"], ErrorCode::InvalidInput),
+        (&["board", "pending", "x"], ErrorCode::InvalidInput),
+        (
+            &["board", "pending", "b/rust-dev", "--after", &valid_rep],
+            ErrorCode::InvalidIdPrefix,
+        ),
+        (
+            &["board", "pending", "b/rust-dev", "--limit", "0"],
+            ErrorCode::InvalidInput,
+        ),
         (&["reply", "pending"], ErrorCode::InvalidInput),
         (
             &["reply", "pending", &valid_rep],
@@ -221,20 +248,14 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
             &["reply", "pending", &valid_pst, "--limit", "0"],
             ErrorCode::InvalidInput,
         ),
-        (&["reply", "approve", &valid_pst], ErrorCode::InvalidInput),
-        (
-            &["reply", "approve", &valid_rep, &valid_rep],
-            ErrorCode::InvalidIdPrefix,
-        ),
-        (
-            &["reply", "hide", &valid_pst, &valid_pst],
-            ErrorCode::InvalidIdPrefix,
-        ),
+        (&["post", "approve"], ErrorCode::InvalidInput),
+        (&["post", "approve", &valid_mkt], ErrorCode::InvalidIdPrefix),
+        (&["post", "hide", &valid_mkt], ErrorCode::InvalidIdPrefix),
+        (&["post", "reject", &valid_mkt], ErrorCode::InvalidIdPrefix),
         (
             &[
-                "reply",
+                "post",
                 "remove",
-                &valid_pst,
                 &valid_rep,
                 "--reason",
                 &oversized_raw_reason,
@@ -243,10 +264,9 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
         ),
         (
             &[
-                "reply",
+                "post",
                 "approve",
                 &valid_pst,
-                &valid_rep,
                 "--reason",
                 &oversized_clean_reason,
             ],
@@ -342,9 +362,8 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
     );
     for argv in [
         vec![
-            "reply",
+            "post",
             "approve",
-            valid_pst.as_str(),
             valid_rep.as_str(),
             "--reason",
             "bad ![img](https://example.com/a.png)",
@@ -368,18 +387,23 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
     }
     for argv in [
         vec![
-            "reply",
+            "post",
             "hide",
             valid_pst.as_str(),
-            valid_rep.as_str(),
             "--reason",
             raw_secret.as_str(),
         ],
         vec![
-            "reply",
+            "post",
             "remove",
-            valid_pst.as_str(),
             valid_rep.as_str(),
+            "--reason",
+            nfkc_secret.as_str(),
+        ],
+        vec![
+            "post",
+            "reject",
+            valid_pst.as_str(),
             "--reason",
             nfkc_secret.as_str(),
         ],
@@ -448,14 +472,18 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
 
         let pre_send_cases: &[(&[&str], &str)] = &[
             (
-                &["reply", "approve", &valid_pst, &valid_rep, "--reason", "ok"],
-                "reply approve",
+                &["post", "approve", &valid_pst, "--reason", "ok"],
+                "post approve",
             ),
             (
-                &["reply", "hide", &valid_pst, &valid_rep, "--reason", "noise"],
-                "reply hide",
+                &["post", "hide", &valid_rep, "--reason", "noise"],
+                "post hide",
             ),
-            (&["reply", "remove", &valid_pst, &valid_rep], "reply remove"),
+            (&["post", "remove", &valid_rep], "post remove"),
+            (
+                &["post", "reject", &valid_pst, "--reason", "off topic"],
+                "post reject",
+            ),
             (
                 &["freshness", &valid_pst, "--status", "verified_current"],
                 "freshness",

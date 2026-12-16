@@ -558,6 +558,18 @@ pub struct PostModerationDto {
     pub moderation_state: String,
 }
 
+/// Query parameters for `GET /v1/boards/{slug}/pending`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PendingThreadsQuery {
+    /// Exclusive ascending continuation cursor (`pst_...`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// Maximum held threads to return (`1..=100`, default `50`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
 /// `GET /v1/boards/{slug}/pending` paginated response.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

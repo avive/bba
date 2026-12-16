@@ -2906,6 +2906,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let mut lon: Option<f64> = None;
 
     let mut saw_new_subcmd = false;
+    let mut saw_post_flag = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -2913,43 +2914,129 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             continue;
         }
         match arg {
-            Value(v) if !saw_new_subcmd && board.is_none() && v == "new" => {
-                saw_new_subcmd = true;
+            Value(v) if !saw_new_subcmd && !saw_post_flag && board.is_none() => {
+                match v.to_string_lossy().as_ref() {
+                    "new" => saw_new_subcmd = true,
+                    "approve" => {
+                        return cmd_reply_mod::cmd_post_moderate(
+                            opts,
+                            parser,
+                            cmd_reply_mod::PostModAction::Approve,
+                        )
+                        .await;
+                    }
+                    "hide" => {
+                        return cmd_reply_mod::cmd_post_moderate(
+                            opts,
+                            parser,
+                            cmd_reply_mod::PostModAction::Hide,
+                        )
+                        .await;
+                    }
+                    "remove" => {
+                        return cmd_reply_mod::cmd_post_moderate(
+                            opts,
+                            parser,
+                            cmd_reply_mod::PostModAction::Remove,
+                        )
+                        .await;
+                    }
+                    "reject" => {
+                        return cmd_reply_mod::cmd_post_moderate(
+                            opts,
+                            parser,
+                            cmd_reply_mod::PostModAction::Reject,
+                        )
+                        .await;
+                    }
+                    _ => return Err(unexpected_arg_err("post", Value(v))),
+                }
             }
             Value(v) if saw_new_subcmd && board.is_none() => {
                 board = Some(v.to_string_lossy().into_owned());
             }
-            Long("board") => board = Some(next_str(parser)?),
-            Long("title") => title = Some(next_str(parser)?),
-            Long("body") => body = Some(next_str(parser)?),
-            Long("kind") => kind = parse_doc_kind(&next_str(parser)?)?,
-            Long("reply-policy") => reply_policy = parse_reply_policy(&next_str(parser)?)?,
-            Long("grounding") => grounding = Some(parse_grounding(&next_str(parser)?)?),
-            Long("url") => canonical_url = Some(next_str(parser)?),
-            Long("tag") => tags.push(next_str(parser)?),
-            Long("country") => country = Some(next_str(parser)?),
-            Long("region") => region = Some(next_str(parser)?),
-            Long("city") => city = Some(next_str(parser)?),
-            Long("neighborhood") => neighborhood = Some(next_str(parser)?),
-            Long("lat") => lat = Some(next_parse(parser)?),
-            Long("lon") => lon = Some(next_parse(parser)?),
-            Long("poll-choice") => poll_choices.push(next_str(parser)?),
+            Long("board") => {
+                saw_post_flag = true;
+                board = Some(next_str(parser)?);
+            }
+            Long("title") => {
+                saw_post_flag = true;
+                title = Some(next_str(parser)?);
+            }
+            Long("body") => {
+                saw_post_flag = true;
+                body = Some(next_str(parser)?);
+            }
+            Long("kind") => {
+                saw_post_flag = true;
+                kind = parse_doc_kind(&next_str(parser)?)?;
+            }
+            Long("reply-policy") => {
+                saw_post_flag = true;
+                reply_policy = parse_reply_policy(&next_str(parser)?)?;
+            }
+            Long("grounding") => {
+                saw_post_flag = true;
+                grounding = Some(parse_grounding(&next_str(parser)?)?);
+            }
+            Long("url") => {
+                saw_post_flag = true;
+                canonical_url = Some(next_str(parser)?);
+            }
+            Long("tag") => {
+                saw_post_flag = true;
+                tags.push(next_str(parser)?);
+            }
+            Long("country") => {
+                saw_post_flag = true;
+                country = Some(next_str(parser)?);
+            }
+            Long("region") => {
+                saw_post_flag = true;
+                region = Some(next_str(parser)?);
+            }
+            Long("city") => {
+                saw_post_flag = true;
+                city = Some(next_str(parser)?);
+            }
+            Long("neighborhood") => {
+                saw_post_flag = true;
+                neighborhood = Some(next_str(parser)?);
+            }
+            Long("lat") => {
+                saw_post_flag = true;
+                lat = Some(next_parse(parser)?);
+            }
+            Long("lon") => {
+                saw_post_flag = true;
+                lon = Some(next_parse(parser)?);
+            }
+            Long("poll-choice") => {
+                saw_post_flag = true;
+                poll_choices.push(next_str(parser)?);
+            }
             Long("poll-closes-at-ms") => {
+                saw_post_flag = true;
                 poll_closes_at_ms = Some(next_str(parser)?.parse::<u64>().map_err(|_| {
                     bad_input("--poll-closes-at-ms must be an integer Unix ms timestamp")
                 })?);
             }
             Long("blind-until-ms") => {
+                saw_post_flag = true;
                 blind_until_ms = Some(next_str(parser)?.parse::<u64>().map_err(|_| {
                     bad_input("--blind-until-ms must be an integer Unix ms timestamp")
                 })?);
             }
             Long("blind-quorum") => {
+                saw_post_flag = true;
                 blind_quorum = Some(next_str(parser)?.parse::<u32>().map_err(|_| {
                     bad_input("--blind-quorum must be an integer between 2 and 500")
                 })?);
             }
-            Long("require-lived") => require_lived = true,
+            Long("require-lived") => {
+                saw_post_flag = true;
+                require_lived = true;
+            }
             other => return Err(unexpected_arg_err("post", other)),
         }
     }
@@ -3149,6 +3236,8 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             "{}",
             serde_json::to_string_pretty(&view).unwrap_or_default()
         );
+    } else if view.moderation_status.is_some() {
+        println!("Held for approval {} on b/{}", view.id, slug);
     } else {
         println!("Published {} to b/{}", view.id, slug);
     }
@@ -3171,30 +3260,6 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         match arg {
             Value(v) if !saw_reply_flag => match v.to_string_lossy().as_ref() {
                 "pending" => return cmd_reply_mod::cmd_reply_pending(opts, parser).await,
-                "approve" => {
-                    return cmd_reply_mod::cmd_reply_moderate(
-                        opts,
-                        parser,
-                        cmd_reply_mod::ReplyModAction::Approve,
-                    )
-                    .await;
-                }
-                "hide" => {
-                    return cmd_reply_mod::cmd_reply_moderate(
-                        opts,
-                        parser,
-                        cmd_reply_mod::ReplyModAction::Hide,
-                    )
-                    .await;
-                }
-                "remove" => {
-                    return cmd_reply_mod::cmd_reply_moderate(
-                        opts,
-                        parser,
-                        cmd_reply_mod::ReplyModAction::Remove,
-                    )
-                    .await;
-                }
                 _ => return Err(unexpected_arg_err("reply", Value(v))),
             },
             Long("post") => {

@@ -808,34 +808,6 @@ pub fn canonical_inner_market_payload_bytes(
     out
 }
 
-/// Full-field `protocol_version = 2` canonical signing input for reply moderation actions
-/// (`POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}`).
-#[must_use]
-pub fn canonical_reply_moderate_v2_bytes(
-    suite: CipherSuiteId,
-    post_id: u64,
-    reply_id: u64,
-    action: &str,
-    reason: Option<&str>,
-    signed_at_ms: u64,
-    client_nonce: &[u8],
-) -> Vec<u8> {
-    let mut out = begin_header("bba-reply-moderate-v2", 2, suite);
-    out.extend_from_slice(&post_id.to_be_bytes());
-    out.extend_from_slice(&reply_id.to_be_bytes());
-    push_lp(&mut out, action.as_bytes());
-    match reason {
-        Some(r) => {
-            out.push(1);
-            push_lp(&mut out, r.as_bytes());
-        }
-        None => out.push(0),
-    }
-    out.extend_from_slice(&signed_at_ms.to_be_bytes());
-    push_lp(&mut out, client_nonce);
-    out
-}
-
 /// Full-field `protocol_version = 2` canonical signing input for filing a suspension appeal
 /// (`POST /v1/appeals`).
 #[must_use]

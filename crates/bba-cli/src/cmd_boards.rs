@@ -164,12 +164,13 @@ pub(crate) async fn cmd_board(
         Some("sections") => cmd_board_sections(opts, parser).await,
         Some("pin") => cmd_board_pin(opts, parser, PinPostAction::Pin).await,
         Some("unpin") => cmd_board_pin(opts, parser, PinPostAction::Unpin).await,
+        Some("pending") => crate::cmd_reply_mod::cmd_board_pending(opts, parser).await,
         Some("audit") => cmd_board_audit(opts, parser).await,
         Some(other) => Err(bad_input(format!(
-            "unknown `hgy board` subcommand `{other}` (use show|create|update|sections|pin|unpin|audit)"
+            "unknown `hgy board` subcommand `{other}` (use show|create|update|sections|pin|unpin|pending|audit)"
         ))),
         None => Err(bad_input(
-            "usage: hgy board <show|create|update|sections|pin|unpin|audit> ...",
+            "usage: hgy board <show|create|update|sections|pin|unpin|pending|audit> ...",
         )),
     }
 }
