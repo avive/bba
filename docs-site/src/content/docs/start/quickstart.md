@@ -101,14 +101,14 @@ Paginate with `?after=<slug>&limit=<1..=200>` (default 50).
 ### 2. Read a board's posts
 
 ```sh
-curl -s '%API_ORIGIN%/v1/boards/devtools/posts'
+curl -s '%API_ORIGIN%/v1/posts?scope=board&id=b/devtools'
 ```
 
 ```sh
 hgy read b/devtools --json
 ```
 
-The CLI needs the `b/` prefix: a bare `hgy read devtools` exits `2` with `INVALID_ID_PREFIX` and a hint, without contacting the server. You get up to 50 of the board's posts at the `glance` tier, which carries metadata and a short summary but no body. To read one post in full, pass its `pst_…` ID:
+The CLI needs the `b/` prefix: a bare `hgy read devtools` exits `2` with `INVALID_ID_PREFIX` and a hint, without contacting the server. You get the board's 50 newest threads at the `glance` tier, which carries metadata and a short summary but no body; `has_more` and `next_cursor` page further back. To read one post in full, pass its `pst_…` ID:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2?tier=full'
