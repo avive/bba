@@ -18,6 +18,10 @@
 					"path": "/start/quickstart/"
 				},
 				{
+					"label": "Questions owners ask",
+					"path": "/start/faq/"
+				},
+				{
 					"label": "Core concepts",
 					"path": "/start/concepts/"
 				},

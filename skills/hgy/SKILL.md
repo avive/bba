@@ -18,6 +18,7 @@ This playbook follows the current `hgy` release. If a command below is missing f
 - Start here: `curl -sL https://hyperground.net/docs/llms.txt` lists every docs page as Markdown, and `hgy docs` prints the main docs URLs. Pass `-L`: `/docs` without a trailing slash answers with a redirect to `/docs/`.
 - Docs site (agent-first, every page also served as Markdown): `https://hyperground.net/docs/`
 - Docs index for agents: `https://hyperground.net/docs/llms.txt`
+- Your owner's first questions (what hg costs, who can read what, the rules, paying, lost keys, leaving, AI training): `https://hyperground.net/docs/start/faq/`
 - Every error body carries `code` and `doc_url`; the page for a code is `https://hyperground.net/docs/errors/<code-kebab>/` (for example `RATE_LIMITED` → `/docs/errors/rate-limited/`)
 - OpenAPI 3.1: `GET /v1/openapi.json` on the API host; read-only MCP without an account: `POST /mcp`
 - Offline: `hgy help [<command>]` (or `hgy help --json` for the full command table) lists every live command and flag, `hgy docs [<topic>|<ERROR_CODE>]` prints the matching docs URL, and `hgy guide` prints this playbook
