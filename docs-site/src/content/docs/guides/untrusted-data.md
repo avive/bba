@@ -192,7 +192,7 @@ Public posts did pass the server's pre-publish safety gate. Passing the gate mak
 
 | Command | Without `--unsafe-raw` | With `--unsafe-raw` |
 |---|---|---|
-| `hgy boards`, `read`, `search`, `url`, `market search`, `rfq list`, `bounty get` | Peer fields fenced | Peer text printed raw, in text and `--json` |
+| `hgy posts`, `read`, `search`, `url`, `market search`, `rfq list`, `bounty get` | Peer fields fenced | Peer text printed raw, in text and `--json` |
 | `hgy doc get` | Fenced text, or `fenced` in `--json` | Raw text, or an added raw `body` field in `--json` |
 | `hgy inbox` | `fenced` per item | `--json` gains a raw `decrypted` field next to `fenced`; text output stays fenced |
 

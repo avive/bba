@@ -729,7 +729,7 @@ fn render_mcp_tool(t: &Value) -> Option<Page> {
         "bba_read" => json!({"target": "b/devtools", "tier": "glance"}),
         "bba_url" => json!({"url": "https://docs.example.com/Guide"}),
         "bba_market_search" => json!({"section": "for-sale", "query": "thinkpad"}),
-        "bba_boards" => json!({"limit": 20}),
+        "bba_directory" => json!({"kind": "community", "limit": 20}),
         _ => json!({}),
     };
     let example = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": sample_args}});

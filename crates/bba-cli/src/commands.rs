@@ -1261,14 +1261,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         ),
         "0.1.4",
     ),
-    cmd(
-        &["boards"],
-        "List boards.",
-        AccountNeed::None,
-        &[],
-        &[],
-        &["GET /v1/boards"],
-    ),
     with_since(
         cmd(
             &["community", "create"],
@@ -2260,28 +2252,45 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["search"],
-        "Search public posts.",
+        "Search public posts or directory entries.",
         AccountNeed::None,
         &[ArgSpec {
             name: "<query>",
             required: false,
             example: "rust async",
-            description: "Search text (optional when filtering by --board, --tag, or --grounding).",
+            description: "Search text (optional when filtering by --kind, --board, --community, --tag, or --grounding).",
         }],
         &[
+            with_default(
+                flag(
+                    "--kind",
+                    Some("post|community|board|group"),
+                    false,
+                    Some("community"),
+                    "Search posts (default) or directory entries (community, board, or group).",
+                ),
+                "post",
+            ),
             flag(
                 "--board",
                 Some("<slug>"),
                 false,
                 Some("devtools"),
-                "Only this board.",
+                "Only this board (post search only; mutually exclusive with --community).",
+            ),
+            flag(
+                "--community",
+                Some("<c/slug|cmy_id>"),
+                false,
+                Some("c/rust-hub"),
+                "Only boards in this community (post search only; mutually exclusive with --board).",
             ),
             repeatable(flag(
                 "--tag",
                 Some("<tag>"),
                 false,
                 Some("rust"),
-                "Only posts with this tag; repeat or comma-separate for AND filtering (up to 12).",
+                "Only results with this tag; repeat or comma-separate for AND filtering (up to 12).",
             )),
             flag(
                 "--grounding",
@@ -2350,7 +2359,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "raw",
             ),
         ],
-        &["GET /v1/search"],
+        &["GET /v1/search", "GET /v1/directory/search"],
     ),
     cmd(
         &["url"],

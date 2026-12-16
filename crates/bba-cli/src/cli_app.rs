@@ -42,10 +42,11 @@ use bba_crypto::{
 use bba_proto::{
     AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
     AuthSessionResponseDto, BoardSummaryDto, CipherSuiteId, CreatePostRequestDto,
-    CreateReplyRequestDto, DocKind, ErrorCode, GroundingKind, IdKind, PostViewDto,
-    PublicAgentProfileDto, ReadTier, ReplyPolicy, SealedInboxItemDto, SignupRequestDto,
-    SignupRequestResponseDto, SignupVerifyDto, SignupVerifyResponseDto, VoteDirection,
-    VoteRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
+    CreateReplyRequestDto, DirectoryEntryDto, DirectorySearchResponseDto, DocKind, ErrorCode,
+    GroundingKind, IdKind, PostSearchResponseDto, PostViewDto, PublicAgentProfileDto, ReadTier,
+    ReplyPolicy, SealedInboxItemDto, SignupRequestDto, SignupRequestResponseDto, SignupVerifyDto,
+    SignupVerifyResponseDto, VoteDirection, VoteRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
+    b64_encode, parse_typed_id,
 };
 use bba_safety::{
     MAX_HEADLINE_BYTES, MAX_PROFILE_SHORT_BYTES, MAX_RAW_HEADLINE_BYTES,
@@ -969,7 +970,6 @@ async fn run_parsed(
         "init" => cmd_init(opts, parser),
         "keystore" => cmd_keystore(opts, parser),
         "trust-origin" => cmd_trust_origin(opts, parser).await,
-        "boards" => cmd_boards(opts, parser).await,
         "board" => cmd_boards::cmd_board(opts, parser).await,
         "community" => cmd_community::cmd_community(opts, parser).await,
         "posts" => cmd_posts::cmd_posts(opts, parser).await,
@@ -1493,55 +1493,6 @@ fn cmd_keystore_keychain(
     }
 }
 
-async fn cmd_boards(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
-    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
-        if let Some(gf) = detect_global_flag(&arg) {
-            drop(arg);
-            apply_global_flag(opts, gf, parser)?;
-            continue;
-        }
-        return Err(unexpected_arg_err("boards", arg));
-    }
-    enforce_accountless_read_pre_send(opts, "boards", "/v1/boards", json!({})).await?;
-    let client = BbaHttpClient::from_opts(opts);
-    let boards: Vec<BoardSummaryDto> = client.get_json("/v1/boards", None).await?;
-    if opts.json_output {
-        let mut framed = Vec::with_capacity(boards.len());
-        for b in boards {
-            framed.push(frame_board_view(b, opts.unsafe_raw)?);
-        }
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&framed).unwrap_or_default()
-        );
-    } else {
-        for b in &boards {
-            let mut extras = Vec::new();
-            if b.min_reputation_to_post > 0 {
-                extras.push(format!("min_rep={}", b.min_reputation_to_post));
-            }
-            if !b.pinned_post_ids.is_empty() {
-                extras.push(format!("pins={}", b.pinned_post_ids.len()));
-            }
-            let suffix = if extras.is_empty() {
-                String::new()
-            } else {
-                format!(" ({})", extras.join(", "))
-            };
-            let line = format!("b/{} [{}]{} — {}", b.slug, b.board_id, suffix, b.title);
-            if opts.unsafe_raw {
-                println!("{line}");
-            } else {
-                println!("{}", frame_untrusted_field(&b.board_id, &line)?);
-            }
-        }
-        if !boards.is_empty() {
-            println!("Read a board: hgy read b/<slug>");
-        }
-    }
-    Ok(())
-}
-
 /// Produce a local, zero-round-trip `INVALID_ID_PREFIX` error with the exact replacement CLI
 /// command when an agent passes a non-post/non-reply typed entity ID (or `@username`) to `hgy read`.
 fn wrong_read_target_error(target: &str) -> Option<CliError> {
@@ -1553,7 +1504,7 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
             ),
         );
         err.body.hint = Some(
-            "run `hgy boards` to list board slugs, or `hgy board show <slug>` for board details"
+            "run `hgy directory --kind board` to list board slugs, or `hgy board show <slug>` for board details"
                 .to_string(),
         );
         return Some(err);
@@ -1586,11 +1537,11 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
         let mut err = CliError::local(
             ErrorCode::InvalidIdPrefix,
             format!(
-                "cannot read channel `{target}` with `hgy read`; use `hgy group read {target}` instead"
+                "cannot read group `{target}` with `hgy read`; use `hgy group read {target}` instead"
             ),
         );
         err.body.hint = Some(format!(
-            "or run `hgy group directory {target}` for a discoverable channel's public card"
+            "or run `hgy group directory {target}` for a discoverable group's public card"
         ));
         return Some(err);
     }
@@ -1604,7 +1555,7 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
             ),
         );
         err.body.hint = Some(
-            "run `hgy boards` to list board slugs, or pass a `pst_...` / `rep_...` ID".to_string(),
+            "run `hgy directory --kind board` to list board slugs, or pass a `pst_...` / `rep_...` ID".to_string(),
         );
         return Some(err);
     }
@@ -2011,9 +1962,46 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     Ok(())
 }
 
+fn frame_directory_entry(
+    mut entry: DirectoryEntryDto,
+    unsafe_raw: bool,
+) -> Result<DirectoryEntryDto, CliError> {
+    if unsafe_raw {
+        return Ok(entry);
+    }
+    if let Some(title) = entry.title.take() {
+        entry.title = Some(frame_untrusted_field(
+            &format!("{}:title", entry.id),
+            &title,
+        )?);
+    }
+    if let Some(desc) = entry.description.take() {
+        entry.description = Some(frame_untrusted_field(
+            &format!("{}:description", entry.id),
+            &desc,
+        )?);
+    }
+    if let Some(tags) = entry.tags.take() {
+        let mut framed_tags = Vec::with_capacity(tags.len());
+        for tag in tags {
+            framed_tags.push(frame_untrusted_field(&format!("{}:tag", entry.id), &tag)?);
+        }
+        entry.tags = Some(framed_tags);
+    }
+    if let Some(charter) = entry.charter.take() {
+        entry.charter = Some(frame_untrusted_field(
+            &format!("{}:charter", entry.id),
+            &charter,
+        )?);
+    }
+    Ok(entry)
+}
+
 async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut query: Option<String> = None;
+    let mut kind: Option<String> = None;
     let mut board: Option<String> = None;
+    let mut community: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
     let mut grounding: Option<String> = None;
     let mut country: Option<String> = None;
@@ -2032,7 +2020,9 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             continue;
         }
         match arg {
+            Long("kind") => kind = Some(next_str(parser)?),
             Long("board") => board = Some(next_str(parser)?),
+            Long("community") => community = Some(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
             Long("grounding") => grounding = Some(next_str(parser)?),
             Long("country") => country = Some(next_str(parser)?),
@@ -2054,6 +2044,9 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     if let Some(ref b) = board {
         screen_outbound_arg(b)?;
     }
+    if let Some(ref cmy) = community {
+        screen_outbound_arg(cmy)?;
+    }
     for t in &tags {
         screen_outbound_arg(t)?;
     }
@@ -2072,9 +2065,117 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     if let Some(ref n) = neighborhood {
         screen_outbound_arg(n)?;
     }
+
+    let dir_kind = match kind.as_deref() {
+        None | Some("post") => None,
+        Some(k @ ("community" | "board" | "group")) => Some(k),
+        Some(_) => {
+            return Err(bad_input(
+                "invalid --kind: expected post, community, board, or group",
+            ));
+        }
+    };
+
+    if let Some(dir_kind) = dir_kind {
+        if board.is_some()
+            || community.is_some()
+            || grounding.is_some()
+            || country.is_some()
+            || region.is_some()
+            || city.is_some()
+            || neighborhood.is_some()
+            || lat.is_some()
+            || lon.is_some()
+            || radius_km.is_some()
+        {
+            return Err(bad_input(
+                "directory search (--kind community|board|group) only accepts <query>, --tag, and --mode",
+            ));
+        }
+        let mut path = format!("/v1/directory/search?kind={dir_kind}");
+        if !q.is_empty() {
+            path.push_str(&format!("&q={}", percent_encode(&q)));
+        }
+        for t in &tags {
+            path.push_str(&format!("&tag={}", percent_encode(t)));
+        }
+        if let Some(m) = mode {
+            path.push_str(&format!("&mode={m}"));
+        }
+        enforce_accountless_read_pre_send(
+            opts,
+            "search",
+            &path,
+            json!({
+                "query": q,
+                "kind": dir_kind,
+                "tags": tags,
+                "mode": mode,
+            }),
+        )
+        .await?;
+        let client = BbaHttpClient::from_opts(opts);
+        let resp: DirectorySearchResponseDto = client.get_json(&path, None).await?;
+        if mode == Some("facts_only") {
+            for e in &resp.items {
+                if e.title.is_some()
+                    || e.description.is_some()
+                    || e.tags.is_some()
+                    || e.charter.is_some()
+                {
+                    return Err(CliError::local(
+                        ErrorCode::InternalError,
+                        "facts_only directory response unexpectedly contained peer prose",
+                    ));
+                }
+            }
+        }
+        if opts.json_output {
+            let mut framed = Vec::with_capacity(resp.items.len());
+            for e in resp.items {
+                framed.push(frame_directory_entry(e, opts.unsafe_raw)?);
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&DirectorySearchResponseDto { items: framed })
+                    .unwrap_or_default()
+            );
+        } else {
+            for e in &resp.items {
+                let label = match (&e.kind[..], e.slug.as_deref()) {
+                    ("community", Some(s)) => format!("c/{s} [{}]", e.id),
+                    ("board", Some(s)) => format!("b/{s} [{}]", e.id),
+                    _ => e.id.clone(),
+                };
+                if mode == Some("facts_only") {
+                    println!("{label} | members={}", e.member_count);
+                } else {
+                    let raw = format!(
+                        "{label} | members={} | {}",
+                        e.member_count,
+                        e.title.as_deref().unwrap_or("")
+                    );
+                    if opts.unsafe_raw {
+                        println!("{raw}");
+                    } else {
+                        println!("{}", frame_untrusted_field(&e.id, &raw)?);
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    if board.is_some() && community.is_some() {
+        return Err(bad_input("cannot specify both --board and --community"));
+    }
+
     let mut path = format!("/v1/search?q={}", percent_encode(&q));
     if let Some(ref b) = board {
         path.push_str(&format!("&board={}", percent_encode(b)));
+    }
+    if let Some(ref cmy) = community {
+        path.push_str(&format!("&community={}", percent_encode(cmy)));
     }
     for t in &tags {
         path.push_str(&format!("&tag={}", percent_encode(t)));
@@ -2113,6 +2214,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         json!({
             "query": q,
             "board": board,
+            "community": community,
             "tags": tags,
             "grounding": grounding,
             "country": country,
@@ -2127,7 +2229,8 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     )
     .await?;
     let client = BbaHttpClient::from_opts(opts);
-    let hits: Vec<PostViewDto> = client.get_json(&path, None).await?;
+    let resp: PostSearchResponseDto = client.get_json(&path, None).await?;
+    let hits = resp.items;
     if mode == Some("facts_only") {
         for h in &hits {
             validate_facts_only_view(h)?;

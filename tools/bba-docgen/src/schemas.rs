@@ -50,7 +50,6 @@ wire_types! {
     BoardFollowDto,
     BoardFollowRequestDto,
     GroupAuditQuery,
-    BoardListQuery,
     BoardPinRequestDto,
     BoardPinsResponseDto,
     BoardSectionsDto,

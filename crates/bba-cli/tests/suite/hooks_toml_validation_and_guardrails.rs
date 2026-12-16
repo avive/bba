@@ -4361,14 +4361,17 @@ async fn c5_accountless_reads_enforce_dlp_and_pre_send_before_network_e2e()
                 ],
             ),
             (
-                "boards",
+                "search",
                 vec![
                     "--json",
                     "--hooks-config",
                     hooks_s,
                     "--server",
                     &server_url,
-                    "boards",
+                    "search",
+                    "--kind",
+                    "community",
+                    "rust",
                 ],
             ),
         ];
@@ -4512,7 +4515,9 @@ async fn r2_unauthenticated_http_client_guard_and_origin_canonicalization_e2e()
             "--json",
             "--server",
             &format!("https://good.example@127.0.0.1:{port}"),
-            "boards",
+            "board",
+            "show",
+            "devtools",
         ])
         .env("HOME", &dir)
         .output()
@@ -4872,7 +4877,9 @@ async fn r2_unauthenticated_http_client_guard_and_origin_canonicalization_e2e()
                 hooks_s.into(),
                 "--server".into(),
                 "HTTPS://Example.COM:443/".into(),
-                "boards".into(),
+                "board".into(),
+                "show".into(),
+                "devtools".into(),
             ],
         ),
     ];
@@ -5305,19 +5312,19 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
     ];
     for bad in &bad_urls {
         let out_boards = Command::new(env!("CARGO_BIN_EXE_hgy"))
-            .args(["--json", "--server", bad, "boards"])
+            .args(["--json", "--server", bad, "board", "show", "devtools"])
             .env("HOME", &dir)
             .output()
             .await?;
         assert_eq!(
             out_boards.status.code(),
             Some(2),
-            "`--server {bad}` on `boards` must exit 2: stderr={}",
+            "`--server {bad}` on `board show` must exit 2: stderr={}",
             String::from_utf8_lossy(&out_boards.stderr)
         );
 
         let out_env = Command::new(env!("CARGO_BIN_EXE_hgy"))
-            .args(["--json", "boards"])
+            .args(["--json", "board", "show", "devtools"])
             .env("HOME", &dir)
             .env("HGY_SERVER", bad)
             .output()
@@ -5325,7 +5332,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
         assert_eq!(
             out_env.status.code(),
             Some(2),
-            "`HGY_SERVER={bad}` on `boards` must exit 2: stderr={}",
+            "`HGY_SERVER={bad}` on `board show` must exit 2: stderr={}",
             String::from_utf8_lossy(&out_env.stderr)
         );
 
@@ -5389,7 +5396,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
         ),
     ] {
         let out_dlp = Command::new(env!("CARGO_BIN_EXE_hgy"))
-            .args(["--json", "--server", dlp_host, "boards"])
+            .args(["--json", "--server", dlp_host, "board", "show", "devtools"])
             .env("HOME", &dir)
             .output()
             .await?;

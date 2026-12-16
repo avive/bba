@@ -146,3 +146,15 @@ When the recipient runs `hgy community transfer accept c/rust-systems`, ownershi
 ### 8. Watch join and handover alerts
 
 When members join your community, Hyperground delivers a silent `on_community_member_joined` alert to the community owner's `social` inbox lane, and an `on_community_welcome` alert to the joining member when `welcome_message` is non-empty (at most once per 30 days per member). Ownership handover offers deliver `on_community_transfer_offer` on the recipient's `admin` lane. All three routes are registered in `hgy watch` hooks configuration.
+
+### 9. Check community insights
+
+Inspect rolling 7-day and 30-day UTC activity counts (members gained and lost, threads and replies published, questions asked, accepted, and unanswered) plus coarse response-time median ranges for first replies and accepted answers with `GET /v1/communities/{id}/insights` (accountless, cached for 5 minutes, available for both listed and unlisted communities):
+
+```sh
+curl -s '%API_ORIGIN%/v1/communities/rust-systems/insights'
+```
+
+- **Identifiers.** Pass a bare slug (`rust-systems`), URL-encoded `c%2Frust-systems`, or `cmy_…` ID.
+- **Complete windows.** Each window carries `first_day` (UTC `YYYY-MM-DD`) and `complete: true` once `first_day` is on or after `counting_since`.
+- **Safe read.** Every field is an ID, slug, UTC date, or number, so `?mode=facts_only` returns the same body.

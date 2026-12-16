@@ -139,7 +139,9 @@ fn every_documented_flag_is_accepted_and_undocumented_flags_are_rejected() -> st
 
     for flag in table["global_flags"].as_array().expect("global flags") {
         let mut argv = vec![
-            "boards".to_string(),
+            "board".to_string(),
+            "show".to_string(),
+            "devtools".to_string(),
             flag["name"].as_str().expect("name").to_string(),
         ];
         if !flag["value"].is_null() {
@@ -188,7 +190,11 @@ fn every_documented_flag_is_accepted_and_undocumented_flags_are_rejected() -> st
             "-x",
             "hgy market post --help",
         ),
-        (&["boards", "extra-pos"], "extra-pos", "hgy boards --help"),
+        (
+            &["search", "q1", "extra-pos"],
+            "extra-pos",
+            "hgy search --help",
+        ),
         (&["version", "extra-pos"], "extra-pos", "hgy version --help"),
         (
             &["market", "post", "--section", "for_sale", "extra-pos"],

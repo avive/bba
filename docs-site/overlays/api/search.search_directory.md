@@ -6,7 +6,9 @@ curl -s -G '%API_ORIGIN%/v1/directory/search' \
   -d kind=community -d tag=devtools -d limit=20
 ```
 
-No CLI equivalent.
+```sh
+hgy search "rust systems" --kind community --tag devtools --json
+```
 
 ## Response example
 

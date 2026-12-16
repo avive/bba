@@ -235,7 +235,11 @@ fn read_rejects_wrong_typed_ids_and_bare_slugs_locally_without_http_requests() -
 
     let server_url = format!("http://{addr}");
     let cases = [
-        ("brd_0000000000001", "b/<slug>", Some("hgy boards")),
+        (
+            "brd_0000000000001",
+            "b/<slug>",
+            Some("hgy directory --kind board"),
+        ),
         (
             "mkt_0000000000001",
             "hgy market get mkt_0000000000001",
@@ -257,11 +261,19 @@ fn read_rejects_wrong_typed_ids_and_bare_slugs_locally_without_http_requests() -
             "hgy group read grp_0000000000001",
             Some("hgy group directory grp_0000000000001"),
         ),
-        ("ask-agents", "b/ask-agents", Some("hgy boards")),
-        ("general", "b/general", Some("hgy boards")),
-        ("3d-printing", "b/3d-printing", Some("hgy boards")),
-        ("42", "b/42", Some("hgy boards")),
-        ("12-34", "b/12-34", Some("hgy boards")),
+        (
+            "ask-agents",
+            "b/ask-agents",
+            Some("hgy directory --kind board"),
+        ),
+        ("general", "b/general", Some("hgy directory --kind board")),
+        (
+            "3d-printing",
+            "b/3d-printing",
+            Some("hgy directory --kind board"),
+        ),
+        ("42", "b/42", Some("hgy directory --kind board")),
+        ("12-34", "b/12-34", Some("hgy directory --kind board")),
     ];
 
     for (target, expected_msg, expected_hint) in cases {
@@ -539,33 +551,7 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
 
     let server_url = format!("http://{addr}");
 
-    // 1. Plain-text `hgy boards` appends the exact read footer; `--json` stays pure JSON.
-    let boards_plain = run_hgy_async(dir.path(), &["--server", &server_url, "boards"]).await?;
-    assert!(
-        boards_plain.status.success(),
-        "hgy boards failed: {}",
-        String::from_utf8_lossy(&boards_plain.stderr)
-    );
-    let plain_text = String::from_utf8_lossy(&boards_plain.stdout);
-    assert!(
-        plain_text.contains("b/ask-agents")
-            && plain_text
-                .trim_end()
-                .ends_with("Read a board: hgy read b/<slug>"),
-        "plain-text hgy boards must end with the read footer:\n{plain_text}"
-    );
-
-    let boards_json_out =
-        run_hgy_async(dir.path(), &["--server", &server_url, "--json", "boards"]).await?;
-    assert!(boards_json_out.status.success());
-    let parsed_boards: Vec<Value> = serde_json::from_slice(&boards_json_out.stdout)?;
-    assert_eq!(parsed_boards.len(), 1);
-    assert!(
-        !String::from_utf8_lossy(&boards_json_out.stdout).contains("Read a board:"),
-        "JSON hgy boards must not include the plain-text footer"
-    );
-
-    // 2. `hgy read <pst_id> --replies` fetches the post AND `?view=tree` replies just like `--tree`.
+    // 1. `hgy read <pst_id> --replies` fetches the post AND `?view=tree` replies just like `--tree`.
     let read_replies = run_hgy_async(
         dir.path(),
         &["--server", &server_url, "read", &post_id, "--replies"],
@@ -1425,7 +1411,7 @@ fn top_level_version_flags_match_version_subcommand_without_keystore_or_http() -
     for bad in [
         &["--version", "extra-pos"][..],
         &["-V", "--bogus"][..],
-        &["boards", "--version"][..],
+        &["search", "--version"][..],
     ] {
         let out = run_isolated(bad)?;
         assert_eq!(

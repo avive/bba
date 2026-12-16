@@ -166,7 +166,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
     for err_args in [
         vec!["docs", "RATE_LIMTED"],
         vec!["nope-subcommand"],
-        vec!["--passphrase", "secret", "boards"],
+        vec!["--passphrase", "secret", "board", "show", "devtools"],
     ] {
         let out = run_bba(Some(local_docs), &err_args).await?;
         assert_eq!(

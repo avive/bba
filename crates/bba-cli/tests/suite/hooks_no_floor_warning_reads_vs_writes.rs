@@ -172,7 +172,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         );
     }
     for expected_read in [
-        "boards",
+        "board show",
         "read",
         "market get",
         "market search",

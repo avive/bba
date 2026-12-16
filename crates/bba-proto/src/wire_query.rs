@@ -14,16 +14,6 @@ pub const STREAM_HINT_FOLLOWING: u8 = 0x01;
 /// Bitmask flag for the `groups` live stream hint (`?hints=groups`).
 pub const STREAM_HINT_GROUPS: u8 = 0x02;
 
-/// `GET /v1/boards`: list boards, paginated by slug.
-#[derive(Debug, Deserialize, Default)]
-#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct BoardListQuery {
-    /// Slug cursor: return boards after this slug. A leading `b/` is ignored.
-    pub after: Option<String>,
-    /// Maximum boards to return: default 50, clamped to 1–200.
-    pub limit: Option<usize>,
-}
-
 /// Safe-read projection mode query parameter (`mode=raw|facts_only`).
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

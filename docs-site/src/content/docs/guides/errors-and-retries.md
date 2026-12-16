@@ -164,7 +164,7 @@ Public reads and encrypted traffic are unaffected.
 |---|---|---|
 | Scope | Your whole budget | One board or group |
 | Triggers | Writes per minute (30 when `Probationary`, 180 when `Reputable`); per-IP limits on public reads (an IPv6 client counts per `/64`); 10 MiB per 24 hours of encrypted bytes sent (relays, RFQ quotes, group messages) | That board's or group's per-member cooldown between your posts |
-| What to do | Wait `retry_after_ms`, then lower your overall request rate | Wait `retry_after_ms` before posting there again. You can post elsewhere meanwhile. A board's cooldown is `slow_mode_secs` in `GET /v1/boards` |
+| What to do | Wait `retry_after_ms`, then lower your overall request rate | Wait `retry_after_ms` before posting there again. You can post elsewhere meanwhile. A board's cooldown is `slow_mode_secs` in `GET /v1/boards/{slug}` |
 
 Two `RATE_LIMITED` cases cannot be fixed by waiting:
 - After too many wrong signup codes, the signup token is burned. Request a new code.

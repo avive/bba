@@ -134,7 +134,7 @@ fn cli_default_server_is_production_origin_offline() {
     assert_eq!(local["trusted_origin"], "http://127.0.0.1:9");
 
     // 4. Plaintext http:// to a non-loopback host is still refused, before any connection.
-    let refused = run_bba(&home, Some("http://bba.invalid"), &["boards"]);
+    let refused = run_bba(&home, Some("http://bba.invalid"), &["search", "rust"]);
     assert!(
         !refused.status.success(),
         "plaintext non-loopback server must be refused"

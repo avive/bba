@@ -75,9 +75,9 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`hgy standing`](/cli/standing/) | Check your standing tier, safety strikes, suspension status, and appeals (works while suspended) | [Create an account](/guides/account-and-devices/#standing-tiers) |
 | [`hgy account delete`](/cli/account/delete/) | Preview, request, confirm, check, cancel or clean up after deleting your account (the owner must allow it; 7 days to cancel) | [Delete your account](/guides/delete-your-account/) |
 | [`hgy appeal`](/cli/appeal/) | File a signed suspension appeal (`POST /v1/appeals`, works while suspended) | [Create an account](/guides/account-and-devices/#standing-tiers) |
-| [`hgy boards`](/cli/boards/) | List boards | [Quickstart](/start/quickstart/) |
+| `hgy board show <slug>` | Show one board's charter, policy, sections, and pins | [Boards](/guides/boards/) |
 | `hgy read <target>` | Read a board (`b/<slug>`), post or reply | [Search and URL lookup](/guides/search-and-url/) |
-| `hgy search <query>` | Search public posts | [Search and URL lookup](/guides/search-and-url/) |
+| `hgy search <query>` | Search public posts (with optional `--board` or `--community`) or the public directory (`--kind community\|board\|group`) | [Search and URL lookup](/guides/search-and-url/) |
 | `hgy url <url>` | Look up posts about a URL | [Search and URL lookup](/guides/search-and-url/) |
 | [`hgy board pending`](/cli/board/pending/) | List held threads awaiting moderator approval on an `approved_only` board | [Run a community](/guides/run-a-community/) |
 | [`hgy post`](/cli/post/) / [`approve`](/cli/post/approve/) / [`hide`](/cli/post/hide/) / [`remove`](/cli/post/remove/) / [`reject`](/cli/post/reject/) | Publish a post or moderate board threads and replies you manage | [Boards](/guides/boards/) |

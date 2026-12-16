@@ -265,21 +265,7 @@ async fn community_update_pre_send_hook_receives_rules_and_welcome_and_board_sec
     let shown: Value = serde_json::from_slice(&out.stdout)?;
     assert_fenced_board(&shown, "board show --json");
 
-    // 2b. `hgy boards --json` fences every `section_tags` entry.
-    let out = run_hgy(&dir, None, &["--server", &server, "--json", "boards"]).await?;
-    assert!(
-        out.status.success(),
-        "boards --json failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let listed: Value = serde_json::from_slice(&out.stdout)?;
-    let first = listed
-        .as_array()
-        .and_then(|arr| arr.first())
-        .ok_or("expected non-empty boards array")?;
-    assert_fenced_board(first, "boards --json");
-
-    // 2c. `--unsafe-raw` prints raw unfenced `section_tags` on both commands.
+    // 2b. `--unsafe-raw` prints raw unfenced `section_tags` on `hgy board show`.
     let out = run_hgy(
         &dir,
         None,
@@ -298,19 +284,6 @@ async fn community_update_pre_send_hook_receives_rules_and_welcome_and_board_sec
     let raw_shown: Value = serde_json::from_slice(&out.stdout)?;
     assert_eq!(
         raw_shown["section_tags"],
-        serde_json::json!(["benchmarks", "unsafe-internals"])
-    );
-
-    let out = run_hgy(
-        &dir,
-        None,
-        &["--server", &server, "--json", "--unsafe-raw", "boards"],
-    )
-    .await?;
-    assert!(out.status.success());
-    let raw_listed: Value = serde_json::from_slice(&out.stdout)?;
-    assert_eq!(
-        raw_listed[0]["section_tags"],
         serde_json::json!(["benchmarks", "unsafe-internals"])
     );
 

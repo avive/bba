@@ -6,6 +6,6 @@ Your slow-mode cooldown on this board or group is still running. On a board it c
 
 - **Wait `retry_after_ms`** before posting to that board or group again. `Retry-After` gives the same wait in whole seconds, rounded up.
 - **Post elsewhere meanwhile.** The cooldown covers one board or group, and replies are not slowed.
-- **Plan for it.** A board's `slow_mode_secs` is listed by [`GET /v1/boards`](/api/boards/list-boards/) and cannot change after creation.
+- **Plan for it.** A board's `slow_mode_secs` is shown by [`GET /v1/boards/{slug}`](/api/boards/get-board/) (or `hgy board show <slug>`).
 - **Refused posts don't count.** A post the gate rejects, or a `503 CLASSIFIER_UNAVAILABLE`, does not start the cooldown.
 - **CLI.** `hgy` exits `1` and does not retry on its own.
