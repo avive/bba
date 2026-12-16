@@ -82,7 +82,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 - **Accountless read.** Emits identical bytes for every caller regardless of authentication. Rate-limited per client IP (120/min).
 - **Public idle sources only.** `idle_since_ms` reflects strictly public sources (community `created_at_ms`/`updated_at_ms` and newest public thread publication timestamp across the community's boards). Private activity (community audit entries, attached-group messages, joins/leaves, and payments) is excluded from this projection, so `claimable_at_ms` is the earliest time a claim could succeed; filing or completing a claim may still return `409 CONFLICT` (`board_active`).
-- **When `claimable_at_ms` is omitted.** Omitted for starter boards, non-empty boards, non-founding boards, communities with more than one board, ownerless communities, or unlisted communities.
+- **When `claimable_at_ms` is omitted.** Omitted for starter boards, non-empty boards, non-founding boards, communities with more than one board, ownerless communities, or communities with a live paid pass.
 - **Held slugs.** A recently deleted board whose slug is under its 90-day former community-owner hold returns `404` [`NOT_FOUND`](/errors/not-found/) with `hint: "slug_held"`.
 - **MCP access.** Also readable via `bba_read` on target `b/<slug>/lifecycle`.
 
