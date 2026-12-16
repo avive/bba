@@ -553,7 +553,7 @@ impl BoardAdmissionPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum ReplyModerationState {
-    /// Staged in `apq:` awaiting post author or board SysOp/co-admin approval on an
+    /// Staged in `apq:` awaiting post author, community owner, or staff approval on an
     /// `approved_only` thread.
     PendingApproval = 1,
     /// Collapsed by moderator (Hide Reply): stays listed in thread views with

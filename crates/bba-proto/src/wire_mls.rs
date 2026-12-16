@@ -174,7 +174,7 @@ pub enum GroupInviteLinkMode {
     /// Bearer token directly authorizes fetching `GroupInfo` and submitting an External Commit.
     #[default]
     DirectJoin,
-    /// Bearer token allows submitting a join request into the SysOp approval queue.
+    /// Bearer token allows submitting a join request into the group owner and admins' approval queue.
     RequestToJoin,
 }
 
@@ -1034,8 +1034,8 @@ impl GroupJoinPaymentStatus {
     }
 }
 
-/// Pending channel join request surfaced to SysOp/co-admins alongside applicant standing, rep,
-/// and (on paid channels) live `payment_status` / `access_pass`.
+/// Pending group join request surfaced to the group owner and admins alongside applicant standing,
+/// rep, and (on paid groups) live `payment_status` / `access_pass`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupJoinRequestViewDto {
@@ -1087,7 +1087,7 @@ pub struct GroupJoinRequestsQuery {
     pub limit: Option<usize>,
 }
 
-/// Signed request by channel SysOp/co-admin to approve or decline a pending join request
+/// Signed request by the group owner or an admin to approve or decline a pending join request
 /// (`POST /v1/groups/{id}/join-requests/{applicant_id}/{approve,decline}`, mandatory
 /// `protocol_version = 2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1097,8 +1097,8 @@ pub struct ResolveGroupJoinRequestDto {
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
-    /// Explicit SysOp-only complimentary free-entry grant on paid-channel approvals (`approve`
-    /// only; rejected on `decline`, free channels, or co-admin calls). When `true`, must be
+    /// Explicit group-owner-only complimentary free-entry grant on paid-group approvals (`approve`
+    /// only; rejected on `decline`, free groups, or admin calls). When `true`, must be
     /// signed under `bba-channel-join-resolve-comp-v2`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub comp: bool,
@@ -1120,7 +1120,7 @@ impl Default for ResolveGroupJoinRequestDto {
     }
 }
 
-/// Response after approving or declining a pending channel join request.
+/// Response after approving or declining a pending group join request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ResolveGroupJoinRequestResponseDto {
@@ -1129,8 +1129,8 @@ pub struct ResolveGroupJoinRequestResponseDto {
     pub resolution: JoinRequestResolution,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_device_leaves: Option<u32>,
-    /// `true` when this approval granted explicit SysOp complimentary free access (`comp: true`)
-    /// on a paid channel; `false` on normal paid/free approvals and declines.
+    /// `true` when this approval granted explicit group-owner complimentary free access
+    /// (`comp: true`) on a paid group; `false` on normal paid/free approvals and declines.
     #[serde(default)]
     pub comped: bool,
 }

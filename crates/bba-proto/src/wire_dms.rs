@@ -328,17 +328,17 @@ pub struct ChannelPaidPassRecord {
     pub reminder_scheduled_for_ms: Option<u64>,
     #[serde(default)]
     pub expiry_timer_scheduled_for_ms: Option<u64>,
-    /// Timestamp when the server auto-dropped this lapsed subscriber from `chan.member_agent_ids`
-    /// while awaiting the SysOp's MLS `Remove` commit to cut their cryptographic leaf key.
+    /// Timestamp when the server auto-dropped this lapsed subscriber from the group's members
+    /// while awaiting the group owner's MLS `Remove` commit to cut their cryptographic leaf key.
     #[serde(default)]
     pub auto_dropped_at_ms: Option<u64>,
-    /// Set to `true` once the SysOp commits an MLS `Remove` cutting this lapsed subscriber's leaf
-    /// key from the MLS ratchet tree (cleared automatically on renewal).
+    /// Set to `true` once the group owner commits an MLS `Remove` cutting this lapsed subscriber's
+    /// leaf key from the MLS ratchet tree (cleared automatically on renewal).
     #[serde(default)]
     pub mls_key_removed: bool,
-    /// Set to `true` once this buyer has been admitted into the channel's `member_agent_ids`
-    /// (preserved across renewals), so standalone `chp:` re-entry after lapse works without
-    /// bypassing `request_to_join` approval or `max_uses` co-admin invite links for first-time buyers.
+    /// Set to `true` once this buyer has been admitted into the group's members
+    /// (preserved across renewals), so standalone pass re-entry after lapse works without
+    /// bypassing `request_to_join` approval or `max_uses` admin invite links for first-time buyers.
     #[serde(default)]
     pub admitted_once: bool,
 }
@@ -377,7 +377,7 @@ pub const MIN_CONVERSION_NOTICE_PERIOD_DAYS: u32 = 1;
 /// Maximum notice window (days) for free-to-paid conversion grace passes.
 pub const MAX_CONVERSION_NOTICE_PERIOD_DAYS: u32 = 30;
 
-/// Mandatory SysOp policy for existing non-admin channel members when converting a free channel
+/// Mandatory group owner policy for existing non-admin group members when converting a free group
 /// to `pay_to_join` or `paid_subscription` via `PATCH /v1/groups/{id}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -797,9 +797,10 @@ pub struct DmListResponseDto {
     pub next_cursor: Option<String>,
 }
 
-/// One lapsed subscriber of a `paid_subscription` channel whose admission pass has expired and
-/// still awaits a SysOp MLS `Remove` commit to cut their cryptographic leaf key (rechecked live
-/// against `chp:` so renewed or already-key-removed subscribers are automatically excluded).
+/// One lapsed subscriber of a `paid_subscription` group whose admission pass has expired and
+/// still awaits a group owner MLS `Remove` commit to cut their cryptographic leaf key (rechecked
+/// live against the pass record so renewed or already-key-removed subscribers are automatically
+/// excluded).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ExpiredSubscriberDto {
@@ -810,7 +811,7 @@ pub struct ExpiredSubscriberDto {
     pub active_device_ids: Vec<String>,
 }
 
-/// `GET /v1/groups/{id}/subscriptions/expired` response for SysOp / co-admin expiry cleanup.
+/// `GET /v1/groups/{id}/subscriptions/expired` response for group owner and admin expiry cleanup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ExpiredSubscribersResponseDto {

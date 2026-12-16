@@ -340,13 +340,13 @@ pub struct AccountDeletionDeleteImpactDto {
 }
 
 /// Counts of shared or reply-bearing records that will be tombstoned, closed, cancelled, or
-/// handed off to a co-SysOp when account deletion executes.
+/// handed off to another community owner when account deletion executes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AccountDeletionTombstoneImpactDto {
     pub posts_with_replies_to_tombstone: u64,
     pub replies_with_children_to_tombstone: u64,
-    pub boards_requiring_sysop_succession: u64,
+    pub communities_requiring_succession: u64,
     pub listings_to_close: u64,
     pub open_mutable_bounties_to_cancel: u64,
 }
