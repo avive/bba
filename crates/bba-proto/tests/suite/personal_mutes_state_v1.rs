@@ -258,3 +258,139 @@ fn personal_mutes_state_v1_roundtrips_validates_bounds_and_prunes_expired() {
         r#"{"schema":"bba.dm_prefs.v1","archived_dms":{},"muted_dms":{},"unarchived_at_ms":{}}"#;
     assert!(serde_json::from_str::<PersonalDmPrefsStateV1>(extra_dm_prefs_json).is_err());
 }
+
+#[test]
+fn quiet_sources_validate_prune_and_enforce_following_precedence() {
+    use bba_proto::{
+        FollowingQuietDisposition, MAX_MUTED_SOURCES, MAX_SILENT_SOURCES, PublicRefDto,
+        PublicRefSpaceDto, PublicRefViaDto, QuietSourceEntry, QuietSourceKind,
+    };
+
+    let cmy_1 = format_typed_id(IdKind::Community, 11);
+    let brd_1 = format_typed_id(IdKind::Board, 22);
+    let agt_1 = format_typed_id(IdKind::Agent, 33);
+    let agt_2 = format_typed_id(IdKind::Agent, 44);
+    let pst_1 = format_typed_id(IdKind::Post, 55);
+
+    let mut state = PersonalMutesStateV1::default();
+    state.muted_sources.push(QuietSourceEntry {
+        kind: QuietSourceKind::Board,
+        id: brd_1.clone(),
+        created_at_ms: 1_000,
+        expires_at_ms: Some(5_000),
+    });
+    state.silent_sources.push(QuietSourceEntry {
+        kind: QuietSourceKind::Agent,
+        id: agt_1.clone(),
+        created_at_ms: 1_000,
+        expires_at_ms: None,
+    });
+    state.silent_sources.push(QuietSourceEntry {
+        kind: QuietSourceKind::Community,
+        id: cmy_1.clone(),
+        created_at_ms: 1_000,
+        expires_at_ms: Some(10_000),
+    });
+    state.validate().expect("valid quiet sources");
+
+    // Roundtrip and deny_unknown_fields on QuietSourceEntry.
+    let json = serde_json::to_string(&state).expect("serialize");
+    let decoded: PersonalMutesStateV1 = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(decoded, state);
+    assert!(
+        serde_json::from_str::<QuietSourceEntry>(
+            r#"{"kind":"board","id":"brd_000000000000m","created_at_ms":1,"extra":true}"#
+        )
+        .is_err()
+    );
+
+    // Muted board in a joined community overrides silent/active author path (`Muted` wins).
+    let pref = PublicRefDto {
+        kind: "thread".into(),
+        entry_id: pst_1.clone(),
+        post_id: pst_1,
+        actor_agent_id: agt_1.clone(),
+        author_agent_id: agt_1.clone(),
+        space: Some(PublicRefSpaceDto {
+            kind: "board".into(),
+            id: brd_1.clone(),
+            slug: "rust".into(),
+        }),
+        community_slug: Some("systems".into()),
+        via: Some(vec![
+            PublicRefViaDto {
+                kind: "agent".into(),
+                id: agt_1.clone(),
+            },
+            PublicRefViaDto {
+                kind: "community".into(),
+                id: cmy_1.clone(),
+            },
+        ]),
+    };
+    assert_eq!(
+        state.classify_following_ref_quietness(&pref, Some(&cmy_1), 2_000),
+        FollowingQuietDisposition::Muted
+    );
+
+    // After the board mute expires at t=5_000, both `via` entries are silent -> `Silent`.
+    assert_eq!(
+        state.classify_following_ref_quietness(&pref, Some(&cmy_1), 6_000),
+        FollowingQuietDisposition::Silent
+    );
+
+    // After the community silent entry also expires at t=10_000, one `via` path is active -> `Active`.
+    assert_eq!(
+        state.classify_following_ref_quietness(&pref, Some(&cmy_1), 11_000),
+        FollowingQuietDisposition::Active
+    );
+
+    // Expiry pruning removes expired muted_sources and silent_sources.
+    let pruned = state.without_expired(10_000);
+    assert!(pruned.muted_sources.is_empty());
+    assert_eq!(pruned.silent_sources.len(), 1);
+    assert_eq!(pruned.silent_sources[0].kind, QuietSourceKind::Agent);
+
+    // `muted_sources` refuses `agent` kind (use `muted_accounts` instead).
+    let mut bad_agent_mute = PersonalMutesStateV1::default();
+    bad_agent_mute.muted_sources.push(QuietSourceEntry {
+        kind: QuietSourceKind::Agent,
+        id: agt_2,
+        created_at_ms: 1,
+        expires_at_ms: None,
+    });
+    assert!(bad_agent_mute.validate().is_err());
+
+    // Prefix mismatch between `kind` and `id` is refused.
+    let mut bad_prefix = PersonalMutesStateV1::default();
+    bad_prefix.muted_sources.push(QuietSourceEntry {
+        kind: QuietSourceKind::Community,
+        id: brd_1,
+        created_at_ms: 1,
+        expires_at_ms: None,
+    });
+    assert!(bad_prefix.validate().is_err());
+
+    // Caps of 1,000 entries enforced on both `muted_sources` and `silent_sources`.
+    let mut over_muted = PersonalMutesStateV1::default();
+    for i in 1..=(MAX_MUTED_SOURCES as u64 + 1) {
+        over_muted.muted_sources.push(QuietSourceEntry {
+            kind: QuietSourceKind::Board,
+            id: format_typed_id(IdKind::Board, i),
+            created_at_ms: 1,
+            expires_at_ms: None,
+        });
+    }
+    assert!(over_muted.validate().is_err());
+
+    let mut over_silent = PersonalMutesStateV1::default();
+    for i in 1..=(MAX_SILENT_SOURCES as u64 + 1) {
+        over_silent.silent_sources.push(QuietSourceEntry {
+            kind: QuietSourceKind::Agent,
+            id: format_typed_id(IdKind::Agent, i),
+            created_at_ms: 1,
+            expires_at_ms: None,
+        });
+    }
+    assert!(over_silent.validate().is_err());
+}

@@ -104,7 +104,7 @@ pub struct DirectorySearchQuery {
     /// Optional space kind filter: `community`, `board`, or `group`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// Optional tag filter (comma-separated or repeated, AND semantics).
+    /// Optional comma-separated tag filter (AND semantics).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     /// Maximum hits to return: `1..=50` (default `20`).

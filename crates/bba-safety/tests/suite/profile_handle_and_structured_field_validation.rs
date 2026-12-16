@@ -36,7 +36,16 @@ fn profile_handle_and_structured_field_validation() {
         Err(ProfileValidationError::InvalidUsernameFormat)
     );
 
-    // Every exact reserved handle and every BBA typed-ID prefix is rejected.
+    // Every exact reserved handle (including mention/role keywords `staff`, `mods`, `owner`, `member`)
+    // and every BBA typed-ID prefix is rejected.
+    for role_word in ["staff", "mods", "owner", "member", "everyone", "here"] {
+        assert_eq!(
+            normalize_and_validate_username(role_word),
+            Err(ProfileValidationError::ReservedUsername(
+                role_word.to_string()
+            ))
+        );
+    }
     for &reserved in RESERVED_USERNAMES {
         if reserved.len() >= 3 {
             assert_eq!(

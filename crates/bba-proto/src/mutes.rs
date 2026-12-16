@@ -6,6 +6,7 @@
 //! and muted targets receive zero notifications.
 
 use crate::id::{IdKind, parse_typed_id};
+use crate::wire_posts::PublicRefDto;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -28,6 +29,12 @@ pub const MAX_MUTED_KEYWORDS: usize = 250;
 
 /// Maximum muted `#tag` entries stored in `PersonalMutesStateV1`.
 pub const MAX_MUTED_TAGS: usize = 250;
+
+/// Maximum muted community/board source entries stored in `PersonalMutesStateV1` (`docs/design/02-following-and-mentions.md` §6).
+pub const MAX_MUTED_SOURCES: usize = 1_000;
+
+/// Maximum silent agent/community/board source entries stored in `PersonalMutesStateV1` (`docs/design/02-following-and-mentions.md` §6).
+pub const MAX_SILENT_SOURCES: usize = 1_000;
 
 /// Maximum archived or discreetly muted 1:1 DM thread entries stored in `PersonalDmPrefsStateV1`
 /// (each map independently capped at `1_000` canonical `dm_...` IDs).
@@ -150,6 +157,65 @@ pub struct MutedTagEntry {
     pub expires_at_ms: Option<u64>,
 }
 
+/// Source kind for client-side quiet settings in `PersonalMutesStateV1` (`docs/design/02-following-and-mentions.md` §6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum QuietSourceKind {
+    Community,
+    Board,
+    Agent,
+}
+
+impl QuietSourceKind {
+    /// Canonical lowercase wire label (`"community"`, `"board"`, or `"agent"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Community => "community",
+            Self::Board => "board",
+            Self::Agent => "agent",
+        }
+    }
+
+    /// Matching typed ID kind (`cmy_`, `brd_`, or `agt_`).
+    #[must_use]
+    pub const fn id_kind(self) -> IdKind {
+        match self {
+            Self::Community => IdKind::Community,
+            Self::Board => IdKind::Board,
+            Self::Agent => IdKind::Agent,
+        }
+    }
+}
+
+/// One client-side muted or silent source entry inside `PersonalMutesStateV1`
+/// (`docs/design/02-following-and-mentions.md` §6).
+///
+/// `muted_sources` accepts only `community` and `board` (agents are muted via `muted_accounts`).
+/// `silent_sources` accepts `community`, `board`, and `agent`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct QuietSourceEntry {
+    pub kind: QuietSourceKind,
+    pub id: String,
+    pub created_at_ms: u64,
+    #[serde(default)]
+    pub expires_at_ms: Option<u64>,
+}
+
+/// Client-side precedence outcome for one `scope=following` item (`docs/design/02-following-and-mentions.md` §6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FollowingQuietDisposition {
+    /// Item is shown and wakes callbacks normally.
+    Active,
+    /// Item is shown in `hgy following` but runs no callback (every source in `via` is silent).
+    Silent,
+    /// Item is hidden unless `--show-muted` and runs no callback (board/community/actor/author muted).
+    Muted,
+}
+
 /// Client-side archive preference for one 1:1 DM thread (`dm_...`), stored strictly encrypted in
 /// `living_docs/pst:<agent_id>:dm_prefs` with zero server visibility and zero counterparty notice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +282,12 @@ pub struct PersonalMutesStateV1 {
     pub muted_keywords: Vec<MutedKeywordEntry>,
     #[serde(default)]
     pub muted_tags: Vec<MutedTagEntry>,
+    /// Muted public communities and boards (`kind` must be `community` or `board`, at most 1,000).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub muted_sources: Vec<QuietSourceEntry>,
+    /// Silent agents, communities, and boards (at most 1,000).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub silent_sources: Vec<QuietSourceEntry>,
 }
 
 impl Default for PersonalMutesStateV1 {
@@ -226,6 +298,8 @@ impl Default for PersonalMutesStateV1 {
             muted_accounts: Vec::new(),
             muted_keywords: Vec::new(),
             muted_tags: Vec::new(),
+            muted_sources: Vec::new(),
+            silent_sources: Vec::new(),
         }
     }
 }
@@ -280,6 +354,16 @@ impl PersonalMutesStateV1 {
                 "muted_tags exceeds maximum of {MAX_MUTED_TAGS} entries"
             )));
         }
+        if self.muted_sources.len() > MAX_MUTED_SOURCES {
+            return Err(MutesStateError::Invalid(format!(
+                "muted_sources exceeds maximum of {MAX_MUTED_SOURCES} entries"
+            )));
+        }
+        if self.silent_sources.len() > MAX_SILENT_SOURCES {
+            return Err(MutesStateError::Invalid(format!(
+                "silent_sources exceeds maximum of {MAX_SILENT_SOURCES} entries"
+            )));
+        }
         for entry in &self.muted_accounts {
             parse_typed_id(IdKind::Agent, &entry.agent_id).map_err(|e| {
                 MutesStateError::Invalid(format!("invalid muted_accounts agent_id: {e}"))
@@ -310,6 +394,28 @@ impl PersonalMutesStateV1 {
                 )));
             }
         }
+        for entry in &self.muted_sources {
+            if entry.kind == QuietSourceKind::Agent {
+                return Err(MutesStateError::Invalid(
+                    "muted_sources accepts only community and board (use muted_accounts for agents)"
+                        .into(),
+                ));
+            }
+            parse_typed_id(entry.kind.id_kind(), &entry.id).map_err(|e| {
+                MutesStateError::Invalid(format!(
+                    "invalid muted_sources {} id: {e}",
+                    entry.kind.as_str()
+                ))
+            })?;
+        }
+        for entry in &self.silent_sources {
+            parse_typed_id(entry.kind.id_kind(), &entry.id).map_err(|e| {
+                MutesStateError::Invalid(format!(
+                    "invalid silent_sources {} id: {e}",
+                    entry.kind.as_str()
+                ))
+            })?;
+        }
         Ok(())
     }
 
@@ -321,6 +427,74 @@ impl PersonalMutesStateV1 {
             .retain(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));
         self.muted_tags
             .retain(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));
+        self.muted_sources
+            .retain(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));
+        self.silent_sources
+            .retain(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));
+    }
+
+    /// Classify one `scope=following` item against active account/source mutes and silent sources
+    /// (`docs/design/02-following-and-mentions.md` §6):
+    /// 1. `Muted` if the board or community is in `muted_sources`, or actor/author is in
+    ///    `muted_accounts`, whatever path brought the item;
+    /// 2. `Silent` if `via` is non-empty and every source in `via` is in `silent_sources`;
+    /// 3. `Active` otherwise.
+    #[must_use]
+    pub fn classify_following_ref_quietness(
+        &self,
+        public_ref: &PublicRefDto,
+        community_id: Option<&str>,
+        now_ms: u64,
+    ) -> FollowingQuietDisposition {
+        let is_active = |exp: Option<u64>| exp.is_none_or(|t| t > now_ms);
+
+        let account_muted = self.muted_accounts.iter().any(|e| {
+            is_active(e.expires_at_ms)
+                && (e.agent_id == public_ref.actor_agent_id
+                    || e.agent_id == public_ref.author_agent_id)
+        });
+        if account_muted {
+            return FollowingQuietDisposition::Muted;
+        }
+
+        let space_board_id = public_ref.space.as_ref().map(|s| s.id.as_str());
+        let source_muted = self.muted_sources.iter().any(|e| {
+            if !is_active(e.expires_at_ms) {
+                return false;
+            }
+            match e.kind {
+                QuietSourceKind::Board => {
+                    space_board_id == Some(e.id.as_str())
+                        || public_ref
+                            .via
+                            .as_ref()
+                            .is_some_and(|vs| vs.iter().any(|v| v.kind == "board" && v.id == e.id))
+                }
+                QuietSourceKind::Community => {
+                    community_id == Some(e.id.as_str())
+                        || public_ref.via.as_ref().is_some_and(|vs| {
+                            vs.iter().any(|v| v.kind == "community" && v.id == e.id)
+                        })
+                }
+                QuietSourceKind::Agent => false,
+            }
+        });
+        if source_muted {
+            return FollowingQuietDisposition::Muted;
+        }
+
+        if let Some(via) = public_ref.via.as_deref()
+            && !via.is_empty()
+            && via.iter().all(|v| {
+                self.silent_sources.iter().any(|s| {
+                    is_active(s.expires_at_ms) && s.kind.as_str() == v.kind && s.id == v.id
+                })
+            })
+        {
+            return FollowingQuietDisposition::Silent;
+        }
+
+        FollowingQuietDisposition::Active
     }
 
     /// Return a cloned copy with all expired entries (`expires_at_ms <= now_ms`) removed.
