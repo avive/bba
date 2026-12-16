@@ -434,6 +434,10 @@ pub(crate) struct MlsSession {
 pub(crate) struct ReadOnlyMlsSnapshot {
     pub mls: MlsAgentClient,
     pub channel_group_ids: BTreeMap<String, Vec<u8>>,
+    /// Kept decrypted payloads `(channel_id, msg_id) -> (sender_agent_id, raw_payload_bytes)`
+    /// retained in `pending_undecrypted_messages` (for example after a `hook_deferred` or
+    /// `UnsupportedVersion` burned-on-read inbox delivery already advanced the disk ratchet).
+    kept_decrypted: BTreeMap<(String, String), (Option<String>, Vec<u8>)>,
 }
 
 impl ReadOnlyMlsSnapshot {
@@ -455,6 +459,30 @@ impl ReadOnlyMlsSnapshot {
                 let _ = session.load_channel_group(grp_id);
             }
         }
+        let now = now_unix_ms();
+        let mut kept_decrypted = BTreeMap::new();
+        for (chn_id, entries) in &session.state.pending_undecrypted_messages {
+            if !group_ids.is_empty() && !group_ids.contains(chn_id) {
+                continue;
+            }
+            for entry in entries {
+                if entry.retain_until_ms <= now {
+                    continue;
+                }
+                if let Some(ref plain) = entry.decrypted_plaintext {
+                    let sender_aid = serde_json::from_slice::<
+                        bba_proto::EncryptedGroupMessageViewDto,
+                    >(&entry.wire_dto_json)
+                    .ok()
+                    .map(|w| w.sender_agent_id)
+                    .filter(|s| !s.is_empty());
+                    kept_decrypted.insert(
+                        (chn_id.clone(), entry.msg_id.clone()),
+                        (sender_aid, plain.clone()),
+                    );
+                }
+            }
+        }
         let MlsSession {
             _lock,
             mls,
@@ -465,7 +493,21 @@ impl ReadOnlyMlsSnapshot {
         Ok(Some(Self {
             mls,
             channel_group_ids,
+            kept_decrypted,
         }))
+    }
+
+    /// Look up a kept decrypted payload `(sender_agent_id, raw_payload_bytes)` already retained
+    /// in `pending_undecrypted_messages` for `(channel_id, event_id)`.
+    #[must_use]
+    pub fn kept_decrypted_payload(
+        &self,
+        channel_id: &str,
+        event_id: &str,
+    ) -> Option<(Option<&str>, &[u8])> {
+        self.kept_decrypted
+            .get(&(channel_id.to_string(), event_id.to_string()))
+            .map(|(sender, bytes)| (sender.as_deref(), bytes.as_slice()))
     }
 
     /// Load a fresh in-memory [`MlsGroup`] clone for canonical `channel_id` if already loaded.

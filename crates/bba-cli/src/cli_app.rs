@@ -3852,6 +3852,57 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         }
     }
 
+    // Merge any locally retained burned-on-read MLS inbox items (e.g., after a failing
+    // `[post_decrypt]` hook or broken pipe on a prior `hgy inbox --json` call) so follow-up
+    // `hgy inbox --json` retries deliver their plaintext without requiring a server copy.
+    let mut kept_burned_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if opts.json_output && target_lanes.iter().any(|l| l == "dm") {
+        let kept_burned = crate::mls_chat::load_kept_burned_inbox_items(
+            opts,
+            &ks,
+            pass,
+            eval_now_ms,
+            include_filtered || no_filter,
+        );
+        if !kept_burned.is_empty() {
+            let mut seen_ids: std::collections::HashSet<String> =
+                items.iter().map(|i| i.event_id.clone()).collect();
+            let mut added_kept_burned = false;
+            for (kept_item, retain_until) in kept_burned {
+                if seen_ids.insert(kept_item.event_id.clone()) {
+                    kept_burned_ids.insert(kept_item.event_id.clone());
+                    recovered_deadlines
+                        .entry(kept_item.event_id.clone())
+                        .and_modify(|d| *d = (*d).min(retain_until))
+                        .or_insert(retain_until);
+                    items.push(kept_item);
+                    added_kept_burned = true;
+                }
+            }
+            if added_kept_burned {
+                if multi_lane {
+                    items.sort_by(|a, b| {
+                        let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(u64::MAX);
+                        let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(u64::MAX);
+                        a.created_at_ms
+                            .cmp(&b.created_at_ms)
+                            .then_with(|| a_raw.cmp(&b_raw))
+                            .then_with(|| a.event_id.cmp(&b.event_id))
+                    });
+                } else {
+                    items.sort_by(|a, b| {
+                        let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(u64::MAX);
+                        let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(u64::MAX);
+                        a_raw
+                            .cmp(&b_raw)
+                            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+                            .then_with(|| a.event_id.cmp(&b.event_id))
+                    });
+                }
+            }
+        }
+    }
+
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
     let mut hook_eligible_items: Vec<(Option<u64>, crate::inbox_decrypt::DecryptedInboxItem)> =
         Vec::with_capacity(items.len());
@@ -3859,6 +3910,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         Vec::with_capacity(items.len());
     let mut decoded_views: Vec<(Option<u64>, Value)> = Vec::with_capacity(items.len());
     let mut recovered_displayed_ids: Vec<(Option<u64>, String)> = Vec::new();
+    let mut burned_printed_drops: Vec<(String, String)> = Vec::new();
+    let mut burned_save_err: Option<CliError> = None;
     let mut newly_suppressed: Vec<(SealedInboxItemDto, String)> = Vec::new();
     let mut newly_suppressed_mls_fps: Vec<(
         String,
@@ -4055,7 +4108,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         // zero-content ciphertext tombstones after ratchet/epoch advancement.
                         let is_mls_env = is_mls_item(item);
                         let mut mls_mute_reason: Option<&'static str> = None;
-                        if dec.is_opaque && is_mls_env {
+                        if dec.is_opaque && is_mls_env && !kept_burned_ids.contains(&item.event_id)
+                        {
                             match InboxDecryptContext::evaluate_mls_channel_mute_read_only(
                                 item,
                                 read_only_mls.as_ref(),
@@ -4207,16 +4261,80 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     }
                 };
 
+            // Enrich opaque MLS `--json` views with `dm_id` and `next_command` (retained items),
+            // and decrypt burned-on-read (`burned_on_read == Some(true)`) MLS items inline via the
+            // unified crash-safe kept-set -> decrypt -> `[post_decrypt]` -> ratchet pipeline.
+            // Returns `(effective_deadline, expired_dropped, decrypted_usable_plaintext)`.
+            let enrich_and_maybe_decrypt_burned_json =
+                async |decrypt_ctx: &mut InboxDecryptContext,
+                       ks: &mut crate::keystore::LocalKeystoreState,
+                       view: &mut Value,
+                       from_filtered_inspection: bool,
+                       burned_printed_drops: &mut Vec<(String, String)>,
+                       burned_save_err: &mut Option<CliError>|
+                       -> Result<(Option<u64>, bool, bool), CliError> {
+                    if !opts.json_output {
+                        return Ok((item_deadline, false, false));
+                    }
+                    decrypt_ctx
+                        .enrich_mls_inbox_json(item, view, &client, ks, &opts.keystore_path, pass)
+                        .await;
+                    if dec.is_opaque && is_mls_item(item) && item.burned_on_read == Some(true) {
+                        let res = crate::mls_chat::ingest_burned_inbox_mls_item(
+                            opts,
+                            ks,
+                            pass,
+                            item,
+                            view,
+                            post_decrypt_cfg,
+                            item_deadline,
+                            eval_now_ms,
+                            server_clock.map(|a| a.now_ms()),
+                            from_filtered_inspection,
+                        )
+                        .await?;
+                        if burned_save_err.is_none()
+                            && let Some(err) = res.save_error
+                        {
+                            *burned_save_err = Some(err);
+                        }
+                        if res.expired_dropped {
+                            return Ok((res.output_deadline, true, false));
+                        }
+                        if let Some(drop_key) = res.pending_flush_drop {
+                            burned_printed_drops.push(drop_key);
+                        }
+                        let eff_deadline = match (item_deadline, res.output_deadline) {
+                            (Some(a), Some(b)) => Some(a.min(b)),
+                            (a, b) => a.or(b),
+                        };
+                        return Ok((eff_deadline, false, res.decrypted_usable_plaintext));
+                    }
+                    Ok((item_deadline, false, false))
+                };
+
             let record_recovered_drain_or_note = |can_drain: bool,
+                                                  drain_deadline: Option<u64>,
                                                   recovered_displayed_ids: &mut Vec<(
                 Option<u64>,
+                String,
+            )>,
+                                                  burned_printed_drops: &mut Vec<(
+                String,
                 String,
             )>| {
                 if recovered_reason.is_none() {
                     return;
                 }
                 if can_drain {
-                    recovered_displayed_ids.push((item_deadline, item.event_id.clone()));
+                    recovered_displayed_ids.push((drain_deadline, item.event_id.clone()));
+                    if !opts.json_output
+                        && is_mls_item(item)
+                        && item.burned_on_read == Some(true)
+                        && let Some(chn_id) = item.context_id.as_deref()
+                    {
+                        burned_printed_drops.push((chn_id.to_string(), item.event_id.clone()));
+                    }
                 } else if dec.quarantined_by_hook {
                     eprintln!(
                         "retained recovery copy for {} because output was quarantined by [post_decrypt] hook",
@@ -4260,26 +4378,31 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     .await?;
                     let effective_mute_reason = mls_mute_reason.or(recovered_reason);
                     if no_filter {
-                        if opts.json_output {
-                            decrypt_ctx
-                                .enrich_mls_inbox_json(
-                                    item,
-                                    &mut view,
-                                    &client,
-                                    &mut ks,
-                                    &opts.keystore_path,
-                                    pass,
-                                )
-                                .await;
-                        }
-                        decoded_views.push((item_deadline, view));
-                        visible_text_items.push((item_deadline, None, text_repr));
-                        record_recovered_drain_or_note(can_drain, &mut recovered_displayed_ids);
-                        // Keep `--run-hooks` muted for locally recovered items AND for any live
-                        // item matching an active mute filter (even if Tier 0 was dropped when
-                        // Tier 1 was full).
-                        if recovered_reason.is_none() && mls_mute_reason.is_none() {
-                            hook_eligible_items.push((item_deadline, dec));
+                        let (eff_deadline, expired_dropped, burned_usable) =
+                            enrich_and_maybe_decrypt_burned_json(
+                                &mut decrypt_ctx,
+                                &mut ks,
+                                &mut view,
+                                recovered_reason.is_some() || mls_mute_reason.is_some(),
+                                &mut burned_printed_drops,
+                                &mut burned_save_err,
+                            )
+                            .await?;
+                        if !expired_dropped {
+                            decoded_views.push((eff_deadline, view));
+                            visible_text_items.push((eff_deadline, None, text_repr));
+                            record_recovered_drain_or_note(
+                                can_drain || burned_usable,
+                                eff_deadline,
+                                &mut recovered_displayed_ids,
+                                &mut burned_printed_drops,
+                            );
+                            // Keep `--run-hooks` muted for locally recovered items AND for any
+                            // live item matching an active mute filter (even if Tier 0 was
+                            // dropped when Tier 1 was full).
+                            if recovered_reason.is_none() && mls_mute_reason.is_none() {
+                                hook_eligible_items.push((eff_deadline, dec));
+                            }
                         }
                     } else if let Some(mute_reason) = effective_mute_reason {
                         if mute_reason == "quality_filter" {
@@ -4297,44 +4420,49 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     }),
                                 );
                             }
-                            if opts.json_output {
-                                decrypt_ctx
-                                    .enrich_mls_inbox_json(
-                                        item,
-                                        &mut view,
-                                        &client,
-                                        &mut ks,
-                                        &opts.keystore_path,
-                                        pass,
-                                    )
-                                    .await;
+                            let (eff_deadline, expired_dropped, burned_usable) =
+                                enrich_and_maybe_decrypt_burned_json(
+                                    &mut decrypt_ctx,
+                                    &mut ks,
+                                    &mut view,
+                                    true,
+                                    &mut burned_printed_drops,
+                                    &mut burned_save_err,
+                                )
+                                .await?;
+                            if !expired_dropped {
+                                decoded_views.push((eff_deadline, view));
+                                visible_text_items.push((
+                                    eff_deadline,
+                                    Some(mute_reason.to_string()),
+                                    text_repr,
+                                ));
+                                record_recovered_drain_or_note(
+                                    can_drain || burned_usable,
+                                    eff_deadline,
+                                    &mut recovered_displayed_ids,
+                                    &mut burned_printed_drops,
+                                );
                             }
-                            decoded_views.push((item_deadline, view));
-                            visible_text_items.push((
-                                item_deadline,
-                                Some(mute_reason.to_string()),
-                                text_repr,
-                            ));
-                            record_recovered_drain_or_note(can_drain, &mut recovered_displayed_ids);
                         } else {
                             newly_suppressed.push((item.clone(), mute_reason.to_string()));
                         }
                     } else {
-                        if opts.json_output {
-                            decrypt_ctx
-                                .enrich_mls_inbox_json(
-                                    item,
-                                    &mut view,
-                                    &client,
-                                    &mut ks,
-                                    &opts.keystore_path,
-                                    pass,
-                                )
-                                .await;
+                        let (eff_deadline, expired_dropped, _burned_usable) =
+                            enrich_and_maybe_decrypt_burned_json(
+                                &mut decrypt_ctx,
+                                &mut ks,
+                                &mut view,
+                                false,
+                                &mut burned_printed_drops,
+                                &mut burned_save_err,
+                            )
+                            .await?;
+                        if !expired_dropped {
+                            decoded_views.push((eff_deadline, view));
+                            visible_text_items.push((eff_deadline, None, text_repr));
+                            hook_eligible_items.push((eff_deadline, dec));
                         }
-                        decoded_views.push((item_deadline, view));
-                        visible_text_items.push((item_deadline, None, text_repr));
-                        hook_eligible_items.push((item_deadline, dec));
                     }
                 }
                 inbox_filter::FilterDecision::Suppress { reason } => {
@@ -4348,21 +4476,26 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             true,
                         )
                         .await?;
-                        if opts.json_output {
-                            decrypt_ctx
-                                .enrich_mls_inbox_json(
-                                    item,
-                                    &mut view,
-                                    &client,
-                                    &mut ks,
-                                    &opts.keystore_path,
-                                    pass,
-                                )
-                                .await;
+                        let (eff_deadline, expired_dropped, burned_usable) =
+                            enrich_and_maybe_decrypt_burned_json(
+                                &mut decrypt_ctx,
+                                &mut ks,
+                                &mut view,
+                                true,
+                                &mut burned_printed_drops,
+                                &mut burned_save_err,
+                            )
+                            .await?;
+                        if !expired_dropped {
+                            decoded_views.push((eff_deadline, view));
+                            visible_text_items.push((eff_deadline, None, text_repr));
+                            record_recovered_drain_or_note(
+                                can_drain || burned_usable,
+                                eff_deadline,
+                                &mut recovered_displayed_ids,
+                                &mut burned_printed_drops,
+                            );
                         }
-                        decoded_views.push((item_deadline, view));
-                        visible_text_items.push((item_deadline, None, text_repr));
-                        record_recovered_drain_or_note(can_drain, &mut recovered_displayed_ids);
                         // Hold suppressed items out of `--run-hooks` even under `--no-filter`.
                     } else {
                         if reason == "quality_filter" {
@@ -4381,19 +4514,6 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     }),
                                 );
                             }
-                            if opts.json_output {
-                                decrypt_ctx
-                                    .enrich_mls_inbox_json(
-                                        item,
-                                        &mut view,
-                                        &client,
-                                        &mut ks,
-                                        &opts.keystore_path,
-                                        pass,
-                                    )
-                                    .await;
-                            }
-                            decoded_views.push((item_deadline, view));
                             let (text_repr, _, can_drain) = render_text_item(
                                 &mut decrypt_ctx,
                                 &mut ks,
@@ -4402,12 +4522,30 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 true,
                             )
                             .await?;
-                            visible_text_items.push((
-                                item_deadline,
-                                Some(reason.to_string()),
-                                text_repr,
-                            ));
-                            record_recovered_drain_or_note(can_drain, &mut recovered_displayed_ids);
+                            let (eff_deadline, expired_dropped, burned_usable) =
+                                enrich_and_maybe_decrypt_burned_json(
+                                    &mut decrypt_ctx,
+                                    &mut ks,
+                                    &mut view,
+                                    true,
+                                    &mut burned_printed_drops,
+                                    &mut burned_save_err,
+                                )
+                                .await?;
+                            if !expired_dropped {
+                                decoded_views.push((eff_deadline, view));
+                                visible_text_items.push((
+                                    eff_deadline,
+                                    Some(reason.to_string()),
+                                    text_repr,
+                                ));
+                                record_recovered_drain_or_note(
+                                    can_drain || burned_usable,
+                                    eff_deadline,
+                                    &mut recovered_displayed_ids,
+                                    &mut burned_printed_drops,
+                                );
+                            }
                         } else {
                             newly_suppressed.push((item.clone(), reason.to_string()));
                         }
@@ -4616,7 +4754,21 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         }
     }
 
+    if stdout_ok && !burned_printed_drops.is_empty() {
+        crate::mls_chat::finish_burned_inbox_items(opts, &ks, pass, &burned_printed_drops);
+    }
+
     if let Some(mut err) = recovery_save_err {
+        if let Some(ref cursor) = resume_cursor {
+            let resume_hint = format!("more items remain on server; resume with --since {cursor}");
+            err.body.hint = Some(match err.body.hint.take() {
+                Some(prev) if !prev.trim().is_empty() => format!("{prev}; {resume_hint}"),
+                _ => resume_hint,
+            });
+        }
+        return Err(err);
+    }
+    if let Some(mut err) = burned_save_err {
         if let Some(ref cursor) = resume_cursor {
             let resume_hint = format!("more items remain on server; resume with --since {cursor}");
             err.body.hint = Some(match err.body.hint.take() {

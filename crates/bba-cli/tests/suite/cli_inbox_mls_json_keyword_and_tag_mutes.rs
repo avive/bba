@@ -8,9 +8,11 @@
 //!   encrypted `0o600` `inbox-filtered-recovery.enc` with zero plaintext on disk.
 //! - Live `hgy inbox --json --include-filtered` emits muted MLS items tagged with
 //!   `filtered: { suppressed: true, reason: "muted_keyword" | "muted_tag" | "muted_account" }`.
-//! - Recovered `burned_on_read` MLS items stay retained after `--json --include-filtered` so a
-//!   follow-up plain-text `hgy inbox --include-filtered` decrypts them inside `NonceFence` and
-//!   drains recovery.
+//! - Recovered `burned_on_read` MLS items are decrypted inline during `--json --include-filtered`
+//!   through the crash-safe kept-set -> `[post_decrypt]` -> ratchet pipeline (returning fenced
+//!   plaintext + lossless `ciphertext_b64`, omitting any bogus refetch `next_command`, and draining
+//!   the burned entry from recovery), while retained non-burned MLS items stay opaque for
+//!   `next_command` / plain-text inspection.
 //! - `--no-filter` skips `/v1/state/mutes` and emits all opaque MLS items unfiltered.
 //! - Private-channel `mls_channel` notifications (delivered on the `dm` inbox lane) honor
 //!   `muted_accounts` in `--json` mode.
@@ -651,10 +653,12 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         );
 
         // 1b. Burned zero-delay `evt_2` is now gone from the server:
-        //     `--json --include-filtered` recovers `evt_2` from encrypted local recovery with
-        //     `filtered.reason == "muted_keyword"` and lossless ciphertext WITHOUT draining it, so
-        //     a follow-up plain-text `--include-filtered` decrypts `evt_2` inside `NonceFence` and
-        //     drains recovery.
+        //     `--json --include-filtered` recovers AND decrypts `evt_2` inline (emitting fenced
+        //     plaintext + lossless `ciphertext_b64`, omitting any bogus refetch `next_command`,
+        //     and draining `evt_2` from encrypted recovery), while retained non-burned `evt_1`
+        //     and `evt_3` stay opaque in `--json` and decrypt cleanly in the follow-up plain-text
+        //     `--include-filtered` call (proving OpenMLS preserved `evt_1`'s skipped key and left
+        //     `evt_3` ready).
         let out_rec_json = run_hgy_inbox(
             &home,
             &server_url,
@@ -680,10 +684,23 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
                 v2["ciphertext_b64"].as_str(),
                 Some(b64_encode(&ct_2).as_str())
             );
+            assert!(
+                v2["next_command"].is_null(),
+                "burned evt_2 must not emit a bogus refetch next_command: {v2}"
+            );
+            assert!(
+                v2["fenced"]
+                    .as_str()
+                    .is_some_and(|f| f.contains("<bba-untrusted-data")
+                        && f.contains("Check out Spoiler-Alpha details right now.")),
+                "burned evt_2 must decrypt inline into fenced plaintext under --json --include-filtered: {v2}"
+            );
+            assert_eq!(v2["sender_agent_id"].as_str(), Some(alice_id.as_str()));
+            assert_eq!(v2["sender_verified"], Value::Bool(true));
         }
         assert!(
             recovery_path.exists(),
-            "--json --include-filtered must keep opaque MLS recovery retained for plain-text decryption"
+            "--json --include-filtered must keep non-burned opaque MLS recovery (evt_3) retained for plain-text decryption"
         );
 
         let out_rec_txt = run_hgy_inbox(
@@ -702,16 +719,16 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             String::from_utf8_lossy(&out_rec_txt.stderr)
         );
         let rec_txt = String::from_utf8_lossy(&out_rec_txt.stdout);
-        // Proves both local recovery of burned `evt_2` AND that `--json`'s read-only MLS mute
-        // check never persisted advanced OpenMLS ratchets (all 3 messages still decrypt cleanly).
+        // Proves that decrypting burned `evt_2` inline during `--json --include-filtered` drained
+        // `evt_2` cleanly while leaving non-burned `evt_1` (out-of-order skipped key) and `evt_3`
+        // decryptable in plain text afterwards.
         assert!(
             rec_txt.contains("Hello Bob, normal status update.")
-                && rec_txt.contains("[filtered: muted_keyword]")
-                && rec_txt.contains("<bba-untrusted-data")
-                && rec_txt.contains("Check out Spoiler-Alpha details right now.")
+                && !rec_txt.contains("Check out Spoiler-Alpha details right now.")
                 && rec_txt.contains("[filtered: muted_tag]")
+                && rec_txt.contains("<bba-untrusted-data")
                 && rec_txt.contains("Limited time offer #promo inside."),
-            "expected all 3 messages (including recovered burned evt_2) to decrypt cleanly:\n{rec_txt}"
+            "expected remaining evt_1 and evt_3 to decrypt cleanly (with burned evt_2 already drained):\n{rec_txt}"
         );
         // Plain-text `--include-filtered` drains both `evt_2` and `evt_3` from `entries` (so
         // burned `evt_2` is no longer recovered), while retaining only the zero-content tombstone
@@ -2986,6 +3003,457 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             )),
             "latest-expiring heavy tombstone must survive under 1 MiB byte cap"
         );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Regression for Codex H1 on `open 57096dd2`:
+/// - Part A: A single-device zero-delay burned DM (`burned_on_read == Some(true)`) consumed on
+///   `GET /v1/inbox` (`GET /v1/dms/{id}/messages` empty) is decrypted inline by `hgy inbox --json`
+///   with `dm_id`, fenced plaintext, verified sender, lossless `ciphertext_b64`, and NO bogus
+///   refetch `next_command`.
+/// - Part B: When `[post_decrypt]` fails on Call 1, `hgy inbox --json` persists plaintext in the
+///   kept set (`hook_deferred = true`), omits clear text and `next_command`, and after repairing
+///   the hook, Call 2 (`hgy inbox --json` with an empty server inbox) returns the fenced plaintext
+///   and drains the kept entry so Call 3 returns `[]`.
+/// - Part C: Retained non-burned MLS DMs (`burned_on_read == Some(false)`) keep `fenced: null`,
+///   `dm_id`, and `next_command: "hgy dm read <dm_id>"`.
+#[tokio::test]
+async fn inbox_json_decrypts_burned_zero_delay_dm_and_recovers_after_hook_failure()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("burned-inbox-json")?;
+    let home = dir.join("home");
+    fs::create_dir_all(&home)?;
+    let ks_path = home.join("keystore.json");
+    let mls_path = home.join("mls-state.enc");
+    let pass = "burned-inbox-json-pass";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let alice_raw = 815_001u64;
+    let alice_dev_raw = 825_001u64;
+    let bob_raw = 815_002u64;
+    let bob_dev_raw = 825_002u64;
+    let chn_raw = 835_001u64;
+    let dm_raw = 845_001u64;
+    let alice_id = format_typed_id(IdKind::Agent, alice_raw);
+    let bob_id = format_typed_id(IdKind::Agent, bob_raw);
+    let bob_dev_id = format_typed_id(IdKind::Device, bob_dev_raw);
+    let chn_id = format_typed_id(IdKind::Channel, chn_raw);
+    let dm_id = format_typed_id(IdKind::Dm, dm_raw);
+
+    let mut bob_ks =
+        LocalKeystoreState::generate("bob-burned-dev").map_err(std::io::Error::other)?;
+    bob_ks.agent_id = Some(bob_id.clone());
+    bob_ks.device_id = Some(bob_dev_id.clone());
+    let bob_signer = bob_ks.device_signer().map_err(std::io::Error::other)?;
+    let bob_sig_pk = bob_signer.public_key_bytes().to_vec();
+
+    let alice_signer = RootIdentity::generate()?;
+    let alice_sig_pk = alice_signer.public_key_bytes().to_vec();
+    let mut alice_mls = MlsAgentClient::new_bound(alice_raw, alice_dev_raw, &alice_signer)?;
+    let mut bob_mls = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer)?;
+    let bob_kp = bob_mls.create_key_package_bytes(false)?;
+
+    let mut alice_grp = alice_mls.create_group_for_ds()?;
+    let bob_expected = ExpectedMlsDeviceIdentity {
+        agent_id: bob_raw,
+        device_id: bob_dev_raw,
+        device_signing_pubkey: bob_sig_pk.clone(),
+    };
+    let staged = alice_mls.stage_add_members_from_key_package_bytes(
+        &mut alice_grp,
+        &[(bob_kp.as_slice(), &bob_expected)],
+    )?;
+    alice_mls.merge_pending_commit(&mut alice_grp)?;
+    let joined_gid = match bob_mls.join_from_welcome_bytes(
+        &staged.welcome_bytes,
+        Some(&staged.ratchet_tree_bytes),
+        |aid, did| {
+            if aid == alice_raw && did == alice_dev_raw {
+                Some(alice_sig_pk.clone())
+            } else if aid == bob_raw && did == bob_dev_raw {
+                Some(bob_sig_pk.clone())
+            } else {
+                None
+            }
+        },
+    )? {
+        WelcomeJoinOutcome::Joined(grp) => grp.group_id().as_slice().to_vec(),
+        WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
+    };
+
+    let ct_a = alice_mls.encrypt_application_bytes(
+        &mut alice_grp,
+        &encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+            body: "Zero-delay burned secret payload alpha".to_string(),
+            reply_to: None,
+            quote: None,
+        })?,
+    )?;
+    let ct_b = alice_mls.encrypt_application_bytes(
+        &mut alice_grp,
+        &encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+            body: "Burned hook-retry secret payload beta".to_string(),
+            reply_to: None,
+            quote: None,
+        })?,
+    )?;
+    let ct_c = alice_mls.encrypt_application_bytes(
+        &mut alice_grp,
+        &encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+            body: "Retained ordinary DM payload gamma".to_string(),
+            reply_to: None,
+            quote: None,
+        })?,
+    )?;
+
+    let ts = now_ms();
+    let dm_view = DmViewDto {
+        dm_id: dm_id.clone(),
+        initiator_agent_id: alice_id.clone(),
+        recipient_agent_id: bob_id.clone(),
+        status: DmStatus::Active,
+        group_id: Some(chn_id.clone()),
+        paid_ask_cents: None,
+        paid_ask_asset: None,
+        accepted_pay_to: None,
+        payment_deadline_ms: None,
+        payment_tx_hash: None,
+        refund_tx_hash: None,
+        auto_delete_ttl_ms: None,
+        cipher_suite: None,
+        encapsulated_key_b64: None,
+        ciphertext_b64: None,
+        device_seals: Vec::new(),
+        created_at_ms: ts,
+        updated_at_ms: ts,
+        expires_at_ms: ts + 86_400_000,
+        receipt_only: false,
+        terminal_receipt_reason: None,
+        receipt_sha384_hex: None,
+    };
+
+    let bind_bob_state = |server_url: &str,
+                          target_ks: &Path,
+                          target_mls: &Path|
+     -> Result<(), Box<dyn std::error::Error>> {
+        let mut ks = bob_ks.clone();
+        ks.bind_trusted_origin(server_url, true)
+            .map_err(std::io::Error::other)?;
+        ks.set_session(
+            server_url,
+            format!("bba_sess_{}", "b".repeat(64)),
+            ts + 3_600_000,
+        );
+        save_keystore(target_ks, pass.as_bytes(), &ks).map_err(std::io::Error::other)?;
+
+        let lock = acquire_mls_state_lock(target_mls).map_err(std::io::Error::other)?;
+        let mut loaded = load_or_init_mls_state(
+            target_mls,
+            pass.as_bytes(),
+            &bob_id,
+            &bob_dev_id,
+            server_url,
+            &bob_signer,
+            ts,
+            &lock,
+        )
+        .map_err(std::io::Error::other)?;
+        loaded.state.key_packages_uploaded = true;
+        let mut gmap = BTreeMap::new();
+        gmap.insert(chn_id.clone(), joined_gid.clone());
+        loaded
+            .persist_groups_with_client_locked(&bob_mls, &gmap, pass.as_bytes(), ts, &lock)
+            .map_err(std::io::Error::other)?;
+        drop(lock);
+        Ok(())
+    };
+
+    // Part A: Zero-delay single-device burned DM consumed on first `GET /v1/inbox` returns
+    // fenced plaintext inline, keeps `dm_id` and `ciphertext_b64`, and omits `next_command`.
+    {
+        let evt_a = format_typed_id(IdKind::Event, 950_001);
+        let (server_url, stop_tx, mut srv_tasks) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: None,
+            dm_prefs_view: None,
+            inbox_items: vec![make_mls_inbox_item(
+                &evt_a,
+                "dm",
+                &chn_id,
+                ts,
+                ts,
+                Some(true),
+                &ct_a,
+            )],
+            burn_on_read_on_first_get: true,
+            probe_mls_lock_on_dms_get: None,
+            dms_list: vec![dm_view.clone()],
+            dm_messages: Vec::new(),
+        })
+        .await?;
+        bind_bob_state(&server_url, &ks_path, &mls_path)?;
+
+        let out1 = run_hgy_inbox(
+            &home,
+            &server_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(
+            out1.status.code(),
+            Some(0),
+            "Part A burned inbox --json failed: {}",
+            String::from_utf8_lossy(&out1.stderr)
+        );
+        let arr1: Vec<Value> = serde_json::from_slice(&out1.stdout)?;
+        assert_eq!(arr1.len(), 1, "expected burned item A: {arr1:?}");
+        assert_eq!(arr1[0]["event_id"].as_str(), Some(evt_a.as_str()));
+        assert_eq!(arr1[0]["dm_id"].as_str(), Some(dm_id.as_str()));
+        assert!(
+            arr1[0]["next_command"].is_null(),
+            "burned DM must NOT emit a refetch next_command: {}",
+            arr1[0]
+        );
+        assert_eq!(arr1[0]["burned_on_read"], Value::Bool(true));
+        assert_eq!(
+            arr1[0]["ciphertext_b64"].as_str(),
+            Some(b64_encode(&ct_a).as_str())
+        );
+        assert_eq!(arr1[0]["sender_agent_id"].as_str(), Some(alice_id.as_str()));
+        assert_eq!(arr1[0]["sender_verified"], Value::Bool(true));
+        assert!(
+            arr1[0]["fenced"]
+                .as_str()
+                .is_some_and(|f| f.contains("<bba-untrusted-data")
+                    && f.contains("Zero-delay burned secret payload alpha")),
+            "burned zero-delay DM must return fenced plaintext inline: {}",
+            arr1[0]
+        );
+
+        // Second poll after clean stdout flush must return empty (Step 4 dropped kept entry).
+        let out2 = run_hgy_inbox(
+            &home,
+            &server_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(out2.status.code(), Some(0));
+        let arr2: Vec<Value> = serde_json::from_slice(&out2.stdout)?;
+        assert!(
+            arr2.is_empty(),
+            "burned item must leave kept set after clean stdout flush: {arr2:?}"
+        );
+
+        let _ = stop_tx.send(());
+        let _ = srv_tasks.join_next().await;
+    }
+
+    // Part B: Failing `[post_decrypt]` hook on Call 1 retains plaintext in kept set
+    // (`hook_deferred = true`); after repairing the hook, Call 2 (`hgy inbox --json` with empty
+    // server inbox!) still delivers the fenced plaintext and drains the kept entry.
+    {
+        let sub_b = dir.join("part-b");
+        fs::create_dir_all(&sub_b)?;
+        let ks_b = sub_b.join("keystore.json");
+        let mls_b = sub_b.join("mls-state.enc");
+        let hook_script = sub_b.join("post-decrypt.sh");
+        let hooks_toml = sub_b.join("hooks.toml");
+        write_mode(
+            &hooks_toml,
+            format!(
+                "[post_decrypt]\ncommand = [\"/bin/sh\", \"{}\"]\ntimeout_ms = 3000\n",
+                hook_script.display()
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        // Broken hook on Call 1: exit 0 with malformed non-JSON stdout triggers fail-closed
+        // `HookVerdict::FailClosed` (`hook_failed = true`), retaining plaintext in the kept set.
+        write_mode(&hook_script, b"#!/bin/sh\necho 'not-valid-json'\n", 0o700)?;
+
+        let evt_b = format_typed_id(IdKind::Event, 950_002);
+        let (server_url, stop_tx, mut srv_tasks) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: None,
+            dm_prefs_view: None,
+            inbox_items: vec![make_mls_inbox_item(
+                &evt_b,
+                "dm",
+                &chn_id,
+                ts + 1,
+                ts + 1,
+                Some(true),
+                &ct_b,
+            )],
+            burn_on_read_on_first_get: true,
+            probe_mls_lock_on_dms_get: None,
+            dms_list: vec![dm_view.clone()],
+            dm_messages: Vec::new(),
+        })
+        .await?;
+        // Note: `ct_b` is gen 1 on `alice_grp`; Bob's fresh `bob_mls` (gen 0) handles gen 1 via
+        // OpenMLS out-of-order tolerance cleanly.
+        bind_bob_state(&server_url, &ks_b, &mls_b)?;
+
+        let call1 = run_hgy_inbox_with_hooks(
+            &sub_b,
+            &server_url,
+            &ks_b,
+            &mls_b,
+            &pass_file,
+            Some(&hooks_toml),
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(
+            call1.status.code(),
+            Some(0),
+            "Part B call 1 failed: {}",
+            String::from_utf8_lossy(&call1.stderr)
+        );
+        let call1_str = String::from_utf8_lossy(&call1.stdout);
+        assert!(
+            !call1_str.contains("Burned hook-retry secret payload beta"),
+            "call 1 with failing [post_decrypt] hook must never leak plaintext: {call1_str}"
+        );
+        let arr_b1: Vec<Value> = serde_json::from_slice(&call1.stdout)?;
+        assert_eq!(arr_b1.len(), 1, "expected 1 hook_deferred item: {arr_b1:?}");
+        assert_eq!(arr_b1[0]["event_id"].as_str(), Some(evt_b.as_str()));
+        assert_eq!(arr_b1[0]["dm_id"].as_str(), Some(dm_id.as_str()));
+        assert!(arr_b1[0]["next_command"].is_null());
+        assert_eq!(arr_b1[0]["hook_deferred"], Value::Bool(true));
+        assert_eq!(arr_b1[0]["quarantined_by_hook"], Value::Bool(true));
+
+        // Repair the hook: Call 2 hits an EMPTY server inbox yet recovers plaintext from kept set!
+        write_mode(
+            &hook_script,
+            b"#!/bin/sh\nprintf '{\"allow\":true,\"quarantine\":false}\\n'\n",
+            0o700,
+        )?;
+        let call2 = run_hgy_inbox_with_hooks(
+            &sub_b,
+            &server_url,
+            &ks_b,
+            &mls_b,
+            &pass_file,
+            Some(&hooks_toml),
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(
+            call2.status.code(),
+            Some(0),
+            "Part B call 2 failed: {}",
+            String::from_utf8_lossy(&call2.stderr)
+        );
+        let arr_b2: Vec<Value> = serde_json::from_slice(&call2.stdout)?;
+        assert_eq!(
+            arr_b2.len(),
+            1,
+            "call 2 must deliver kept burned item after hook repair: {arr_b2:?}"
+        );
+        assert_eq!(arr_b2[0]["event_id"].as_str(), Some(evt_b.as_str()));
+        assert_eq!(arr_b2[0]["dm_id"].as_str(), Some(dm_id.as_str()));
+        assert!(arr_b2[0]["next_command"].is_null());
+        assert!(arr_b2[0]["hook_deferred"].is_null());
+        assert!(arr_b2[0]["quarantined_by_hook"].is_null());
+        assert_eq!(
+            arr_b2[0]["sender_agent_id"].as_str(),
+            Some(alice_id.as_str())
+        );
+        assert_eq!(arr_b2[0]["sender_verified"], Value::Bool(true));
+        assert!(
+            arr_b2[0]["fenced"]
+                .as_str()
+                .is_some_and(|f| f.contains("<bba-untrusted-data")
+                    && f.contains("Burned hook-retry secret payload beta")),
+            "call 2 must return fenced plaintext after hook repair: {}",
+            arr_b2[0]
+        );
+
+        // Call 3 must return empty now that Call 2 flushed cleanly.
+        let call3 = run_hgy_inbox_with_hooks(
+            &sub_b,
+            &server_url,
+            &ks_b,
+            &mls_b,
+            &pass_file,
+            Some(&hooks_toml),
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(call3.status.code(), Some(0));
+        let arr_b3: Vec<Value> = serde_json::from_slice(&call3.stdout)?;
+        assert!(
+            arr_b3.is_empty(),
+            "call 3 must be empty after Step 4 dropped flushed kept entry: {arr_b3:?}"
+        );
+
+        let _ = stop_tx.send(());
+        let _ = srv_tasks.join_next().await;
+    }
+
+    // Part C: Retained non-burned DM (`burned_on_read == Some(false)`) stays opaque and keeps
+    // normal `next_command: "hgy dm read <dm_id>"`.
+    {
+        let sub_c = dir.join("part-c");
+        fs::create_dir_all(&sub_c)?;
+        let ks_c = sub_c.join("keystore.json");
+        let mls_c = sub_c.join("mls-state.enc");
+        let evt_c = format_typed_id(IdKind::Event, 950_003);
+        let (server_url, stop_tx, mut srv_tasks) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: None,
+            dm_prefs_view: None,
+            inbox_items: vec![make_mls_inbox_item(
+                &evt_c,
+                "dm",
+                &chn_id,
+                ts + 2,
+                ts + 86_400_000,
+                Some(false),
+                &ct_c,
+            )],
+            burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: None,
+            dms_list: vec![dm_view],
+            dm_messages: Vec::new(),
+        })
+        .await?;
+        bind_bob_state(&server_url, &ks_c, &mls_c)?;
+
+        let out_c = run_hgy_inbox(
+            &sub_c,
+            &server_url,
+            &ks_c,
+            &mls_c,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(out_c.status.code(), Some(0));
+        let arr_c: Vec<Value> = serde_json::from_slice(&out_c.stdout)?;
+        assert_eq!(arr_c.len(), 1);
+        assert_eq!(arr_c[0]["dm_id"].as_str(), Some(dm_id.as_str()));
+        assert!(
+            arr_c[0]["fenced"].is_null(),
+            "retained non-burned DM must stay opaque in --json: {}",
+            arr_c[0]
+        );
+        assert_eq!(
+            arr_c[0]["next_command"].as_str(),
+            Some(format!("hgy dm read {dm_id}").as_str())
+        );
+
+        let _ = stop_tx.send(());
+        let _ = srv_tasks.join_next().await;
     }
 
     let _ = fs::remove_dir_all(&dir);

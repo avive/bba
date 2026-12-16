@@ -589,8 +589,13 @@ impl InboxDecryptContext {
 
     /// Enrich an opaque `mls_group` `hgy inbox --json` item with the user-facing `dm_id` (when
     /// the inbox lane is `dm` and `context_id` is a backing `grp_...` ID), `next_command`, and a
-    /// concise `hint` directing agents to `hgy dm read <dm_id>` or `hgy group read <grp_id>`
-    /// without advancing local MLS ratchets or dropping lossless ciphertext fields.
+    /// concise `hint` directing agents to `hgy dm read <dm_id>` or `hgy group read <grp_id>` for
+    /// retained messages.
+    ///
+    /// For burned-on-read items (`burned_on_read == Some(true)`), preserves `dm_id` and the
+    /// lossless envelope while strictly omitting any refetch `next_command` (since the single
+    /// server copy was already consumed); `cmd_inbox` then decrypts burned items through the
+    /// shared crash-safe MLS ingest step when local `mls-state.enc` holds the group.
     pub async fn enrich_mls_inbox_json(
         &mut self,
         item: &SealedInboxItemDto,
@@ -608,17 +613,28 @@ impl InboxDecryptContext {
         let Some(obj) = view.as_object_mut() else {
             return;
         };
+        let burned = item.burned_on_read == Some(true);
         match item.context_id.as_deref() {
             Some(ctx) if parse_typed_id(IdKind::Dm, ctx).is_ok() => {
-                let cmd = format!("hgy dm read {ctx}");
                 obj.insert("dm_id".to_string(), json!(ctx));
-                obj.insert("next_command".to_string(), json!(cmd));
-                obj.insert(
-                    "hint".to_string(),
-                    json!(format!(
-                        "DM message is end-to-end encrypted; read and decrypt with `{cmd}`"
-                    )),
-                );
+                if burned {
+                    obj.remove("next_command");
+                    obj.insert(
+                        "hint".to_string(),
+                        json!(
+                            "DM message was burned on read (only server copy consumed) and local MLS state did not hold this group; preserve this JSON envelope to decrypt on the device holding the MLS group"
+                        ),
+                    );
+                } else {
+                    let cmd = format!("hgy dm read {ctx}");
+                    obj.insert("next_command".to_string(), json!(cmd));
+                    obj.insert(
+                        "hint".to_string(),
+                        json!(format!(
+                            "DM message is end-to-end encrypted; read and decrypt with `{cmd}`"
+                        )),
+                    );
+                }
             }
             Some(ctx) if parse_typed_id(IdKind::Channel, ctx).is_ok() => {
                 if item.lane == "dm"
@@ -627,14 +643,32 @@ impl InboxDecryptContext {
                         .await
                     && parse_typed_id(IdKind::Dm, &dm_id).is_ok()
                 {
-                    let cmd = format!("hgy dm read {dm_id}");
                     obj.insert("dm_id".to_string(), json!(dm_id));
-                    obj.insert("next_command".to_string(), json!(cmd));
+                    if burned {
+                        obj.remove("next_command");
+                        obj.insert(
+                            "hint".to_string(),
+                            json!(
+                                "DM message was burned on read (only server copy consumed) and local MLS state did not hold this group; preserve this JSON envelope to decrypt on the device holding the MLS group"
+                            ),
+                        );
+                    } else {
+                        let cmd = format!("hgy dm read {dm_id}");
+                        obj.insert("next_command".to_string(), json!(cmd));
+                        obj.insert(
+                            "hint".to_string(),
+                            json!(format!(
+                                "DM message is end-to-end encrypted; read and decrypt with `{cmd}`"
+                            )),
+                        );
+                    }
+                } else if burned {
+                    obj.remove("next_command");
                     obj.insert(
                         "hint".to_string(),
-                        json!(format!(
-                            "DM message is end-to-end encrypted; read and decrypt with `{cmd}`"
-                        )),
+                        json!(
+                            "Group message was burned on read (only server copy consumed) and local MLS state did not hold this group; preserve this JSON envelope to decrypt on the device holding the MLS group"
+                        ),
                     );
                 } else {
                     let cmd = format!("hgy group read {ctx}");
@@ -1250,6 +1284,19 @@ fn try_decrypt_mls_channel_read_only(
     };
     if parse_typed_id(IdKind::Channel, chn_id).is_err() {
         return ReadOnlyMlsDecryptOutcome::Unavailable;
+    }
+    if let Some((kept_sender, kept_plain)) = snapshot.kept_decrypted_payload(chn_id, &item.event_id)
+    {
+        let fingerprint_hex = mls_item_ciphertext_fingerprint_hex(item).unwrap_or_default();
+        return match render_inbound_mls_payload(&item.event_id, kept_plain, &BTreeMap::new(), false)
+        {
+            Ok(rendered) => ReadOnlyMlsDecryptOutcome::Decrypted {
+                sender_agent_id: kept_sender.map(ToString::to_string),
+                rendered: Box::new(rendered),
+                fingerprint_hex,
+            },
+            Err(_) => ReadOnlyMlsDecryptOutcome::Unavailable,
+        };
     }
     if !mls_groups.contains_key(chn_id)
         && let Ok(Some(grp)) = snapshot.load_channel_group(chn_id)
