@@ -1309,7 +1309,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["community", "show"],
-            "Show a community's metadata, boards, and pinned posts (newest_announcements is empty until announcements ship).",
+            "Show a community's metadata, spaces, pinned posts, and newest announcements.",
             AccountNeed::None,
             &[ArgSpec {
                 name: "<c/slug|cmy_id>",

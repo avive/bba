@@ -1963,7 +1963,7 @@ pub const ROUTES: &[RouteDoc] = &[
         envelope_protocol_versions: &[2],
         request: Some("CommunityTransferRequestDto"),
         query: None,
-        response: Some("CommunityTransferDto"),
+        response: None,
         errors: &[
             ErrorCode::AccountSuspended,
             ErrorCode::AccountDeletionPending,

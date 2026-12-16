@@ -13,7 +13,7 @@ use bba_proto::{ApiErrorBody, WsStreamFrameDto};
 use schemars::generate::{Contract, SchemaSettings};
 use serde_json::{Map, Value, json};
 
-use crate::catalog::{ROUTES, RouteDoc, Status};
+use crate::catalog::{Method, ROUTES, RouteDoc, Status};
 use crate::render::{Page, endpoint_path, method_str};
 use crate::schemas::lookup;
 
@@ -281,6 +281,19 @@ impl SchemaDocs {
                     .entry(name.into())
                     .or_default()
                     .push(format!("{what} {}", route_label(r)));
+            } else if r.method == Method::Post && r.path == "/v1/communities/{id}/transfer" {
+                for (name, when) in [
+                    ("CommunityTransferDto", "Response (`offer` / `cancel`) of"),
+                    ("CommunityDto", "Response (`accept`) of"),
+                ] {
+                    if let Some((canonical, f, _)) = lookup(name) {
+                        f(&mut resp);
+                        used_by
+                            .entry(canonical.into())
+                            .or_default()
+                            .push(format!("{when} {}", route_label(r)));
+                    }
+                }
             }
         }
         let mut request_defs = req.take_definitions(true);

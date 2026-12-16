@@ -319,6 +319,17 @@ fn success_response(
                     }),
                 )
             }
+            (Method::Post, "/v1/communities/{id}/transfer") => {
+                let transfer = body_schema(generator, "CommunityTransferDto")?;
+                let community = body_schema(generator, "CommunityDto")?;
+                (
+                    "200".to_string(),
+                    json!({
+                        "description": "OK — returns `CommunityTransferDto` when `action` is `offer` or `cancel`, or `CommunityDto` when `action` is `accept`.",
+                        "content": json_content(json!({ "oneOf": [transfer, community] }))
+                    }),
+                )
+            }
             (Method::Post, "/v1/payments/direct/receipt-lookup") => {
                 let pass = body_schema(generator, "GroupAccessPassDto")?;
                 let dm = body_schema(generator, "DmViewDto")?;
