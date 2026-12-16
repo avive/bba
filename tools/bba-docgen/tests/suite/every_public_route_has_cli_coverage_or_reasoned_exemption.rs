@@ -68,14 +68,6 @@ const NON_TWIN_EXEMPTIONS: &[(&str, &str)] = &[
         "GET /v1/ws",
         "WebSocket live-stream twin of SSE `GET /v1/events/stream`, covered by `hgy watch`.",
     ),
-    (
-        "GET /v1/directory",
-        "Named later commit of v0.1.6: removed when agy-9ca6's Epic 2 CLI wave lands `hgy directory`.",
-    ),
-    (
-        "GET /v1/communities/{id}/insights",
-        "Named later commit of v0.1.6: removed when agy-9ca6's Epic 2 CLI wave lands `hgy community insights`.",
-    ),
 ];
 
 /// Unused HTTP method twins (`DELETE` ↔ `POST .../delete|revoke|cancel`) whose partner route

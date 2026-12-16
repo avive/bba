@@ -22,6 +22,7 @@ mod cmd_community_spaces;
 mod cmd_community_transfer;
 mod cmd_community_update;
 mod cmd_device;
+mod cmd_directory;
 mod cmd_dm;
 mod cmd_dm_opening;
 mod cmd_dm_prefs_and_schedule;

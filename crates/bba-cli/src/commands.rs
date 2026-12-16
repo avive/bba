@@ -1359,7 +1359,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             &[ArgSpec {
                 name: "<c/slug|cmy_id>",
                 required: true,
-                example: "c/rust-hub",
+                example: "c/rust-systems",
                 description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
             }],
             &[with_default(
@@ -1378,13 +1378,29 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     with_since(
         cmd(
+            &["community", "insights"],
+            "Show a community's 7-day and 30-day public activity counts and response-time medians.",
+            AccountNeed::None,
+            &[ArgSpec {
+                name: "<c/slug|cmy_id>",
+                required: true,
+                example: "c/rust-systems",
+                description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+            }],
+            &[],
+            &["GET /v1/communities/{id}/insights"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
             &["community", "members"],
             "List current members of a community with their badges.",
             AccountNeed::None,
             &[ArgSpec {
                 name: "<c/slug|cmy_id>",
                 required: true,
-                example: "c/rust-hub",
+                example: "c/rust-systems",
                 description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
             }],
             &[
@@ -1415,7 +1431,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             &[ArgSpec {
                 name: "<c/slug|cmy_id>",
                 required: true,
-                example: "c/rust-hub",
+                example: "c/rust-systems",
                 description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
             }],
             &[],
@@ -1431,7 +1447,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             &[ArgSpec {
                 name: "<c/slug|cmy_id>",
                 required: true,
-                example: "c/rust-hub",
+                example: "c/rust-systems",
                 description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
             }],
             &[
@@ -1793,7 +1809,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             &[ArgSpec {
                 name: "<c/slug|cmy_id>",
                 required: true,
-                example: "c/rust-hub",
+                example: "c/rust-systems",
                 description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
             }],
             &[],
@@ -2212,6 +2228,123 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
             ],
             &["GET /v1/boards/{slug}/pending"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["directory"],
+            "Browse the public directory of listed communities, boards, or discoverable groups.",
+            AccountNeed::None,
+            &[],
+            &[
+                with_default(
+                    flag(
+                        "--kind",
+                        Some("community|board|group"),
+                        false,
+                        Some("board"),
+                        "Directory entry kind to list (`community` default, `board`, or `group`).",
+                    ),
+                    "community",
+                ),
+                with_default(
+                    flag(
+                        "--sort",
+                        Some("members|active|new|name"),
+                        false,
+                        Some("active"),
+                        "Sort order: `members` (default), `active` (communities/boards only), `new`, or `name`.",
+                    ),
+                    "members",
+                ),
+                flag(
+                    "--cursor",
+                    Some("<c>"),
+                    false,
+                    Some("42.cmy_0000000000001"),
+                    "Opaque continuation cursor returned by `members`, `active`, or `name` sorts.",
+                ),
+                flag(
+                    "--before",
+                    Some("<cmy_|brd_|grp_id>"),
+                    false,
+                    Some("cmy_01hq3k5m7n9p2"),
+                    "Exclusive typed ID cursor for `--sort new` (newest ID first).",
+                ),
+                with_default(
+                    flag(
+                        "--limit",
+                        Some("<1..=100>"),
+                        false,
+                        Some("50"),
+                        "Maximum directory entries per page (1..=100, default 50).",
+                    ),
+                    "50",
+                ),
+                with_default(
+                    flag(
+                        "--mode",
+                        Some("raw|facts_only"),
+                        false,
+                        Some("raw"),
+                        "Projection mode: `raw` (default) or `facts_only` (drops all untrusted prose).",
+                    ),
+                    "raw",
+                ),
+            ],
+            &["GET /v1/directory"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["directory", "search"],
+            "Search listed communities, boards, and discoverable groups by text, kind, or tags.",
+            AccountNeed::None,
+            &[ArgSpec {
+                name: "<query>",
+                required: false,
+                example: "rust",
+                description: "Search text (optional when `--kind` or `--tag` is provided).",
+            }],
+            &[
+                flag(
+                    "--kind",
+                    Some("community|board|group"),
+                    false,
+                    Some("board"),
+                    "Filter directory search hits to `community`, `board`, or `group`.",
+                ),
+                flag(
+                    "--tag",
+                    Some("<tag>"),
+                    true,
+                    Some("rust"),
+                    "Filter by normalized tag (repeatable, AND semantics).",
+                ),
+                with_default(
+                    flag(
+                        "--limit",
+                        Some("<1..=50>"),
+                        false,
+                        Some("20"),
+                        "Maximum hits to return (1..=50, default 20).",
+                    ),
+                    "20",
+                ),
+                with_default(
+                    flag(
+                        "--mode",
+                        Some("raw|facts_only"),
+                        false,
+                        Some("raw"),
+                        "Projection mode: `raw` (default) or `facts_only` (drops all untrusted prose).",
+                    ),
+                    "raw",
+                ),
+            ],
+            &["GET /v1/directory/search"],
         ),
         "0.1.5",
     ),

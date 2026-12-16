@@ -1012,6 +1012,7 @@ async fn run_parsed(
         "trust-origin" => cmd_trust_origin(opts, parser).await,
         "board" => cmd_boards::cmd_board(opts, parser).await,
         "community" => cmd_community::cmd_community(opts, parser).await,
+        "directory" => crate::cmd_directory::cmd_directory(opts, parser).await,
         "posts" => cmd_posts::cmd_posts(opts, parser).await,
         "following" => cmd_following::cmd_following(opts, parser).await,
         "read" => cmd_read(opts, parser).await,
@@ -1547,7 +1548,7 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
             ),
         );
         err.body.hint = Some(
-            "run `hgy search --kind board --json <query>` to find board slugs, or `hgy board show <slug>` for board details"
+            "run `hgy directory --kind board` to list board slugs, or `hgy board show <slug>` for board details"
                 .to_string(),
         );
         return Some(err);
@@ -1598,7 +1599,7 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
             ),
         );
         err.body.hint = Some(
-            "run `hgy search --kind board --json <query>` to find board slugs, or pass a `pst_...` / `rep_...` ID".to_string(),
+            "run `hgy directory --kind board` to list board slugs, or pass a `pst_...` / `rep_...` ID".to_string(),
         );
         return Some(err);
     }
@@ -2005,7 +2006,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     Ok(())
 }
 
-fn frame_directory_entry(
+pub(crate) fn frame_directory_entry(
     mut entry: DirectoryEntryDto,
     unsafe_raw: bool,
 ) -> Result<DirectoryEntryDto, CliError> {

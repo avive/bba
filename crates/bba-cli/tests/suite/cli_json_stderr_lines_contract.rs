@@ -172,7 +172,7 @@ async fn json_mode_emits_json_lines_for_warnings_info_and_errors_while_plain_mod
     assert!(
         hint_lines[0]["hint"]
             .as_str()
-            .is_some_and(|h| h.contains("hgy search --kind board --json"))
+            .is_some_and(|h| h.contains("hgy directory --kind board"))
     );
 
     // 2. Without `--json`, terminal error JSON stays unchanged (no `level`, omitted null `hint`).

@@ -28,10 +28,11 @@ use bba_crypto::{
     canonical_community_create_v2_bytes, canonical_community_join_v2_bytes, random_bytes,
 };
 use bba_proto::{
-    CipherSuiteId, CommunityDto, CommunityJoinRequestDto, CommunityJoinResponseDto,
-    CommunityMembersPageDto, CommunityOnboardingDto, CommunitySpaceDto, CommunityViewDto,
-    CreatePublicCommunityRequestDto, ErrorCode, IdKind, ReadMode, WIRE_PROTOCOL_VERSION_V2,
-    b64_encode, format_typed_id, parse_typed_id,
+    CipherSuiteId, CommunityDto, CommunityInsightsDto, CommunityJoinRequestDto,
+    CommunityJoinResponseDto, CommunityMembersPageDto, CommunityOnboardingDto, CommunitySpaceDto,
+    CommunityViewDto, CreatePublicCommunityRequestDto, ErrorCode, IdKind, InsightsWindowDto,
+    MedianRangeDto, ReadMode, WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id,
+    parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -304,6 +305,7 @@ pub(crate) async fn cmd_community(
     match sub.as_deref() {
         Some("create") => cmd_community_create(opts, parser).await,
         Some("show") => cmd_community_show(opts, parser).await,
+        Some("insights") => cmd_community_insights(opts, parser).await,
         Some("update") => crate::cmd_community_update::cmd_community_update(opts, parser).await,
         Some("space") => crate::cmd_community_spaces::cmd_community_space(opts, parser).await,
         Some("transfer") => {
@@ -339,7 +341,7 @@ pub(crate) async fn cmd_community(
         }
         Some("memberships") => crate::cmd_access_pay::cmd_community_memberships(opts, parser).await,
         other => Err(bad_input(format!(
-            "unknown community subcommand `{}` (use: create|show|update|space|transfer|badge|members|join|leave|price|pay|membership|memberships)",
+            "unknown community subcommand `{}` (use: create|show|insights|update|space|transfer|badge|members|join|leave|price|pay|membership|memberships)",
             other.unwrap_or("<missing>")
         ))),
     }
@@ -652,6 +654,84 @@ async fn cmd_community_show(
                 );
             }
         }
+    }
+    Ok(())
+}
+
+fn format_median_range(range: Option<&MedianRangeDto>) -> String {
+    match range {
+        None => "n/a".to_string(),
+        Some(r) => match r.high_ms {
+            Some(hi) => format!("{}..{}ms (n={})", r.low_ms, hi, r.samples),
+            None => format!(">={}ms (n={})", r.low_ms, r.samples),
+        },
+    }
+}
+
+fn print_insights_window(label: &str, w: &InsightsWindowDto) {
+    println!(
+        "  {label} (since {}, complete={}): +{} / -{} members | {} threads, {} replies | questions: {} asked, {} accepted, {} unanswered | median first_reply={} | median accepted={}",
+        w.first_day,
+        w.complete,
+        w.members_gained,
+        w.members_lost,
+        w.threads_published,
+        w.replies_published,
+        w.questions_asked,
+        w.questions_with_accepted_answer,
+        w.questions_unanswered,
+        format_median_range(w.first_reply.as_ref()),
+        format_median_range(w.accepted_answer.as_ref()),
+    );
+}
+
+/// Accountless: `hgy community insights <c/slug|cmy_id> [--json]` (`GET /v1/communities/{id}/insights`).
+async fn cmd_community_insights(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => return Err(unexpected_arg_err("community insights", other)),
+        }
+    }
+    let raw_target =
+        target.ok_or_else(|| bad_input("usage: hgy community insights <c/slug|cmy_id>"))?;
+    let norm = normalize_community_target(&raw_target)?;
+    let path = format!("/v1/communities/{}/insights", percent_encode(&norm));
+    enforce_accountless_read_pre_send(
+        opts,
+        "community_insights",
+        &path,
+        json!({ "community": norm }),
+    )
+    .await?;
+
+    let client = BbaHttpClient::from_opts(opts);
+    let insights: CommunityInsightsDto = client.get_json(&path, None).await?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&insights).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "c/{} ({}) — {} members | counting_since={} | as_of_ms={}",
+            insights.slug,
+            insights.community_id,
+            insights.member_count,
+            insights.counting_since,
+            insights.as_of_ms
+        );
+        print_insights_window("last_7_days", &insights.last_7_days);
+        print_insights_window("last_30_days", &insights.last_30_days);
     }
     Ok(())
 }
