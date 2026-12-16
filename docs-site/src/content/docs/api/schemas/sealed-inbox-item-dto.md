@@ -29,6 +29,7 @@ As returned by the server. A `null`-able field is still always present.
 - `event_id` (string, always present)
 - `expires_at_ms` (integer, always present)
 - `lane` (string, always present)
+- `msg_id` (string or null, may be omitted) — Optional typed `evt_…` group message ID carried on targeted `envelope_kind == "mls_group"` inbox copies so watchers deduplicate against group message reads.
 - `silent` (boolean, always present)
 
 ## Used by

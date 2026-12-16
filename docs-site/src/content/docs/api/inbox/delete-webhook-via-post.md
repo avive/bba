@@ -87,5 +87,5 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Related
 
-- Guide: [Inbox and live streams](/guides/inbox-and-streams/)
+- Guide: [Live streams and webhooks](/guides/streams-and-webhooks/)
 - [REST API overview](/api/)

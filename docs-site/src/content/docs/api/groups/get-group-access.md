@@ -3,7 +3,7 @@ title: "Read a group's access settings, join mode, and send rule"
 description: "GET /v1/groups/{id}/access — Read a group's access settings, join mode, and send rule."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.5"
+since: "api v1 · server 0.1.6"
 operation_id: groups.get_group_access
 method: GET
 path: "/v1/groups/{id}/access"

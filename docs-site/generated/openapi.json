@@ -11442,6 +11442,13 @@
           "lane": {
             "type": "string"
           },
+          "msg_id": {
+            "description": "Optional typed `evt_…` group message ID carried on targeted `envelope_kind == \"mls_group\"`\ninbox copies so watchers deduplicate against group message reads.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "silent": {
             "type": "boolean"
           }
@@ -24217,7 +24224,16 @@
             }
           },
           {
-            "description": "Optional comma-separated list of inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). When set, the server scans and streams strictly those lanes so excluded lanes (including disappearing messages) are never read or marked delivered.",
+            "description": "Optional comma-separated list of live hints (`following`, `groups`), kept separate from stored `lanes` and never part of a `cur_…` scope. With `lanes` absent and `hints` present, the stream delivers hints only.",
+            "in": "query",
+            "name": "hints",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional comma-separated list of stored inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). When set, the server scans and streams strictly those lanes so excluded lanes (including disappearing messages) are never read or marked delivered. Omitting `lanes` streams all five stored lanes unless `hints` is set (in which case the stream is hints-only).",
             "in": "query",
             "name": "lanes",
             "required": false,
@@ -24304,7 +24320,7 @@
                 }
               }
             },
-            "description": "INVALID_ID_PREFIX"
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
           },
           "401": {
             "content": {
@@ -24373,6 +24389,7 @@
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
+          "INVALID_INPUT",
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
@@ -26133,7 +26150,7 @@
           "RATE_LIMITED",
           "PAYMENT_REQUIRED"
         ],
-        "x-bba-since": "0.1.5",
+        "x-bba-since": "0.1.6",
         "x-bba-status": "stable"
       },
       "put": {
@@ -26305,7 +26322,7 @@
           "STALE_VERSION",
           "NONCE_REPLAYED"
         ],
-        "x-bba-since": "0.1.5",
+        "x-bba-since": "0.1.6",
         "x-bba-status": "stable"
       }
     },
@@ -45472,9 +45489,48 @@
           "url": "%DOCS_ORIGIN%/api/inbox/watch-ws/"
         },
         "operationId": "inbox.watch_ws",
+        "parameters": [
+          {
+            "description": "When `true`, excludes `silent: true` inbox items on live fan-out so silent disappearing messages are never marked delivered by watchers that suppress silent events.",
+            "in": "query",
+            "name": "exclude_silent",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Optional comma-separated list of live hints (`following`, `groups`), kept separate from stored `lanes`. With `lanes` absent and `hints` present, the socket delivers hints only.",
+            "in": "query",
+            "name": "hints",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional comma-separated list of stored inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). Omitting `lanes` streams all five stored lanes unless `hints` is set (in which case the socket delivers hints only).",
+            "in": "query",
+            "name": "lanes",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "101": {
             "description": "Switching Protocols. The WebSocket sends one text frame per inbox event, each a JSON `SealedInboxItemDto`. Close codes: `1001` server shutting down, `1008` session expired or device revoked, `1013` the client fell behind (resync with `GET /v1/inbox?since=`)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT"
           },
           "401": {
             "content": {
@@ -45541,6 +45597,7 @@
         "x-bba-cli": [],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
+          "INVALID_INPUT",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
           "RATE_LIMITED",

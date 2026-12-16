@@ -3,7 +3,7 @@ title: "Set a group's admission key and admins-only send rule"
 description: "PUT /v1/groups/{id}/access — Set a group's admission key and admins-only send rule."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.5"
+since: "api v1 · server 0.1.6"
 operation_id: groups.put_group_access
 method: PUT
 path: "/v1/groups/{id}/access"
