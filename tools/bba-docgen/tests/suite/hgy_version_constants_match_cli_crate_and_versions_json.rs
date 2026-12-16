@@ -92,9 +92,19 @@ fn hgy_version_constants_match_cli_crate_and_versions_json() {
     );
     assert_eq!(versions["docs"]["baseline"]["release"], "0.1.6");
 
-    // Baseline CLI items (`hgy <= 0.1.5`) print as the single baseline release `"0.1.6"`, while
-    // post-baseline items keep their unified release (`"0.1.7"`+).
-    let base_cmd = json!({ "path": ["boards", "ls"], "since": "0.1.5", "api": [] });
+    // Baseline CLI items (`hgy <= 0.1.5`) keep the pair in 0.1.6 mode (`one_version = false`) and
+    // collapse to the single baseline release `"0.1.6"` from 0.1.7 (`one_version = true`).
+    assert!(!bba_docgen::versions::is_one_version("0.1.6", "0.1.5"));
+    assert!(bba_docgen::versions::is_one_version("0.1.7", "0.1.7"));
+    let base_cmd = json!({
+        "path": ["boards", "ls"],
+        "summary": "List boards",
+        "since": "0.1.5",
+        "account": "none",
+        "api": ["GET /v1/directory"],
+        "args": [],
+        "flags": [],
+    });
     assert_eq!(
         bba_docgen::versions::command_release_since(&base_cmd),
         "0.1.6"
@@ -111,11 +121,68 @@ fn hgy_version_constants_match_cli_crate_and_versions_json() {
     );
     let synthetic_cli = json!({ "commands": [base_cmd, next_cmd] });
     assert_eq!(
-        bba_docgen::versions::command_since_by_words(&synthetic_cli, "boards ls"),
+        bba_docgen::versions::command_since_by_words(&synthetic_cli, "boards ls", false),
+        Some("0.1.5")
+    );
+    assert_eq!(
+        bba_docgen::versions::command_since_by_words(&synthetic_cli, "boards ls", true),
         Some("0.1.6")
     );
     assert_eq!(
-        bba_docgen::versions::command_since_by_words(&synthetic_cli, "future cmd"),
+        bba_docgen::versions::command_since_by_words(&synthetic_cli, "future cmd", true),
         Some("0.1.7")
     );
+
+    // Verify rendered reference pages switch cleanly between pair mode (0.1.6) and single-number
+    // release mode (0.1.7+) across endpoint, CLI, MCP, error and schema pages.
+    let mcp_tools: serde_json::Value =
+        serde_json::from_str(bba_proto::PUBLIC_MCP_TOOLS_JSON).expect("parse mcp tools");
+    let overlays = bba_docgen::overlays::Overlays::default();
+    let (pair_pages, _) =
+        bba_docgen::render::render_all(&synthetic_cli, &mcp_tools, &overlays, false);
+    let (one_pages, _) =
+        bba_docgen::render::render_all(&synthetic_cli, &mcp_tools, &overlays, true);
+    let find = |pages: &[bba_docgen::render::Page], rel: &str| -> String {
+        pages
+            .iter()
+            .find(|p| p.rel_path == rel)
+            .unwrap_or_else(|| panic!("missing {rel}"))
+            .content
+            .clone()
+    };
+    let cli_pair = find(&pair_pages, "cli/boards/ls.md");
+    assert!(cli_pair.contains("**Since:** hgy 0.1.5"), "{cli_pair}");
+    assert!(
+        cli_pair.contains("**Needs:** hgy 0.1.5 or later · server 0.1.6 or later"),
+        "{cli_pair}"
+    );
+    let cli_one = find(&one_pages, "cli/boards/ls.md");
+    assert!(
+        cli_one.contains("**Since:** release 0.1.6 or later"),
+        "{cli_one}"
+    );
+    assert!(
+        cli_one.contains("**Needs:** release 0.1.6 or later"),
+        "{cli_one}"
+    );
+    let ep_pair = find(&pair_pages, "api/search/list-directory.md");
+    assert!(
+        ep_pair.contains("**Since:** server 0.1.6 (API v1)"),
+        "{ep_pair}"
+    );
+    assert!(ep_pair.contains("(hgy 0.1.5 or later)"), "{ep_pair}");
+    let ep_one = find(&one_pages, "api/search/list-directory.md");
+    assert!(
+        ep_one.contains("**Since:** release 0.1.6 or later (API v1)"),
+        "{ep_one}"
+    );
+    assert!(ep_one.contains("(release 0.1.6 or later)"), "{ep_one}");
+    let mcp_pair = find(&pair_pages, "mcp/tools/bba-read.md");
+    assert!(mcp_pair.contains("**Since:** server 0.1.6 (`bba-public-read`)"));
+    let mcp_one = find(&one_pages, "mcp/tools/bba-read.md");
+    assert!(mcp_one.contains("**Since:** release 0.1.6 or later (`bba-public-read`)"));
+    let err_pair = find(&pair_pages, "errors/not-found.md");
+    assert!(err_pair.contains("**Since:** server 0.1.6\n"));
+    let err_one = find(&one_pages, "errors/not-found.md");
+    assert!(err_one.contains("**Since:** release 0.1.6 or later\n"));
 }

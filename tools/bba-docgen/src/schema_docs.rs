@@ -373,7 +373,7 @@ impl SchemaDocs {
         lines
     }
 
-    fn render_page(&self, name: &str) -> Page {
+    fn render_page(&self, name: &str, one_version: bool) -> Page {
         let req = self.request_defs.get(name);
         let resp = self.response_defs.get(name);
         let schema = req.or(resp).cloned().unwrap_or_else(|| json!({}));
@@ -392,8 +392,17 @@ impl SchemaDocs {
             }
             d + "."
         };
-        let live_since_fm = format!("release {}", crate::versions::BASELINE_RELEASE);
-        let live_since_body = format!("release {} or later", crate::versions::BASELINE_RELEASE);
+        let (live_since_fm, live_since_body) = if one_version {
+            (
+                format!("release {}", crate::versions::BASELINE_RELEASE),
+                format!("release {} or later", crate::versions::BASELINE_RELEASE),
+            )
+        } else {
+            (
+                format!("server {}", crate::versions::BASELINE_SERVER),
+                format!("server {}", crate::versions::BASELINE_SERVER),
+            )
+        };
         let (status, since_fm, since_body) = match crate::planned::planned_schema(name) {
             Some(target) => ("planned", target, target),
             None => (
@@ -487,7 +496,7 @@ impl SchemaDocs {
 
     /// The schema pages, the `/api/schemas/` overview + alphabetical range index pages
     /// (`a-c`, `d-l`, `m-r`, `s-z`), and the sidebar items.
-    pub fn render_pages(&self) -> (Vec<Page>, Vec<Value>) {
+    pub fn render_pages(&self, one_version: bool) -> (Vec<Page>, Vec<Value>) {
         // Keep in lockstep with `SCHEMA_RANGES` in `open/docs-site/scripts/agent-layer.mjs`.
         const SCHEMA_RANGES: [(&str, &str, char, char); 4] = [
             ("a-c", "A–C", 'a', 'c'),
@@ -508,7 +517,7 @@ impl SchemaDocs {
 
         let mut bucket_rows: [Vec<String>; 4] = Default::default();
         for name in &names {
-            let page = self.render_page(name);
+            let page = self.render_page(name, one_version);
             let mut desc = self
                 .request_defs
                 .get(name)

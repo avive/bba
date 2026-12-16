@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PAGES_ALLOWED, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, TOKENS, X402_NETWORK, X402_NETWORK_NAME, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
-import { ARCHIVE_RELEASE, BASELINE, CURRENT_DOCS_ORIGIN, CLI_VERSION, PILL_TEXT, RELEASES, SERVER_VERSION, VERSIONS_JSON, compareVersions, coversLine, releaseAnchor, requiredRelease, withVersionPill } from '../site.config.mjs';
+import { ARCHIVE_RELEASE, BASELINE, CURRENT_DOCS_ORIGIN, CLI_VERSION, PILL_TEXT, RELEASES, SERVER_VERSION, VERSIONS_JSON, compareVersions, coversLine, needsSummary, releaseAnchor, withVersionPill } from '../site.config.mjs';
 import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 import { buildSidebarAsset, firstLeafOf, flattenSidebarTree } from '../src/sidebar.mjs';
 import { drawTheFooter, drawTheHeader } from '../../design-system/chrome/draw-the-chrome.ts';
@@ -591,7 +591,7 @@ if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, 
 			fail(`${pagePath}: requires.server (${req.server}) and requires.hgy (${req.hgy}) must match from 0.1.7`);
 		}
 		const twin = readIf(join(DIST_DIR, twinPathOf(pagePath))) ?? '';
-		const expectedNeeds = `**Needs:** release ${requiredRelease(req)} or later`;
+		const expectedNeeds = `**Needs:** ${needsSummary(req)}`;
 		if (!twin.includes(expectedNeeds)) fail(`${pagePath}: twin missing its Needs line ("${expectedNeeds}")`);
 	}
 	// No hand-typed version outside the range the docs can name: the baseline up to the current

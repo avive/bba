@@ -265,9 +265,15 @@ export function requiredRelease(requires) {
 	const hgy = compareVersions(requires.hgy, BASELINE.hgy) <= 0 ? BASELINE.release : requires.hgy;
 	return compareVersions(srv, hgy) >= 0 ? srv : hgy;
 }
+/** A guide's "Needs" summary text without links (one number from 0.1.7; server/hgy pair on 0.1.6). */
+export function needsSummary(requires) {
+	return ONE_VERSION
+		? `release ${requiredRelease(requires)} or later`
+		: `server ${requires.server} or later · hgy ${requires.hgy} or later`;
+}
 /** A guide's "Needs" line (spec §10.3), as Markdown with root-relative links. */
 export function needsLine(requires) {
-	return `**Needs:** release ${requiredRelease(requires)} or later ([check your version](${CHECK_VERSION_PATH}), [upgrade hgy](${INSTALL_CLI_PATH}))`;
+	return `**Needs:** ${needsSummary(requires)} ([check your version](${CHECK_VERSION_PATH}), [upgrade hgy](${INSTALL_CLI_PATH}))`;
 }
 
 const escapeHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

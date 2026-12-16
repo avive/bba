@@ -484,6 +484,7 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         &synthetic_cli,
         &mcp_tools,
         &bba_docgen::overlays::Overlays::default(),
+        false,
     );
 
     // Inspect rendered Markdown pages directly for planned `status`/`since` frontmatter and

@@ -10,7 +10,17 @@
 use crate::catalog::{ROUTES, RouteDoc};
 use serde_json::Value;
 
-/// The first public release: the single baseline number pages print ("release 0.1.6 or later").
+/// Returns `true` from release `0.1.7` on, when `server_version` and `hgy_version` share one
+/// release number. On `0.1.6` (`server 0.1.6` / `hgy 0.1.5`) this is `false`, so generated pages
+/// keep the two-number pair and never tell an `hgy 0.1.5` user to upgrade to a non-existent
+/// `hgy 0.1.6`.
+#[must_use]
+pub fn is_one_version(server_version: &str, hgy_version: &str) -> bool {
+    server_version == hgy_version
+}
+
+/// The first public release: the single baseline number pages print from `0.1.7` on
+/// ("release 0.1.6 or later").
 pub const BASELINE_RELEASE: &str = "0.1.6";
 /// The first public release's server version: the earliest server version any route names.
 pub const BASELINE_SERVER: &str = "0.1.6";
@@ -142,9 +152,15 @@ pub fn command_release_since(c: &Value) -> &str {
     }
 }
 
-/// The single release number a command needs, looked up by its words in `cli.json`.
+/// The version string a command needs, looked up by its words in `cli.json`: `"0.1.5"` when
+/// `one_version` is `false` (`0.1.6` pair mode), or `"0.1.6"` / `"0.1.7"`+ when `one_version` is
+/// `true`.
 #[must_use]
-pub fn command_since_by_words<'a>(cli: &'a Value, words: &str) -> Option<&'a str> {
+pub fn command_since_by_words<'a>(
+    cli: &'a Value,
+    words: &str,
+    one_version: bool,
+) -> Option<&'a str> {
     cli["commands"].as_array()?.iter().find_map(|c| {
         let path = c["path"]
             .as_array()?
@@ -152,27 +168,42 @@ pub fn command_since_by_words<'a>(cli: &'a Value, words: &str) -> Option<&'a str
             .filter_map(Value::as_str)
             .collect::<Vec<_>>()
             .join(" ");
-        (path == words).then(|| command_release_since(c))
+        (path == words).then(|| {
+            if one_version {
+                command_release_since(c)
+            } else {
+                command_since(c)
+            }
+        })
     })
 }
 
 /// The "Changed in" lines of an item, as Markdown, each ending with a link to its changelog
 /// entry; empty when the item never changed after the baseline.
 #[must_use]
-pub fn changed_lines(item: Item<'_>) -> String {
-    let log = match item {
-        Item::Command(_) => "cli",
-        Item::Tool(_) => "mcp",
-        Item::Route(_) | Item::Error(_) => "api",
+pub fn changed_lines(item: Item<'_>, one_version: bool) -> String {
+    let (product, log) = match item {
+        Item::Command(_) => ("hgy", "cli"),
+        Item::Tool(_) => ("server", "mcp"),
+        Item::Route(_) | Item::Error(_) => ("server", "api"),
     };
     let mut out = String::new();
     for c in CHANGED.iter().filter(|c| c.item == item) {
-        out.push_str(&format!(
-            "**Changed in release {}:** {} ([changelog](/changelog/{log}/#{}))\n\n",
-            at_least(c.release, BASELINE_RELEASE),
-            c.line.trim_end_matches('.'),
-            release_anchor(c.release)
-        ));
+        if one_version {
+            out.push_str(&format!(
+                "**Changed in release {}:** {} ([changelog](/changelog/{log}/#{}))\n\n",
+                at_least(c.release, BASELINE_RELEASE),
+                c.line.trim_end_matches('.'),
+                release_anchor(c.release)
+            ));
+        } else {
+            out.push_str(&format!(
+                "**Changed in {product} {}:** {} ([changelog](/changelog/{log}/#{}))\n\n",
+                c.version,
+                c.line.trim_end_matches('.'),
+                release_anchor(c.release)
+            ));
+        }
     }
     out
 }

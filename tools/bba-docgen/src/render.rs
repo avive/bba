@@ -404,6 +404,7 @@ fn render_endpoint(
     cli: &Value,
     docs: &SchemaDocs,
     overlay: Option<&Overlay>,
+    one_version: bool,
 ) -> Page {
     let method = method_str(r.method);
     let clis = cli_commands_for(cli, r);
@@ -415,8 +416,9 @@ fn render_endpoint(
                 let link = format!("[`hgy {c}`](/cli/{}/)", c.replace(' ', "/"));
                 match cli_command_planned_since(cli, c) {
                     Some(since) => format!("{link} *(planned · {since})*"),
-                    None => match crate::versions::command_since_by_words(cli, c) {
-                        Some(since) => format!("{link} (release {since} or later)"),
+                    None => match crate::versions::command_since_by_words(cli, c, one_version) {
+                        Some(since) if one_version => format!("{link} (release {since} or later)"),
+                        Some(since) => format!("{link} (hgy {since} or later)"),
                         None => link,
                     },
                 }
@@ -433,6 +435,17 @@ fn render_endpoint(
             .collect::<Vec<_>>()
             .join(", ")
     };
+    let route_since = crate::versions::route_since(r);
+    let since_fm = if one_version {
+        format!("api v1 · release {route_since}")
+    } else {
+        format!("api v1 · server {route_since}")
+    };
+    let since_body = if one_version {
+        format!("release {route_since} or later (API v1)")
+    } else {
+        format!("server {route_since} (API v1)")
+    };
     let mut body = front_matter(&[
         ("title", yaml_str(r.title)),
         (
@@ -445,13 +458,7 @@ fn render_endpoint(
         ),
         ("kind", "endpoint".into()),
         ("status", r.status.as_str().into()),
-        (
-            "since",
-            yaml_str(&format!(
-                "api v1 · release {}",
-                crate::versions::route_since(r)
-            )),
-        ),
+        ("since", yaml_str(&since_fm)),
         ("operation_id", r.operation_id.into()),
         ("method", method.into()),
         ("path", yaml_str(r.path)),
@@ -462,13 +469,13 @@ fn render_endpoint(
         r.summary.trim_end_matches('.')
     ));
     body.push_str(&format!(
-        "**Status:** {} · **Since:** release {} or later (API v1) · **Auth:** {} · **Envelope protocol versions:** {versions} · **CLI:** {cli_text}\n\n",
+        "**Status:** {} · **Since:** {since_body} · **Auth:** {} · **Envelope protocol versions:** {versions} · **CLI:** {cli_text}\n\n",
         r.status.as_str(),
-        crate::versions::route_since(r),
         route_auth_sentence(r)
     ));
     body.push_str(&crate::versions::changed_lines(
         crate::versions::Item::Route(r.operation_id),
+        one_version,
     ));
     body.push_str("## Request\n\n");
     let params = path_params(r.path);
@@ -617,7 +624,7 @@ fn render_endpoint(
     }
 }
 
-fn render_cli_command(c: &Value) -> Option<Page> {
+fn render_cli_command(c: &Value, one_version: bool) -> Option<Page> {
     let path: Vec<&str> = c["path"]
         .as_array()?
         .iter()
@@ -625,7 +632,22 @@ fn render_cli_command(c: &Value) -> Option<Page> {
         .collect();
     let name = path.join(" ");
     let summary = c["summary"].as_str().unwrap_or("");
-    let since_rel = crate::versions::command_release_since(c);
+    let (since_fm, since_body, needs_body) = if one_version {
+        let since_rel = crate::versions::command_release_since(c);
+        (
+            format!("release {since_rel}"),
+            format!("release {since_rel} or later"),
+            format!("release {since_rel} or later"),
+        )
+    } else {
+        let hgy_ver = crate::versions::command_since(c);
+        let srv_ver = crate::versions::command_server_since(c);
+        (
+            format!("hgy {hgy_ver}"),
+            format!("hgy {hgy_ver}"),
+            format!("hgy {hgy_ver} or later · server {srv_ver} or later"),
+        )
+    };
     let mut body = front_matter(&[
         ("title", yaml_str(&format!("hgy {name}"))),
         ("description", yaml_str(summary)),
@@ -634,10 +656,10 @@ fn render_cli_command(c: &Value) -> Option<Page> {
             "status",
             c["status"].as_str().unwrap_or(LIVE.as_str()).into(),
         ),
-        ("since", yaml_str(&format!("release {since_rel}"))),
+        ("since", yaml_str(&since_fm)),
     ]);
     body.push_str(&format!(
-        "{summary}\n\n**Status:** {} · **Since:** release {since_rel} or later · **Account:** {}\n\n**Needs:** release {since_rel} or later ({}, {})\n\n",
+        "{summary}\n\n**Status:** {} · **Since:** {since_body} · **Account:** {}\n\n**Needs:** {needs_body} ({}, {})\n\n",
         c["status"].as_str().unwrap_or(LIVE.as_str()),
         c["account"].as_str().unwrap_or("none"),
         crate::versions::CHECK_VERSION_LINK,
@@ -645,6 +667,7 @@ fn render_cli_command(c: &Value) -> Option<Page> {
     ));
     body.push_str(&crate::versions::changed_lines(
         crate::versions::Item::Command(&name),
+        one_version,
     ));
     let mut synopsis = format!("hgy {name}");
     let mut lines = Vec::new();
@@ -725,23 +748,35 @@ fn render_cli_command(c: &Value) -> Option<Page> {
     })
 }
 
-fn render_mcp_tool(t: &Value) -> Option<Page> {
+fn render_mcp_tool(t: &Value, one_version: bool) -> Option<Page> {
     let name = t["name"].as_str()?;
     let desc = t["description"].as_str().unwrap_or("");
     let schema = serde_json::to_string_pretty(&t["inputSchema"]).unwrap_or_default();
+    let (since_fm, since_body) = if one_version {
+        (
+            format!("release {}", crate::versions::BASELINE_RELEASE),
+            format!("release {} or later", crate::versions::BASELINE_RELEASE),
+        )
+    } else {
+        (
+            format!("server {}", crate::versions::BASELINE_SERVER),
+            format!("server {}", crate::versions::BASELINE_SERVER),
+        )
+    };
     let mut body = front_matter(&[
         ("title", name.into()),
         ("description", yaml_str(desc)),
         ("kind", "mcp-tool".into()),
         ("status", LIVE.as_str().into()),
-        (
-            "since",
-            yaml_str(&format!("release {}", crate::versions::BASELINE_RELEASE)),
-        ),
+        ("since", yaml_str(&since_fm)),
     ]);
-    body.push_str(&format!("{desc}\n\n**Status:** {} · **Since:** release {} or later (`bba-public-read`) · **Account required:** no · **Read-only:** yes\n\n", LIVE.as_str(), crate::versions::BASELINE_RELEASE));
+    body.push_str(&format!(
+        "{desc}\n\n**Status:** {} · **Since:** {since_body} (`bba-public-read`) · **Account required:** no · **Read-only:** yes\n\n",
+        LIVE.as_str()
+    ));
     body.push_str(&crate::versions::changed_lines(
         crate::versions::Item::Tool(name),
+        one_version,
     ));
     body.push_str(&format!("## Description shown to the model\n\n> {desc}\n\n## Input schema\n\n```json\n{schema}\n```\n\n"));
     if let Some(output_schema) = t.get("outputSchema") {
@@ -764,11 +799,20 @@ fn render_mcp_tool(t: &Value) -> Option<Page> {
     })
 }
 
-fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
+fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>, one_version: bool) -> Page {
     let retryable = if c.default_retryable() { "yes" } else { "no" };
     let planned_since = crate::planned::planned_error(c);
-    let live_since_fm = format!("release {}", crate::versions::BASELINE_RELEASE);
-    let live_since_body = format!("release {} or later", crate::versions::BASELINE_RELEASE);
+    let (live_since_fm, live_since_body) = if one_version {
+        (
+            format!("release {}", crate::versions::BASELINE_RELEASE),
+            format!("release {} or later", crate::versions::BASELINE_RELEASE),
+        )
+    } else {
+        (
+            format!("server {}", crate::versions::BASELINE_SERVER),
+            format!("server {}", crate::versions::BASELINE_SERVER),
+        )
+    };
     let (status, since_fm, since_body) = match planned_since {
         Some(target) => ("planned", target, target),
         None => (
@@ -799,6 +843,7 @@ fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
     ));
     body.push_str(&crate::versions::changed_lines(
         crate::versions::Item::Error(c.wire_name()),
+        one_version,
     ));
     if let Some(meaning) = overlay.and_then(|o| o.meaning.as_deref()) {
         body.push_str(&format!("## What it means\n\n{meaning}\n\n"));
@@ -855,7 +900,15 @@ fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
 }
 
 /// All generated pages plus the reference sidebar (`generated/reference-nav.json`).
-pub fn render_all(cli: &Value, mcp_tools: &Value, overlays: &Overlays) -> (Vec<Page>, Value) {
+/// `one_version` is `true` from release `0.1.7` on (`server_version == hgy_version`), switching
+/// `Since:`, `Needs:` and `Changed in` lines from the `0.1.6` server/`hgy` pair to a single
+/// release number.
+pub fn render_all(
+    cli: &Value,
+    mcp_tools: &Value,
+    overlays: &Overlays,
+    one_version: bool,
+) -> (Vec<Page>, Value) {
     let docs = SchemaDocs::build();
     let mut pages = Vec::new();
     let mut api_nav = Vec::new();
@@ -864,7 +917,13 @@ pub fn render_all(cli: &Value, mcp_tools: &Value, overlays: &Overlays) -> (Vec<P
             .iter()
             .filter(|r| r.group == g)
             .map(|r| {
-                pages.push(render_endpoint(r, cli, &docs, overlays.api.get(r.operation_id)));
+                pages.push(render_endpoint(
+                    r,
+                    cli,
+                    &docs,
+                    overlays.api.get(r.operation_id),
+                    one_version,
+                ));
                 json!({"label": format!("{} {}", method_str(r.method), r.path), "path": endpoint_path(r)})
             })
             .collect();
@@ -872,14 +931,14 @@ pub fn render_all(cli: &Value, mcp_tools: &Value, overlays: &Overlays) -> (Vec<P
             api_nav.push(json!({"label": group_label(g), "items": items}));
         }
     }
-    let (schema_pages, schema_nav) = docs.render_pages();
+    let (schema_pages, schema_nav) = docs.render_pages(one_version);
     pages.extend(schema_pages);
     api_nav.push(json!({"label": "Schemas", "items": schema_nav}));
     pages.push(crate::planned::render_page());
     api_nav.push(json!({"label": "Planned", "items": [{"label": "Planned endpoints (not live)", "path": "/api/planned/"}]}));
     let mut cli_nav = Vec::new();
     for c in cli["commands"].as_array().into_iter().flatten() {
-        if let Some(p) = render_cli_command(c) {
+        if let Some(p) = render_cli_command(c, one_version) {
             let label = format!(
                 "hgy {}",
                 c["path"]
@@ -897,14 +956,14 @@ pub fn render_all(cli: &Value, mcp_tools: &Value, overlays: &Overlays) -> (Vec<P
     }
     let mut mcp_nav = Vec::new();
     for t in mcp_tools.as_array().into_iter().flatten() {
-        if let Some(p) = render_mcp_tool(t) {
+        if let Some(p) = render_mcp_tool(t, one_version) {
             mcp_nav.push(json!({"label": t["name"], "path": format!("/{}/", p.rel_path.trim_end_matches(".md"))}));
             pages.push(p);
         }
     }
     let mut err_nav = Vec::new();
     for c in ErrorCode::ALL {
-        let p = render_error(c, overlays.errors.get(&c.doc_slug()));
+        let p = render_error(c, overlays.errors.get(&c.doc_slug()), one_version);
         err_nav.push(json!({"label": c.wire_name(), "path": format!("/{}/", p.rel_path.trim_end_matches(".md"))}));
         pages.push(p);
     }

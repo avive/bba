@@ -57,7 +57,13 @@ fn generate(args: &[String]) -> Result<String, String> {
         .map_err(|e| format!("MCP tool catalog: {e}"))?;
 
     let overlays = bba_docgen::overlays::load_all(&site)?;
-    let (pages, nav) = bba_docgen::render::render_all(&cli, &tools, &overlays);
+    let server_version =
+        bba_docgen::resolve_server_version(arg_str(args, "--server-version"), &site)?;
+    let hgy_version = cli["cli_version"]
+        .as_str()
+        .unwrap_or(bba_proto::versions::HGY_LATEST);
+    let one_version = bba_docgen::versions::is_one_version(&server_version, hgy_version);
+    let (pages, nav) = bba_docgen::render::render_all(&cli, &tools, &overlays, one_version);
     let content_dir = site.join("src/content/docs");
     let mut stale = BTreeSet::new();
     for sub in ["api", "cli", "mcp", "errors"] {
@@ -80,8 +86,6 @@ fn generate(args: &[String]) -> Result<String, String> {
     for rel in &stale {
         fs::remove_file(content_dir.join(rel)).map_err(|e| e.to_string())?;
     }
-    let server_version =
-        bba_docgen::resolve_server_version(arg_str(args, "--server-version"), &site)?;
     let openapi = bba_docgen::openapi::build(&cli, &server_version)?;
     let openapi_path = site.join("generated/openapi.json");
     let openapi_text = serde_json::to_string_pretty(&openapi).map_err(|e| e.to_string())? + "\n";

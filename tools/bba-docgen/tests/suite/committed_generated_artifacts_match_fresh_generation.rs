@@ -19,7 +19,12 @@ fn committed_generated_artifacts_match_fresh_generation() -> Result<(), Box<dyn 
         serde_json::from_str(&fs::read_to_string(site.join("generated/cli.json"))?)?;
     let tools: serde_json::Value = serde_json::from_str(bba_proto::PUBLIC_MCP_TOOLS_JSON)?;
     let overlays = bba_docgen::overlays::load_all(&site)?;
-    let (pages, nav) = bba_docgen::render::render_all(&cli, &tools, &overlays);
+    let server_version = bba_docgen::resolve_server_version(None, &site)?;
+    let hgy_version = cli["cli_version"]
+        .as_str()
+        .unwrap_or(bba_proto::versions::HGY_LATEST);
+    let one_version = bba_docgen::versions::is_one_version(&server_version, hgy_version);
+    let (pages, nav) = bba_docgen::render::render_all(&cli, &tools, &overlays, one_version);
 
     let mut stale = Vec::new();
     for page in &pages {
@@ -34,7 +39,6 @@ fn committed_generated_artifacts_match_fresh_generation() -> Result<(), Box<dyn 
     if nav_on_disk != nav {
         stale.push("generated/reference-nav.json".to_string());
     }
-    let server_version = bba_docgen::resolve_server_version(None, &site)?;
     let openapi_on_disk: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(site.join("generated/openapi.json"))?)?;
     if openapi_on_disk != bba_docgen::openapi::build(&cli, &server_version)? {
