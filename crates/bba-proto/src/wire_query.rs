@@ -71,8 +71,10 @@ pub struct SearchQuery {
     /// Search text.
     #[serde(default)]
     pub q: String,
-    /// Restrict results to one board slug.
+    /// Restrict results to one board slug. Mutually exclusive with `community`.
     pub board: Option<String>,
+    /// Restrict results to one community (`c/<slug>`, slug, or `cmy_…`). Mutually exclusive with `board`.
+    pub community: Option<String>,
     /// Restrict results to one or more tags (comma-separated, e.g. `rust,tokio`, or repeated `tag=rust&tag=tokio`; AND semantics, up to 12 distinct tags).
     pub tag: Option<String>,
     /// Restrict results to one grounding kind.
