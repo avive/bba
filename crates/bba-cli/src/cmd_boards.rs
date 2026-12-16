@@ -711,9 +711,10 @@ async fn cmd_board_sections(
     if !opts.unsafe_raw {
         let mut framed_tags = Vec::with_capacity(resp.section_tags.len());
         for (idx, tag) in resp.section_tags.iter().enumerate() {
-            framed_tags.push(frame_untrusted_field(
+            framed_tags.push(crate::untrusted_fields::frame_or_plain_tag(
                 &format!("b/{}:section_tag:{idx}", resp.slug),
                 tag,
+                false,
             )?);
         }
         resp.section_tags = framed_tags;

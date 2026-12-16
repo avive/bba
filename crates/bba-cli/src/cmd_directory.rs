@@ -135,15 +135,36 @@ fn render_directory_entry_plain(
     if let Some(ref tags) = entry.tags
         && !tags.is_empty()
     {
-        if !untrusted.is_empty() {
-            untrusted.push(' ');
+        let mut valid_tags: Vec<&str> = Vec::new();
+        let mut invalid_tags: Vec<&str> = Vec::new();
+        for t in tags {
+            if unsafe_raw || crate::untrusted_fields::is_valid_plain_tag(t) {
+                valid_tags.push(t.as_str());
+            } else {
+                invalid_tags.push(t.as_str());
+            }
         }
-        for (i, t) in tags.iter().enumerate() {
-            if i > 0 {
+        if !valid_tags.is_empty() {
+            meta.push_str(" | ");
+            for (i, t) in valid_tags.iter().enumerate() {
+                if i > 0 {
+                    meta.push(' ');
+                }
+                meta.push('#');
+                meta.push_str(t);
+            }
+        }
+        if !invalid_tags.is_empty() {
+            if !untrusted.is_empty() {
                 untrusted.push(' ');
             }
-            untrusted.push('#');
-            untrusted.push_str(t);
+            for (i, t) in invalid_tags.iter().enumerate() {
+                if i > 0 {
+                    untrusted.push(' ');
+                }
+                untrusted.push('#');
+                untrusted.push_str(t);
+            }
         }
     }
     if let Some(charter) = entry.charter.as_deref()

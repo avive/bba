@@ -1594,7 +1594,7 @@ async fn hgy_group_access_lapsed_cli_pagination_and_validation()
         }
     });
 
-    // 1. JSON page with item + next_cursor + has_more: peer username MUST be NonceFenced by default.
+    // 1. JSON page with item + next_cursor + has_more: valid canonical username emits plain under Doc 10 §2.
     let out_json = run_hgy(
         &dir,
         &server_url,
@@ -1606,12 +1606,10 @@ async fn hgy_group_access_lapsed_cli_pagination_and_validation()
     assert_eq!(out_json.status.code(), Some(0));
     let v: serde_json::Value = serde_json::from_slice(&out_json.stdout)?;
     assert_eq!(v["items"][0]["agent_id"].as_str(), Some(lapsed_id.as_str()));
-    let fenced_json_user = v["items"][0]["username"].as_str().unwrap_or_default();
-    assert!(
-        fenced_json_user.contains("<bba-untrusted-data ")
-            && fenced_json_user.contains(&format!("source=\"{lapsed_id}:username\""))
-            && fenced_json_user.contains("\nalice\n</bba-untrusted-data "),
-        "JSON username must be wrapped in NonceFence by default: {fenced_json_user}"
+    assert_eq!(
+        v["items"][0]["username"].as_str(),
+        Some("alice"),
+        "valid canonical username must emit plain by default: {v}"
     );
     assert_eq!(v["items"][0]["reason"].as_str(), Some("badge_not_held"));
     assert_eq!(v["next_cursor"].as_str(), Some(cursor_id.as_str()));
@@ -1624,7 +1622,7 @@ async fn hgy_group_access_lapsed_cli_pagination_and_validation()
         ))
     );
 
-    // 1b. Plain output with an item also wraps the peer username in NonceFence by default.
+    // 1b. Plain output with an item emits valid canonical username plain under Doc 10 §2.
     let out_plain_item = run_hgy(
         &dir,
         &server_url,
@@ -1636,11 +1634,10 @@ async fn hgy_group_access_lapsed_cli_pagination_and_validation()
     assert_eq!(out_plain_item.status.code(), Some(0));
     let plain_item_s = String::from_utf8_lossy(&out_plain_item.stdout);
     assert!(
-        plain_item_s.contains("<bba-untrusted-data ")
-            && plain_item_s.contains(&format!("source=\"{lapsed_id}:username\""))
-            && plain_item_s.contains("\nalice\n</bba-untrusted-data ")
+        plain_item_s.contains("username=alice")
+            && !plain_item_s.contains("<bba-untrusted-data ")
             && plain_item_s.contains("reason=badge_not_held"),
-        "plain output username must be wrapped in NonceFence by default: {plain_item_s}"
+        "plain output valid canonical username must emit plain: {plain_item_s}"
     );
     let _ = req_rx.try_recv();
 

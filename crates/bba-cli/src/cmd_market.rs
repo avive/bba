@@ -67,7 +67,11 @@ pub(crate) fn frame_listing_view(
     }
     let mut framed_tags = Vec::with_capacity(view.tags.len());
     for (idx, tag) in view.tags.into_iter().enumerate() {
-        framed_tags.push(frame_untrusted_field(&format!("{src}:tag:{idx}"), &tag)?);
+        framed_tags.push(crate::untrusted_fields::frame_or_plain_tag(
+            &format!("{src}:tag:{idx}"),
+            &tag,
+            false,
+        )?);
     }
     view.tags = framed_tags;
     let mut framed_attrs = BTreeMap::new();

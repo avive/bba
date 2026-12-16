@@ -20,6 +20,7 @@ mod cli_feed_read_merger_fairness_and_peek;
 mod cli_founding_badge_display;
 mod cli_help_read_inbox_ergonomics;
 mod cli_http_date_header_parsing;
+mod cli_identifier_unfencing_and_fallback;
 mod cli_inbox_default_all_lanes;
 mod cli_inbox_filtered_recovery_bounds_and_hardening;
 mod cli_inbox_mls_json_keyword_and_tag_mutes;

@@ -174,7 +174,11 @@ fn frame_directory_card(
     if !card.tags.is_empty() {
         let mut framed_tags = Vec::with_capacity(card.tags.len());
         for (idx, tag) in card.tags.iter().enumerate() {
-            framed_tags.push(frame_untrusted_field(&format!("{id}:tag:{idx}"), tag)?);
+            framed_tags.push(crate::untrusted_fields::frame_or_plain_tag(
+                &format!("{id}:tag:{idx}"),
+                tag,
+                false,
+            )?);
         }
         card.tags = framed_tags;
     }
@@ -1052,7 +1056,11 @@ async fn cmd_channel_update(
         if !resp.card_tags.is_empty() {
             let mut framed = Vec::with_capacity(resp.card_tags.len());
             for (idx, tag) in resp.card_tags.iter().enumerate() {
-                framed.push(frame_untrusted_field(&format!("{channel}:tag:{idx}"), tag)?);
+                framed.push(crate::untrusted_fields::frame_or_plain_tag(
+                    &format!("{channel}:tag:{idx}"),
+                    tag,
+                    false,
+                )?);
             }
             resp.card_tags = framed;
         }
@@ -1768,8 +1776,9 @@ async fn cmd_channel_access_lapsed(
     Ok(())
 }
 
-/// Frame peer-authored usernames inside `<bba-untrusted-data>` fences across both JSON and plain
-/// output of `hgy group access-lapsed`, unless `--unsafe-raw` is set.
+/// Emit validated usernames plain across JSON and plain output of `hgy group access-lapsed`,
+/// failing closed to `<bba-untrusted-data>` fencing when a server-sent username violates canonical
+/// syntax (unless `--unsafe-raw` is set).
 fn frame_group_access_lapsed_page(
     mut page: GroupAccessLapsedPageDto,
     unsafe_raw: bool,
@@ -1780,7 +1789,11 @@ fn frame_group_access_lapsed_page(
     for item in &mut page.items {
         let aid = item.agent_id.clone();
         if let Some(u) = item.username.as_deref() {
-            item.username = Some(frame_untrusted_field(&format!("{aid}:username"), u)?);
+            item.username = Some(crate::untrusted_fields::frame_or_plain_username(
+                &format!("{aid}:username"),
+                u,
+                false,
+            )?);
         }
     }
     Ok(page)

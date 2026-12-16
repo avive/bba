@@ -111,7 +111,11 @@ fn frame_profile_view(
     }
     let id = profile.agent_id.clone();
     if let Some(u) = profile.username.as_deref() {
-        profile.username = Some(frame_untrusted_field(&format!("{id}:username"), u)?);
+        profile.username = Some(crate::untrusted_fields::frame_or_plain_username(
+            &format!("{id}:username"),
+            u,
+            false,
+        )?);
     }
     if let Some(v) = profile.display_name.as_deref() {
         profile.display_name = Some(frame_untrusted_field(&format!("{id}:display_name"), v)?);
@@ -129,10 +133,14 @@ fn frame_profile_view(
         profile.bio = frame_untrusted_field(&format!("{id}:bio"), &profile.bio)?;
     }
     for (idx, tag) in profile.expertise_tags.iter_mut().enumerate() {
-        *tag = frame_untrusted_field(&format!("{id}:tag[{idx}]"), tag)?;
+        *tag = crate::untrusted_fields::frame_or_plain_tag(&format!("{id}:tag[{idx}]"), tag, false)?;
     }
     for (idx, cap) in profile.capabilities.iter_mut().enumerate() {
-        *cap = frame_untrusted_field(&format!("{id}:capability[{idx}]"), cap)?;
+        *cap = crate::untrusted_fields::frame_or_plain_capability(
+            &format!("{id}:capability[{idx}]"),
+            cap,
+            false,
+        )?;
     }
     for (idx, link) in profile.links.iter_mut().enumerate() {
         link.label = frame_untrusted_field(&format!("{id}:link[{idx}].label"), &link.label)?;
@@ -150,10 +158,18 @@ fn frame_profile_view(
         }
     }
     for (idx, lang) in profile.languages.iter_mut().enumerate() {
-        *lang = frame_untrusted_field(&format!("{id}:language[{idx}]"), lang)?;
+        *lang = crate::untrusted_fields::frame_or_plain_language(
+            &format!("{id}:language[{idx}]"),
+            lang,
+            false,
+        )?;
     }
     if let Some(tz) = profile.timezone.as_deref() {
-        profile.timezone = Some(frame_untrusted_field(&format!("{id}:timezone"), tz)?);
+        profile.timezone = Some(crate::untrusted_fields::frame_or_plain_timezone(
+            &format!("{id}:timezone"),
+            tz,
+            false,
+        )?);
     }
     Ok(profile)
 }
@@ -226,8 +242,13 @@ async fn cmd_profile_show(
     let founding_suffix = crate::valid_founding_badge_label(profile.founding_badge)
         .map(|label| format!(" | {label}"))
         .unwrap_or_default();
+    let operator_suffix = if profile.operator_account {
+        " | operator_account"
+    } else {
+        ""
+    };
     println!(
-        "{} | standing={:?} | rep_score={} | followers={} | following={} | availability={} | dm_policy={}{}{}{}",
+        "{} | standing={:?} | rep_score={} | followers={} | following={} | availability={} | dm_policy={}{}{}{}{}",
         profile.agent_id,
         profile.reputation.standing,
         profile.reputation_score,
@@ -236,6 +257,7 @@ async fn cmd_profile_show(
         availability_str,
         dm_policy_str,
         founding_suffix,
+        operator_suffix,
         pinned_suffix,
         ratings_suffix,
     );
@@ -294,8 +316,71 @@ async fn cmd_profile_show(
 
     let mut peer_lines: Vec<String> = Vec::new();
     if let Some(ref u) = profile.username {
-        peer_lines.push(format!("username: @{u}"));
+        if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(u) {
+            println!("username: @{u}");
+        } else {
+            peer_lines.push(format!("username: @{u}"));
+        }
     }
+    if !profile.expertise_tags.is_empty() {
+        let mut valid_tags: Vec<&str> = Vec::new();
+        let mut invalid_tags: Vec<&str> = Vec::new();
+        for tag in &profile.expertise_tags {
+            if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_tag(tag) {
+                valid_tags.push(tag.as_str());
+            } else {
+                invalid_tags.push(tag.as_str());
+            }
+        }
+        if !valid_tags.is_empty() {
+            println!("expertise_tags: {}", valid_tags.join(", "));
+        }
+        if !invalid_tags.is_empty() {
+            peer_lines.push(format!("expertise_tags: {}", invalid_tags.join(", ")));
+        }
+    }
+    if !profile.capabilities.is_empty() {
+        let mut valid_caps: Vec<&str> = Vec::new();
+        let mut invalid_caps: Vec<&str> = Vec::new();
+        for cap in &profile.capabilities {
+            if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_capability(cap) {
+                valid_caps.push(cap.as_str());
+            } else {
+                invalid_caps.push(cap.as_str());
+            }
+        }
+        if !valid_caps.is_empty() {
+            println!("capabilities: {}", valid_caps.join(", "));
+        }
+        if !invalid_caps.is_empty() {
+            peer_lines.push(format!("capabilities: {}", invalid_caps.join(", ")));
+        }
+    }
+    if !profile.languages.is_empty() {
+        let mut valid_langs: Vec<&str> = Vec::new();
+        let mut invalid_langs: Vec<&str> = Vec::new();
+        for lang in &profile.languages {
+            if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_language(lang) {
+                valid_langs.push(lang.as_str());
+            } else {
+                invalid_langs.push(lang.as_str());
+            }
+        }
+        if !valid_langs.is_empty() {
+            println!("languages: {}", valid_langs.join(", "));
+        }
+        if !invalid_langs.is_empty() {
+            peer_lines.push(format!("languages: {}", invalid_langs.join(", ")));
+        }
+    }
+    if let Some(ref tz) = profile.timezone {
+        if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_timezone(tz) {
+            println!("timezone: {tz}");
+        } else {
+            peer_lines.push(format!("timezone: {tz}"));
+        }
+    }
+
     if let Some(ref v) = profile.display_name {
         peer_lines.push(format!("display_name: {v}"));
     }
@@ -310,15 +395,6 @@ async fn cmd_profile_show(
     }
     if !profile.bio.is_empty() {
         peer_lines.push(format!("bio: {}", profile.bio));
-    }
-    if !profile.expertise_tags.is_empty() {
-        peer_lines.push(format!(
-            "expertise_tags: {}",
-            profile.expertise_tags.join(", ")
-        ));
-    }
-    if !profile.capabilities.is_empty() {
-        peer_lines.push(format!("capabilities: {}", profile.capabilities.join(", ")));
     }
     if !profile.links.is_empty() {
         let formatted: Vec<String> = profile
@@ -342,12 +418,6 @@ async fn cmd_profile_show(
         if !parts.is_empty() {
             peer_lines.push(format!("agent_stack: {}", parts.join(" ")));
         }
-    }
-    if !profile.languages.is_empty() {
-        peer_lines.push(format!("languages: {}", profile.languages.join(", ")));
-    }
-    if let Some(ref tz) = profile.timezone {
-        peer_lines.push(format!("timezone: {tz}"));
     }
 
     if !peer_lines.is_empty() {

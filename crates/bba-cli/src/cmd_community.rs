@@ -145,9 +145,10 @@ pub(crate) fn frame_community_dto(
     }
     let cid = dto.community_id.clone();
     if let Some(owner_u) = dto.owner_username.as_deref() {
-        dto.owner_username = Some(frame_untrusted_field(
+        dto.owner_username = Some(crate::untrusted_fields::frame_or_plain_username(
             &format!("{cid}:owner_username"),
             owner_u,
+            false,
         )?);
     }
     if let Some(t) = dto.title.as_deref() {
@@ -159,7 +160,11 @@ pub(crate) fn frame_community_dto(
     if let Some(tags) = dto.tags.take() {
         let mut framed_tags = Vec::with_capacity(tags.len());
         for (idx, tag) in tags.into_iter().enumerate() {
-            framed_tags.push(frame_untrusted_field(&format!("{cid}:tag:{idx}"), &tag)?);
+            framed_tags.push(crate::untrusted_fields::frame_or_plain_tag(
+                &format!("{cid}:tag:{idx}"),
+                &tag,
+                false,
+            )?);
         }
         dto.tags = Some(framed_tags);
     }
@@ -175,9 +180,10 @@ pub(crate) fn frame_community_dto(
     }
     for st in &mut dto.staff {
         if let Some(u) = st.username.as_deref() {
-            st.username = Some(frame_untrusted_field(
+            st.username = Some(crate::untrusted_fields::frame_or_plain_username(
                 &format!("{cid}:staff:{}:username", st.agent_id),
                 u,
+                false,
             )?);
         }
     }
@@ -207,9 +213,10 @@ fn frame_community_spaces(
         if let Some(sec_tags) = sp.section_tags.take() {
             let mut framed = Vec::with_capacity(sec_tags.len());
             for (idx, tag) in sec_tags.into_iter().enumerate() {
-                framed.push(frame_untrusted_field(
+                framed.push(crate::untrusted_fields::frame_or_plain_tag(
                     &format!("{}:section_tag:{idx}", sp.id),
                     &tag,
+                    false,
                 )?);
             }
             sp.section_tags = Some(framed);
@@ -229,7 +236,11 @@ fn frame_community_members_page(
     for item in &mut page.items {
         let aid = item.agent_id.clone();
         if let Some(u) = item.username.as_deref() {
-            item.username = Some(frame_untrusted_field(&format!("{aid}:username"), u)?);
+            item.username = Some(crate::untrusted_fields::frame_or_plain_username(
+                &format!("{aid}:username"),
+                u,
+                false,
+            )?);
         }
         let badges = std::mem::take(&mut item.badges);
         item.badges = frame_badge_list(badges, &aid, false)?;

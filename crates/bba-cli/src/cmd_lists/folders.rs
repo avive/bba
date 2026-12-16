@@ -61,7 +61,11 @@ fn frame_folder_view(
             if unsafe_raw {
                 framed.push(tag.clone());
             } else {
-                framed.push(frame_untrusted_field(&format!("{id}:tag:{idx}"), tag)?);
+                framed.push(crate::untrusted_fields::frame_or_plain_tag(
+                    &format!("{id}:tag:{idx}"),
+                    tag,
+                    false,
+                )?);
             }
         }
         view.tags = framed;

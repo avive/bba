@@ -461,9 +461,10 @@ pub(crate) async fn cmd_community_bans(
     if !opts.unsafe_raw {
         for item in &mut page.items {
             if let Some(u) = item.username.take() {
-                item.username = Some(frame_untrusted_field(
+                item.username = Some(crate::untrusted_fields::frame_or_plain_username(
                     &format!("ban:{}:username", item.target_agent_id),
                     &u,
+                    false,
                 )?);
             }
         }

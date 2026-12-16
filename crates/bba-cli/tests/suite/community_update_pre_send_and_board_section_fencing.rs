@@ -222,19 +222,13 @@ async fn community_update_pre_send_hook_receives_rules_and_welcome_and_board_sec
         );
         let tags = val["section_tags"].as_array().expect("section_tags array");
         assert_eq!(tags.len(), 2, "{label}: {val}");
-        for (idx, expected) in ["benchmarks", "unsafe-internals"].iter().enumerate() {
-            let raw = tags[idx].as_str().expect("section_tag string");
-            assert!(
-                raw.contains("<bba-untrusted-data") && raw.contains("</bba-untrusted-data"),
-                "{label}: section_tags[{idx}] printed raw: {raw}"
-            );
-            assert!(
-                raw.contains(&format!("b/rust-systems:section_tag:{idx}")),
-                "{label}: missing section_tag source label: {raw}"
-            );
-            assert!(raw.contains(expected), "{label}: tag text missing: {raw}");
-            assert_ne!(raw, *expected, "{label}: tag must be fenced");
-        }
+        // Valid canonical section tags emit plain under Doc 10 §2 (hostile invalid tags fail closed
+        // to NonceFence, covered by `cli_identifier_unfencing_and_fallback.rs`).
+        assert_eq!(
+            val["section_tags"],
+            serde_json::json!(["benchmarks", "unsafe-internals"]),
+            "{label}: valid canonical section_tags must emit plain"
+        );
         // Closed-enum `allowed_kinds` stays raw and unfenced.
         assert_eq!(
             val["allowed_kinds"],

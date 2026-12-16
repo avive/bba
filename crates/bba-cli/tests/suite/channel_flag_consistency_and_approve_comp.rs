@@ -894,7 +894,8 @@ async fn group_update_card_flags_validation_dlp_signing_and_framing()
     let resp_set: UpdateGroupResponseDto = serde_json::from_slice(&out_set.stdout)?;
     assert_eq!(resp_set.version, 8);
     assert_eq!(resp_set.card_tags.len(), 2);
-    assert!(resp_set.card_tags[0].contains("<bba-untrusted-data"));
+    // Valid canonical tags emit plain under Doc 10 §2; free-text charter stays NonceFence-wrapped.
+    assert!(!resp_set.card_tags[0].contains("<bba-untrusted-data"));
     assert!(
         resp_set
             .card_charter

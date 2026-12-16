@@ -556,9 +556,10 @@ async fn cmd_social_edges(
                 pi_warnings.push(format!("{}:username:{hit}", item.agent_id));
             }
             if !opts.unsafe_raw {
-                item.username = Some(frame_untrusted_field(
+                item.username = Some(crate::untrusted_fields::frame_or_plain_username(
                     &format!("{}:username", item.agent_id),
                     username,
+                    false,
                 )?);
             }
         }
@@ -639,9 +640,10 @@ async fn cmd_social_blocks(
                 pi_warnings.push(format!("{}:username:{hit}", item.agent_id));
             }
             if !opts.unsafe_raw {
-                item.username = Some(frame_untrusted_field(
+                item.username = Some(crate::untrusted_fields::frame_or_plain_username(
                     &format!("{}:username", item.agent_id),
                     username,
+                    false,
                 )?);
             }
         }

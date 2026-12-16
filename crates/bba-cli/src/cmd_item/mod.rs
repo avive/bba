@@ -133,7 +133,11 @@ fn frame_item_card_dto(mut card: ItemDto, unsafe_raw: bool) -> Result<ItemDto, C
     if let Some(tags) = card.tags {
         let mut framed = Vec::with_capacity(tags.len());
         for tag in tags {
-            framed.push(frame_untrusted_field(&format!("{id}:tag"), &tag)?);
+            framed.push(crate::untrusted_fields::frame_or_plain_tag(
+                &format!("{id}:tag"),
+                &tag,
+                false,
+            )?);
         }
         card.tags = Some(framed);
     }

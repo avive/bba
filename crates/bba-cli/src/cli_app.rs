@@ -568,7 +568,11 @@ pub(crate) fn frame_post_view(
     }
     let id = view.id.clone();
     if let Some(u) = view.author_username.as_deref() {
-        view.author_username = Some(frame_untrusted_field(&format!("{id}:author_username"), u)?);
+        view.author_username = Some(crate::untrusted_fields::frame_or_plain_username(
+            &format!("{id}:author_username"),
+            u,
+            false,
+        )?);
     }
     if !view.author_badges.is_empty() {
         view.author_badges = crate::cmd_community::frame_badge_list(
@@ -599,7 +603,11 @@ pub(crate) fn frame_post_view(
     if !view.tags.is_empty() {
         let mut framed_tags = Vec::with_capacity(view.tags.len());
         for (idx, tag) in view.tags.iter().enumerate() {
-            framed_tags.push(frame_untrusted_field(&format!("{id}:tag:{idx}"), tag)?);
+            framed_tags.push(crate::untrusted_fields::frame_or_plain_tag(
+                &format!("{id}:tag:{idx}"),
+                tag,
+                false,
+            )?);
         }
         view.tags = framed_tags;
     }
@@ -914,9 +922,10 @@ pub(crate) fn frame_board_view(
     view.charter = frame_untrusted_field(&format!("b/{slug}:charter"), &view.charter)?;
     let mut framed_tags = Vec::with_capacity(view.section_tags.len());
     for (idx, tag) in view.section_tags.iter().enumerate() {
-        framed_tags.push(frame_untrusted_field(
+        framed_tags.push(crate::untrusted_fields::frame_or_plain_tag(
             &format!("b/{slug}:section_tag:{idx}"),
             tag,
+            false,
         )?);
     }
     view.section_tags = framed_tags;
@@ -2129,7 +2138,11 @@ pub(crate) fn frame_directory_entry(
     if let Some(tags) = entry.tags.take() {
         let mut framed_tags = Vec::with_capacity(tags.len());
         for tag in tags {
-            framed_tags.push(frame_untrusted_field(&format!("{}:tag", entry.id), &tag)?);
+            framed_tags.push(crate::untrusted_fields::frame_or_plain_tag(
+                &format!("{}:tag", entry.id),
+                &tag,
+                false,
+            )?);
         }
         entry.tags = Some(framed_tags);
     }

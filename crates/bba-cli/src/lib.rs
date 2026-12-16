@@ -86,6 +86,7 @@ mod mls_sync;
 mod mls_sync_commits;
 pub mod pay_quotes;
 pub(crate) mod stderr_out;
+mod untrusted_fields;
 pub(crate) mod version_skew;
 mod watch;
 mod watch_hints;
