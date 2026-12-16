@@ -294,6 +294,22 @@ impl SchemaDocs {
                             .push(format!("{when} {}", route_label(r)));
                     }
                 }
+            } else if r.method == Method::Post && r.path == "/v1/boards/{slug}/claim" {
+                for (name, when) in [
+                    (
+                        "BoardClaimDto",
+                        "Response (`file` / `withdraw` / `reject`) of",
+                    ),
+                    ("CommunityDto", "Response (`complete`) of"),
+                ] {
+                    if let Some((canonical, f, _)) = lookup(name) {
+                        f(&mut resp);
+                        used_by
+                            .entry(canonical.into())
+                            .or_default()
+                            .push(format!("{when} {}", route_label(r)));
+                    }
+                }
             }
         }
         let mut request_defs = req.take_definitions(true);

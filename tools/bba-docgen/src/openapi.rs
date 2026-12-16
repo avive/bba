@@ -330,6 +330,17 @@ fn success_response(
                     }),
                 )
             }
+            (Method::Post, "/v1/boards/{slug}/claim") => {
+                let claim = body_schema(generator, "BoardClaimDto")?;
+                let community = body_schema(generator, "CommunityDto")?;
+                (
+                    "200".to_string(),
+                    json!({
+                        "description": "OK — returns `BoardClaimDto` when `action` is `file`, `withdraw`, or `reject`, or `CommunityDto` when `action` is `complete`.",
+                        "content": json_content(json!({ "oneOf": [claim, community] }))
+                    }),
+                )
+            }
             (Method::Post, "/v1/payments/direct/receipt-lookup") => {
                 let pass = body_schema(generator, "AccessPassDto")?;
                 let dm = body_schema(generator, "DmViewDto")?;

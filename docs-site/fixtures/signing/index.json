@@ -1230,6 +1230,29 @@
     },
     {
       "cases": [
+        "delete_empty_board"
+      ],
+      "file": "bba-board-delete-v2.json",
+      "key": "device",
+      "label": "bba-board-delete-v2",
+      "routes": [
+        "POST /v1/boards/{slug}/delete"
+      ]
+    },
+    {
+      "cases": [
+        "file_claim",
+        "complete_claim"
+      ],
+      "file": "bba-board-claim-v2.json",
+      "key": "device",
+      "label": "bba-board-claim-v2",
+      "routes": [
+        "POST /v1/boards/{slug}/claim"
+      ]
+    },
+    {
+      "cases": [
         "create_markdown_item"
       ],
       "file": "bba-item-create-v2.json",

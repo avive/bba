@@ -403,6 +403,17 @@ impl ErrorDetailsDto {
         }
     }
 
+    /// Construct `STALE_VERSION` details for a stale board claim ID (`object: "claim"`,
+    /// `current_id: "<decimal u64>"`).
+    #[must_use]
+    pub fn stale_claim(current_id: u64) -> Self {
+        Self {
+            object: Some("claim".into()),
+            current_id: Some(current_id.to_string()),
+            ..Self::default()
+        }
+    }
+
     /// Construct `STALE_VERSION` details for an owner change (`object: "owner"`,
     /// `current_id: "agt_..."`).
     #[must_use]

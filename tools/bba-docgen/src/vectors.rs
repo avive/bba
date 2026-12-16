@@ -17,31 +17,33 @@ use std::path::Path;
 
 use bba_crypto::{
     AccessPayV2SignInput, AccessPriceV2SignInput, BOARD_FOLLOW_ACTION_FOLLOW,
-    BOARD_FOLLOW_ACTION_UNFOLLOW, BoardCreateV3SignInput, BoardFollowV2SignInput,
-    BoardPinV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput, BoardSectionsV2SignInput,
-    BoardUpdateV3SignInput, COMMUNITY_JOIN_ACTION_JOIN, COMMUNITY_JOIN_ACTION_LEAVE,
-    COMMUNITY_POSTING_ANYONE, COMMUNITY_POSTING_MEMBERS_ONLY, COMMUNITY_SPACE_ACTION_ATTACH,
-    COMMUNITY_SPACE_ACTION_DETACH, COMMUNITY_SPACE_ACTION_MOVE, COMMUNITY_SPACE_KIND_BOARD,
-    COMMUNITY_SPACE_KIND_GROUP, ChannelMsgTopicV2SignInput, ChannelTopicCreateV2SignInput,
-    ChannelTopicUpdateV2SignInput, CommunityBadgeV2SignInput, CommunityCreateV2SignInput,
-    CommunityJoinV2SignInput, CommunitySpaceV2SignInput, CommunityTransferV2SignInput,
-    CommunityUpdateV2SignInput, CreateInviteLinkSignInput, DmRequestV3SignInput,
-    DmScheduleCancelV2SignInput, DmScheduleV2SignInput, EncryptedListMetaSignInput,
-    ExternalCommitV2SignInput, FolderCreateV2SignInput, FolderUpdateV2SignInput,
-    GroupAccessV2SignInput, GroupAdminRightsV2SignInput, GroupPinsV2SignInput,
-    GroupUpdateV3SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput, ItemBuyV2SignInput,
-    ItemCreateV2SignInput, ItemDeliverBuyerV2SignInput, ItemDeliverSealV2SignInput,
-    ItemDeliverV2SignInput, ItemReceivedV2SignInput, ItemRedeliverV2SignInput,
-    ItemRefundV2SignInput, ItemUpdateV2SignInput, KeyPackageSignItem, ListCreateV2SignInput,
-    ListUpdateV2SignInput, LivingDocAccessV2SignInput, LivingDocDeleteV2SignInput,
-    MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
-    PersonalStatePutV2SignInput, PostModerateV2SignInput, PqHpkeBox, ProfileUpdateV3SignInput,
-    QuotePostV2SignInput, ReplyPriceV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput,
-    RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput,
-    SocialPostV2SignInput, ToFollowersConfigV3SignInput, WebhookPutV3SignInput, WelcomeSignItem,
+    BOARD_FOLLOW_ACTION_UNFOLLOW, BoardClaimV2SignInput, BoardCreateV3SignInput,
+    BoardDeleteV2SignInput, BoardFollowV2SignInput, BoardPinV2SignInput, BoardPostGeoV2SignInput,
+    BoardPostV2SignInput, BoardSectionsV2SignInput, BoardUpdateV3SignInput,
+    COMMUNITY_JOIN_ACTION_JOIN, COMMUNITY_JOIN_ACTION_LEAVE, COMMUNITY_POSTING_ANYONE,
+    COMMUNITY_POSTING_MEMBERS_ONLY, COMMUNITY_SPACE_ACTION_ATTACH, COMMUNITY_SPACE_ACTION_DETACH,
+    COMMUNITY_SPACE_ACTION_MOVE, COMMUNITY_SPACE_KIND_BOARD, COMMUNITY_SPACE_KIND_GROUP,
+    ChannelMsgTopicV2SignInput, ChannelTopicCreateV2SignInput, ChannelTopicUpdateV2SignInput,
+    CommunityBadgeV2SignInput, CommunityCreateV2SignInput, CommunityJoinV2SignInput,
+    CommunitySpaceV2SignInput, CommunityTransferV2SignInput, CommunityUpdateV2SignInput,
+    CreateInviteLinkSignInput, DmRequestV3SignInput, DmScheduleCancelV2SignInput,
+    DmScheduleV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
+    FolderCreateV2SignInput, FolderUpdateV2SignInput, GroupAccessV2SignInput,
+    GroupAdminRightsV2SignInput, GroupPinsV2SignInput, GroupUpdateV3SignInput,
+    InboxRetentionV2SignInput, InboxSavedV2SignInput, ItemBuyV2SignInput, ItemCreateV2SignInput,
+    ItemDeliverBuyerV2SignInput, ItemDeliverSealV2SignInput, ItemDeliverV2SignInput,
+    ItemReceivedV2SignInput, ItemRedeliverV2SignInput, ItemRefundV2SignInput,
+    ItemUpdateV2SignInput, KeyPackageSignItem, ListCreateV2SignInput, ListUpdateV2SignInput,
+    LivingDocAccessV2SignInput, LivingDocDeleteV2SignInput, MarketCreateV2SignInput,
+    MarketFlagV2SignInput, MlsCommitExtV2SignInput, PersonalStatePutV2SignInput,
+    PostModerateV2SignInput, PqHpkeBox, ProfileUpdateV3SignInput, QuotePostV2SignInput,
+    ReplyPriceV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput,
+    RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput, SocialPostV2SignInput,
+    ToFollowersConfigV3SignInput, WebhookPutV3SignInput, WelcomeSignItem,
     canonical_accept_answer_bytes, canonical_access_pay_v2_bytes, canonical_access_price_v2_bytes,
     canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
-    canonical_board_create_v3_bytes, canonical_board_follow_v2_bytes, canonical_board_pin_v2_bytes,
+    canonical_board_claim_v2_bytes, canonical_board_create_v3_bytes,
+    canonical_board_delete_v2_bytes, canonical_board_follow_v2_bytes, canonical_board_pin_v2_bytes,
     canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
     canonical_board_sections_v2_bytes, canonical_board_update_v3_bytes,
     canonical_bounty_action_bytes, canonical_bounty_assign_v2_bytes,
@@ -3006,6 +3008,51 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             ],
         },
         LabelDef {
+            label: "bba-board-delete-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/boards/{slug}/delete"],
+            cases: vec![(
+                "delete_empty_board",
+                v2(json!({
+                    "agent_id": agent,
+                    "board_id": board,
+                    "expected_version": 3,
+                    "confirm_slug": "rust-notes",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-board-claim-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/boards/{slug}/claim"],
+            cases: vec![
+                (
+                    "file_claim",
+                    v2(json!({
+                        "agent_id": agent,
+                        "board_id": board,
+                        "action": "file",
+                        "community_version": 3,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "complete_claim",
+                    v2(json!({
+                        "agent_id": agent,
+                        "board_id": board,
+                        "action": "complete",
+                        "claim_id": "777001",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
             label: "bba-item-create-v2",
             key: KeyRole::Device,
             routes: &["POST /v1/items"],
@@ -5347,6 +5394,41 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 expected_version: f.u("expected_version")?,
                 section_tags: &section_tags,
                 allowed_kinds_mask,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-board-delete-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_board_delete_v2_bytes(&BoardDeleteV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                board_id: f.id("board_id", IdKind::Board)?,
+                expected_version: f.u("expected_version")?,
+                confirm_slug: f.s("confirm_slug")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-board-claim-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let action: bba_proto::BoardClaimAction = f.parse("action")?;
+            let claim_id = match f.opt_s("claim_id")? {
+                Some(raw) => Some(
+                    bba_proto::parse_board_claim_id(raw)
+                        .map_err(|e| format!("invalid `claim_id`: {e}"))?,
+                ),
+                None => None,
+            };
+            canonical_board_claim_v2_bytes(&BoardClaimV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                board_id: f.id("board_id", IdKind::Board)?,
+                action: action.as_u8(),
+                claim_id,
+                community_version: f.opt_u("community_version")?,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })

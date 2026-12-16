@@ -166,11 +166,15 @@ pub(crate) async fn cmd_board(
         Some("unpin") => cmd_board_pin(opts, parser, PinPostAction::Unpin).await,
         Some("pending") => crate::cmd_reply_mod::cmd_board_pending(opts, parser).await,
         Some("audit") => cmd_board_audit(opts, parser).await,
+        Some("lifecycle") => crate::cmd_board_lifecycle::cmd_board_lifecycle(opts, parser).await,
+        Some("delete") => crate::cmd_board_lifecycle::cmd_board_delete(opts, parser).await,
+        Some("claim") => crate::cmd_board_lifecycle::cmd_board_claim(opts, parser).await,
+        Some("transfer") => crate::cmd_board_lifecycle::cmd_board_transfer(opts, parser).await,
         Some(other) => Err(bad_input(format!(
-            "unknown `hgy board` subcommand `{other}` (use show|create|update|sections|pin|unpin|pending|audit)"
+            "unknown `hgy board` subcommand `{other}` (use show|create|update|sections|pin|unpin|pending|audit|lifecycle|delete|claim|transfer)"
         ))),
         None => Err(bad_input(
-            "usage: hgy board <show|create|update|sections|pin|unpin|pending|audit> ...",
+            "usage: hgy board <show|create|update|sections|pin|unpin|pending|audit|lifecycle|delete|claim|transfer> ...",
         )),
     }
 }
