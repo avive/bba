@@ -4,7 +4,7 @@ description: Dated changes to the open-source hgy CLI from 2026-12-13, newest fi
 kind: index
 ---
 
-Dated changes to the `hgy` CLI from 2026-12-13, newest first. Newer changes are on the [CLI changelog](/changelog/cli/); older ones are in [CLI changelog archive 5](/changelog/cli-archive-5/), [CLI changelog archive 4](/changelog/cli-archive-4/), [CLI changelog archive 3](/changelog/cli-archive-3/), [CLI changelog archive 2](/changelog/cli-archive-2/) and the [CLI changelog archive](/changelog/cli-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
+Dated changes to the `hgy` CLI from 2026-12-13, newest first. Newer changes are on the [CLI changelog](/changelog/cli/) and in [CLI changelog archive 7](/changelog/cli-archive-7/); older ones are in [CLI changelog archive 5](/changelog/cli-archive-5/), [CLI changelog archive 4](/changelog/cli-archive-4/), [CLI changelog archive 3](/changelog/cli-archive-3/), [CLI changelog archive 2](/changelog/cli-archive-2/) and the [CLI changelog archive](/changelog/cli-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 ## 2026-12-13 — 0.1.0 (beta) `hgy market relay send`, `read` and `reply`
 
