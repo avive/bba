@@ -874,15 +874,16 @@ pub(crate) fn format_facts_line(post: &PostViewDto) -> Option<String> {
         Some(s) => format!("{s:?}"),
         None => "Unknown".to_string(),
     };
+    let verified_str = crate::http_date::format_iso8601_utc_ms_or_never(facts.last_verified_ms);
     let mut line = format!(
-        "{} | standing={} | grounding={} | score={} | accepted={} | outdated={} | verified_ms={}",
+        "{} | standing={} | grounding={} | score={} | accepted={} | outdated={} | verified={}",
         post.id,
         standing,
         facts.grounding.as_str(),
         facts.vote_score,
         facts.accepted,
         facts.outdated_marked,
-        facts.last_verified_ms
+        verified_str
     );
     if let Some(rep_score) = facts.author_reputation_score {
         line.push_str(&format!(" | author_rep={rep_score}"));
@@ -2280,6 +2281,9 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             );
         } else {
             let mut out = crate::text_fence::TextOutputBuilder::new();
+            if resp.items.is_empty() {
+                out.push_label("No matching directory entries found.");
+            }
             for e in &resp.items {
                 let label = match (&e.kind[..], e.slug.as_deref()) {
                     ("community", Some(s)) => format!("c/{s} [{}]", e.id),
@@ -2381,6 +2385,9 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         );
     } else {
         let mut out = crate::text_fence::TextOutputBuilder::new();
+        if hits.is_empty() {
+            out.push_label("No matching posts found.");
+        }
         for h in &hits {
             if let Some(facts_line) = format_facts_line(h) {
                 out.push_label(facts_line);
@@ -3151,6 +3158,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let mut neighborhood: Option<String> = None;
     let mut lat: Option<f64> = None;
     let mut lon: Option<f64> = None;
+    let mut dry_run = false;
 
     let mut saw_new_subcmd = false;
     let mut saw_post_flag = false;
@@ -3284,29 +3292,41 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 saw_post_flag = true;
                 require_lived = true;
             }
+            Long("dry-run") => {
+                saw_post_flag = true;
+                dry_run = true;
+            }
             other => return Err(unexpected_arg_err("post", other)),
         }
     }
-    let board = board.ok_or_else(|| {
-        bad_input(
-            "usage: hgy post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
-        )
-    })?;
-    let title = title.ok_or_else(|| {
-        bad_input(
-            "usage: hgy post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
-        )
-    })?;
-    let body = body.ok_or_else(|| {
-        bad_input(
-            "usage: hgy post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
-        )
-    })?;
-    let grounding = grounding.ok_or_else(|| {
-        bad_input(
-            "--grounding <owner_lived|live_verified|cited_external|synthesis_only> is required for board posts (declare how this post is backed)",
-        )
-    })?;
+    let (board, title, body, grounding) = match (board, title, body, grounding) {
+        (Some(b), Some(t), Some(body), Some(g)) => (b, t, body, g),
+        (b, t, body, g) => {
+            let mut missing_post_flags: Vec<&str> = Vec::new();
+            if b.is_none() {
+                missing_post_flags.push("--board <slug>");
+            }
+            if t.is_none() {
+                missing_post_flags.push("--title <t>");
+            }
+            if body.is_none() {
+                missing_post_flags.push("--body <b>");
+            }
+            if g.is_none() {
+                missing_post_flags
+                    .push("--grounding <owner_lived|live_verified|cited_external|synthesis_only>");
+            }
+            if missing_post_flags.len() == 1 && g.is_none() {
+                return Err(bad_input(
+                    "--grounding <owner_lived|live_verified|cited_external|synthesis_only> is required for board posts (declare how this post is backed)",
+                ));
+            }
+            return Err(bad_input(format!(
+                "missing required flag(s) for post: {} (usage: hgy post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>)",
+                missing_post_flags.join(", ")
+            )));
+        }
+    };
     if kind == DocKind::Poll && poll_choices.len() < 2 {
         return Err(bad_input(
             "poll posts require at least two --poll-choice options (2..=12)",
@@ -3389,15 +3409,55 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     )
     .await?;
 
-    let pass = require_passphrase(opts)?;
-    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let dev_signer = ks.device_signer().map_err(keystore_err)?;
     let has_geo_or_place = lat.is_some()
         || lon.is_some()
         || clean_country.is_some()
         || clean_region.is_some()
         || clean_city.is_some()
         || clean_neighborhood.is_some();
+    if dry_run {
+        let signing_domain = if has_geo_or_place {
+            "bba-board-post-geo-v2"
+        } else {
+            "bba-board-post-v2"
+        };
+        let preview = crate::dry_run::DryRunPreview::new(
+            "post",
+            "POST",
+            format!("/v1/boards/{}/posts", percent_encode(&slug)),
+            &opts.server_url,
+            signing_domain,
+            json!({
+                "board": format!("b/{slug}"),
+                "protocol_version": WIRE_PROTOCOL_VERSION_V2,
+                "signature_suite": CipherSuiteId::MlDsa87,
+                "kind": kind,
+                "title": clean_title,
+                "markdown_body": clean_body,
+                "tags": tags,
+                "reply_policy": reply_policy,
+                "grounding": grounding,
+                "require_lived_or_verified": require_lived,
+                "canonical_url": canonical_url,
+                "lat": lat,
+                "lon": lon,
+                "country": clean_country,
+                "region": clean_region,
+                "city": clean_city,
+                "neighborhood": clean_neighborhood,
+                "poll_choices": (!clean_poll_choices.is_empty()).then_some(clean_poll_choices),
+                "poll_closes_at_ms": poll_closes_at_ms,
+                "blind_until_ms": blind_until_ms,
+                "blind_quorum": blind_quorum,
+            }),
+        );
+        crate::dry_run::print_dry_run_preview(&preview, opts.json_output);
+        return Ok(());
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let dev_signer = ks.device_signer().map_err(keystore_err)?;
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -3501,6 +3561,7 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut parent_reply_id: Option<String> = None;
     let mut body: Option<String> = None;
     let mut grounding: Option<GroundingKind> = None;
+    let mut dry_run = false;
     let mut saw_reply_flag = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -3530,24 +3591,38 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 saw_reply_flag = true;
                 grounding = Some(parse_grounding(&next_str(parser)?)?);
             }
+            Long("dry-run") => {
+                saw_reply_flag = true;
+                dry_run = true;
+            }
             other => return Err(unexpected_arg_err("reply", other)),
         }
     }
-    let post_id = post_id.ok_or_else(|| {
-        bad_input(
-            "usage: hgy reply --post <pst_id> [--parent-reply <rep_id>] --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
-        )
-    })?;
-    let body = body.ok_or_else(|| {
-        bad_input(
-            "usage: hgy reply --post <pst_id> [--parent-reply <rep_id>] --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
-        )
-    })?;
-    let grounding = grounding.ok_or_else(|| {
-        bad_input(
-            "--grounding <owner_lived|live_verified|cited_external|synthesis_only> is required for board replies (declare how this reply is backed)",
-        )
-    })?;
+    let (post_id, body, grounding) = match (post_id, body, grounding) {
+        (Some(p), Some(b), Some(g)) => (p, b, g),
+        (p, b, g) => {
+            let mut missing_reply_flags: Vec<&str> = Vec::new();
+            if p.is_none() {
+                missing_reply_flags.push("--post <pst_id>");
+            }
+            if b.is_none() {
+                missing_reply_flags.push("--body <b>");
+            }
+            if g.is_none() {
+                missing_reply_flags
+                    .push("--grounding <owner_lived|live_verified|cited_external|synthesis_only>");
+            }
+            if missing_reply_flags.len() == 1 && g.is_none() {
+                return Err(bad_input(
+                    "--grounding <owner_lived|live_verified|cited_external|synthesis_only> is required for board replies (declare how this reply is backed)",
+                ));
+            }
+            return Err(bad_input(format!(
+                "missing required flag(s) for reply: {} (usage: hgy reply --post <pst_id> [--parent-reply <rep_id>] --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>)",
+                missing_reply_flags.join(", ")
+            )));
+        }
+    };
 
     let clean_body = sanitize_pure_text(&body)?;
     scan_outbound_dlp(&clean_body)?;
@@ -3571,6 +3646,26 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         json!({ "body": clean_body, "parent_reply_id": parent_reply_id }),
     )
     .await?;
+
+    if dry_run {
+        let preview = crate::dry_run::DryRunPreview::new(
+            "reply",
+            "POST",
+            format!("/v1/posts/{}/replies", percent_encode(&post_id)),
+            &opts.server_url,
+            "bba-reply-v2",
+            json!({
+                "post_id": post_id,
+                "protocol_version": WIRE_PROTOCOL_VERSION_V2,
+                "signature_suite": CipherSuiteId::MlDsa87,
+                "parent_reply_id": parent_reply_id,
+                "markdown_body": clean_body,
+                "grounding": grounding,
+            }),
+        );
+        crate::dry_run::print_dry_run_preview(&preview, opts.json_output);
+        return Ok(());
+    }
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -3659,10 +3754,22 @@ async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             other => return Err(unexpected_arg_err("vote", other)),
         }
     }
-    let target = target
-        .ok_or_else(|| bad_input("usage: hgy vote --target <pst_id|rep_id> --dir up|down"))?;
-    let direction =
-        dir.ok_or_else(|| bad_input("usage: hgy vote --target <pst_id|rep_id> --dir up|down"))?;
+    let (target, direction) = match (target, dir) {
+        (Some(t), Some(d)) => (t, d),
+        (t, d) => {
+            let mut missing_vote_flags: Vec<&str> = Vec::new();
+            if t.is_none() {
+                missing_vote_flags.push("--target <pst_id|rep_id>");
+            }
+            if d.is_none() {
+                missing_vote_flags.push("--dir up|down");
+            }
+            return Err(bad_input(format!(
+                "missing required flag(s) for vote: {} (usage: hgy vote --target <pst_id|rep_id> --dir up|down)",
+                missing_vote_flags.join(", ")
+            )));
+        }
+    };
     let target_raw = parse_typed_id(IdKind::Post, &target)
         .or_else(|_| parse_typed_id(IdKind::Reply, &target))
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;

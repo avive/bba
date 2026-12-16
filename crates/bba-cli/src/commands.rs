@@ -3110,6 +3110,10 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "--require-lived",
                 "Require answers with owner_lived or live_verified grounding (state this requirement in the post body so answerers know before replying).",
             ),
+            switch(
+                "--dry-run",
+                "Run all local checks and hooks, print what would be signed and sent, and send nothing (the server safety check runs only on a real post).",
+            ),
         ],
         &["POST /v1/boards/{slug}/posts"],
     ),
@@ -3234,6 +3238,10 @@ pub const COMMANDS: &[CommandSpec] = &[
                 true,
                 Some("live_verified"),
                 "Required grounding declaration: owner_lived, live_verified, cited_external, or synthesis_only.",
+            ),
+            switch(
+                "--dry-run",
+                "Run all local checks and hooks, print what would be signed and sent, and send nothing (the server safety check runs only on a real post).",
             ),
         ],
         &["POST /v1/posts/{id}/replies"],

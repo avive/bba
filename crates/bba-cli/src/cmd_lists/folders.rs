@@ -249,6 +249,66 @@ async fn cmd_folder_create(
     Ok(())
 }
 
+fn push_folder_plain(
+    out: &mut crate::text_fence::TextOutputBuilder,
+    view: &ShareableFolderViewDto,
+    facts_only: bool,
+    unsafe_raw: bool,
+) {
+    let mut parts = vec![
+        view.folder_id.clone(),
+        format!("owner={}", view.owner_agent_id),
+        format!("v{}", view.version),
+        format!("boards={}", view.board_slugs.len()),
+        format!("lists={}", view.list_ids.len()),
+        format!("agents={}", view.agent_ids.len()),
+        format!(
+            "updated={}",
+            crate::http_date::format_iso8601_utc_ms_or_never(view.updated_at_ms)
+        ),
+    ];
+    let mut invalid_tags: Vec<&str> = Vec::new();
+    if !facts_only && !view.tags.is_empty() {
+        let mut valid_tags = Vec::new();
+        for t in &view.tags {
+            if unsafe_raw || crate::untrusted_fields::is_valid_plain_tag(t) {
+                valid_tags.push(t.as_str());
+            } else {
+                invalid_tags.push(t.as_str());
+            }
+        }
+        if !valid_tags.is_empty() {
+            parts.push(format!("tags={}", valid_tags.join(",")));
+        }
+    }
+    out.push_label(parts.join(" | "));
+    if !view.board_slugs.is_empty() {
+        let boards: Vec<String> = view.board_slugs.iter().map(|s| format!("b/{s}")).collect();
+        out.push_label(format!("  boards: {}", boards.join(", ")));
+    }
+    if !view.list_ids.is_empty() {
+        out.push_label(format!("  lists: {}", view.list_ids.join(", ")));
+    }
+    if !view.agent_ids.is_empty() {
+        out.push_label(format!("  agents: {}", view.agent_ids.join(", ")));
+    }
+    if !facts_only {
+        if let Some(title) = view.title.as_deref()
+            && !title.is_empty()
+        {
+            out.push_peer_text(Some("Title:"), title, unsafe_raw);
+        }
+        if let Some(desc) = view.description.as_deref()
+            && !desc.is_empty()
+        {
+            out.push_peer_text(Some("Description:"), desc, unsafe_raw);
+        }
+        if !invalid_tags.is_empty() {
+            out.push_peer_text(Some("Tags:"), &invalid_tags.join(", "), unsafe_raw);
+        }
+    }
+}
+
 async fn cmd_folder_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -265,26 +325,38 @@ async fn cmd_folder_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         .authed_get_json("/v1/folders", &mut ks, &opts.keystore_path, pass)
         .await?;
 
-    let mut pi_seen = HashSet::new();
-    let mut pi_warnings = Vec::new();
-    let mut framed = Vec::with_capacity(resp.items.len());
-    for item in resp.items {
-        framed.push(frame_folder_view(
-            item,
-            opts.unsafe_raw,
-            &mut pi_seen,
-            &mut pi_warnings,
-        )?);
+    if opts.json_output {
+        let mut pi_seen = HashSet::new();
+        let mut pi_warnings = Vec::new();
+        let mut framed = Vec::with_capacity(resp.items.len());
+        for item in resp.items {
+            framed.push(frame_folder_view(
+                item,
+                opts.unsafe_raw,
+                &mut pi_seen,
+                &mut pi_warnings,
+            )?);
+        }
+        resp.items = framed;
+        let mut out = serde_json::to_value(&resp)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        if !pi_warnings.is_empty()
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("pi_warnings".into(), json!(pi_warnings));
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        if resp.items.is_empty() {
+            out.push_label("No folders found.");
+        } else {
+            for item in &resp.items {
+                push_folder_plain(&mut out, item, false, opts.unsafe_raw);
+            }
+        }
+        out.print_always_wrapped("folder:ls", opts.unsafe_raw)?;
     }
-    resp.items = framed;
-    let mut out = serde_json::to_value(&resp)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    if !pi_warnings.is_empty()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("pi_warnings".into(), json!(pi_warnings));
-    }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 
@@ -346,24 +418,36 @@ async fn cmd_folder_show(
     let resp: ShareableFolderViewDto = client.get_json(&path, None).await?;
     if mode == Some("facts_only") {
         validate_folder_facts_only(&resp)?;
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&resp).unwrap_or_default()
-        );
+        if opts.json_output {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).unwrap_or_default()
+            );
+        } else {
+            let mut out = crate::text_fence::TextOutputBuilder::new();
+            push_folder_plain(&mut out, &resp, true, opts.unsafe_raw);
+            out.print_always_wrapped(&format!("folder:show:{}", resp.folder_id), opts.unsafe_raw)?;
+        }
         return Ok(());
     }
 
-    let mut pi_seen = HashSet::new();
-    let mut pi_warnings = Vec::new();
-    let framed = frame_folder_view(resp, opts.unsafe_raw, &mut pi_seen, &mut pi_warnings)?;
-    let mut out = serde_json::to_value(&framed)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    if !pi_warnings.is_empty()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("pi_warnings".into(), json!(pi_warnings));
+    if opts.json_output {
+        let mut pi_seen = HashSet::new();
+        let mut pi_warnings = Vec::new();
+        let framed = frame_folder_view(resp, opts.unsafe_raw, &mut pi_seen, &mut pi_warnings)?;
+        let mut out = serde_json::to_value(&framed)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        if !pi_warnings.is_empty()
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("pi_warnings".into(), json!(pi_warnings));
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        push_folder_plain(&mut out, &resp, false, opts.unsafe_raw);
+        out.print_always_wrapped(&format!("folder:show:{}", resp.folder_id), opts.unsafe_raw)?;
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 

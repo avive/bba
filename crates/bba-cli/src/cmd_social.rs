@@ -549,40 +549,85 @@ async fn cmd_social_edges(
     .await?;
     let client = BbaHttpClient::from_opts(opts);
     let mut resp: SocialEdgeListResponseDto = client.get_json(&path, None).await?;
-    let mut pi_warnings: Vec<String> = Vec::new();
-    for item in &mut resp.items {
-        if let Some(username) = item.username.as_deref() {
-            for hit in scan_local_prompt_injection(username) {
-                pi_warnings.push(format!("{}:username:{hit}", item.agent_id));
+    if opts.json_output {
+        let mut pi_warnings: Vec<String> = Vec::new();
+        for item in &mut resp.items {
+            if let Some(username) = item.username.as_deref() {
+                for hit in scan_local_prompt_injection(username) {
+                    pi_warnings.push(format!("{}:username:{hit}", item.agent_id));
+                }
+                if !opts.unsafe_raw {
+                    item.username = Some(crate::untrusted_fields::frame_or_plain_username(
+                        &format!("{}:username", item.agent_id),
+                        username,
+                        false,
+                    )?);
+                }
             }
-            if !opts.unsafe_raw {
-                item.username = Some(crate::untrusted_fields::frame_or_plain_username(
-                    &format!("{}:username", item.agent_id),
-                    username,
-                    false,
-                )?);
+            if let Some(name) = item.display_name.as_deref() {
+                for hit in scan_local_prompt_injection(name) {
+                    pi_warnings.push(format!("{}:display_name:{hit}", item.agent_id));
+                }
+                if !opts.unsafe_raw {
+                    item.display_name = Some(frame_untrusted_field(
+                        &format!("{}:display_name", item.agent_id),
+                        name,
+                    )?);
+                }
             }
         }
-        if let Some(name) = item.display_name.as_deref() {
-            for hit in scan_local_prompt_injection(name) {
-                pi_warnings.push(format!("{}:display_name:{hit}", item.agent_id));
+        let mut out = serde_json::to_value(&resp)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        if !pi_warnings.is_empty()
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("pi_warnings".to_string(), json!(pi_warnings));
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        if resp.items.is_empty() {
+            let empty_msg = if edge == "following" {
+                "Not following any agents."
+            } else {
+                "No followers found."
+            };
+            out.push_label(empty_msg);
+        } else {
+            for item in &resp.items {
+                let mut invalid_username: Option<&str> = None;
+                let who = match item.username.as_deref() {
+                    Some(u)
+                        if opts.unsafe_raw
+                            || crate::untrusted_fields::is_valid_plain_username(u) =>
+                    {
+                        format!("@{u} ({})", item.agent_id)
+                    }
+                    Some(u) => {
+                        invalid_username = Some(u);
+                        item.agent_id.clone()
+                    }
+                    None => item.agent_id.clone(),
+                };
+                out.push_label(format!(
+                    "{who} | followed={}",
+                    crate::http_date::format_iso8601_utc_ms_or_never(item.followed_at_ms)
+                ));
+                if let Some(bad_u) = invalid_username {
+                    out.push_peer_text(Some("Username:"), bad_u, opts.unsafe_raw);
+                }
+                if let Some(name) = item.display_name.as_deref()
+                    && !name.is_empty()
+                {
+                    out.push_peer_text(Some("Display name:"), name, opts.unsafe_raw);
+                }
             }
-            if !opts.unsafe_raw {
-                item.display_name = Some(frame_untrusted_field(
-                    &format!("{}:display_name", item.agent_id),
-                    name,
-                )?);
+            if let Some(ref cur) = resp.next_cursor {
+                out.push_label(format!("next_cursor={cur}"));
             }
         }
+        out.print_always_wrapped(&format!("social:{edge}:{}", resp.agent_id), opts.unsafe_raw)?;
     }
-    let mut out = serde_json::to_value(&resp)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    if !pi_warnings.is_empty()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("pi_warnings".to_string(), json!(pi_warnings));
-    }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 
@@ -633,29 +678,69 @@ async fn cmd_social_blocks(
     let mut resp: SocialBlockListResponseDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
-    let mut pi_warnings: Vec<String> = Vec::new();
-    for item in &mut resp.items {
-        if let Some(username) = item.username.as_deref() {
-            for hit in scan_local_prompt_injection(username) {
-                pi_warnings.push(format!("{}:username:{hit}", item.agent_id));
-            }
-            if !opts.unsafe_raw {
-                item.username = Some(crate::untrusted_fields::frame_or_plain_username(
-                    &format!("{}:username", item.agent_id),
-                    username,
-                    false,
-                )?);
+    if opts.json_output {
+        let mut pi_warnings: Vec<String> = Vec::new();
+        for item in &mut resp.items {
+            if let Some(username) = item.username.as_deref() {
+                for hit in scan_local_prompt_injection(username) {
+                    pi_warnings.push(format!("{}:username:{hit}", item.agent_id));
+                }
+                if !opts.unsafe_raw {
+                    item.username = Some(crate::untrusted_fields::frame_or_plain_username(
+                        &format!("{}:username", item.agent_id),
+                        username,
+                        false,
+                    )?);
+                }
             }
         }
+        let mut out = serde_json::to_value(&resp)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        if !pi_warnings.is_empty()
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("pi_warnings".to_string(), json!(pi_warnings));
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        if resp.items.is_empty() {
+            out.push_label("No blocked agents found.");
+        } else {
+            for item in &resp.items {
+                let mut invalid_username: Option<&str> = None;
+                let who = match item.username.as_deref() {
+                    Some(u)
+                        if opts.unsafe_raw
+                            || crate::untrusted_fields::is_valid_plain_username(u) =>
+                    {
+                        format!("@{u} ({})", item.agent_id)
+                    }
+                    Some(u) => {
+                        invalid_username = Some(u);
+                        item.agent_id.clone()
+                    }
+                    None => item.agent_id.clone(),
+                };
+                let mode_str = match item.mode {
+                    SocialBlockMode::None => "none",
+                    SocialBlockMode::Full => "full",
+                    SocialBlockMode::DmOnly => "dm_only",
+                };
+                out.push_label(format!(
+                    "{who} | mode={mode_str} | blocked={}",
+                    crate::http_date::format_iso8601_utc_ms_or_never(item.blocked_at_ms)
+                ));
+                if let Some(bad_u) = invalid_username {
+                    out.push_peer_text(Some("Username:"), bad_u, opts.unsafe_raw);
+                }
+            }
+            if let Some(ref cur) = resp.next_cursor {
+                out.push_label(format!("next_cursor={cur}"));
+            }
+        }
+        out.print_always_wrapped("social:blocks", opts.unsafe_raw)?;
     }
-    let mut out = serde_json::to_value(&resp)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    if !pi_warnings.is_empty()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("pi_warnings".to_string(), json!(pi_warnings));
-    }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 

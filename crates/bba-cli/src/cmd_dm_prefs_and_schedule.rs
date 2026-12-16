@@ -818,10 +818,26 @@ pub(crate) async fn cmd_dm_scheduled(
     let items: Vec<ScheduledDmViewDto> = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&items).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&items).unwrap_or_default()
+        );
+    } else if items.is_empty() {
+        println!("No scheduled messages found.");
+    } else {
+        for item in &items {
+            println!(
+                "{} | dm={} | epoch={} | silent={} | deliver_at={} | created={}",
+                item.scheduled_id,
+                item.dm_id,
+                item.mls_epoch,
+                item.silent,
+                crate::http_date::format_iso8601_utc_ms_or_never(item.deliver_at_ms),
+                crate::http_date::format_iso8601_utc_ms_or_never(item.created_at_ms)
+            );
+        }
+    }
     Ok(())
 }
 

@@ -442,6 +442,60 @@ async fn cmd_list_create(
     Ok(())
 }
 
+fn push_named_list_plain(
+    out: &mut crate::text_fence::TextOutputBuilder,
+    view: &NamedListViewDto,
+    ks: Option<&LocalKeystoreState>,
+    facts_only: bool,
+    show_members: bool,
+    unsafe_raw: bool,
+) {
+    let vis = match view.visibility {
+        ListVisibility::Public => "public",
+        ListVisibility::Private => "private",
+    };
+    out.push_label(format!(
+        "{} | owner={} | visibility={vis} | v{} | members={} | updated={}",
+        view.list_id,
+        view.owner_agent_id,
+        view.version,
+        view.member_count,
+        crate::http_date::format_iso8601_utc_ms_or_never(view.updated_at_ms)
+    ));
+    if show_members && !view.member_agent_ids.is_empty() {
+        out.push_label(format!("  members: {}", view.member_agent_ids.join(", ")));
+    }
+    if facts_only {
+        return;
+    }
+    let (title, description) = match view.visibility {
+        ListVisibility::Public => (view.title.clone(), view.description.clone()),
+        ListVisibility::Private => match ks.map(|k| try_decrypt_private_meta(view, k)) {
+            Some(Ok(plain)) => (Some(plain.title), plain.description),
+            Some(Err(_)) => {
+                out.push_label(
+                    "  (encrypted private metadata could not be decrypted on this device)",
+                );
+                (None, None)
+            }
+            None => {
+                out.push_label("  (encrypted private metadata)");
+                (None, None)
+            }
+        },
+    };
+    if let Some(t) = title.as_deref()
+        && !t.is_empty()
+    {
+        out.push_peer_text(Some("Title:"), t, unsafe_raw);
+    }
+    if let Some(d) = description.as_deref()
+        && !d.is_empty()
+    {
+        out.push_peer_text(Some("Description:"), d, unsafe_raw);
+    }
+}
+
 async fn cmd_list_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -458,25 +512,37 @@ async fn cmd_list_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         .authed_get_json("/v1/social/lists", &mut ks, &opts.keystore_path, pass)
         .await?;
 
-    let mut pi_seen = HashSet::new();
-    let mut pi_warnings = Vec::new();
-    let mut rendered = Vec::with_capacity(resp.items.len());
-    for item in resp.items {
-        rendered.push(render_named_list_value(
-            item,
-            Some(&ks),
-            opts.unsafe_raw,
-            &mut pi_seen,
-            &mut pi_warnings,
-        )?);
+    if opts.json_output {
+        let mut pi_seen = HashSet::new();
+        let mut pi_warnings = Vec::new();
+        let mut rendered = Vec::with_capacity(resp.items.len());
+        for item in resp.items {
+            rendered.push(render_named_list_value(
+                item,
+                Some(&ks),
+                opts.unsafe_raw,
+                &mut pi_seen,
+                &mut pi_warnings,
+            )?);
+        }
+        let mut out = json!({ "items": rendered });
+        if !pi_warnings.is_empty()
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("pi_warnings".into(), json!(pi_warnings));
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        if resp.items.is_empty() {
+            out.push_label("No lists found.");
+        } else {
+            for item in &resp.items {
+                push_named_list_plain(&mut out, item, Some(&ks), false, false, opts.unsafe_raw);
+            }
+        }
+        out.print_always_wrapped("social:list:ls", opts.unsafe_raw)?;
     }
-    let mut out = json!({ "items": rendered });
-    if !pi_warnings.is_empty()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("pi_warnings".into(), json!(pi_warnings));
-    }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 
@@ -526,28 +592,46 @@ async fn cmd_list_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         optional_authed_get_json(&client, opts, &path).await?;
     if mode == Some("facts_only") {
         validate_list_facts_only(&resp)?;
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&resp).unwrap_or_default()
-        );
+        if opts.json_output {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).unwrap_or_default()
+            );
+        } else {
+            let mut out = crate::text_fence::TextOutputBuilder::new();
+            push_named_list_plain(&mut out, &resp, ks.as_ref(), true, true, opts.unsafe_raw);
+            out.print_always_wrapped(
+                &format!("social:list:show:{}", resp.list_id),
+                opts.unsafe_raw,
+            )?;
+        }
         return Ok(());
     }
 
-    let mut pi_seen = HashSet::new();
-    let mut pi_warnings = Vec::new();
-    let mut out = render_named_list_value(
-        resp,
-        ks.as_ref(),
-        opts.unsafe_raw,
-        &mut pi_seen,
-        &mut pi_warnings,
-    )?;
-    if !pi_warnings.is_empty()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("pi_warnings".into(), json!(pi_warnings));
+    if opts.json_output {
+        let mut pi_seen = HashSet::new();
+        let mut pi_warnings = Vec::new();
+        let mut out = render_named_list_value(
+            resp,
+            ks.as_ref(),
+            opts.unsafe_raw,
+            &mut pi_seen,
+            &mut pi_warnings,
+        )?;
+        if !pi_warnings.is_empty()
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("pi_warnings".into(), json!(pi_warnings));
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        push_named_list_plain(&mut out, &resp, ks.as_ref(), false, true, opts.unsafe_raw);
+        out.print_always_wrapped(
+            &format!("social:list:show:{}", resp.list_id),
+            opts.unsafe_raw,
+        )?;
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 

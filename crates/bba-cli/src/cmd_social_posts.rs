@@ -524,29 +524,72 @@ pub(crate) async fn cmd_social_quotes(
         for item in &resp.items {
             validate_facts_only_view(item)?;
         }
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&resp).unwrap_or_default()
-        );
+        if opts.json_output {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).unwrap_or_default()
+            );
+        } else {
+            let mut out = crate::text_fence::TextOutputBuilder::new();
+            if resp.items.is_empty() {
+                out.push_label("No quote posts found.");
+            } else {
+                for item in &resp.items {
+                    if let Some(facts_line) = crate::format_facts_line(item) {
+                        out.push_label(facts_line);
+                    }
+                }
+                if let Some(ref cur) = resp.next_cursor {
+                    out.push_label(format!("next_cursor={cur}"));
+                }
+            }
+            out.print_always_wrapped(
+                &format!("social:quotes:{}", resp.target_post_id),
+                opts.unsafe_raw,
+            )?;
+        }
         return Ok(());
     }
 
-    let mut pi_seen = HashSet::new();
-    let mut pi_warnings = Vec::new();
-    let mut framed_items = Vec::with_capacity(resp.items.len());
-    for item in resp.items {
-        collect_post_pi_warnings(&item, &mut pi_seen, &mut pi_warnings);
-        framed_items.push(frame_social_post_view(item, opts.unsafe_raw)?);
+    if opts.json_output {
+        let mut pi_seen = HashSet::new();
+        let mut pi_warnings = Vec::new();
+        let mut framed_items = Vec::with_capacity(resp.items.len());
+        for item in resp.items {
+            collect_post_pi_warnings(&item, &mut pi_seen, &mut pi_warnings);
+            framed_items.push(frame_social_post_view(item, opts.unsafe_raw)?);
+        }
+        resp.items = framed_items;
+        let mut out = serde_json::to_value(&resp)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        if !pi_warnings.is_empty()
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("pi_warnings".to_string(), json!(pi_warnings));
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        if resp.items.is_empty() {
+            out.push_label("No quote posts found.");
+        } else {
+            for item in &resp.items {
+                if !opts.unsafe_raw {
+                    out.push_label(crate::format_post_meta_header(item, false)?);
+                } else {
+                    out.push_label(&item.id);
+                }
+                crate::cmd_posts::push_post_view_peer_fields(&mut out, item, opts.unsafe_raw);
+            }
+            if let Some(ref cur) = resp.next_cursor {
+                out.push_label(format!("next_cursor={cur}"));
+            }
+        }
+        out.print_always_wrapped(
+            &format!("social:quotes:{}", resp.target_post_id),
+            opts.unsafe_raw,
+        )?;
     }
-    resp.items = framed_items;
-    let mut out = serde_json::to_value(&resp)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    if !pi_warnings.is_empty()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("pi_warnings".to_string(), json!(pi_warnings));
-    }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 

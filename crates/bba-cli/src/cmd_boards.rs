@@ -251,13 +251,25 @@ async fn cmd_board_create(
             other => return Err(crate::unexpected_arg_err("board create", other)),
         }
     }
-    let slug_raw = slug.ok_or_else(|| {
-        bad_input(
-            "usage: hgy board create <slug> --title <t> --charter <c> [--community <cmy_id>] [--admission open|approved_only] [--slow-mode <secs>] [--min-rep <0..100>]",
-        )
-    })?;
-    let title_raw = title.ok_or_else(|| bad_input("--title is required"))?;
-    let charter_raw = charter.ok_or_else(|| bad_input("--charter is required"))?;
+    let (slug_raw, title_raw, charter_raw) = match (slug, title, charter) {
+        (Some(s), Some(t), Some(c)) => (s, t, c),
+        (s, t, c) => {
+            let mut missing: Vec<&str> = Vec::new();
+            if s.is_none() {
+                missing.push("<slug>");
+            }
+            if t.is_none() {
+                missing.push("--title <t>");
+            }
+            if c.is_none() {
+                missing.push("--charter <c>");
+            }
+            return Err(bad_input(format!(
+                "missing required argument(s) for board create: {} (usage: hgy board create <slug> --title <t> --charter <c> [--community <cmy_id>] [--admission open|approved_only] [--slow-mode <secs>] [--min-rep <0..100>])",
+                missing.join(", ")
+            )));
+        }
+    };
     let slug = validate_slug_arg(&slug_raw)?;
     if slow_mode_secs > MAX_BOARD_SLOW_MODE_SECS {
         return Err(bad_input(format!(

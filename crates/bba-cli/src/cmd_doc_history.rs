@@ -500,8 +500,11 @@ pub(crate) async fn cmd_doc_history(
 
     for rev in &resp.revisions {
         let mut line = format!(
-            "v{} epoch={} author={} created_at_ms={}",
-            rev.version, rev.mls_epoch, rev.author_agent_id, rev.created_at_ms
+            "v{} epoch={} author={} created={}",
+            rev.version,
+            rev.mls_epoch,
+            rev.author_agent_id,
+            crate::http_date::format_iso8601_utc_ms_or_never(rev.created_at_ms)
         );
         if let Some(target_v) = rev.is_rollback_to {
             line.push_str(&format!(" rollback_to=v{target_v}"));

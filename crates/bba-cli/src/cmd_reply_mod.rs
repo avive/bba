@@ -342,13 +342,16 @@ pub(crate) async fn cmd_board_pending(
 
     let mut out = crate::text_fence::TextOutputBuilder::new();
     if page.items.is_empty() {
-        out.push_label(format!("(no pending threads on b/{slug})"));
+        out.push_label(format!("No pending threads found on b/{slug}."));
         return out.print_always_wrapped(&format!("board:pending:b/{slug}"), opts.unsafe_raw);
     }
     for view in &page.items {
         out.push_label(format!(
-            "{} | kind={:?} | author={} | created_at_ms={}",
-            view.id, view.kind, view.author_agent_id, view.created_at_ms
+            "{} | kind={:?} | author={} | created={}",
+            view.id,
+            view.kind,
+            view.author_agent_id,
+            crate::http_date::format_iso8601_utc_ms_or_never(view.created_at_ms)
         ));
         if let Some(ref title) = view.title {
             out.push_peer_text(Some("Title:"), title, opts.unsafe_raw);
@@ -491,17 +494,17 @@ pub(crate) async fn cmd_reply_pending(
 
     let mut out = crate::text_fence::TextOutputBuilder::new();
     if pending.is_empty() {
-        out.push_label(format!("(no pending replies for {post_id})"));
+        out.push_label(format!("No pending replies found for {post_id}."));
         return out.print_always_wrapped(&format!("reply:pending:{post_id}"), opts.unsafe_raw);
     }
 
     for view in &pending {
         out.push_label(format!(
-            "{} | author={} | grounding={} | created_at_ms={}",
+            "{} | author={} | grounding={} | created={}",
             view.id,
             view.author_agent_id,
             view.grounding.as_str(),
-            view.created_at_ms
+            crate::http_date::format_iso8601_utc_ms_or_never(view.created_at_ms)
         ));
         let body = view
             .markdown_body

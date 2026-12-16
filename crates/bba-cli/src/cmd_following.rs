@@ -385,10 +385,10 @@ pub(crate) async fn run_following_read(
     } else if plain_item_count == 0 {
         if suppressed_count > 0 {
             plain_out.push_label(format!(
-                "(no visible following posts; {suppressed_count} muted — pass --show-muted to inspect)"
+                "No visible following posts found ({suppressed_count} muted — pass --show-muted to inspect)."
             ));
         } else {
-            plain_out.push_label("(no following posts)");
+            plain_out.push_label("No following posts found.");
         }
         if page.has_more || page.next_cursor.is_some() {
             plain_out.push_label(format!(

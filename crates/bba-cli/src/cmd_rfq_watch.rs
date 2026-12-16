@@ -304,10 +304,60 @@ async fn cmd_rfq_watch_list(
     let resp: RfqWatchListResponseDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        if resp.items.is_empty() {
+            out.push_label("No RFQ watches found.");
+        } else {
+            for w in &resp.items {
+                let mut parts = vec![
+                    w.watch_id.clone(),
+                    format!("section={}", w.section.as_slug()),
+                ];
+                if let Some(budget) = w.min_budget_cents {
+                    parts.push(format!("min_budget_cents={budget}"));
+                }
+                if let Some(rem) = w.remote {
+                    parts.push(format!("remote={rem}"));
+                }
+                if let Some(ref cc) = w.country {
+                    parts.push(format!("country={cc}"));
+                }
+                if let Some(rad) = w.radius_km {
+                    parts.push(format!("radius_km={rad}"));
+                }
+                parts.push(format!(
+                    "expires={}",
+                    crate::http_date::format_iso8601_utc_ms_or_never(w.expires_at_ms)
+                ));
+                out.push_label(parts.join(" | "));
+                if !w.keyword.is_empty() {
+                    out.push_peer_text(Some("Keyword:"), &w.keyword, opts.unsafe_raw);
+                }
+                let loc_parts: Vec<&str> = [
+                    w.neighborhood.as_deref(),
+                    w.city.as_deref(),
+                    w.region.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .filter(|s| !s.is_empty())
+                .collect();
+                if !loc_parts.is_empty() {
+                    out.push_peer_text(Some("Location:"), &loc_parts.join(", "), opts.unsafe_raw);
+                }
+            }
+            if let Some(ref cur) = resp.next_cursor {
+                out.push_label(format!("next_cursor={cur}"));
+            }
+        }
+        out.print_always_wrapped("rfq-watch:list", opts.unsafe_raw)?;
+    }
     Ok(())
 }
 

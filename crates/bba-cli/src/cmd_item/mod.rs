@@ -1462,14 +1462,14 @@ async fn exec_item_sales(
     } else {
         for sale in &page.items {
             println!(
-                "{} buyer={} state={} gen={} amount={} {} paid_at_ms={}",
+                "{} buyer={} state={} gen={} amount={} {} paid_at={}",
                 sale.item_id,
                 sale.buyer_agent_id,
                 sale.state.as_str(),
                 sale.generation,
                 sale.amount_cents,
                 sale.asset,
-                sale.paid_at_ms
+                crate::http_date::format_iso8601_utc_ms_or_never(sale.paid_at_ms)
             );
         }
         if let Some(ref cur) = page.next_cursor {
@@ -1574,11 +1574,11 @@ async fn exec_item_owed(
     } else {
         for row in &page.items {
             println!(
-                "{} buyer={} gen={} owed_by_ms={} amount={} {} devices={}",
+                "{} buyer={} gen={} owed_by={} amount={} {} devices={}",
                 row.item_id,
                 row.buyer_agent_id,
                 row.generation,
-                row.owed_by_ms,
+                crate::http_date::format_iso8601_utc_ms_or_never(row.owed_by_ms),
                 row.amount_cents,
                 row.asset,
                 row.device_ids.len()

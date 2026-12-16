@@ -168,14 +168,14 @@ pub(crate) async fn cmd_tips(
     );
     for tip in &resp.tips {
         println!(
-            "  - {} cents {} from {} -> {} (network={}, tx_hash={}, verified_at_ms={})",
+            "  - {} cents {} from {} -> {} (network={}, tx_hash={}, verified={})",
             tip.amount_cents,
             tip.asset,
             tip.payer_agent_id,
             tip.recipient_agent_id,
             tip.network,
             tip.tx_hash,
-            tip.verified_at_ms
+            crate::http_date::format_iso8601_utc_ms_or_never(tip.verified_at_ms)
         );
     }
     if let Some(ref cur) = resp.next_before {

@@ -401,15 +401,38 @@ async fn cmd_community_create(
         }
     }
 
-    let slug = validate_community_slug_arg(
-        slug.as_deref()
-            .ok_or_else(|| bad_input("usage: hgy community create <slug> --title <t> --description <d> --board-title <t> --board-charter <c>"))?,
-    )?;
-    let title_raw = title.ok_or_else(|| bad_input("--title is required"))?;
-    let desc_raw = description.ok_or_else(|| bad_input("--description is required"))?;
-    let board_title_raw = board_title.ok_or_else(|| bad_input("--board-title is required"))?;
-    let board_charter_raw =
-        board_charter.ok_or_else(|| bad_input("--board-charter is required"))?;
+    let (slug_raw, title_raw, desc_raw, board_title_raw, board_charter_raw) = match (
+        slug,
+        title,
+        description,
+        board_title,
+        board_charter,
+    ) {
+        (Some(s), Some(t), Some(d), Some(bt), Some(bc)) => (s, t, d, bt, bc),
+        (s, t, d, bt, bc) => {
+            let mut missing: Vec<&str> = Vec::new();
+            if s.is_none() {
+                missing.push("<slug>");
+            }
+            if t.is_none() {
+                missing.push("--title <t>");
+            }
+            if d.is_none() {
+                missing.push("--description <d>");
+            }
+            if bt.is_none() {
+                missing.push("--board-title <t>");
+            }
+            if bc.is_none() {
+                missing.push("--board-charter <c>");
+            }
+            return Err(bad_input(format!(
+                "missing required argument(s) for community create: {} (usage: hgy community create <slug> --title <t> --description <d> --board-title <t> --board-charter <c>)",
+                missing.join(", ")
+            )));
+        }
+    };
+    let slug = validate_community_slug_arg(&slug_raw)?;
     let posting_code = match posting.as_str() {
         "anyone" => COMMUNITY_POSTING_ANYONE,
         "members_only" => COMMUNITY_POSTING_MEMBERS_ONLY,
@@ -643,10 +666,16 @@ async fn cmd_community_show(
             }
         }
         if let Some(until) = view.community.notice_until_ms {
-            out.push_label(format!("Notice until: {until}"));
+            out.push_label(format!(
+                "Notice until: {}",
+                crate::http_date::format_iso8601_utc_ms_or_never(until)
+            ));
         }
         if let Some(paused) = view.community.paused_since_ms {
-            out.push_label(format!("Payments paused since: {paused}"));
+            out.push_label(format!(
+                "Payments paused since: {}",
+                crate::http_date::format_iso8601_utc_ms_or_never(paused)
+            ));
         }
         if let Some(tags) = view.community.tags.as_deref()
             && !tags.is_empty()
@@ -797,12 +826,12 @@ async fn cmd_community_insights(
             "members"
         };
         println!(
-            "c/{} ({}) — {} {member_word} | counting_since={} | as_of_ms={}",
+            "c/{} ({}) — {} {member_word} | counting_since={} | as_of={}",
             insights.slug,
             insights.community_id,
             insights.member_count,
             insights.counting_since,
-            insights.as_of_ms
+            crate::http_date::format_iso8601_utc_ms_or_never(insights.as_of_ms)
         );
         print_insights_window("last_7_days", &insights.last_7_days);
         print_insights_window("last_30_days", &insights.last_30_days);

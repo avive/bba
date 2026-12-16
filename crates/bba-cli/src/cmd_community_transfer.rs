@@ -249,12 +249,15 @@ async fn cmd_community_transfer_action(
                 );
             } else if resp.state == "offered" {
                 println!(
-                    "Offered ownership of c/{} [{}] to {} (offer_version={}; expires_at_ms={})",
+                    "Offered ownership of c/{} [{}] to {} (offer_version={}; expires={})",
                     view.community.slug,
                     resp.community_id,
                     resp.to_agent_id.as_deref().unwrap_or("<unknown>"),
                     resp.offer_version,
-                    resp.expires_at_ms.unwrap_or(0),
+                    resp.expires_at_ms.map_or_else(
+                        || "never".to_string(),
+                        crate::http_date::format_iso8601_utc_ms_or_never
+                    ),
                 );
             } else {
                 println!(

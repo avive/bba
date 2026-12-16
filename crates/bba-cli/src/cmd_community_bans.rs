@@ -495,12 +495,17 @@ pub(crate) async fn cmd_community_bans(
             };
             match item.until_ms {
                 Some(until) => out.push_label(format!(
-                    "{who} state={} until_ms={until} by={} at={}",
-                    item.state, item.by_agent_id, item.created_at_ms
+                    "{who} state={} until={} by={} at={}",
+                    item.state,
+                    crate::http_date::format_iso8601_utc_ms_or_never(until),
+                    item.by_agent_id,
+                    crate::http_date::format_iso8601_utc_ms_or_never(item.created_at_ms)
                 )),
                 None => out.push_label(format!(
                     "{who} state={} by={} at={}",
-                    item.state, item.by_agent_id, item.created_at_ms
+                    item.state,
+                    item.by_agent_id,
+                    crate::http_date::format_iso8601_utc_ms_or_never(item.created_at_ms)
                 )),
             }
             if let Some(bad_u) = invalid_username {
@@ -593,8 +598,10 @@ pub(crate) async fn cmd_group_removals(
         }
         for item in &page.items {
             println!(
-                "{} community={} marked_at_ms={}",
-                item.agent_id, item.community_id, item.marked_at_ms
+                "{} community={} marked_at={}",
+                item.agent_id,
+                item.community_id,
+                crate::http_date::format_iso8601_utc_ms_or_never(item.marked_at_ms)
             );
         }
         if page.has_more

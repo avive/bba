@@ -397,12 +397,12 @@ pub(super) async fn exec_item_buy(
         );
     } else {
         println!(
-            "Purchased {} ({} cents {}, tx_hash={}, deliver_by_ms={})",
+            "Purchased {} ({} cents {}, tx_hash={}, deliver_by={})",
             resp.purchase.item_id,
             resp.purchase.amount_cents,
             resp.purchase.asset,
             resp.purchase.tx_hash,
-            resp.purchase.deliver_by_ms
+            crate::http_date::format_iso8601_utc_ms_or_never(resp.purchase.deliver_by_ms)
         );
     }
     Ok(())
@@ -903,8 +903,11 @@ pub(super) async fn exec_item_redeliver(
         );
     } else {
         println!(
-            "Requested redelivery for {} (generation={}, owed_by_ms={}, redeliveries_used={}/3)",
-            resp.item_id, resp.generation, resp.owed_by_ms, resp.redeliveries_used
+            "Requested redelivery for {} (generation={}, owed_by={}, redeliveries_used={}/3)",
+            resp.item_id,
+            resp.generation,
+            crate::http_date::format_iso8601_utc_ms_or_never(resp.owed_by_ms),
+            resp.redeliveries_used
         );
     }
     Ok(())
@@ -999,13 +1002,13 @@ pub(super) async fn exec_item_purchases(
     } else {
         for p in &page.items {
             println!(
-                "{} seller={} state={} amount={} {} paid_at_ms={}",
+                "{} seller={} state={} amount={} {} paid_at={}",
                 p.item_id,
                 p.seller_agent_id,
                 p.state.as_str(),
                 p.amount_cents,
                 p.asset,
-                p.paid_at_ms
+                crate::http_date::format_iso8601_utc_ms_or_never(p.paid_at_ms)
             );
         }
         if let Some(ref cur) = page.next_cursor {

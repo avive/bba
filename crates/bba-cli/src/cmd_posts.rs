@@ -256,8 +256,9 @@ pub(crate) fn format_public_ref_prefix(item: &PostPageItemDto, show_via: bool) -
 }
 
 /// Push one [`PostPageItemDto`] into a whole-stdout [`crate::text_fence::TextOutputBuilder`]
-/// using trusted platform metadata lines and `> `-quoted peer fields (with separate plain field
-/// lines for multi-piece items so quoted blocks never touch, per Doc 10 §3.1).
+/// using a single trusted platform metadata header line (never repeating `pst_...` on a second
+/// line) and `> `-quoted peer fields (with separate plain field lines for multi-piece items so
+/// quoted blocks never touch, per Doc 10 §3.1).
 pub(crate) fn push_post_page_item_plain(
     out: &mut crate::text_fence::TextOutputBuilder,
     item: &PostPageItemDto,
@@ -266,19 +267,31 @@ pub(crate) fn push_post_page_item_plain(
     extra_marks: Option<&str>,
 ) -> Result<(), CliError> {
     let prefix = format_public_ref_prefix(item, show_via);
-    if let Some(marks) = extra_marks {
-        out.push_label(format!("[{prefix} {marks}]"));
-    } else {
-        out.push_label(format!("[{prefix}]"));
-    }
+    let prefix_bracket = match extra_marks {
+        Some(marks) => format!("[{prefix} {marks}]"),
+        None => format!("[{prefix}]"),
+    };
 
     if let Some(facts_line) = format_facts_line(&item.post) {
-        out.push_label(facts_line);
+        let same_id_prefix = format!("{} | ", item.public_ref.post_id);
+        let combined = match facts_line.strip_prefix(&same_id_prefix) {
+            Some(rest) => format!("{prefix_bracket} | {rest}"),
+            None => format!("{prefix_bracket} | {facts_line}"),
+        };
+        out.push_label(combined);
         return Ok(());
     }
 
     if !unsafe_raw {
-        out.push_label(format_post_meta_header(&item.post, false)?);
+        let meta = format_post_meta_header(&item.post, false)?;
+        let same_id_prefix = format!("{} | ", item.public_ref.post_id);
+        let combined = match meta.strip_prefix(&same_id_prefix) {
+            Some(rest) => format!("{prefix_bracket} | {rest}"),
+            None => format!("{prefix_bracket} | {meta}"),
+        };
+        out.push_label(combined);
+    } else {
+        out.push_label(prefix_bracket);
     }
 
     push_post_view_peer_fields(out, &item.post, unsafe_raw);
@@ -646,7 +659,7 @@ pub(crate) async fn cmd_posts(
     } else {
         let mut out = crate::text_fence::TextOutputBuilder::new();
         if items.is_empty() {
-            out.push_label("(no posts)");
+            out.push_label("No posts found.");
             if has_more && let Some(ref nc) = next_cursor {
                 out.push_label(format!("has_more=true next_cursor={nc}"));
             }

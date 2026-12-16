@@ -423,11 +423,18 @@ fn format_membership_plain(
         .and_then(Value::as_str)
         .unwrap_or("-");
     let target_label = if place_kind == AccessPlaceKind::Community {
+        let valid_slug = |cand: &str| -> bool {
+            !cand.is_empty()
+                && bba_safety::normalize_slug(cand, bba_safety::SlugPrefix::Community)
+                    .ok()
+                    .as_deref()
+                    == Some(cand)
+        };
         let slug = val
             .get("community_slug")
             .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .or_else(|| fallback_slug.filter(|s| !s.is_empty()));
+            .filter(|s| valid_slug(s))
+            .or_else(|| fallback_slug.filter(|s| valid_slug(s)));
         match slug {
             Some(s) => format!("c/{s} ({target_id})"),
             None => target_id.to_string(),

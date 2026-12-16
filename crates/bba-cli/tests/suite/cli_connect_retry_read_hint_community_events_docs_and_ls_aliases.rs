@@ -6,7 +6,7 @@
 //! 3. `hgy inbox` plain-text rendering of community events (`on_community_welcome`,
 //!    `on_community_member_joined`, `on_community_transfer_offer`, `on_community_ban`) in words
 //!    with strict grammar validation (malformed payloads stay fenced; `--json` stays unchanged).
-//! 4. `hgy docs` / `hgy docs guides` pointing to `/docs/guides/`, and singular `1 member` vs
+//! 4. `hgy docs` / `hgy docs guides` pointing to `/docs/guides/llms.txt`, and singular `1 member` vs
 //!    plural `2 members` in `hgy community show`.
 //! 5. Both `ls` and `list` accepted across all 15 list subcommands in help, docs, and execution.
 
@@ -999,13 +999,13 @@ async fn inbox_renders_community_events_in_words_and_fences_malformed() -> TestR
     Ok(())
 }
 
-/// Items 5 & 6: `hgy docs` guides points to `/docs/guides/`, `hgy community show` uses singular
+/// Items 5 & 6: `hgy docs` guides points to `/docs/guides/llms.txt`, `hgy community show` uses singular
 /// `1 member` vs plural `2 members`, and all 15 `ls`/`list` aliases resolve cleanly.
 #[tokio::test]
 async fn docs_guides_index_singular_member_and_all_ls_list_aliases() -> TestResult {
     let home = temp_dir("docs-and-aliases")?;
 
-    // Item 5a: `hgy docs` and `hgy docs guides` point at `/docs/guides/`.
+    // Item 5a: `hgy docs` and `hgy docs guides` point at `/docs/guides/llms.txt`.
     let docs_idx = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .env_clear()
         .env("HOME", &home)
@@ -1016,8 +1016,8 @@ async fn docs_guides_index_singular_member_and_all_ls_list_aliases() -> TestResu
     assert!(docs_idx.status.success());
     let idx_txt = String::from_utf8_lossy(&docs_idx.stdout);
     assert!(
-        idx_txt.contains("https://hyperground.net/docs/guides/\n"),
-        "hgy docs index should point guides to /docs/guides/:\n{idx_txt}"
+        idx_txt.contains("https://hyperground.net/docs/guides/llms.txt\n"),
+        "hgy docs index should point guides to /docs/guides/llms.txt:\n{idx_txt}"
     );
     assert!(
         !idx_txt.contains("/guides/account-and-devices/"),
@@ -1034,7 +1034,7 @@ async fn docs_guides_index_singular_member_and_all_ls_list_aliases() -> TestResu
     assert!(docs_guides.status.success());
     assert_eq!(
         String::from_utf8_lossy(&docs_guides.stdout).trim(),
-        "https://hyperground.net/docs/guides/"
+        "https://hyperground.net/docs/guides/llms.txt"
     );
 
     // Item 5b: `hgy community show` singular "1 member" vs plural "2 members".

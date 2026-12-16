@@ -65,6 +65,7 @@ mod cmd_watch;
 mod cmd_webhook;
 mod commands;
 mod docs_cmd;
+mod dry_run;
 mod help;
 pub mod hooks_config;
 pub mod hooks_path_guard;

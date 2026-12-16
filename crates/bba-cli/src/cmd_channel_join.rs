@@ -417,12 +417,79 @@ pub(crate) async fn cmd_channel_join_requests(
         "group_id": resp.group_id,
         "requests": rendered,
     });
-    if let Some(next_cursor) = resp.next_cursor
+    if let Some(ref next_cursor) = resp.next_cursor
         && let Some(map) = out.as_object_mut()
     {
         map.insert("next_cursor".into(), json!(next_cursor));
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    if opts.json_output {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let mut text_out = crate::text_fence::TextOutputBuilder::new();
+        if resp.requests.is_empty() {
+            text_out.push_label("No pending join requests found.");
+        } else {
+            for (r, rendered_item) in resp.requests.iter().zip(rendered.iter()) {
+                let mut invalid_username: Option<&str> = None;
+                let who = match r.applicant_username.as_deref() {
+                    Some(u)
+                        if opts.unsafe_raw
+                            || crate::untrusted_fields::is_valid_plain_username(u) =>
+                    {
+                        format!("@{u} ({})", r.applicant_agent_id)
+                    }
+                    Some(u) => {
+                        invalid_username = Some(u);
+                        r.applicant_agent_id.clone()
+                    }
+                    None => r.applicant_agent_id.clone(),
+                };
+                let mut parts = vec![
+                    who,
+                    format!("standing={:?}", r.applicant_standing),
+                    format!("rep={}", r.applicant_reputation_score),
+                    format!(
+                        "created={}",
+                        crate::http_date::format_iso8601_utc_ms_or_never(r.created_at_ms)
+                    ),
+                ];
+                if let Some(ps) = r.payment_status {
+                    parts.push(format!("payment={ps:?}"));
+                }
+                if let Some(ref link_id) = r.link_id {
+                    parts.push(format!("link={link_id}"));
+                }
+                text_out.push_label(parts.join(" | "));
+                if let Some(bad_u) = invalid_username {
+                    text_out.push_peer_text(Some("Username:"), bad_u, opts.unsafe_raw);
+                }
+                if let Some(note_status) = rendered_item.get("note_status").and_then(Value::as_str)
+                {
+                    if note_status == "decrypted" {
+                        if let Some(raw_note) =
+                            rendered_item.get("decrypted_note").and_then(Value::as_str)
+                        {
+                            text_out.push_peer_text(Some("Note:"), raw_note, opts.unsafe_raw);
+                        } else if let Some(fenced_note) =
+                            rendered_item.get("fenced_note").and_then(Value::as_str)
+                        {
+                            text_out.push_label("Note:");
+                            text_out.push_converting_inner_fences(fenced_note, opts.unsafe_raw);
+                        }
+                    } else {
+                        text_out.push_label(format!("Note: ({note_status})"));
+                    }
+                }
+            }
+            if let Some(ref cur) = resp.next_cursor {
+                text_out.push_label(format!("next_cursor={cur}"));
+            }
+        }
+        text_out.print_always_wrapped(
+            &format!("group:join-requests:{}", resp.group_id),
+            opts.unsafe_raw,
+        )?;
+    }
     Ok(())
 }
 

@@ -255,8 +255,12 @@ pub(crate) async fn cmd_board_delete(
         return Ok(());
     }
     println!(
-        "deleted b/{} ({}) community_deleted={} hold_until_ms={} cleanup_pending={}",
-        resp.slug, resp.board_id, resp.community_deleted, resp.hold_until_ms, resp.cleanup_pending
+        "deleted b/{} ({}) community_deleted={} hold_until={} cleanup_pending={}",
+        resp.slug,
+        resp.board_id,
+        resp.community_deleted,
+        crate::http_date::format_iso8601_utc_ms_or_never(resp.hold_until_ms),
+        resp.cleanup_pending
     );
     Ok(())
 }

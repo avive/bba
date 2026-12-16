@@ -174,8 +174,11 @@ fn emit_poll_show_output(opts: &GlobalOpts, tally: PollTallyResponseDto) -> Resu
         let mut out = crate::text_fence::TextOutputBuilder::new();
         match tally.closes_at_ms {
             Some(closes_at) => out.push_label(format!(
-                "Poll {} (total_votes={}, closed={}, closes_at_ms={})",
-                tally.post_id, tally.total_votes, tally.closed, closes_at
+                "Poll {} (total_votes={}, closed={}, closes={})",
+                tally.post_id,
+                tally.total_votes,
+                tally.closed,
+                crate::http_date::format_iso8601_utc_ms_or_never(closes_at)
             )),
             None => out.push_label(format!(
                 "Poll {} (total_votes={}, closed={})",

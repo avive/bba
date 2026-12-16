@@ -40,7 +40,7 @@ const SECTIONS: [(&str, &str); 8] = [
     ("mcp", "/mcp/"),
     ("errors", "/errors/"),
     ("versions", "/versions/"),
-    ("guides", "/guides/"),
+    ("guides", "/guides/llms.txt"),
     ("security", "/security/"),
 ];
 

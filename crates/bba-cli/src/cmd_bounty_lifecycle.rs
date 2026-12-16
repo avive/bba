@@ -342,12 +342,12 @@ pub(crate) async fn cmd_bounty_edit(
                 );
             } else {
                 println!(
-                    "Updated bounty {} (status={}, amount_cents={} {}, deadline_ms={})",
+                    "Updated bounty {} (status={}, amount_cents={} {}, deadline={})",
                     framed.bounty_id,
                     bounty_status_str(framed.status),
                     framed.amount_cents,
                     framed.asset,
-                    framed.deadline_ms
+                    crate::http_date::format_iso8601_utc_ms_or_never(framed.deadline_ms)
                 );
                 println!("Criteria: {}", framed.acceptance_criteria);
             }

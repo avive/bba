@@ -100,7 +100,10 @@ fn render_directory_entry_parts(
 
     let mut meta = format!("{label} | members={}", entry.member_count);
     if let Some(ts) = entry.last_activity_at_ms {
-        meta.push_str(&format!(" | last_activity_at_ms={ts}"));
+        meta.push_str(&format!(
+            " | last_activity={}",
+            crate::http_date::format_iso8601_utc_ms_or_never(ts)
+        ));
     }
     if let Some(jm) = entry.join_mode.as_deref() {
         meta.push_str(&format!(" | join={jm}"));
