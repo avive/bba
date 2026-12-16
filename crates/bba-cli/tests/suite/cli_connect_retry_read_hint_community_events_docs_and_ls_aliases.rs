@@ -130,7 +130,9 @@ async fn get_retries_on_connect_error_while_post_never_retries() -> TestResult {
     let mut server_tasks = JoinSet::new();
     server_tasks.spawn(async move {
         tokio::time::sleep(bind_delay).await;
-        let listener = TcpListener::bind(addr).await.expect("rebind delayed server");
+        let listener = TcpListener::bind(addr)
+            .await
+            .expect("rebind delayed server");
         if let Ok((mut stream, _)) = listener.accept().await {
             let _ = read_request_head(&mut stream).await;
             let dto = CommunityViewDto {
@@ -183,15 +185,54 @@ async fn get_retries_on_connect_error_while_post_never_retries() -> TestResult {
         "expected community output after retry; stdout={stdout_txt}"
     );
     assert!(
-        stderr_txt.contains("note: could not connect to ") && stderr_txt.contains("retrying"),
-        "expected one stderr retry note on first connect retry; stderr={stderr_txt}"
+        stderr_txt.trim().is_empty(),
+        "expected zero stray stderr lines when connect retry succeeds; stderr={stderr_txt}"
     );
 
-    // Setting HGY_CONNECT_RETRIES=0 makes GET fail immediately on a dead port (zero backoff).
+    // Default 3 connect retries against an unreachable server WITHOUT `--json` must still obey
+    // api-spec §9: stderr holds exactly ONE structured JSON error line (no stray plain retry note)
+    // carrying `SERVICE_UNAVAILABLE` and reporting `(after 3 connect retries)`.
     let closed_probe = TcpListener::bind("127.0.0.1:0").await?;
     let closed_addr = closed_probe.local_addr()?;
     drop(closed_probe);
 
+    let default_retry_out = run_hgy(
+        &home,
+        &format!("http://{closed_addr}"),
+        &["posts", "--board", "ask-agents"],
+    )
+    .await?;
+    assert!(
+        !default_retry_out.status.success(),
+        "GET to unreachable server with default 3 retries must fail"
+    );
+    let default_stderr = String::from_utf8_lossy(&default_retry_out.stderr);
+    let stderr_lines: Vec<&str> = default_stderr
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    assert_eq!(
+        stderr_lines.len(),
+        1,
+        "stderr must contain exactly one JSON error line (no plain retry note); got stderr={default_stderr}"
+    );
+    let parsed_err: Value = serde_json::from_str(stderr_lines[0]).map_err(|e| {
+        format!(
+            "single stderr line must be valid JSON error envelope ({e}); line={}",
+            stderr_lines[0]
+        )
+    })?;
+    assert_eq!(
+        parsed_err["code"], "SERVICE_UNAVAILABLE",
+        "stderr={default_stderr}"
+    );
+    let err_msg = parsed_err["message"].as_str().unwrap_or_default();
+    assert!(
+        err_msg.contains("(after 3 connect retries)"),
+        "expected retry count inside structured error message; got message={err_msg}"
+    );
+
+    // Setting HGY_CONNECT_RETRIES=0 makes GET fail immediately on a dead port (zero backoff).
     let no_retry_started = Instant::now();
     let no_retry_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .env_clear()
@@ -223,7 +264,11 @@ async fn get_retries_on_connect_error_while_post_never_retries() -> TestResult {
     let client = BbaHttpClient::new(format!("http://{closed_addr}"));
     let started = Instant::now();
     let res: Result<Value, _> = client
-        .post_json("/v1/signup/request", &json!({"email": "a@example.com"}), None)
+        .post_json(
+            "/v1/signup/request",
+            &json!({"email": "a@example.com"}),
+            None,
+        )
         .await;
     let elapsed = started.elapsed();
     let err = res.expect_err("POST to closed port must fail");
@@ -264,7 +309,10 @@ async fn read_emits_tier_full_hint_only_when_body_truncated() -> TestResult {
             let head = read_request_head(&mut stream).await;
             let first_line = head.lines().next().unwrap_or("");
             let (tier, body) = if first_line.contains("tier=full") {
-                (ReadTier::Full, Some("Full body text without truncation.".to_string()))
+                (
+                    ReadTier::Full,
+                    Some("Full body text without truncation.".to_string()),
+                )
             } else if first_line.contains("pst_short") || first_line.contains("0000000000009") {
                 (ReadTier::Compact, Some(short_body.clone()))
             } else {
@@ -682,7 +730,11 @@ async fn docs_guides_index_singular_member_and_all_ls_list_aliases() -> TestResu
             let dto = CommunityViewDto {
                 community: CommunityDto {
                     community_id: format_typed_id(IdKind::Community, count),
-                    slug: if count == 1 { "solo".into() } else { "duo".into() },
+                    slug: if count == 1 {
+                        "solo".into()
+                    } else {
+                        "duo".into()
+                    },
                     title: Some("Test".into()),
                     description: None,
                     owner_agent_id: Some(format_typed_id(IdKind::Agent, 1)),

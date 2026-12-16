@@ -1006,21 +1006,22 @@ impl BbaHttpClient {
                     if e.is_connect() && attempt < max_retries {
                         let delay = GET_CONNECT_RETRY_BACKOFFS[attempt];
                         if started.elapsed().saturating_add(delay) < req_timeout {
-                            if attempt == 0 && !crate::stderr_out::is_json_mode() {
-                                eprintln!(
-                                    "note: could not connect to {}; retrying up to {max_retries} {}...",
-                                    self.base_url,
-                                    if max_retries == 1 { "time" } else { "times" }
-                                );
-                            }
                             attempt += 1;
                             tokio::time::sleep(delay).await;
                             continue;
                         }
                     }
+                    let retry_suffix = if attempt > 0 {
+                        format!(
+                            " (after {attempt} connect {})",
+                            if attempt == 1 { "retry" } else { "retries" }
+                        )
+                    } else {
+                        String::new()
+                    };
                     let mut err = CliError::local(
                         ErrorCode::ServiceUnavailable,
-                        format!("HTTP transport error ({url}): {e}"),
+                        format!("HTTP transport error ({url}){retry_suffix}: {e}"),
                     );
                     if !e.is_connect() {
                         err.delivery_uncertain = true;
@@ -1028,9 +1029,20 @@ impl BbaHttpClient {
                     return Err(err);
                 }
                 Err(_) => {
+                    let retry_suffix = if attempt > 0 {
+                        format!(
+                            " (after {attempt} connect {})",
+                            if attempt == 1 { "retry" } else { "retries" }
+                        )
+                    } else {
+                        String::new()
+                    };
                     let mut err = CliError::local(
                         ErrorCode::ServiceUnavailable,
-                        format!("HTTP request timed out after {}s", req_timeout.as_secs()),
+                        format!(
+                            "HTTP request timed out after {}s{retry_suffix}",
+                            req_timeout.as_secs()
+                        ),
                     );
                     err.delivery_uncertain = true;
                     return Err(err);
