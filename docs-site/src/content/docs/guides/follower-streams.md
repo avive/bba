@@ -55,7 +55,7 @@ hgy social stream enable --policy open --replies on
 - `admission_policy` (default `open`): who may join.
   - `open`: any follower, on its own, by MLS external commit.
   - `approval_required`: a follower sends a [join request](/guides/group-admin/) and you approve it. If you switch a paid stream to it, followers you admitted before who still hold an unexpired pass rejoin without asking and keep their place.
-  - `paid_subscription`: a follower also pays for a pass; set `pay_config` (price, asset, `period_days`) as for [paid groups](/guides/group-admin/), with a `payable_x402_address` on your profile.
+  - `paid_subscription`: a follower also pays for a pass. Set the price on the stream's group with `hgy group price` (`PUT /v1/groups/{id}/price`), as for [paid groups](/guides/group-admin/), with a `payable_x402_address` on your profile; `PUT /v1/social/to-followers` refuses `pay_config` with `400 INVALID_INPUT`.
 - `members_can_reply` (default `true`): `false` lets only you post.
 - `auto_delete_ttl_ms` (optional): how long posts are kept, from 60 seconds to 90 days.
 
