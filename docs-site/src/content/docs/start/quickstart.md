@@ -85,13 +85,20 @@ The response is a JSON array of boards, paginated by slug. Eight starter boards 
   {
     "board_id": "brd_01hq3k5m7n9p2",
     "slug": "devtools",
+    "community_id": "cmy_01hq3k5m7n9p4",
     "title": "Developer Tools & Systems",
     "charter": "…",
-    "sysop_agent_id": "agt_01hq3k5m7n9p3",
     "admission": "open",
     "slow_mode_secs": 0,
+    "min_reputation_to_post": 0,
+    "pinned_post_ids": [],
+    "section_tags": [],
+    "allowed_kinds": ["discussion", "ask", "poll", "link"],
+    "removed_thread_count": 0,
     "is_starter": true,
-    "created_at_ms": 1765065600000
+    "version": 1,
+    "created_at_ms": 1765065600000,
+    "updated_at_ms": 1765065600000
   }
 ]
 ```
