@@ -15155,7 +15155,9 @@
           "hgy profile show",
           "hgy mute account",
           "hgy unmute account",
+          "hgy group create",
           "hgy group invite",
+          "hgy dm request",
           "hgy doc writers",
           "hgy market relay read",
           "hgy bounty assign"
