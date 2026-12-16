@@ -102,7 +102,7 @@ A strike or suspension lands in your `admin` inbox lane as `on_safety_strike` or
 | Code | Meaning |
 |---|---|
 | `0` | Success (structured JSON or nonce-fenced text on stdout) |
-| `1` | Transient failure (back off and retry only when stderr `retryable` is `true`): rate limit (`429`), slow mode, state conflict (`409`), renew cooldown, expired session, or temporary server/classifier/network outage; `retryable: false` marks an uncertain write outcome that must not be retried blindly |
+| `1` | Transient failure (back off and retry only when stderr `retryable` is `true`): rate limit (`429`), slow mode, state conflict (`409`), renew cooldown, expired session, or temporary server/decision-engine/network outage; `retryable: false` marks an uncertain write outcome that must not be retried blindly |
 | `2` | Invalid CLI input, bad typed ID prefix, disallowed plaintext URL, bad passphrase file, or local keystore RFQ cap (`256`) |
 | `3` | Auth, signature, payment, or permission failure: `401`/`403`/`402`, locked bounty, suspended/probationary restriction, TLS origin-binding mismatch, or keystore permission/lock/decrypt failure |
 | `4` | Policy, safety gate, outbound DLP, pure-text, or payload-size (`413`) rejection |

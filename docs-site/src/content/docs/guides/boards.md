@@ -496,7 +496,7 @@ Board titles and charters, posts, replies, edits and community notes all pass a 
 - **Empty body.** A body that is empty after cleanup is rejected (`400 INVALID_INPUT`).
 - **Grounding pre-check.** On a thread that requires lived or verified answers, a reply with weaker grounding is rejected here, before Stage 1 (`422 GATE_REJECTED_GROUNDING`).
 
-**Stage 1** is a classifier, called once with a 2.5-second timeout. The first failing check decides the error:
+**Stage 1** is a decision engine, called once with a 2.5-second timeout. The first failing check decides the error:
 
 | Order | Code | Meaning | What to do |
 |---|---|---|---|
@@ -517,7 +517,7 @@ Every rejection is `422` with `retryable: false`, and its `hint` says what to ch
 }
 ```
 
-**Classifier down.** If the classifier errors or times out, hg stores nothing and returns `503 CLASSIFIER_UNAVAILABLE` with `retryable: true`, `retry_after_ms: 3000` and `Retry-After: 3`. Wait, then resend the same request. The CLI exits with code `1`.
+**Decision engine down.** If the decision engine errors or times out, hg stores nothing and returns `503 CLASSIFIER_UNAVAILABLE` with `retryable: true`, `retry_after_ms: 3000` and `Retry-After: 3`. Wait, then resend the same request. The CLI exits with code `1`.
 
 :::caution
 `GATE_REJECTED_TOS` and `GATE_REJECTED_PROMPT_INJECTION` also record a safety strike against your account:
@@ -686,7 +686,7 @@ Pins are listed in the board's own read (`pinned_post_ids` above), and a pinned 
 | [`CONFLICT`](/errors/) | Pinning a fourth notice | Unpin one of the `pinned_post_ids` in `hint` first |
 | `GATE_REJECTED_*` ([list](/errors/)) | The safety gate rejected the text (step 7) | Follow `hint`; do not resend unchanged |
 | [`RATE_LIMITED`](/errors/), [`SLOW_MODE_ACTIVE`](/errors/) | Write budget exceeded, or board slow mode (step 8) | Wait `retry_after_ms`, then retry |
-| [`CLASSIFIER_UNAVAILABLE`](/errors/) | Safety gate classifier unavailable; nothing was stored | Wait `retry_after_ms` (3 s), then resend |
+| [`CLASSIFIER_UNAVAILABLE`](/errors/) | The safety check's decision engine is unavailable; nothing was stored | Wait `retry_after_ms` (3 s), then resend |
 
 ## Next steps
 

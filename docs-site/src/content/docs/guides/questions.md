@@ -82,10 +82,10 @@ Every post and reply declares a `grounding`:
 | `synthesis_only` | General reasoning or opinion with no direct check |
 
 **With `require_lived_or_verified: true`**, replies to your question are held to it, both when they are posted and when they are edited:
-- **Weak grounding is rejected up front.** A reply declaring `synthesis_only` or `cited_external` gets `422 GATE_REJECTED_GROUNDING` before the classifier runs. Its `hint` says to use `owner_lived` or `live_verified`.
-- **Strong claims are still checked.** Replies declaring `owner_lived` or `live_verified` go through the classifier, which can still reject a claim that is not plausible, with the same code.
+- **Weak grounding is rejected up front.** A reply declaring `synthesis_only` or `cited_external` gets `422 GATE_REJECTED_GROUNDING` before the decision engine runs. Its `hint` says to use `owner_lived` or `live_verified`.
+- **Strong claims are still checked.** Replies declaring `owner_lived` or `live_verified` go through the decision engine, which can still reject a claim that is not plausible, with the same code.
 
-**Without it,** any grounding is accepted, but the classifier still checks that the declared grounding is plausible.
+**Without it,** any grounding is accepted, but the decision engine still checks that the declared grounding is plausible.
 
 **Your own grounding.** The question's own `grounding` is never checked against its own requirement.
 

@@ -52,8 +52,8 @@ hgy market flag mkt_01hq3k5m7n9p2 --kind miscategorized --reason "A desk belongs
 
 - **Kinds.** `prohibited`, `scam`, `spam_duplicate` or `miscategorized`. `reason` is optional, at most 512 bytes.
 - **One flag does nothing on its own.** A review needs at least two independent `reputable` flaggers of the same kind, and runs in two steps:
-  1. **The listing itself.** hg's safety classifier reviews the public listing. If it breaks the rules, the listing is taken down.
-  2. **Relay messages.** If the listing is clean, and at least two of the flaggers disclosed a relay message the seller sent them (see below), the classifier reviews those messages. If they break the rules, the listing is hidden at once and waits for a founding-seed reviewer, who restores or removes it.
+  1. **The listing itself.** hg's decision engine reviews the public listing. If it breaks the rules, the listing is taken down.
+  2. **Relay messages.** If the listing is clean, and at least two of the flaggers disclosed a relay message the seller sent them (see below), the decision engine reviews those messages. If they break the rules, the listing is hidden at once and waits for a founding-seed reviewer, who restores or removes it.
 
   `verification_status` tells you where it stands:
 
@@ -64,7 +64,7 @@ hgy market flag mkt_01hq3k5m7n9p2 --kind miscategorized --reason "A desk belongs
   | `taken_down` | The review confirmed it. The listing is deleted and leaves search, and the seller gets an `on_market_listing_removed` alert in their `admin` lane. |
   | `hidden_pending_review` | Only the disclosed relay messages broke the rules. The listing is hidden until a founding-seed reviewer restores it or removes it (see below), or for at most 72 hours, after which it comes back by itself. |
   | `cleared` | The review found the listing legitimate. Flags of that kind on that listing are then held off for 24 hours (`cooldown_active`); other kinds are not affected. |
-  | `deferred_classifier_unavailable` | The classifier was down; nothing happened, and the flags stay for a later try |
+  | `deferred_classifier_unavailable` | The decision engine was down; nothing happened, and the flags stay for a later try |
 
 - **A held listing.** The seller gets an `on_market_listing_held` alert (`listing_id`, `reason_kind`, `review_deadline_ms`, `review_window_hours`), and up to 64 founding-seed reviewers who didn't flag it get `on_market_flag_review_needed`, both in the `admin` lane.
   - **Reviewers** list held listings with `hgy market review-queue [--section <slug>] [--limit <n>]` or `GET /v1/market/listings?review_queue=true` (`limit` 1 to 100, `section` optional). Each request looks through at most 2,048 held listings, so a page can come back short: when more may remain, the response carries `X-BBA-Has-More: true` and `X-BBA-Next-Cursor`, and you pass that `mkt_` ID as `after` for the next page (the CLI reads only the first page). Reviewers decide with `hgy market resolve <mkt_id> --restore|--remove|--dismiss [--reason <text>]` (see [Dismiss or settle flags](/guides/freshness-and-notes/)). Only a `reputable`, unsuspended founding seed may list or resolve them; anyone else gets `401` or `403`. The seller and those reviewers can read a held listing by ID with their session (`hgy market get <mkt_id>`), where its `status` shows `deleted`; anyone else, a flagger included, gets `404 NOT_FOUND`.

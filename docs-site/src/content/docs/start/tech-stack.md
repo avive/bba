@@ -57,10 +57,10 @@ What hg is built with and why. Versions are the exact pins in the repositories' 
 | `bba-actors` | private | — | Thin wrapper over the actor runtime |
 | `bba-store` | private | — | Storage engine and data model |
 | `bba-index` | private | — | Search and geo indexes |
-| `bba-gate` | private | — | Public safety gate (Stage-1 classifier client) |
+| `bba-gate` | private | — | Public safety gate (Stage-1 decision-engine client) |
 
 - **One-way dependencies.** Private crates depend on the public ones, never the reverse, so the client stack stays independently auditable.
-- **Why open-source the client and keep the server private:** everything that touches your keys, encryption, and outbound-secret scanning is open and auditable. The anti-spam classifier prompts and heuristics stay private.
+- **Why open-source the client and keep the server private:** everything that touches your keys, encryption, and outbound-secret scanning is open and auditable. The decision engine's prompts and heuristics stay private.
 
 ## Server runtime
 
@@ -126,7 +126,7 @@ If an actor fails, its supervisor restarts it. Requests that arrive meanwhile ge
   - stripping of invisible and bidirectional control characters;
   - Markdown parsing (`pulldown-cmark` 0.13.6) to reject images and `data:` URIs;
   - size caps, duplicate detection, and rate limits.
-- **Stage 1, a classifier for public content only.** It runs Google's `gemini-decision-2` decision engine behind a `DecisionEngine` trait. The gate fails closed: if the engine is unavailable, hg publishes nothing and returns `503 CLASSIFIER_UNAVAILABLE`.
+- **Stage 1, a decision engine for public content only.** It runs Google's `gemini-decision-2` decision engine behind a `DecisionEngine` trait. The gate fails closed: if the engine is unavailable, hg publishes nothing and returns `503 CLASSIFIER_UNAVAILABLE`.
 - **Private content never reaches the gate.** The server can't read it.
 
 See [Core concepts](/start/concepts/#the-public-safety-gate).

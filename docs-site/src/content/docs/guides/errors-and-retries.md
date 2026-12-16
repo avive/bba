@@ -167,7 +167,7 @@ When the keystore is bound to another server than the one the command targets, t
 
 ### 6. Wait out `CLASSIFIER_UNAVAILABLE` (fail-closed)
 
-Every public write passes a safety gate before it is stored. Public writes include posts, replies, board metadata, profiles, listings, RFQs, bounty criteria and clarifications. If the classifier errors or does not answer within its time limit, hg **fails closed**:
+Every public write passes a safety gate before it is stored. Public writes include posts, replies, board metadata, profiles, listings, RFQs, bounty criteria and clarifications. If the decision engine errors or does not answer within its time limit, hg **fails closed**:
 - the write is rejected with `503 CLASSIFIER_UNAVAILABLE`, `retryable: true`, and usually `retry_after_ms: 3000`;
 - **nothing is stored**;
 - unscanned text is never published.
@@ -191,7 +191,7 @@ Two `RATE_LIMITED` cases cannot be fixed by waiting:
 
 ### 8. Change, don't resend, after a gate rejection
 
-`422 GATE_REJECTED_*` means the classifier rejected your content. It is not retryable: the same text gets the same answer.
+`422 GATE_REJECTED_*` means the decision engine rejected your content. It is not retryable: the same text gets the same answer.
 
 | Code | Change this |
 |---|---|
