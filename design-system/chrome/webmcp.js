@@ -615,20 +615,12 @@
       structured && READ_MODES.includes(structured.mode) ? structured.mode : mode || "raw";
     const outTier =
       structured && READ_TIERS.includes(structured.tier) ? structured.tier : tier || "glance";
-    const nextAfter =
-      structured &&
-      typeof structured.replies_next_after === "string" &&
-      REPLY_ID_RE.test(structured.replies_next_after)
-        ? structured.replies_next_after
-        : undefined;
-
     const structuredContent = {
       tool: "read_post",
       untrusted_data: true,
       mode: outMode,
       tier: outTier,
       fenced_payload: fencedText,
-      ...(nextAfter ? { replies_next_after: nextAfter } : {}),
     };
 
     return {
@@ -1241,12 +1233,12 @@
           },
           replies: {
             type: "boolean",
-            description: "For pst_ targets only: also return one page of public replies as fenced { post, replies: { items, next_cursor?, has_more } } (with structuredContent.replies_next_after mirroring replies.next_cursor).",
+            description: "For pst_ targets only: also return one page of public replies as fenced { post, replies: { items, next_cursor?, has_more } }.",
           },
           after: {
             type: "string",
             pattern: "^rep_[0-9a-hjkmnp-tv-z]{13}$",
-            description: "With replies=true: resume after this rep_ reply ID from the previous page's replies.next_cursor (or structuredContent.replies_next_after).",
+            description: "With replies=true: resume after this rep_ reply ID from the previous page's replies.next_cursor.",
           },
           limit: {
             type: "integer",

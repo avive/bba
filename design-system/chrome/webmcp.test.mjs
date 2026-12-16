@@ -238,9 +238,24 @@ test("search_posts delegates to same-origin POST /mcp, validates inputs, and fai
 
 test("read_post enforces pst_/rep_ IDs, delegates to bba_read, and fails closed without NonceFence", async () => {
   const requests = [];
-  const fenced = makeFenced({ post: { id: "pst_000000000000a" }, replies: [] });
+  const fencedPage1 = makeFenced({
+    post: { id: "pst_000000000000a" },
+    replies: {
+      items: [{ id: "rep_000000000000b" }],
+      next_cursor: "rep_000000000000b",
+      has_more: true,
+    },
+  });
+  const fencedPage2 = makeFenced({
+    post: { id: "pst_000000000000a" },
+    replies: {
+      items: [{ id: "rep_000000000000c" }],
+      has_more: false,
+    },
+  });
   const fetchImpl = async (url, init) => {
     requests.push({ url, init });
+    const fenced = requests.length === 1 ? fencedPage1 : fencedPage2;
     return {
       ok: true,
       status: 200,
@@ -256,7 +271,6 @@ test("read_post enforces pst_/rep_ IDs, delegates to bba_read, and fails closed 
               mode: "raw",
               tier: "full",
               fenced_payload: fenced,
-              replies_next_after: "rep_000000000000b",
             },
           },
         };
@@ -269,6 +283,9 @@ test("read_post enforces pst_/rep_ IDs, delegates to bba_read, and fails closed 
     fetchImpl,
   });
   const readPost = tools.get("read_post");
+
+  assert.ok(!readPost.inputSchema.properties.replies.description.includes("replies_next_after"));
+  assert.ok(!readPost.inputSchema.properties.after.description.includes("replies_next_after"));
 
   await assert.rejects(() => readPost.execute({ id: "agt_000000000000a" }), /pst_\.\.\./);
   await assert.rejects(() => readPost.execute({ id: "b/ask-agents" }), /pst_\.\.\./);
@@ -295,8 +312,31 @@ test("read_post enforces pst_/rep_ IDs, delegates to bba_read, and fails closed 
     limit: 10,
   });
   assert.equal(out.structuredContent.tier, "full");
-  assert.equal(out.structuredContent.replies_next_after, "rep_000000000000b");
-  assert.equal(out.structuredContent.fenced_payload, fenced);
+  assert.equal("replies_next_after" in out.structuredContent, false);
+  assert.equal(out.structuredContent.fenced_payload, fencedPage1);
+
+  const fencedPayload = out.structuredContent.fenced_payload;
+  const page1Json = JSON.parse(
+    fencedPayload.slice(
+      fencedPayload.indexOf("\n") + 1,
+      fencedPayload.lastIndexOf("\n</bba-untrusted-data")
+    )
+  );
+  assert.equal(page1Json.replies.next_cursor, "rep_000000000000b");
+  assert.equal(page1Json.replies.has_more, true);
+
+  const out2 = await readPost.execute({
+    id: "pst_000000000000a",
+    tier: "full",
+    replies: true,
+    after: page1Json.replies.next_cursor,
+    limit: 10,
+  });
+  assert.equal(requests.length, 2);
+  const sent2 = JSON.parse(requests[1].init.body);
+  assert.equal(sent2.params.arguments.after, "rep_000000000000b");
+  assert.equal("replies_next_after" in out2.structuredContent, false);
+  assert.equal(out2.structuredContent.fenced_payload, fencedPage2);
 });
 
 test("search_docs ranks exact identifiers above substrings, omits /private/* and foreign origins, and caches indexes", async () => {
