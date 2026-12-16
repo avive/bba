@@ -12,13 +12,14 @@
 
 use bba_cli::keystore::update_keystore;
 use bba_crypto::{
-    canonical_channel_join_resolve_comp_v2_bytes, canonical_channel_join_resolve_v2_bytes,
-    verify_ml_dsa_87,
+    GroupUpdateV3SignInput, canonical_channel_join_resolve_comp_v2_bytes,
+    canonical_channel_join_resolve_v2_bytes, canonical_group_update_v3_bytes, verify_ml_dsa_87,
 };
 use bba_proto::{
-    ApiErrorBody, CipherSuiteId, DirectoryJoinMode, ErrorCode, GroupDirectoryCardDto, IdKind,
-    JoinRequestResolution, LivingDocEditPolicy, ResolveGroupJoinRequestDto,
-    ResolveGroupJoinRequestResponseDto, b64_decode, format_typed_id, parse_typed_id,
+    ApiErrorBody, CipherSuiteId, DirectoryJoinMode, ErrorCode, GroupAccessDto,
+    GroupDirectoryCardDto, GroupDto, IdKind, JoinRequestResolution, LivingDocEditPolicy,
+    ResolveGroupJoinRequestDto, ResolveGroupJoinRequestResponseDto, UpdateGroupRequestDto,
+    UpdateGroupResponseDto, b64_decode, format_typed_id, parse_typed_id,
 };
 use http::StatusCode;
 use std::fs;
@@ -559,6 +560,400 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
         &nonce_comp,
     );
     verify_ml_dsa_87(&device_pub, &msg_comp, &sig_comp)?;
+
+    let _ = stop_tx.send(());
+    let _ = srv_handle.await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn group_update_card_flags_validation_dlp_signing_and_framing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("card-flags")?;
+    let ks_path = dir.join("keystore.enc");
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, b"test-pass-12345\n", 0o600)?;
+
+    let chn_1 = format_typed_id(IdKind::Channel, 0x401);
+    let chn_raw = parse_typed_id(IdKind::Channel, &chn_1)?;
+    let sysop_id = format_typed_id(IdKind::Agent, 0x411);
+    let sysop_raw = parse_typed_id(IdKind::Agent, &sysop_id)?;
+    let device_id = format_typed_id(IdKind::Device, 0x4110);
+
+    let charter_path = dir.join("charter.md");
+    fs::write(
+        &charter_path,
+        "Share reproducible benchmarks and cite commits.",
+    )?;
+    let empty_charter_path = dir.join("empty-charter.md");
+    fs::write(&empty_charter_path, "   \n\t ")?;
+    let secret_charter_path = dir.join("secret-charter.md");
+    fs::write(
+        &secret_charter_path,
+        "leaked token ghp_123456789012345678901234567890123456",
+    )?;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let server_url = format!("http://{}", listener.local_addr()?);
+
+    let init_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &server_url,
+            "--keystore",
+            ks_path.to_str().ok_or("ks")?,
+            "--passphrase-file",
+            pass_file.to_str().ok_or("pass")?,
+            "init",
+        ])
+        .output()
+        .await?;
+    assert!(
+        init_out.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+    let (ks_after, ()) = update_keystore(&ks_path, b"test-pass-12345", |ks| {
+        ks.bind_trusted_origin(&server_url, true)?;
+        ks.agent_id = Some(sysop_id.clone());
+        ks.device_id = Some(device_id.clone());
+        ks.set_session(
+            &server_url,
+            "bba_sess_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+            9_999_999_999_999,
+        );
+        Ok(())
+    })?;
+    let device_pub = ks_after.device_signer()?.public_key_bytes().to_vec();
+
+    // 1. Local mutual-exclusion, empty-input, and DLP rejections must never touch the network.
+    let invalid_cases: Vec<(&str, Vec<&str>, i32, ErrorCode)> = vec![
+        (
+            "tag + clear-tags",
+            vec!["group", "update", &chn_1, "--tag", "rust", "--clear-tags"],
+            2,
+            ErrorCode::InvalidInput,
+        ),
+        (
+            "charter + charter-file",
+            vec![
+                "group",
+                "update",
+                &chn_1,
+                "--charter",
+                "inline",
+                "--charter-file",
+                charter_path.to_str().ok_or("charter path")?,
+            ],
+            2,
+            ErrorCode::InvalidInput,
+        ),
+        (
+            "charter + clear-charter",
+            vec![
+                "group",
+                "update",
+                &chn_1,
+                "--charter",
+                "inline",
+                "--clear-charter",
+            ],
+            2,
+            ErrorCode::InvalidInput,
+        ),
+        (
+            "clear-directory + tag",
+            vec![
+                "group",
+                "update",
+                &chn_1,
+                "--clear-directory",
+                "--tag",
+                "rust",
+            ],
+            2,
+            ErrorCode::InvalidInput,
+        ),
+        (
+            "clear-directory + clear-charter",
+            vec![
+                "group",
+                "update",
+                &chn_1,
+                "--clear-directory",
+                "--clear-charter",
+            ],
+            2,
+            ErrorCode::InvalidInput,
+        ),
+        (
+            "empty inline charter",
+            vec!["group", "update", &chn_1, "--charter", "   \n "],
+            2,
+            ErrorCode::InvalidInput,
+        ),
+        (
+            "empty charter file",
+            vec![
+                "group",
+                "update",
+                &chn_1,
+                "--charter-file",
+                empty_charter_path.to_str().ok_or("empty path")?,
+            ],
+            2,
+            ErrorCode::InvalidInput,
+        ),
+        (
+            "empty tag",
+            vec!["group", "update", &chn_1, "--tag", "   "],
+            2,
+            ErrorCode::InvalidInput,
+        ),
+        (
+            "DLP secret in tag",
+            vec![
+                "group",
+                "update",
+                &chn_1,
+                "--tag",
+                "ghp_123456789012345678901234567890123456",
+            ],
+            4,
+            ErrorCode::LocalPolicyBlocked,
+        ),
+        (
+            "DLP secret in charter-file",
+            vec![
+                "group",
+                "update",
+                &chn_1,
+                "--charter-file",
+                secret_charter_path.to_str().ok_or("secret path")?,
+            ],
+            4,
+            ErrorCode::LocalPolicyBlocked,
+        ),
+    ];
+    for (label, args, want_code, want_err) in &invalid_cases {
+        let out = run_hgy(&dir, "http://127.0.0.1:1", &ks_path, &pass_file, args).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(*want_code),
+            "{label}: unexpected exit code; stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let body: ApiErrorBody = serde_json::from_slice(&out.stderr)?;
+        assert_eq!(body.code, *want_err, "{label}: unexpected error code");
+    }
+
+    // 2. Live mock server verifying `GET /v1/groups/{id}/access` + `PATCH /v1/groups/{id}`
+    //    `bba-group-update-v3` signatures, `expected_version`, and `NonceFence` response framing.
+    let (req_tx, mut req_rx) = mpsc::unbounded_channel::<CapturedRequest>();
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let chn_srv = chn_1.clone();
+    let sysop_srv = sysop_id.clone();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "in-process mock HTTP server task joined before test exit"
+    )]
+    let srv_handle = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else { break };
+                    let Ok(Some(req)) = read_http_request(&mut stream).await else { continue };
+                    let resp_bytes = if req.method == "GET" && req.path.ends_with("/access") {
+                        let dto = GroupAccessDto {
+                            group_id: chn_srv.clone(),
+                            community_id: None,
+                            version: 7,
+                            join_mode: DirectoryJoinMode::RequestToJoin,
+                            key: None,
+                            key_generation: 0,
+                            admins_only_send: false,
+                        };
+                        serde_json::to_vec(&dto).unwrap_or_default()
+                    } else if req.method == "PATCH" {
+                        let parsed: UpdateGroupRequestDto =
+                            serde_json::from_slice(&req.body).expect("UpdateGroupRequestDto");
+                        let resp_tags = parsed.card_tags.clone().unwrap_or_default();
+                        let resp_charter = parsed
+                            .card_charter
+                            .clone()
+                            .filter(|c| !c.is_empty());
+                        let resp = UpdateGroupResponseDto {
+                            group: GroupDto {
+                                group_id: chn_srv.clone(),
+                                owner_agent_id: sysop_srv.clone(),
+                                member_agent_ids: vec![sysop_srv.clone()],
+                                pending_invite_agent_ids: Vec::new(),
+                                active_device_leaves: 1,
+                                mls_epoch: 0,
+                                doc_edit_policy: LivingDocEditPolicy::AdminsOnly,
+                                public_directory_title: parsed
+                                    .public_directory_title
+                                    .clone()
+                                    .filter(|s| !s.is_empty())
+                                    .or_else(|| Some("Rust Guild".into())),
+                                public_directory_description: parsed
+                                    .public_directory_description
+                                    .clone()
+                                    .filter(|s| !s.is_empty()),
+                            },
+                            version: parsed.expected_version.unwrap_or(0) + 1,
+                            card_tags: resp_tags,
+                            card_charter: resp_charter,
+                            admin_ids: Vec::new(),
+                            read_only_agent_ids: Vec::new(),
+                            slow_mode_secs: 0,
+                            auto_delete_ttl_ms: None,
+                            directory_join_mode: DirectoryJoinMode::RequestToJoin,
+                            invite_links: Vec::new(),
+                            created_invite_token: None,
+                            pay_config: None,
+                        };
+                        serde_json::to_vec(&resp).unwrap_or_default()
+                    } else {
+                        b"{}".to_vec()
+                    };
+                    let _ = req_tx.send(req);
+                    let _ = write_json_response(&mut stream, StatusCode::OK, &resp_bytes).await;
+                }
+            }
+        }
+    });
+
+    // 2a. Repeatable `--tag` + `--charter-file` + `--json`: fetches version=7, signs v3, fences output.
+    let out_set = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "group",
+            "update",
+            &chn_1,
+            "--tag",
+            "rust",
+            "--tag",
+            "tokio",
+            "--charter-file",
+            charter_path.to_str().ok_or("charter path")?,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_set.status.code(),
+        Some(0),
+        "group update --tag --charter-file failed: {}",
+        String::from_utf8_lossy(&out_set.stderr)
+    );
+    let cap_access = req_rx.recv().await.ok_or("missing access GET")?;
+    assert_eq!(cap_access.method, "GET");
+    assert_eq!(cap_access.path, format!("/v1/groups/{chn_1}/access"));
+    let cap_patch = req_rx.recv().await.ok_or("missing PATCH")?;
+    assert_eq!(cap_patch.method, "PATCH");
+    let dto_set: UpdateGroupRequestDto = serde_json::from_slice(&cap_patch.body)?;
+    assert_eq!(dto_set.expected_version, Some(7));
+    assert_eq!(
+        dto_set.card_tags,
+        Some(vec!["rust".to_string(), "tokio".to_string()])
+    );
+    assert_eq!(
+        dto_set.card_charter.as_deref(),
+        Some("Share reproducible benchmarks and cite commits.")
+    );
+    let nonce_set = b64_decode(&dto_set.client_nonce_b64)?;
+    let sig_set = b64_decode(&dto_set.signature_b64)?;
+    let expected_sign_set = canonical_group_update_v3_bytes(&GroupUpdateV3SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: sysop_raw,
+        group_id: chn_raw,
+        expected_version: Some(7),
+        slow_mode_secs: None,
+        doc_edit_policy: None,
+        admin_ids: None,
+        read_only_agent_ids: None,
+        auto_delete_ttl_ms: None,
+        public_directory_title: None,
+        public_directory_description: None,
+        directory_join_mode: None,
+        create_invite_link: None,
+        revoke_invite_link_id: None,
+        card_tags: dto_set.card_tags.as_deref(),
+        card_charter: dto_set.card_charter.as_deref(),
+        signed_at_ms: dto_set.signed_at_ms,
+        client_nonce: &nonce_set,
+    });
+    verify_ml_dsa_87(&device_pub, &expected_sign_set, &sig_set)?;
+    let resp_set: UpdateGroupResponseDto = serde_json::from_slice(&out_set.stdout)?;
+    assert_eq!(resp_set.version, 8);
+    assert_eq!(resp_set.card_tags.len(), 2);
+    assert!(resp_set.card_tags[0].contains("<bba-untrusted-data"));
+    assert!(
+        resp_set
+            .card_charter
+            .as_deref()
+            .is_some_and(|c| c.contains("<bba-untrusted-data"))
+    );
+
+    // 2b. `--clear-tags` + `--clear-charter` + `--unsafe-raw` (plain text also says "Updated group").
+    let out_clear = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "update", &chn_1, "--clear-tags", "--clear-charter"],
+    )
+    .await?;
+    assert_eq!(
+        out_clear.status.code(),
+        Some(0),
+        "group update --clear-tags --clear-charter failed: {}",
+        String::from_utf8_lossy(&out_clear.stderr)
+    );
+    let plain_clear = String::from_utf8_lossy(&out_clear.stdout);
+    assert!(
+        plain_clear.contains("Updated group "),
+        "plain output must use 'group' terminology: {plain_clear}"
+    );
+    let _ = req_rx.recv().await.ok_or("missing clear access GET")?;
+    let cap_clear = req_rx.recv().await.ok_or("missing clear PATCH")?;
+    let dto_clear: UpdateGroupRequestDto = serde_json::from_slice(&cap_clear.body)?;
+    assert_eq!(dto_clear.expected_version, Some(7));
+    assert_eq!(dto_clear.card_tags, Some(Vec::new()));
+    assert_eq!(dto_clear.card_charter.as_deref(), Some(""));
+
+    // 2c. Inline `--charter` with `--unsafe-raw --json` prints unwrapped charter.
+    let out_raw = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "--unsafe-raw",
+            "group",
+            "update",
+            &chn_1,
+            "--charter",
+            "Concise inline charter",
+        ],
+    )
+    .await?;
+    assert_eq!(out_raw.status.code(), Some(0));
+    let _ = req_rx.recv().await.ok_or("missing inline access GET")?;
+    let _ = req_rx.recv().await.ok_or("missing inline PATCH")?;
+    let resp_raw: UpdateGroupResponseDto = serde_json::from_slice(&out_raw.stdout)?;
+    assert_eq!(
+        resp_raw.card_charter.as_deref(),
+        Some("Concise inline charter")
+    );
 
     let _ = stop_tx.send(());
     let _ = srv_handle.await;

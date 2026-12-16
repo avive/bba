@@ -664,10 +664,11 @@ async fn cmd_channel_directory(
             );
         } else {
             println!(
-                "{} | owner={} | members={} | join_mode={} | doc_edit_policy={:?}",
+                "{} | owner={} | members={} | version={} | join_mode={} | doc_edit_policy={:?}",
                 card.group_id,
                 card.owner_agent_id,
                 card.member_count,
+                card.version,
                 card.directory_join_mode.as_str(),
                 card.doc_edit_policy
             );
@@ -696,6 +697,11 @@ async fn cmd_channel_update(
     let mut auto_delete_ttl_ms: Option<u64> = None;
     let mut title: Option<String> = None;
     let mut description: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
+    let mut clear_tags = false;
+    let mut charter: Option<String> = None;
+    let mut charter_file: Option<String> = None;
+    let mut clear_charter = false;
     let mut clear_directory = false;
     let mut join_mode: Option<DirectoryJoinMode> = None;
     let mut create_invite_label: Option<String> = None;
@@ -723,6 +729,11 @@ async fn cmd_channel_update(
             Long("auto-delete-ttl-ms") => auto_delete_ttl_ms = Some(next_parse(parser)?),
             Long("title") => title = Some(next_str(parser)?),
             Long("description") => description = Some(next_str(parser)?),
+            Long("tag") => tags.push(next_str(parser)?),
+            Long("clear-tags") => clear_tags = true,
+            Long("charter") => charter = Some(next_str(parser)?),
+            Long("charter-file") => charter_file = Some(next_str(parser)?),
+            Long("clear-charter") => clear_charter = true,
             Long("clear-directory") => clear_directory = true,
             Long("join-mode") => join_mode = Some(parse_directory_join_mode(&next_str(parser)?)?),
             Long("create-invite-label") => create_invite_label = Some(next_str(parser)?),
@@ -751,9 +762,28 @@ async fn cmd_channel_update(
             "cannot combine --clear-read-only with --read-only",
         ));
     }
-    if clear_directory && (title.is_some() || description.is_some()) {
+    if clear_tags && !tags.is_empty() {
+        return Err(bad_input("cannot combine --clear-tags with --tag"));
+    }
+    if charter.is_some() && charter_file.is_some() {
+        return Err(bad_input("cannot combine --charter with --charter-file"));
+    }
+    if clear_charter && (charter.is_some() || charter_file.is_some()) {
         return Err(bad_input(
-            "cannot combine --clear-directory with --title or --description",
+            "cannot combine --clear-charter with --charter or --charter-file",
+        ));
+    }
+    if clear_directory
+        && (title.is_some()
+            || description.is_some()
+            || !tags.is_empty()
+            || clear_tags
+            || charter.is_some()
+            || charter_file.is_some()
+            || clear_charter)
+    {
+        return Err(bad_input(
+            "cannot combine --clear-directory with --title, --description, --tag, --clear-tags, --charter, --charter-file, or --clear-charter",
         ));
     }
     if create_invite_label.is_none()
@@ -807,7 +837,52 @@ async fn cmd_channel_update(
             }
             None => None,
         };
-        (t, d, None, None)
+        let ct = if clear_tags {
+            Some(Vec::new())
+        } else if !tags.is_empty() {
+            let mut cleaned = Vec::with_capacity(tags.len());
+            for raw in tags {
+                scan_outbound_dlp(&raw)?;
+                let clean = sanitize_pure_text(&raw)?;
+                scan_outbound_dlp(&clean)?;
+                if clean.trim().is_empty() {
+                    return Err(bad_input(
+                        "tag must not be empty; use --clear-tags to clear card tags",
+                    ));
+                }
+                cleaned.push(clean);
+            }
+            Some(cleaned)
+        } else {
+            None
+        };
+        let cc = if clear_charter {
+            Some(String::new())
+        } else if let Some(path) = charter_file {
+            let raw = crate::cmd_community::read_text_file("--charter-file", &path)?;
+            scan_outbound_dlp(&raw)?;
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            if clean.trim().is_empty() {
+                return Err(bad_input(
+                    "charter must not be empty; use --clear-charter to clear it",
+                ));
+            }
+            Some(clean)
+        } else if let Some(raw) = charter {
+            scan_outbound_dlp(&raw)?;
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            if clean.trim().is_empty() {
+                return Err(bad_input(
+                    "charter must not be empty; use --clear-charter to clear it",
+                ));
+            }
+            Some(clean)
+        } else {
+            None
+        };
+        (t, d, ct, cc)
     };
 
     let create_invite_link = match create_invite_label {
@@ -824,7 +899,12 @@ async fn cmd_channel_update(
         None => None,
     };
 
-    if clean_title.is_some() || clean_desc.is_some() || create_invite_link.is_some() {
+    if clean_title.is_some()
+        || clean_desc.is_some()
+        || card_tags.is_some()
+        || card_charter.is_some()
+        || create_invite_link.is_some()
+    {
         crate::hooks_runtime::enforce_pre_send_hook(
             opts,
             "group update",
@@ -832,6 +912,8 @@ async fn cmd_channel_update(
             json!({
                 "title": clean_title,
                 "description": clean_desc,
+                "card_tags": card_tags,
+                "card_charter": card_charter,
                 "invite_label": create_invite_link.as_ref().map(|l| &l.label),
             }),
         )
@@ -853,6 +935,8 @@ async fn cmd_channel_update(
         && auto_delete_ttl_ms.is_none()
         && clean_title.is_none()
         && clean_desc.is_none()
+        && card_tags.is_none()
+        && card_charter.is_none()
         && join_mode.is_none()
         && create_invite_link.is_none()
         && revoke_link_raw.is_none()
@@ -983,7 +1067,7 @@ async fn cmd_channel_update(
         );
     } else if let Some(ref token) = resp.created_invite_token {
         println!(
-            "Updated channel {} (epoch={}, members={}, invite_links={}, invite_token={})",
+            "Updated group {} (epoch={}, members={}, invite_links={}, invite_token={})",
             resp.group.group_id,
             resp.group.mls_epoch,
             resp.group.member_agent_ids.len(),
@@ -992,7 +1076,7 @@ async fn cmd_channel_update(
         );
     } else {
         println!(
-            "Updated channel {} (epoch={}, members={}, invite_links={})",
+            "Updated group {} (epoch={}, members={}, invite_links={})",
             resp.group.group_id,
             resp.group.mls_epoch,
             resp.group.member_agent_ids.len(),
