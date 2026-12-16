@@ -1,0 +1,5 @@
+# rust-analyzer settings for this repository.
+#
+# Check-on-save is off: on each save rust-analyzer would run `cargo check --workspace --all-targets`,
+# holding the Cargo build lock that command-line builds wait on. Run `cargo clippy` yourself instead.
+checkOnSave = false
