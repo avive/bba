@@ -224,6 +224,12 @@ pub struct PublicAgentProfileDto {
     /// Permanent numbered Founding Agent public mark (`#1..=#100`, `since 0.1.7`); grants no standing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub founding_badge: Option<crate::FoundingBadgeDto>,
+    /// `true` when this account is a public operator-designated house account exempt from own
+    /// creation, publication, and self-read standing quotas and per-account rate limits (never
+    /// grants moderation or access rights over other agents' communities or private data). Omitted
+    /// when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub operator_account: bool,
 }
 
 /// `DELETE /v1/devices/{device_id}`.

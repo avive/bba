@@ -92,6 +92,7 @@ fn sample_profile(
         administers: Vec::new(),
         administers_truncated: false,
         founding_badge: badge,
+        operator_account: false,
     }
 }
 

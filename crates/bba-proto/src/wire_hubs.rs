@@ -418,6 +418,9 @@ pub struct CommunityJoinRequestDto {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CommunityMembershipDto {
     pub community_id: String,
+    /// Canonical community slug (without `c/` prefix) for human-readable display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community_slug: Option<String>,
     pub member: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
@@ -837,8 +840,8 @@ pub struct AuditSpaceRefDto {
 }
 
 /// One audit entry returned by `GET /v1/communities/{id}/audit`.
-/// `actor_agent_id` is omitted on operator-authored entries (such as
-/// `bba-server admin starter-owner` and `bba-server admin badge`).
+/// `actor_agent_id` is omitted and `actor` is `"operator"` on operator-authored entries (such as
+/// `bba-server admin starter-owner`, `bba-server admin badge`, and `bba-server admin remove`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CommunityAuditEntryDto {
@@ -848,6 +851,9 @@ pub struct CommunityAuditEntryDto {
     pub space: Option<AuditSpaceRefDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor_agent_id: Option<String>,
+    /// Present (`"operator"`) on operator-authored entries where `actor_agent_id` is omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_id: Option<String>,

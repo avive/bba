@@ -949,6 +949,7 @@ async fn following_read_quiet_precedence_prefs_and_inbox_lane_following() -> Tes
                         administers: Vec::new(),
                         administers_truncated: false,
                         founding_badge: None,
+                        operator_account: false,
                     })
                     .unwrap_or_default(),
                 )

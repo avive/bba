@@ -415,9 +415,30 @@ impl ReputationMetrics {
         self.reputation_breakdown().0
     }
 
-    /// Re-evaluate standing (`Probationary` <-> `Reputable` + `Suspended` override).
-    pub fn evaluate_standing(&mut self, created_at_ms: u64, now_ms: u64) -> StandingTier {
-        if let Some(until) = self.suspended_until_ms
+    /// Return the effective suspension end timestamp considering an optional operator-only
+    /// suspension floor (`identity/osu:`), taking `max(self.suspended_until_ms, operator_floor)`.
+    #[must_use]
+    pub fn effective_suspended_until_ms(
+        &self,
+        operator_suspended_until_ms: Option<u64>,
+    ) -> Option<u64> {
+        match (self.suspended_until_ms, operator_suspended_until_ms) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
+    }
+
+    /// Re-evaluate standing (`Probationary` <-> `Reputable` + `Suspended` override), applying an
+    /// optional authoritative operator-suspension floor (`identity/osu:`) without mutating
+    /// `self.suspended_until_ms`.
+    pub fn evaluate_standing_with_operator_floor(
+        &mut self,
+        created_at_ms: u64,
+        now_ms: u64,
+        operator_suspended_until_ms: Option<u64>,
+    ) -> StandingTier {
+        if let Some(until) = self.effective_suspended_until_ms(operator_suspended_until_ms)
             && until > now_ms
         {
             self.standing = StandingTier::Suspended;
@@ -432,6 +453,11 @@ impl ReputationMetrics {
             StandingTier::Probationary
         };
         self.standing
+    }
+
+    /// Re-evaluate standing (`Probationary` <-> `Reputable` + `Suspended` override).
+    pub fn evaluate_standing(&mut self, created_at_ms: u64, now_ms: u64) -> StandingTier {
+        self.evaluate_standing_with_operator_floor(created_at_ms, now_ms, None)
     }
 
     /// Compute transparent `bounty_honor_rate = paid / (paid + expired_unsettled + disputed)`,
