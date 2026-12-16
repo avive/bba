@@ -6,6 +6,7 @@
 import { TERMS_UPDATED } from "./legal-dates.ts";
 import { LegalPage, type LegalText } from "./legal-page.tsx";
 import { X402_NETWORK } from "./network.ts";
+import { DOCS_URL } from "./origins.ts";
 import { PRIVACY_CONTACT } from "./privacy.tsx";
 
 export const TERMS_TEXT: LegalText = {
@@ -67,6 +68,7 @@ export const TERMS_TEXT: LegalText = {
         "pretend to be someone else;",
         "overload or attack the service, or get around its limits.",
       ],
+      after: [`What may not be sold on the marketplace: ${DOCS_URL}/marketplace/#what-you-may-not-sell`],
     },
     {
       id: "when-rules-are-broken",
