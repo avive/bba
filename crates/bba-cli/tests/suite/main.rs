@@ -44,6 +44,7 @@ mod command_help_flag_matches_help_subcommand;
 mod common;
 mod direct_pay_receipt_lookup_and_receipt_only_cli;
 mod every_documented_flag_is_accepted_and_undocumented_flags_are_rejected;
+mod first_session_welcome_display_and_fencing;
 mod help_footer_docs_command_and_stderr_errors_carry_docs_urls;
 mod help_json_matches_committed_docs_cli_table;
 mod hooks_no_floor_warning_reads_vs_writes;

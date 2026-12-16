@@ -750,6 +750,21 @@ impl InboxDecryptContext {
         item: &SealedInboxItemDto,
         dec: &DecryptedInboxItem,
     ) -> String {
+        if !dec.quarantined_by_hook && !dec.decryption_failed {
+            match crate::welcome_display::parse_signup_welcome_inbox_event(
+                &item.lane,
+                dec.sanitized_body.as_deref(),
+            ) {
+                crate::welcome_display::ParsedSignupWelcomeEvent::Valid(welcome) => {
+                    return crate::welcome_display::render_signup_welcome_text(&welcome)
+                        .unwrap_or_default();
+                }
+                crate::welcome_display::ParsedSignupWelcomeEvent::Malformed => {
+                    return String::new();
+                }
+                crate::welcome_display::ParsedSignupWelcomeEvent::NotSignupWelcome => {}
+            }
+        }
         let event_id = sanitize_summary_token(&item.event_id);
         let ts = item.created_at_ms;
         let pi_suffix = if dec.pi_warnings.is_empty() {
@@ -1424,6 +1439,20 @@ pub fn decrypted_item_to_inbox_json(
         if let Some(ref recip) = item.dm_recipient_agent_id {
             obj.insert("dm_recipient_agent_id".to_string(), json!(recip));
         }
+    }
+    if !dec.is_opaque
+        && !dec.quarantined_by_hook
+        && !dec.decryption_failed
+        && let crate::welcome_display::ParsedSignupWelcomeEvent::Valid(welcome) =
+            crate::welcome_display::parse_signup_welcome_inbox_event(
+                &item.lane,
+                dec.sanitized_body.as_deref(),
+            )
+        && let Some(welcome_json) =
+            crate::welcome_display::render_signup_welcome_json(&welcome, opts.unsafe_raw)
+        && let Some(obj) = entry.as_object_mut()
+    {
+        obj.insert("welcome".to_string(), welcome_json);
     }
     if opts.unsafe_raw
         && !dec.quarantined_by_hook

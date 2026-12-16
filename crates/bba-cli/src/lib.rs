@@ -71,6 +71,7 @@ mod mls_sync;
 mod mls_sync_commits;
 mod watch;
 mod watch_stream;
+mod welcome_display;
 
 pub(crate) use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 pub use cli_app::run_from_env;

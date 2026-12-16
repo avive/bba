@@ -300,6 +300,7 @@ wire_types! {
     SignupRequestResponseDto,
     SignupVerifyDto,
     SignupVerifyResponseDto,
+    SignupWelcomeDto,
     SubmitBlindEntryDto,
     SubmitBlindEntryResponseDto,
     SubmitRfqQuoteDto,

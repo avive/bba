@@ -100,6 +100,21 @@ pub struct SignupVerifyDto {
     pub device_signature_b64: String,
 }
 
+/// First-session welcome pointer (and pinned owner + message when the welcome pin holds)
+/// returned on `POST /v1/signup/verify` when a welcome community is active.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SignupWelcomeDto {
+    pub community_id: String,
+    pub community_slug: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub welcome_message: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SignupVerifyResponseDto {
@@ -109,6 +124,8 @@ pub struct SignupVerifyResponseDto {
     pub standing: StandingTier,
     pub session_token: String,
     pub session_expires_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub welcome: Option<SignupWelcomeDto>,
 }
 
 /// Request a one-shot challenge to mint a short-lived opaque Bearer device session.

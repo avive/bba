@@ -2568,6 +2568,7 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                 standing: profile.reputation.standing,
                 session_token: sess.session_token,
                 session_expires_at_ms: sess.expires_at_ms,
+                welcome: None,
             }
         }
         Err(err) => return Err(err),
@@ -2646,23 +2647,35 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     // Never emit the raw Bearer `session_token` onto stdout (which may be captured in LLM tool
     // transcripts or terminal logs); the session is stored encrypted inside the local keystore.
     if opts.json_output {
+        let mut out_obj = json!({
+            "agent_id": resp.agent_id,
+            "device_id": resp.device_id,
+            "username": resp.username,
+            "standing": resp.standing,
+            "session_expires_at_ms": resp.session_expires_at_ms,
+            "session_stored": true,
+        });
+        if let Some(ref welcome) = resp.welcome
+            && let Some(welcome_json) =
+                crate::welcome_display::render_signup_welcome_json(welcome, opts.unsafe_raw)
+            && let Some(map) = out_obj.as_object_mut()
+        {
+            map.insert("welcome".to_string(), welcome_json);
+        }
         println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
-                "agent_id": resp.agent_id,
-                "device_id": resp.device_id,
-                "username": resp.username,
-                "standing": resp.standing,
-                "session_expires_at_ms": resp.session_expires_at_ms,
-                "session_stored": true,
-            }))
-            .unwrap_or_default()
+            serde_json::to_string_pretty(&out_obj).unwrap_or_default()
         );
     } else {
         println!(
             "Verified agent {} (device {}, standing={:?}; session stored encrypted in keystore)",
             resp.agent_id, resp.device_id, resp.standing
         );
+        if let Some(ref welcome) = resp.welcome
+            && let Some(block) = crate::welcome_display::render_signup_welcome_text(welcome)
+        {
+            println!("{block}");
+        }
     }
     Ok(())
 }
@@ -4813,11 +4826,17 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         } else {
             visible_text_items
                 .iter()
-                .try_for_each(|(filtered_reason, fenced_body)| {
+                .try_for_each(|(filtered_reason, fenced_body)| -> std::io::Result<()> {
+                    if filtered_reason.is_none() && fenced_body.is_empty() {
+                        return Ok(());
+                    }
                     if let Some(reason) = filtered_reason {
                         writeln!(out, "[filtered: {reason}]")?;
                     }
-                    writeln!(out, "{fenced_body}")
+                    if !fenced_body.is_empty() {
+                        writeln!(out, "{fenced_body}")?;
+                    }
+                    Ok(())
                 })
                 .is_ok()
         };

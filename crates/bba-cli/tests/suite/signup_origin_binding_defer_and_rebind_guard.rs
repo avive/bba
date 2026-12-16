@@ -274,6 +274,7 @@ async fn spawn_signup_mock() -> std::io::Result<(String, mpsc::Sender<MockContro
                                     standing: StandingTier::Probationary,
                                     session_token: "bba_sess_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
                                     session_expires_at_ms: 4_102_444_800_000,
+                                    welcome: None,
                                 })
                                 .unwrap_or_default(),
                             )

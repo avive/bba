@@ -536,6 +536,7 @@ fn handle_mock_request(
                         standing: StandingTier::Reputable,
                         session_token: tok,
                         session_expires_at_ms: 9_999_999_999_999,
+                        welcome: None,
                     },
                 );
             }
@@ -585,6 +586,7 @@ fn handle_mock_request(
                     standing: StandingTier::Reputable,
                     session_token: tok,
                     session_expires_at_ms: 9_999_999_999_999,
+                    welcome: None,
                 },
             )
         }
