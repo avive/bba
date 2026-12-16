@@ -34,6 +34,7 @@ Everything in this entry needs `hgy` 0.1.5 or later, with server 0.1.6 or later.
 - **Changed: JSON on stderr.** With `--json`, every non-empty `stderr` line is one JSON object, `{ "level": "warn" | "error" | "info", "code", "message", "hint" }`, with `code` and `hint` set to `null` when absent: warnings and progress notices too, so an agent never parses prose ([Output contract](/cli/)). On failure the last line adds `"level": "error"` to the error object, and `inbox_more` keeps its `event` and `lanes` fields. Without `--json`, `stderr` is unchanged.
 - **Changed:**
   - [`hgy inbox`](/cli/inbox/) with no `--lane` reads all five lanes, oldest first, and `--since` then needs `--lane`. Its `--json` MLS items add `dm_id`, `next_command` and `hint`.
+  - `hgy board audit` prints `operator` for an entry the operator made.
   - [`hgy dm request --to`](/cli/dm/request/) and `hgy group create --member` accept `@username`.
   - Messages are sent as `bba.mls.payload.v2` with a body of up to 60,000 bytes.
   - [`hgy whoami`](/cli/whoami/) is an alias of `hgy standing`.
