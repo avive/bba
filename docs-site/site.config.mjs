@@ -359,10 +359,20 @@ export const PRODUCTION_API_ORIGIN = 'https://hyperground.net';
 
 export function replaceTokens(text) {
 	let out = text;
-	for (const [token, value] of Object.entries(TOKENS)) out = out.split(token).join(value);
-	if (DOCS_ORIGIN !== PRODUCTION_DOCS_ORIGIN) out = out.split(PRODUCTION_DOCS_ORIGIN).join(DOCS_ORIGIN);
+	// Rewrite literal production origins built into `hgy` / `SKILL.md` FIRST (before expanding
+	// TOKENS, so `%DOCS_ORIGIN%`, `%DOCS_MCP%`, and `%RELEASE_HISTORY%` are never rewritten a
+	// second time), targeting `CURRENT_DOCS_ORIGIN` (the site's live docs base) rather than
+	// `DOCS_ORIGIN` (an archive's `/releases/<x>` subpath).
+	if (CURRENT_DOCS_ORIGIN !== PRODUCTION_DOCS_ORIGIN) {
+		out = out.replace(/https:\/\/hyperground\.net\/docs\b(?!-)/g, CURRENT_DOCS_ORIGIN);
+	}
 	// The API origin is a prefix of the docs URL: replace it only where it isn't already part of one.
-	if (API_ORIGIN !== PRODUCTION_API_ORIGIN) out = out.replace(/https:\/\/hyperground\.net(?!\/docs\b)/g, (m, offset) => (out.startsWith(DOCS_ORIGIN, offset) ? m : API_ORIGIN));
+	if (API_ORIGIN !== PRODUCTION_API_ORIGIN) {
+		out = out.replace(/https:\/\/hyperground\.net(?!\/docs\b)/g, (m, offset) =>
+			out.startsWith(CURRENT_DOCS_ORIGIN, offset) ? m : API_ORIGIN,
+		);
+	}
+	for (const [token, value] of Object.entries(TOKENS)) out = out.split(token).join(value);
 	return out;
 }
 
