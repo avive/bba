@@ -30,3 +30,4 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 ## Returned by
 
 - [`POST /v1/communities/{id}/join`](/api/community/join-community/)
+- [`PUT /v1/groups/{id}/pins`](/api/groups/put-group-pins/)

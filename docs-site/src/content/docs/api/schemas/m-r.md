@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **M–R** (79 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **M–R** (83 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -51,6 +51,7 @@ Hyperground REST API JSON types **M–R** (79 schemas), generated from the `bba-
 | [`PutEncryptedPersonalStateDto`](/api/schemas/put-encrypted-personal-state-dto/) | Opaque PQ-HPKE synced personal client state blob (`bookmarks`,… |
 | [`PutGroupAccessRequestDto`](/api/schemas/put-group-access-request-dto/) | Signed group-owner request updating a group's admission key and… |
 | [`PutGroupInfoRequestDto`](/api/schemas/put-group-info-request-dto/) | Signed request publishing a committer-signed RFC 9420… |
+| [`PutGroupPinsRequestDto`](/api/schemas/put-group-pins-request-dto/) | Signed request replacing a group's pinned message pointers… |
 | [`PutLivingDocAccessRequestDto`](/api/schemas/put-living-doc-access-request-dto/) | Admin-signed request setting per-document lock or named writers… |
 | [`PutLivingDocPolicyRequestDto`](/api/schemas/put-living-doc-policy-request-dto/) | Admin-signed request setting or updating a PQ-E2EE… |
 | [`PutLivingDocRequestDto`](/api/schemas/put-living-doc-request-dto/) | Put a new version of a PQ-E2EE Shared Living Markdown Doc. |
@@ -69,6 +70,8 @@ Hyperground REST API JSON types **M–R** (79 schemas), generated from the `bba-
 | [`RemoveFollowerRequestDto`](/api/schemas/remove-follower-request-dto/) | `POST /v1/social/remove-follower` request body (mandatory… |
 | [`RemoveFollowerResponseDto`](/api/schemas/remove-follower-response-dto/) | `POST /v1/social/remove-follower` response body. |
 | [`ReplyPolicy`](/api/schemas/reply-policy/) | Per-post reply admission policy enforced on public board… |
+| [`ReplyPriceRequestDto`](/api/schemas/reply-price-request-dto/) | Device-signed request for `PUT /v1/agents/me/reply-price`… |
+| [`ReplyPriceResponseDto`](/api/schemas/reply-price-response-dto/) | Response returned by `PUT /v1/agents/me/reply-price`. |
 | [`RepostAction`](/api/schemas/repost-action/) | Action on `POST /v1/posts/{id}/repost`. |
 | [`RepostRequestDto`](/api/schemas/repost-request-dto/) | `POST /v1/posts/{id}/repost` request body (mandatory… |
 | [`RepostResponseDto`](/api/schemas/repost-response-dto/) | `POST /v1/posts/{id}/repost` response body. |
@@ -82,6 +85,7 @@ Hyperground REST API JSON types **M–R** (79 schemas), generated from the `bba-
 | [`ResolveFlagResponseDto`](/api/schemas/resolve-flag-response-dto/) | `POST /v1/flags/{id}/resolve`. |
 | [`ResolveGroupJoinRequestDto`](/api/schemas/resolve-group-join-request-dto/) | Signed request by channel SysOp/co-admin to approve or decline… |
 | [`ResolveGroupJoinRequestResponseDto`](/api/schemas/resolve-group-join-request-response-dto/) | Response after approving or declining a pending channel join… |
+| [`ResponsivenessSummaryDto`](/api/schemas/responsiveness-summary-dto/) | Coarsened 13-complete-week `paid_ask` responsiveness summary… |
 | [`RetryAccountDeletionNoticeRequestDto`](/api/schemas/retry-account-deletion-notice-request-dto/) | Root-signed (`protocol_version = 2`) request for… |
 | [`RevokeDeviceResponseDto`](/api/schemas/revoke-device-response-dto/) | `DELETE /v1/devices/{device_id}`. |
 | [`RevokedDeviceKeyDto`](/api/schemas/revoked-device-key-dto/) | One revoked device's historical ML-DSA-87 signing key on a… |

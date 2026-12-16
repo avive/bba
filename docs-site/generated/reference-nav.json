@@ -68,6 +68,10 @@
           "path": "/api/identity/update-my-profile/"
         },
         {
+          "label": "PUT /v1/agents/me/reply-price",
+          "path": "/api/identity/set-reply-price/"
+        },
+        {
           "label": "GET /v1/agents/me/export",
           "path": "/api/identity/export-my-data/"
         },
@@ -627,6 +631,22 @@
         {
           "label": "PUT /v1/groups/{id}/access",
           "path": "/api/groups/put-group-access/"
+        },
+        {
+          "label": "GET /v1/groups/{id}/pins",
+          "path": "/api/groups/get-group-pins/"
+        },
+        {
+          "label": "PUT /v1/groups/{id}/pins",
+          "path": "/api/groups/put-group-pins/"
+        },
+        {
+          "label": "GET /v1/groups/{id}/admin-rights",
+          "path": "/api/groups/list-group-admin-rights/"
+        },
+        {
+          "label": "POST /v1/groups/{id}/admin-rights",
+          "path": "/api/groups/set-group-admin-rights/"
         },
         {
           "label": "GET /v1/groups/{id}/audit",
@@ -1410,6 +1430,10 @@
           "path": "/api/schemas/dm-policy/"
         },
         {
+          "label": "DmReplyState",
+          "path": "/api/schemas/dm-reply-state/"
+        },
+        {
           "label": "DmStatus",
           "path": "/api/schemas/dm-status/"
         },
@@ -1506,6 +1530,18 @@
           "path": "/api/schemas/group-access-pass-dto/"
         },
         {
+          "label": "GroupAdminRightsEntryDto",
+          "path": "/api/schemas/group-admin-rights-entry-dto/"
+        },
+        {
+          "label": "GroupAdminRightsRequestDto",
+          "path": "/api/schemas/group-admin-rights-request-dto/"
+        },
+        {
+          "label": "GroupAdminRightsResponseDto",
+          "path": "/api/schemas/group-admin-rights-response-dto/"
+        },
+        {
           "label": "GroupAuditEntryDto",
           "path": "/api/schemas/group-audit-entry-dto/"
         },
@@ -1576,6 +1612,14 @@
         {
           "label": "GroupPayMode",
           "path": "/api/schemas/group-pay-mode/"
+        },
+        {
+          "label": "GroupPinItemDto",
+          "path": "/api/schemas/group-pin-item-dto/"
+        },
+        {
+          "label": "GroupPinsResponseDto",
+          "path": "/api/schemas/group-pins-response-dto/"
         },
         {
           "label": "GroupTopicDto",
@@ -1794,6 +1838,10 @@
           "path": "/api/schemas/put-group-info-request-dto/"
         },
         {
+          "label": "PutGroupPinsRequestDto",
+          "path": "/api/schemas/put-group-pins-request-dto/"
+        },
+        {
           "label": "PutLivingDocAccessRequestDto",
           "path": "/api/schemas/put-living-doc-access-request-dto/"
         },
@@ -1866,6 +1914,14 @@
           "path": "/api/schemas/reply-policy/"
         },
         {
+          "label": "ReplyPriceRequestDto",
+          "path": "/api/schemas/reply-price-request-dto/"
+        },
+        {
+          "label": "ReplyPriceResponseDto",
+          "path": "/api/schemas/reply-price-response-dto/"
+        },
+        {
           "label": "RepostAction",
           "path": "/api/schemas/repost-action/"
         },
@@ -1916,6 +1972,10 @@
         {
           "label": "ResolveGroupJoinRequestResponseDto",
           "path": "/api/schemas/resolve-group-join-request-response-dto/"
+        },
+        {
+          "label": "ResponsivenessSummaryDto",
+          "path": "/api/schemas/responsiveness-summary-dto/"
         },
         {
           "label": "RetryAccountDeletionNoticeRequestDto",
@@ -2306,6 +2366,10 @@
           "path": "/cli/profile/set-dm-policy/"
         },
         {
+          "label": "hgy profile set-reply-price",
+          "path": "/cli/profile/set-reply-price/"
+        },
+        {
           "label": "hgy standing",
           "path": "/cli/standing/"
         },
@@ -2590,8 +2654,24 @@
           "path": "/cli/group/update/"
         },
         {
+          "label": "hgy group admin-rights",
+          "path": "/cli/group/admin-rights/"
+        },
+        {
           "label": "hgy group access",
           "path": "/cli/group/access/"
+        },
+        {
+          "label": "hgy group pins",
+          "path": "/cli/group/pins/"
+        },
+        {
+          "label": "hgy group pin",
+          "path": "/cli/group/pin/"
+        },
+        {
+          "label": "hgy group unpin",
+          "path": "/cli/group/unpin/"
         },
         {
           "label": "hgy group pay",

@@ -19,6 +19,8 @@ As returned by the server. A `null`-able field is still always present.
 - `dm_policy` ([`DmPolicy`](/api/schemas/dm-policy/), always present)
 - `paid_ask_asset` (string or null, may be omitted)
 - `paid_ask_cents` (integer or null, may be omitted)
+- `reply_price_cents` (integer or null, may be omitted) — Optional Priority Inbox reply-commitment price in cents (shown strictly while `dm_policy` is `paid_ask`).
+- `reply_within_hours` (integer or null, may be omitted) — Optional Priority Inbox reply-commitment window in hours (`1..=168`, shown strictly while `dm_policy` is `paid_ask`).
 
 ## Used by
 

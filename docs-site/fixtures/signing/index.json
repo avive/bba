@@ -617,6 +617,32 @@
     },
     {
       "cases": [
+        "clear_all_pins",
+        "single_pin",
+        "two_pins_non_sorted_order"
+      ],
+      "file": "bba-group-pins-v2.json",
+      "key": "device",
+      "label": "bba-group-pins-v2",
+      "routes": [
+        "PUT /v1/groups/{id}/pins"
+      ]
+    },
+    {
+      "cases": [
+        "set_two_rights_order_a",
+        "set_two_rights_order_b",
+        "reset_all_rights"
+      ],
+      "file": "bba-group-admin-rights-v2.json",
+      "key": "device",
+      "label": "bba-group-admin-rights-v2",
+      "routes": [
+        "POST /v1/groups/{id}/admin-rights"
+      ]
+    },
+    {
+      "cases": [
         "apply_with_sealed_note"
       ],
       "file": "bba-channel-join-request-v2.json",

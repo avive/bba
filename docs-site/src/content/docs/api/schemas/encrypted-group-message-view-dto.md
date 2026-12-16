@@ -38,6 +38,7 @@ As returned by the server. A `null`-able field is still always present.
 
 - Items of the response of [`GET /v1/dms/{dm_id}/messages`](/api/groups/list-dm-messages/)
 - Items of the response of [`GET /v1/groups/{id}/messages`](/api/groups/list-encrypted-group-messages/)
+- Field of [`GroupPinItemDto`](/api/schemas/group-pin-item-dto/) (response)
 
 ## Related
 

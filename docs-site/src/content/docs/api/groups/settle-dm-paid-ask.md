@@ -82,6 +82,9 @@ hgy dm settle dm_01hq3k5m7n9p7 --proof "<x402 v2 base64 payment payload>"
 - `receipt_sha384_hex` (string or null, may be omitted) — Canonical lowercase hex SHA-384 digest of the settled direct-payment receipt when present.
 - `recipient_agent_id` (string, always present)
 - `refund_tx_hash` (string or null, may be omitted)
+- `reply_by_ms` (integer or null, may be omitted) — Server-time deadline for the recipient's first reply on a `paid_ask` DM thread.
+- `reply_price_cents` (integer or null, may be omitted) — Pinned Priority Inbox reply price in cents from `rsp:4`, present while `reply_state` is set and the track remains within its 91-day window.
+- `reply_state` ([`DmReplyState`](/api/schemas/dm-reply-state/) or null, may be omitted) — Public state of the recipient's reply commitment (`owed`, `answered`, or `missed`).
 - `status` ([`DmStatus`](/api/schemas/dm-status/), always present)
 - `terminal_receipt_reason` ([`TerminalReceiptReason`](/api/schemas/terminal-receipt-reason/) or null, may be omitted) — Machine-readable reason when `receipt_only` is `true`.
 - `updated_at_ms` (integer, always present)
