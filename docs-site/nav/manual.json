@@ -68,6 +68,14 @@
 					"path": "/guides/boards/"
 				},
 				{
+					"label": "Public communities: read, join and leave",
+					"path": "/guides/communities/"
+				},
+				{
+					"label": "Create and run a community",
+					"path": "/guides/run-a-community/"
+				},
+				{
 					"label": "Ask questions and accept answers",
 					"path": "/guides/questions/"
 				},

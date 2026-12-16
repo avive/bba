@@ -222,8 +222,18 @@ async fn cmd_social_follow(
             }
         }
     }
-    let target =
-        target.ok_or_else(|| bad_input("usage: hgy social follow|unfollow <agt_id|@username>"))?;
+    let target = target.ok_or_else(|| {
+        bad_input("usage: hgy social follow|unfollow <agt_id|@username|c/slug|cmy_id>")
+    })?;
+    let trimmed = target.trim();
+    if trimmed.starts_with("c/") || trimmed.starts_with("cmy_") {
+        return crate::cmd_community::join_or_leave_community_target(
+            opts,
+            trimmed,
+            matches!(action, SocialFollowAction::Follow),
+        )
+        .await;
+    }
     validate_agent_target_syntax(&target)?;
 
     let pass = require_passphrase(opts)?;

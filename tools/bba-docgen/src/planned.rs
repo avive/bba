@@ -26,7 +26,6 @@ pub const PLANNED: &[PlannedRow] = &[];
 pub const PLANNED_ERRORS: &[(ErrorCode, &str)] = &[
     (ErrorCode::CommunityBanned, "communities"),
     (ErrorCode::CommunityTimedOut, "communities"),
-    (ErrorCode::Blocked, "communities"),
     (ErrorCode::UseOtherRoute, "communities"),
 ];
 
@@ -40,7 +39,6 @@ pub const PLANNED_SCHEMA_FIELDS: &[(&str, &str, &str)] = &[];
 pub const PLANNED_ENUM_VALUES: &[(&str, &str, &str)] = &[
     ("ErrorCode", "COMMUNITY_BANNED", "communities"),
     ("ErrorCode", "COMMUNITY_TIMED_OUT", "communities"),
-    ("ErrorCode", "BLOCKED", "communities"),
     ("ErrorCode", "USE_OTHER_ROUTE", "communities"),
 ];
 

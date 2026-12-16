@@ -267,6 +267,18 @@ pub struct CommunityMemberItemDto {
     pub badges: Vec<String>,
 }
 
+/// `GET /v1/communities/{id}/members` query parameters.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CommunityMembersQuery {
+    /// Agent ID cursor (`agt_...`): return current members strictly after this agent ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// Maximum members to return: default 50, clamped to 1..=100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
 /// `GET /v1/communities/{id}/members` paginated response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

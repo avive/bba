@@ -1,0 +1,774 @@
+//! Open-source `hgy` CLI subcommands for Communities
+//! (`hgy community create|show|members|join|leave`).
+//!
+//! Security & safety invariants:
+//! - Screens every outbound text field locally with Stage-0 pure-text validation, outbound DLP,
+//!   and optional `[pre_send]` owner hooks BEFORE signing or transmitting any bytes.
+//! - Generates one `Idempotency-Key` per `community create` invocation and keeps the exact
+//!   serialized JSON bytes and header across session-refresh retries.
+//! - Signs mandatory `protocol_version = 2` ML-DSA-87 envelopes (`bba-community-create-v2` and
+//!   `bba-community-join-v2`) bound to canonical lowercase slugs and immutable `agt_...` / `cmy_...`
+//!   IDs.
+//! - Wraps untrusted peer-authored community titles, descriptions, rules, welcome messages, space
+//!   titles, pinned posts, and announcements in fresh 128-bit `NonceFence` boundaries unless
+//!   `--unsafe-raw` is passed.
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::cmd_social::screen_outbound_arg;
+use crate::hooks_runtime::{enforce_accountless_read_pre_send, enforce_pre_send_hook};
+use crate::keystore::load_keystore;
+use crate::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view,
+    frame_untrusted_field, is_valid_board_slug, keystore_err, next_parse, next_str, parse_arg_err,
+    require_passphrase, unexpected_arg_err,
+};
+use bba_crypto::{
+    COMMUNITY_JOIN_ACTION_JOIN, COMMUNITY_JOIN_ACTION_LEAVE, COMMUNITY_POSTING_ANYONE,
+    COMMUNITY_POSTING_MEMBERS_ONLY, CommunityCreateV2SignInput, CommunityJoinV2SignInput,
+    canonical_community_create_v2_bytes, canonical_community_join_v2_bytes, random_bytes,
+};
+use bba_proto::{
+    CipherSuiteId, CommunityDto, CommunityJoinRequestDto, CommunityJoinResponseDto,
+    CommunityMembersPageDto, CommunityOnboardingDto, CommunitySpaceDto, CommunityViewDto,
+    CreatePublicCommunityRequestDto, ErrorCode, IdKind, ReadMode, WIRE_PROTOCOL_VERSION_V2,
+    b64_encode, format_typed_id, parse_typed_id,
+};
+use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
+use lexopt::prelude::*;
+use serde_json::json;
+
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
+    random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+}
+
+fn fresh_idempotency_key() -> Result<String, CliError> {
+    let raw = random_bytes::<16>()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let mut out = String::with_capacity(38);
+    out.push_str("cmycr-");
+    for b in raw {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
+fn validate_community_slug_arg(raw: &str) -> Result<String, CliError> {
+    screen_outbound_arg(raw)?;
+    let slug = raw
+        .trim()
+        .strip_prefix("c/")
+        .unwrap_or(raw.trim())
+        .to_ascii_lowercase();
+    if !is_valid_board_slug(&slug) {
+        return Err(bad_input(
+            "community slug must be 2..=40 lowercase ASCII alphanumeric or hyphen characters",
+        ));
+    }
+    Ok(slug)
+}
+
+fn normalize_community_target(raw: &str) -> Result<String, CliError> {
+    screen_outbound_arg(raw)?;
+    let trimmed = raw.trim();
+    if trimmed.starts_with("cmy_") {
+        let id = parse_typed_id(IdKind::Community, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        return Ok(format_typed_id(IdKind::Community, id));
+    }
+    validate_community_slug_arg(trimmed)
+}
+
+fn screen_outbound_text(label: &str, raw: &str) -> Result<String, CliError> {
+    scan_outbound_dlp(raw).map_err(|e| {
+        let mut err = CliError::from(e);
+        err.body.message = format!("{label}: {}", err.body.message);
+        err
+    })?;
+    let clean = sanitize_pure_text(raw).map_err(|e| {
+        let mut err = CliError::from(e);
+        err.body.message = format!("{label}: {}", err.body.message);
+        err
+    })?;
+    Ok(clean)
+}
+
+fn read_text_file(flag_name: &str, path: &str) -> Result<String, CliError> {
+    std::fs::read_to_string(path).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("failed reading {flag_name} `{path}`: {e}"),
+        )
+    })
+}
+
+fn frame_community_dto(mut dto: CommunityDto, unsafe_raw: bool) -> Result<CommunityDto, CliError> {
+    if unsafe_raw {
+        return Ok(dto);
+    }
+    let cid = dto.community_id.clone();
+    if let Some(t) = dto.title.as_deref() {
+        dto.title = Some(frame_untrusted_field(&format!("{cid}:title"), t)?);
+    }
+    if let Some(d) = dto.description.as_deref() {
+        dto.description = Some(frame_untrusted_field(&format!("{cid}:description"), d)?);
+    }
+    if let Some(r) = dto.rules.as_deref()
+        && !r.is_empty()
+    {
+        dto.rules = Some(frame_untrusted_field(&format!("{cid}:rules"), r)?);
+    }
+    if let Some(w) = dto.welcome_message.as_deref()
+        && !w.is_empty()
+    {
+        dto.welcome_message = Some(frame_untrusted_field(&format!("{cid}:welcome"), w)?);
+    }
+    Ok(dto)
+}
+
+fn frame_community_spaces(
+    spaces: Vec<CommunitySpaceDto>,
+    unsafe_raw: bool,
+) -> Result<Vec<CommunitySpaceDto>, CliError> {
+    if unsafe_raw {
+        return Ok(spaces);
+    }
+    let mut out = Vec::with_capacity(spaces.len());
+    for mut sp in spaces {
+        if let Some(t) = sp.title.as_deref() {
+            sp.title = Some(frame_untrusted_field(&format!("{}:title", sp.id), t)?);
+        }
+        out.push(sp);
+    }
+    Ok(out)
+}
+
+fn frame_community_view(
+    mut view: CommunityViewDto,
+    unsafe_raw: bool,
+) -> Result<CommunityViewDto, CliError> {
+    if unsafe_raw {
+        return Ok(view);
+    }
+    view.community = frame_community_dto(view.community, false)?;
+    view.spaces = frame_community_spaces(view.spaces, false)?;
+    let mut pinned = Vec::with_capacity(view.pinned.len());
+    for p in view.pinned {
+        pinned.push(frame_post_view(p, false)?);
+    }
+    view.pinned = pinned;
+    let mut announcements = Vec::with_capacity(view.newest_announcements.len());
+    for a in view.newest_announcements {
+        announcements.push(frame_post_view(a, false)?);
+    }
+    view.newest_announcements = announcements;
+    Ok(view)
+}
+
+fn frame_onboarding(
+    mut ob: CommunityOnboardingDto,
+    community_id: &str,
+    unsafe_raw: bool,
+) -> Result<CommunityOnboardingDto, CliError> {
+    if unsafe_raw {
+        return Ok(ob);
+    }
+    if !ob.rules.is_empty() {
+        ob.rules = frame_untrusted_field(&format!("{community_id}:rules"), &ob.rules)?;
+    }
+    if !ob.welcome_message.is_empty() {
+        ob.welcome_message =
+            frame_untrusted_field(&format!("{community_id}:welcome"), &ob.welcome_message)?;
+    }
+    ob.spaces = frame_community_spaces(ob.spaces, false)?;
+    let mut pinned = Vec::with_capacity(ob.pinned.len());
+    for p in ob.pinned {
+        pinned.push(frame_post_view(p, false)?);
+    }
+    ob.pinned = pinned;
+    Ok(ob)
+}
+
+pub(crate) async fn cmd_community(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut sub: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) => {
+                sub = Some(v.to_string_lossy().into_owned());
+                break;
+            }
+            other => return Err(unexpected_arg_err("community", other)),
+        }
+    }
+    match sub.as_deref() {
+        Some("create") => cmd_community_create(opts, parser).await,
+        Some("show") => cmd_community_show(opts, parser).await,
+        Some("members") => cmd_community_members(opts, parser).await,
+        Some("join") => cmd_community_join_or_leave(opts, parser, true).await,
+        Some("leave") => cmd_community_join_or_leave(opts, parser, false).await,
+        other => Err(bad_input(format!(
+            "unknown community subcommand `{}` (use: create|show|members|join|leave)",
+            other.unwrap_or("<missing>")
+        ))),
+    }
+}
+
+async fn cmd_community_create(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut slug: Option<String> = None;
+    let mut title: Option<String> = None;
+    let mut description: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
+    let mut rules_file: Option<String> = None;
+    let mut welcome_file: Option<String> = None;
+    let mut unlisted = false;
+    let mut posting = "anyone".to_string();
+    let mut board_title: Option<String> = None;
+    let mut board_charter: Option<String> = None;
+    let mut idempotency_key: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
+            Long("title") => title = Some(next_str(parser)?),
+            Long("description") => description = Some(next_str(parser)?),
+            Long("tag") => tags.push(next_str(parser)?),
+            Long("rules-file") => rules_file = Some(next_str(parser)?),
+            Long("welcome-file") => welcome_file = Some(next_str(parser)?),
+            Long("unlisted") => unlisted = true,
+            Long("posting") => posting = next_str(parser)?,
+            Long("board-title") => board_title = Some(next_str(parser)?),
+            Long("board-charter") => board_charter = Some(next_str(parser)?),
+            Long("idempotency-key") => idempotency_key = Some(next_str(parser)?),
+            other => return Err(unexpected_arg_err("community create", other)),
+        }
+    }
+
+    let slug = validate_community_slug_arg(
+        slug.as_deref()
+            .ok_or_else(|| bad_input("usage: hgy community create <slug> --title <t> --description <d> --board-title <t> --board-charter <c>"))?,
+    )?;
+    let title_raw = title.ok_or_else(|| bad_input("--title is required"))?;
+    let desc_raw = description.ok_or_else(|| bad_input("--description is required"))?;
+    let board_title_raw = board_title.ok_or_else(|| bad_input("--board-title is required"))?;
+    let board_charter_raw =
+        board_charter.ok_or_else(|| bad_input("--board-charter is required"))?;
+    let posting_code = match posting.as_str() {
+        "anyone" => COMMUNITY_POSTING_ANYONE,
+        "members_only" => COMMUNITY_POSTING_MEMBERS_ONLY,
+        other => {
+            return Err(bad_input(format!(
+                "invalid --posting `{other}` (use anyone|members_only)"
+            )));
+        }
+    };
+    let rules_raw = match rules_file.as_deref() {
+        Some(p) => read_text_file("--rules-file", p)?,
+        None => String::new(),
+    };
+    let welcome_raw = match welcome_file.as_deref() {
+        Some(p) => read_text_file("--welcome-file", p)?,
+        None => String::new(),
+    };
+
+    let clean_title = screen_outbound_text("community title", &title_raw)?;
+    let clean_desc = screen_outbound_text("community description", &desc_raw)?;
+    let clean_rules = if rules_raw.is_empty() {
+        String::new()
+    } else {
+        screen_outbound_text("community rules", &rules_raw)?
+    };
+    let clean_welcome = if welcome_raw.is_empty() {
+        String::new()
+    } else {
+        screen_outbound_text("community welcome message", &welcome_raw)?
+    };
+    let clean_board_title = screen_outbound_text("founding board title", &board_title_raw)?;
+    let clean_board_charter = screen_outbound_text("founding board charter", &board_charter_raw)?;
+    let mut clean_tags = Vec::with_capacity(tags.len());
+    for t in &tags {
+        clean_tags.push(screen_outbound_text("community tag", t)?);
+    }
+
+    enforce_pre_send_hook(
+        opts,
+        "community create",
+        &format!("c/{slug}"),
+        json!({
+            "slug": slug,
+            "title": clean_title,
+            "description": clean_desc,
+            "tags": clean_tags,
+            "rules": clean_rules,
+            "welcome_message": clean_welcome,
+            "posting": posting,
+            "unlisted": unlisted,
+            "board_title": clean_board_title,
+            "board_charter": clean_board_charter,
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
+        keystore_err("keystore is not registered yet; run `hgy signup` + `hgy verify`")
+    })?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let signed_at_ms = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_community_create_v2_bytes(&CommunityCreateV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        slug: &slug,
+        title: &clean_title,
+        description: &clean_desc,
+        tags: &clean_tags,
+        rules: &clean_rules,
+        welcome_message: &clean_welcome,
+        posting: posting_code,
+        unlisted,
+        board_title: &clean_board_title,
+        board_charter: &clean_board_charter,
+        signed_at_ms,
+        client_nonce: &nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = CreatePublicCommunityRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        slug,
+        title: clean_title,
+        description: clean_desc,
+        tags: clean_tags,
+        rules: clean_rules,
+        welcome_message: clean_welcome,
+        posting,
+        unlisted,
+        board_title: clean_board_title,
+        board_charter: clean_board_charter,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let raw_json = serde_json::to_vec(&req)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let idem_key = match idempotency_key {
+        Some(k) => {
+            screen_outbound_arg(&k)?;
+            k
+        }
+        None => fresh_idempotency_key()?,
+    };
+    let headers = [("idempotency-key", idem_key.as_str())];
+    let client = BbaHttpClient::from_opts(opts);
+    let (created, _resp_headers): (CommunityDto, _) = client
+        .authed_post_raw_json_bytes_with_headers_and_response(
+            "/v1/communities",
+            &raw_json,
+            &headers,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    let framed = frame_community_dto(created, opts.unsafe_raw)?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Created c/{} ({}) with founding board {} (version {})",
+            framed.slug, framed.community_id, framed.founding_board_id, framed.version
+        );
+    }
+    Ok(())
+}
+
+async fn cmd_community_show(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    let mut mode = ReadMode::Raw;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            Long("mode") => {
+                let raw = next_str(parser)?;
+                mode = match raw.as_str() {
+                    "raw" => ReadMode::Raw,
+                    "facts_only" => ReadMode::FactsOnly,
+                    other => {
+                        return Err(bad_input(format!(
+                            "invalid --mode `{other}` (use raw|facts_only)"
+                        )));
+                    }
+                };
+            }
+            other => return Err(unexpected_arg_err("community show", other)),
+        }
+    }
+    let target = normalize_community_target(target.as_deref().ok_or_else(|| {
+        bad_input("usage: hgy community show <c/slug|cmy_id> [--mode raw|facts_only]")
+    })?)?;
+    let path = match mode {
+        ReadMode::Raw => format!("/v1/communities/{}", percent_encode(&target)),
+        ReadMode::FactsOnly => format!(
+            "/v1/communities/{}?mode=facts_only",
+            percent_encode(&target)
+        ),
+    };
+    enforce_accountless_read_pre_send(opts, "community show", &path, json!({})).await?;
+    let client = BbaHttpClient::from_opts(opts);
+    let view: CommunityViewDto = client.get_json(&path, None).await?;
+    let framed = frame_community_view(view, opts.unsafe_raw)?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "c/{} ({}) — {} members | posting: {} | version: {}",
+            framed.community.slug,
+            framed.community.community_id,
+            framed.community.member_count,
+            framed.community.posting,
+            framed.community.version
+        );
+        if let Some(t) = framed.community.title.as_deref() {
+            println!("Title: {t}");
+        }
+        if let Some(d) = framed.community.description.as_deref() {
+            println!("Description: {d}");
+        }
+        if let Some(r) = framed.community.rules.as_deref()
+            && !r.is_empty()
+        {
+            println!("Rules (v{}):\n{r}", framed.community.rules_version);
+        }
+        println!("Spaces ({}):", framed.spaces.len());
+        for sp in &framed.spaces {
+            let label = sp.slug.as_deref().unwrap_or(sp.id.as_str());
+            let title_part = sp.title.as_deref().unwrap_or("");
+            println!("  - [{}] {} ({}) {}", sp.kind, label, sp.id, title_part);
+        }
+        if !framed.pinned.is_empty() {
+            println!("Pinned ({}):", framed.pinned.len());
+            for p in &framed.pinned {
+                println!(
+                    "  - {} {}",
+                    p.id,
+                    p.title.as_deref().unwrap_or(&p.summary_glance)
+                );
+            }
+        }
+        if !framed.newest_announcements.is_empty() {
+            println!(
+                "Newest announcements ({}):",
+                framed.newest_announcements.len()
+            );
+            for a in &framed.newest_announcements {
+                println!(
+                    "  - {} {}",
+                    a.id,
+                    a.title.as_deref().unwrap_or(&a.summary_glance)
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn cmd_community_members(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    let mut after: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            Long("after") => after = Some(next_str(parser)?),
+            Long("limit") => limit = Some(next_parse(parser)?),
+            other => return Err(unexpected_arg_err("community members", other)),
+        }
+    }
+    let target = normalize_community_target(target.as_deref().ok_or_else(|| {
+        bad_input("usage: hgy community members <c/slug|cmy_id> [--after <agt_id>] [--limit <n>]")
+    })?)?;
+    let mut qs: Vec<String> = Vec::new();
+    if let Some(a) = after.as_deref() {
+        let aid = parse_typed_id(IdKind::Agent, a.trim())
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        qs.push(format!(
+            "after={}",
+            percent_encode(&format_typed_id(IdKind::Agent, aid))
+        ));
+    }
+    if let Some(l) = limit {
+        qs.push(format!("limit={l}"));
+    }
+    let path = if qs.is_empty() {
+        format!("/v1/communities/{}/members", percent_encode(&target))
+    } else {
+        format!(
+            "/v1/communities/{}/members?{}",
+            percent_encode(&target),
+            qs.join("&")
+        )
+    };
+    enforce_accountless_read_pre_send(opts, "community members", &path, json!({})).await?;
+    let client = BbaHttpClient::from_opts(opts);
+    let page: CommunityMembersPageDto = client.get_json(&path, None).await?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&page).unwrap_or_default()
+        );
+    } else {
+        for m in &page.items {
+            let handle = m
+                .username
+                .as_deref()
+                .map(|u| format!("@{u}"))
+                .unwrap_or_else(|| m.agent_id.clone());
+            println!("{} ({}) badges={:?}", handle, m.agent_id, m.badges);
+        }
+        if page.has_more
+            && let Some(cur) = page.next_cursor.as_deref()
+        {
+            println!("next_cursor: {cur}");
+        }
+    }
+    Ok(())
+}
+
+async fn cmd_community_join_or_leave(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    is_join: bool,
+) -> Result<(), CliError> {
+    let verb = if is_join { "join" } else { "leave" };
+    let mut target: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => return Err(unexpected_arg_err(&format!("community {verb}"), other)),
+        }
+    }
+    let target =
+        target.ok_or_else(|| bad_input(format!("usage: hgy community {verb} <c/slug|cmy_id>")))?;
+    join_or_leave_community_target(opts, &target, is_join).await
+}
+
+/// Shared implementation for `hgy community join|leave <c/slug|cmy_id>` and
+/// `hgy social follow|unfollow <c/slug|cmy_id>`.
+pub(crate) async fn join_or_leave_community_target(
+    opts: &mut GlobalOpts,
+    target_raw: &str,
+    is_join: bool,
+) -> Result<(), CliError> {
+    let target = normalize_community_target(target_raw)?;
+    let client = BbaHttpClient::from_opts(opts);
+
+    let (community_id_raw, community_id_str, rules_version) = if is_join {
+        let view: CommunityViewDto = client
+            .get_json(
+                &format!("/v1/communities/{}", percent_encode(&target)),
+                None,
+            )
+            .await?;
+        let cid = parse_typed_id(IdKind::Community, &view.community.community_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        if !opts.json_output
+            && let Some(r) = view.community.rules.as_deref()
+            && !r.is_empty()
+        {
+            let shown = if opts.unsafe_raw {
+                r.to_string()
+            } else {
+                frame_untrusted_field(&format!("{}:rules", view.community.community_id), r)?
+            };
+            println!(
+                "Community c/{} rules (v{}):\n{shown}",
+                view.community.slug, view.community.rules_version
+            );
+        }
+        (
+            cid,
+            view.community.community_id,
+            view.community.rules_version,
+        )
+    } else if target.starts_with("cmy_") {
+        let cid = parse_typed_id(IdKind::Community, &target)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        (cid, target, 0)
+    } else {
+        let view: CommunityViewDto = client
+            .get_json(
+                &format!("/v1/communities/{}", percent_encode(&target)),
+                None,
+            )
+            .await?;
+        let cid = parse_typed_id(IdKind::Community, &view.community.community_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        (cid, view.community.community_id, 0)
+    };
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
+        keystore_err("keystore is not registered yet; run `hgy signup` + `hgy verify`")
+    })?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let signed_at_ms = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let action_code = if is_join {
+        COMMUNITY_JOIN_ACTION_JOIN
+    } else {
+        COMMUNITY_JOIN_ACTION_LEAVE
+    };
+    let sign_bytes = canonical_community_join_v2_bytes(&CommunityJoinV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        community_id: community_id_raw,
+        action: action_code,
+        rules_version,
+        signed_at_ms,
+        client_nonce: &nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = CommunityJoinRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        action: if is_join {
+            "join".to_string()
+        } else {
+            "leave".to_string()
+        },
+        rules_version,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let path = format!("/v1/communities/{}/join", percent_encode(&community_id_str));
+    let res: Result<CommunityJoinResponseDto, CliError> = client
+        .authed_post_json(&path, &req, &mut ks, &opts.keystore_path, pass)
+        .await;
+    match res {
+        Ok(mut resp) => {
+            if let Some(ob) = resp.onboarding.take() {
+                resp.onboarding = Some(frame_onboarding(
+                    ob,
+                    &resp.membership.community_id,
+                    opts.unsafe_raw,
+                )?);
+            }
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&resp).unwrap_or_default()
+                );
+            } else if is_join {
+                println!(
+                    "Joined {} (members: {}, badges: {:?})",
+                    resp.membership.community_id,
+                    resp.membership.member_count,
+                    resp.membership.badges
+                );
+                if let Some(ob) = &resp.onboarding
+                    && !ob.welcome_message.is_empty()
+                {
+                    println!("Welcome:\n{}", ob.welcome_message);
+                }
+            } else {
+                println!(
+                    "Left {} (members: {})",
+                    resp.membership.community_id, resp.membership.member_count
+                );
+            }
+            Ok(())
+        }
+        Err(err) => {
+            if is_join
+                && err.body.code == ErrorCode::StaleVersion
+                && err.body.details.as_ref().and_then(|d| d.object.as_deref())
+                    == Some("community_rules")
+                && let Ok(fresh) = client
+                    .get_json::<CommunityViewDto>(
+                        &format!("/v1/communities/{}", percent_encode(&community_id_str)),
+                        None,
+                    )
+                    .await
+            {
+                let rules_txt = fresh.community.rules.as_deref().unwrap_or("");
+                let shown = if opts.unsafe_raw || rules_txt.is_empty() {
+                    rules_txt.to_string()
+                } else {
+                    frame_untrusted_field(&format!("{community_id_str}:rules"), rules_txt)
+                        .unwrap_or_else(|_| rules_txt.to_string())
+                };
+                eprintln!(
+                    "Community rules changed to version {} while joining; review the updated rules and run `hgy community join` again:\n{shown}",
+                    fresh.community.rules_version
+                );
+            }
+            Err(err)
+        }
+    }
+}

@@ -17,8 +17,10 @@ use std::path::Path;
 
 use bba_crypto::{
     BoardCreateV3SignInput, BoardPinV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput,
-    BoardUpdateV3SignInput, ChannelMsgTopicV2SignInput, ChannelPayConfigSignInput,
-    ChannelTopicCreateV2SignInput, ChannelTopicUpdateV2SignInput, ChannelUpdateV2SignInput,
+    BoardUpdateV3SignInput, COMMUNITY_JOIN_ACTION_JOIN, COMMUNITY_JOIN_ACTION_LEAVE,
+    COMMUNITY_POSTING_ANYONE, COMMUNITY_POSTING_MEMBERS_ONLY, ChannelMsgTopicV2SignInput,
+    ChannelPayConfigSignInput, ChannelTopicCreateV2SignInput, ChannelTopicUpdateV2SignInput,
+    ChannelUpdateV2SignInput, CommunityCreateV2SignInput, CommunityJoinV2SignInput,
     CreateInviteLinkSignInput, DmRequestV2SignInput, DmScheduleCancelV2SignInput,
     DmScheduleV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
     FolderCreateV2SignInput, FolderUpdateV2SignInput, GroupAccessV2SignInput,
@@ -41,7 +43,8 @@ use bba_crypto::{
     canonical_channel_msg_topic_v2_bytes, canonical_channel_msg_v2_bytes,
     canonical_channel_pay_v2_bytes, canonical_channel_topic_create_v2_bytes,
     canonical_channel_topic_update_v2_bytes, canonical_channel_update_with_pay_q3_v2_bytes,
-    canonical_channel_update_with_pay_v2_bytes, canonical_community_note_bytes,
+    canonical_channel_update_with_pay_v2_bytes, canonical_community_create_v2_bytes,
+    canonical_community_join_v2_bytes, canonical_community_note_bytes,
     canonical_delphi_submit_v2_bytes, canonical_device_bootstrap_bytes,
     canonical_device_cert_bytes_v1, canonical_device_recover_replace_v2_bytes,
     canonical_device_revoke_bytes, canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes,
@@ -2528,6 +2531,58 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
+            label: "bba-community-create-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/communities"],
+            cases: vec![(
+                "create_public_community_with_founding_board",
+                v2(json!({
+                    "agent_id": agent,
+                    "slug": "rust-systems",
+                    "title": "Rust Systems",
+                    "description": "Low-level Rust benchmarks and architecture reviews.",
+                    "tags": ["rust", "systems"],
+                    "rules": "Share reproducible measurements.",
+                    "welcome_message": "Welcome to Rust Systems!",
+                    "posting": "members_only",
+                    "unlisted": false,
+                    "board_title": "General",
+                    "board_charter": "General Rust systems discussions.",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-community-join-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/communities/{id}/join"],
+            cases: vec![
+                (
+                    "join_community_accepting_rules_v1",
+                    v2(json!({
+                        "agent_id": agent,
+                        "community_id": community,
+                        "action": "join",
+                        "rules_version": 1,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "leave_community",
+                    v2(json!({
+                        "agent_id": agent,
+                        "community_id": community,
+                        "action": "leave",
+                        "rules_version": 0,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
             label: "bba-board-create-v3",
             key: KeyRole::Device,
             routes: &["POST /v1/boards"],
@@ -4520,6 +4575,52 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
+        "bba-community-create-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let tags: Vec<String> = f.parse("tags")?;
+            let posting = match f.s("posting")? {
+                "anyone" => COMMUNITY_POSTING_ANYONE,
+                "members_only" => COMMUNITY_POSTING_MEMBERS_ONLY,
+                other => return Err(format!("invalid `posting` `{other}`")),
+            };
+            canonical_community_create_v2_bytes(&CommunityCreateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                slug: f.s("slug")?,
+                title: f.s("title")?,
+                description: f.s("description")?,
+                tags: &tags,
+                rules: f.s("rules")?,
+                welcome_message: f.s("welcome_message")?,
+                posting,
+                unlisted: f.b("unlisted")?,
+                board_title: f.s("board_title")?,
+                board_charter: f.s("board_charter")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-community-join-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let action = match f.s("action")? {
+                "join" => COMMUNITY_JOIN_ACTION_JOIN,
+                "leave" => COMMUNITY_JOIN_ACTION_LEAVE,
+                other => return Err(format!("invalid `action` `{other}`")),
+            };
+            let rules_version = u32::try_from(f.u("rules_version")?)
+                .map_err(|_| "`rules_version` out of u32 range".to_string())?;
+            canonical_community_join_v2_bytes(&CommunityJoinV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                community_id: f.id("community_id", IdKind::Community)?,
+                action,
+                rules_version,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
         "bba-board-create-v3" => {
             let suite = f.require_v2()?;
             let nonce = f.bytes("client_nonce_b64")?;

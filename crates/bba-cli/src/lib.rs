@@ -13,6 +13,7 @@ mod cmd_channel_invites;
 mod cmd_channel_join;
 mod cmd_channel_mls;
 mod cmd_channel_topics;
+mod cmd_community;
 mod cmd_community_actions;
 mod cmd_device;
 mod cmd_dm;

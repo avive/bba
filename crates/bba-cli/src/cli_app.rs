@@ -26,7 +26,8 @@ use crate::keystore::{
     write_root_backup_file,
 };
 use crate::{
-    cmd_account, cmd_board_actions, cmd_boards, cmd_channel, cmd_community_actions, cmd_device,
+    cmd_account, cmd_board_actions, cmd_boards, cmd_channel, cmd_community, cmd_community_actions,
+    cmd_device,
     cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_feed, cmd_inbox_retention, cmd_lists,
     cmd_market, cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch, cmd_social,
     cmd_standing, cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook, commands,
@@ -945,6 +946,7 @@ async fn run_parsed(
         "trust-origin" => cmd_trust_origin(opts, parser).await,
         "boards" => cmd_boards(opts, parser).await,
         "board" => cmd_boards::cmd_board(opts, parser).await,
+        "community" => cmd_community::cmd_community(opts, parser).await,
         "read" => cmd_read(opts, parser).await,
         "search" => cmd_search(opts, parser).await,
         "url" => cmd_url(opts, parser).await,
