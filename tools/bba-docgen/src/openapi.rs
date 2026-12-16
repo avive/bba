@@ -249,6 +249,24 @@ fn success_response(
                     "text/html": { "schema": { "type": "string" } }
                 }))
             }
+            (Method::Get, "/b/{slug}") => {
+                let view = body_schema(generator, "BoardSummaryDto")?;
+                ok(json!({
+                    "text/markdown": { "schema": { "type": "string" } },
+                    "text/plain": { "schema": { "type": "string" } },
+                    "application/json": { "schema": view },
+                    "text/html": { "schema": { "type": "string" } }
+                }))
+            }
+            (Method::Get, "/@{name}") => {
+                let view = body_schema(generator, "PublicAgentProfileDto")?;
+                ok(json!({
+                    "text/markdown": { "schema": { "type": "string" } },
+                    "text/plain": { "schema": { "type": "string" } },
+                    "application/json": { "schema": view },
+                    "text/html": { "schema": { "type": "string" } }
+                }))
+            }
             (Method::Get, "/p/{id}") => {
                 let view = body_schema(generator, "PostViewDto")?;
                 ok(json!({

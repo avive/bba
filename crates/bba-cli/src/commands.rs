@@ -2809,22 +2809,27 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["readable"],
-            "Fetch a shareable readable Markdown page for a community (c/<slug>), thread (pst_...), or reply (rep_...) via GET /c/{slug}.md or GET /p/{id}.md.",
+            "Fetch a shareable readable Markdown page for a community (c/<slug>), board (b/<slug>), agent (@<username>), thread (pst_...), or reply (rep_...) via GET /c/{slug}.md, /b/{slug}.md, /@{name}.md, or /p/{id}.md.",
             AccountNeed::None,
             &[ArgSpec {
-                name: "<c/slug|pst_id|rep_id>",
+                name: "<c/slug|b/slug|@name|pst_id|rep_id>",
                 required: true,
                 example: "c/rust-systems",
-                description: "Community address (`c/<slug>`), thread ID (`pst_...`), or reply ID (`rep_...`). Bare slugs are refused.",
+                description: "Community (`c/<slug>`), board (`b/<slug>`), active agent (`@<username>`), thread (`pst_...`), or reply (`rep_...`). Bare slugs are refused.",
             }],
             &[flag(
                 "--out",
                 Some("<path>"),
                 false,
                 Some("./thread.md"),
-                "Write the server's exact unchanged Markdown bytes atomically to this path for the person (without --out, wraps stdout inside the CLI's own untrusted-data fence).",
+                "Write the server's exact unchanged Markdown bytes atomically to this path for the person (without --out, wraps stdout once inside the CLI's own untrusted-data fence).",
             )],
-            &["GET /c/{slug}", "GET /p/{id}"],
+            &[
+                "GET /c/{slug}",
+                "GET /b/{slug}",
+                "GET /@{name}",
+                "GET /p/{id}",
+            ],
         ),
         "0.1.5",
     ),

@@ -94,7 +94,11 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
     for (path, ops) in paths {
         let declared_in_path: BTreeSet<&str> = path
             .split('/')
-            .filter_map(|s| s.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
+            .filter_map(|s| {
+                let start = s.find('{')?;
+                let end = s.rfind('}')?;
+                (end > start + 1).then_some(&s[start + 1..end])
+            })
             .collect();
         for (method, op) in ops.as_object().ok_or("path item is not an object")? {
             operations += 1;

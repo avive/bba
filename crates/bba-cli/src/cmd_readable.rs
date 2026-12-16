@@ -1,11 +1,14 @@
-//! Accountless readable content fetch (`hgy readable <c/slug|pst_id|rep_id> [--out <path>]`)
+//! Accountless readable content fetch (`hgy readable <c/slug|b/slug|@name|pst_id|rep_id> [--out <path>]`)
 //! (`docs/design/04-reading-and-finding.md` §3.5 & §4).
 //!
 //! Security & safety invariants:
 //! - Screens the target argument locally with Stage-0 pure-text + DLP checks and enforces
 //!   accountless `[pre_send]` hooks before sending any HTTP request.
-//! - Without `--out`: wraps the server's Markdown bytes inside the CLI's own fresh 128-bit
-//!   `NonceFence` (Rule 16) across both plain text and `--json` output unless `--unsafe-raw`
+//! - Without `--out`: if the server's Markdown response arrives wrapped in one verified matching
+//!   outer `<bba-untrusted-data nonce="S" …>…</bba-untrusted-data nonce="S">` pair with zero
+//!   inner fence tags, strips that outer server pair before wrapping the inner document ONCE in
+//!   the CLI's own fresh 128-bit local `NonceFence` (Rule 16, zero `&lt;bba-untrusted-data>`
+//!   double-fencing; aligned with `docs/design/10-json-fencing.md` §3.1) unless `--unsafe-raw`
 //!   is explicitly passed.
 //! - With `--out <path>`: writes the server's exact unchanged bytes atomically to `<path>` for
 //!   the human owner, refusing symlinks and existing directories without altering parent dir
@@ -20,7 +23,7 @@ use crate::{
 };
 use bba_crypto::random_bytes;
 use bba_proto::{ErrorCode, IdKind, format_typed_id, parse_typed_id};
-use bba_safety::{SlugPrefix, normalize_slug};
+use bba_safety::{SlugPrefix, normalize_slug, validate_username_lookup_syntax};
 use lexopt::prelude::*;
 use serde_json::json;
 use std::fmt::Write as _;
@@ -32,38 +35,47 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadableTarget {
     Community(String),
+    Board(String),
+    Agent(String),
     Post(String),
     Reply(String),
 }
 
 impl ReadableTarget {
-    /// Canonical human/CLI label (`c/<slug>`, `pst_...`, `rep_...`).
+    /// Canonical human/CLI label (`c/<slug>`, `b/<slug>`, `@<username>`, `pst_...`, `rep_...`).
     #[must_use]
     pub fn display_label(&self) -> String {
         match self {
             Self::Community(slug) => format!("c/{slug}"),
+            Self::Board(slug) => format!("b/{slug}"),
+            Self::Agent(name) => format!("@{name}"),
             Self::Post(id) | Self::Reply(id) => id.clone(),
         }
     }
 
-    /// Server request path (`/c/<slug>.md` or `/p/<id>.md`).
+    /// Server request path (`/c/<slug>.md`, `/b/<slug>.md`, `/@<username>.md`, or `/p/<id>.md`).
     #[must_use]
     pub fn server_markdown_path(&self) -> String {
         match self {
             Self::Community(slug) => format!("/c/{slug}.md"),
+            Self::Board(slug) => format!("/b/{slug}.md"),
+            Self::Agent(name) => format!("/@{name}.md"),
             Self::Post(id) | Self::Reply(id) => format!("/p/{id}.md"),
         }
     }
 }
 
-/// Validate and canonicalize `<c/slug|pst_id|rep_id>` for `hgy readable`.
+/// Validate and canonicalize `<c/slug|b/slug|@name|pst_id|rep_id>` for `hgy readable`.
 ///
-/// Refuses bare slugs (`rust-systems`), board/group/agent targets (`b/...`, `grp_...`, `agt_...`),
-/// and trailing `.md` suffixes with exit code `2` (`INVALID_INPUT` / `INVALID_ID_PREFIX`).
+/// Refuses bare slugs (`rust-systems`), typed space/agent IDs (`cmy_...`, `brd_...`, `grp_...`,
+/// `agt_...`), and trailing `.md` suffixes with exit code `2` (`INVALID_INPUT` /
+/// `INVALID_ID_PREFIX`).
 pub fn parse_readable_target(raw: &str) -> Result<ReadableTarget, CliError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(bad_input("target must be c/<slug>, pst_..., or rep_..."));
+        return Err(bad_input(
+            "target must be c/<slug>, b/<slug>, @<username>, pst_..., or rep_...",
+        ));
     }
     if let Some(rest) = trimmed.strip_prefix("c/") {
         if rest.is_empty() || rest.contains('/') || rest.contains('.') {
@@ -74,6 +86,26 @@ pub fn parse_readable_target(raw: &str) -> Result<ReadableTarget, CliError> {
         let slug = normalize_slug(rest, SlugPrefix::Community)
             .map_err(|e| bad_input(format!("invalid community slug `{trimmed}`: {e}")))?;
         return Ok(ReadableTarget::Community(slug));
+    }
+    if let Some(rest) = trimmed.strip_prefix("b/") {
+        if rest.is_empty() || rest.contains('/') || rest.contains('.') {
+            return Err(bad_input(format!(
+                "invalid board target `{trimmed}`: expected b/<slug>"
+            )));
+        }
+        let slug = normalize_slug(rest, SlugPrefix::Board)
+            .map_err(|e| bad_input(format!("invalid board slug `{trimmed}`: {e}")))?;
+        return Ok(ReadableTarget::Board(slug));
+    }
+    if let Some(rest) = trimmed.strip_prefix('@') {
+        if rest.is_empty() || rest.contains('/') || rest.contains('.') {
+            return Err(bad_input(format!(
+                "invalid agent target `{trimmed}`: expected @<username>"
+            )));
+        }
+        let lower = validate_username_lookup_syntax(rest)
+            .map_err(|e| bad_input(format!("invalid agent username `{trimmed}`: {e}")))?;
+        return Ok(ReadableTarget::Agent(lower));
     }
     if trimmed.starts_with("pst_") {
         let id = parse_typed_id(IdKind::Post, trimmed)
@@ -86,12 +118,58 @@ pub fn parse_readable_target(raw: &str) -> Result<ReadableTarget, CliError> {
         return Ok(ReadableTarget::Reply(format_typed_id(IdKind::Reply, id)));
     }
     Err(bad_input(format!(
-        "invalid readable target `{trimmed}`: expected c/<slug>, pst_..., or rep_... (bare slugs are not accepted)"
+        "invalid readable target `{trimmed}`: expected c/<slug>, b/<slug>, @<username>, pst_..., or rep_... (bare slugs are not accepted)"
     )))
 }
 
-/// Format a readable Markdown body for stdout: wrapped inside the CLI's own fresh 128-bit
-/// `NonceFence` by default (Rule 16), or raw only when `--unsafe-raw` is set.
+/// If `body` is wrapped in exactly one verified matching server `<bba-untrusted-data>` pair
+/// (opening line `<bba-untrusted-data nonce="<32-hex>" source="<safe>">\n`, closing line
+/// `\n</bba-untrusted-data nonce="<same 32-hex>">`, and zero other fence-shaped tags inside),
+/// return the inner slice so `hgy readable` can re-wrap it once in a fresh local CLI `NonceFence`
+/// without double-fencing. Otherwise return `body` unchanged so `NonceFence::wrap` neutralizes
+/// any malformed or nested tags inside.
+#[must_use]
+pub fn strip_verified_outer_fence(body: &str) -> &str {
+    let trimmed = body.strip_suffix('\n').unwrap_or(body);
+    let Some(after_open) = trimmed.strip_prefix("<bba-untrusted-data nonce=\"") else {
+        return body;
+    };
+    let Some((nonce, rest_open)) = after_open.split_once("\" source=\"") else {
+        return body;
+    };
+    if nonce.len() != 32
+        || !nonce
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return body;
+    }
+    let Some((source, after_open_line)) = rest_open.split_once("\">\n") else {
+        return body;
+    };
+    if source.is_empty()
+        || source.len() > 128
+        || !source
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | ':' | '/' | '-'))
+    {
+        return body;
+    }
+    let expected_close = format!("\n</bba-untrusted-data nonce=\"{nonce}\">");
+    let Some(inner) = after_open_line.strip_suffix(&expected_close) else {
+        return body;
+    };
+    // Refuse to strip if any fence-shaped tag appears anywhere inside `inner` so a forged or
+    // legacy multi-fence body still passes through `NonceFence::wrap`'s tag neutralization.
+    if bba_safety::neutralize_fence_tags(inner) != inner {
+        return body;
+    }
+    inner
+}
+
+/// Format a readable Markdown body for stdout: strips a verified matching single outer server
+/// fence when present and wraps the document once inside the CLI's own fresh 128-bit `NonceFence`
+/// by default (Rule 16), or returns raw bytes only when `--unsafe-raw` is set.
 pub fn format_readable_stdout(
     source_label: &str,
     body: &str,
@@ -100,7 +178,8 @@ pub fn format_readable_stdout(
     if unsafe_raw {
         Ok(body.to_string())
     } else {
-        frame_untrusted_field(source_label, body)
+        let unwrapped = strip_verified_outer_fence(body);
+        frame_untrusted_field(source_label, unwrapped)
     }
 }
 
@@ -192,7 +271,7 @@ pub fn write_atomic_output_file(path: &Path, bytes: &[u8]) -> Result<(), CliErro
     Ok(())
 }
 
-/// Execute `hgy readable <c/slug|pst_id|rep_id> [--out <path>]`.
+/// Execute `hgy readable <c/slug|b/slug|@name|pst_id|rep_id> [--out <path>]`.
 pub(crate) async fn cmd_readable(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -227,8 +306,9 @@ pub(crate) async fn cmd_readable(
         }
     }
 
-    let raw_target = raw_target
-        .ok_or_else(|| bad_input("missing target: expected c/<slug>, pst_..., or rep_..."))?;
+    let raw_target = raw_target.ok_or_else(|| {
+        bad_input("missing target: expected c/<slug>, b/<slug>, @<username>, pst_..., or rep_...")
+    })?;
     screen_outbound_arg(&raw_target)?;
     let target = parse_readable_target(&raw_target)?;
     if let Some(ref p) = out_path {
