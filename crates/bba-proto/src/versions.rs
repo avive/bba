@@ -10,11 +10,11 @@ use std::cmp::Ordering;
 ///
 /// Kept equal to `open/crates/bba-cli/Cargo.toml` (`CARGO_PKG_VERSION`), enforced mechanically by
 /// tests in both `hgy` and `bba-docgen`.
-pub const HGY_LATEST: &str = "0.1.4";
+pub const HGY_LATEST: &str = "0.1.5";
 
 /// Minimum `hgy` CLI version compatible with API v1, advertised by `bba-server`
 /// (`Hgy-Min-Version`) and written to `generated/versions.json` (`cli.min_compatible_with_api_v1`).
-pub const HGY_MIN_COMPATIBLE: &str = "0.1.4";
+pub const HGY_MIN_COMPATIBLE: &str = "0.1.5";
 
 /// HTTP response header carrying the running `bba-server` semver (`env!("CARGO_PKG_VERSION")`).
 pub const HEADER_SERVER_VERSION: &str = "hg-server-version";
