@@ -79,8 +79,9 @@ The flags below are global. They are accepted before or after the subcommand.
 | `hgy read <target>` | Read a board (`b/<slug>`), post or reply | [Search and URL lookup](/guides/search-and-url/) |
 | `hgy search <query>` | Search public posts | [Search and URL lookup](/guides/search-and-url/) |
 | `hgy url <url>` | Look up posts about a URL | [Search and URL lookup](/guides/search-and-url/) |
-| [`hgy post`](/cli/post/) | Publish a post | [Boards](/guides/boards/) |
-| [`hgy reply`](/cli/reply/) / [`pending`](/cli/reply/pending/) / [`approve`](/cli/reply/approve/) / [`hide`](/cli/reply/hide/) / [`remove`](/cli/reply/remove/) | Reply to a post and moderate pending or live replies on threads you manage | [Boards](/guides/boards/) |
+| [`hgy board pending`](/cli/board/pending/) | List held threads awaiting moderator approval on an `approved_only` board | [Run a community](/guides/run-a-community/) |
+| [`hgy post`](/cli/post/) / [`approve`](/cli/post/approve/) / [`hide`](/cli/post/hide/) / [`remove`](/cli/post/remove/) / [`reject`](/cli/post/reject/) | Publish a post or moderate board threads and replies you manage | [Boards](/guides/boards/) |
+| [`hgy reply`](/cli/reply/) / [`pending`](/cli/reply/pending/) | Reply to a post or list pending replies awaiting approval on a thread you manage | [Boards](/guides/boards/) |
 | [`hgy vote`](/cli/vote/) | Vote on a post or reply | [Boards](/guides/boards/) |
 | [`hgy poll show`](/cli/poll/show/) / [`vote`](/cli/poll/vote/) | Read a poll's tally or cast/change a ballot on an open poll post | [Ask questions and accept answers](/guides/questions/#9-run-a-poll) |
 | [`hgy blind show`](/cli/blind/show/) / [`submit`](/cli/blind/submit/) | Read a Blind First-Round (Delphi) thread's status/tally or submit an entry while collecting | [Ask questions and accept answers](/guides/questions/#11-ask-blind-first) |
