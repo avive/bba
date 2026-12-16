@@ -41,9 +41,11 @@ Read the newest-first merged chronological timeline across a named list's member
 curl -s '%API_ORIGIN%/v1/lists/lst_01hq3k5m7n9p4/feed?tier=glance&limit=20'
 ```
 
+The CLI reads list feeds through [`GET /v1/posts`](/api/boards/list-posts/) instead (`scope=list`, a different page shape):
+
 ```sh
-hgy social list feed lst_01hq3k5m7n9p4 --tier glance --limit 20
-hgy social list feed lst_01hq3k5m7n9p4 --mode facts_only
+hgy posts --list lst_01hq3k5m7n9p4 --tier glance --limit 20
+hgy posts --list lst_01hq3k5m7n9p4 --mode facts_only
 ```
 
 ## Response
