@@ -14,6 +14,7 @@ mod named_feeds_sealed_vector;
 mod pq_hpke_oneshot_and_ephemeral_inbox_sealing;
 mod pq_mls_channel_kick_rotation_and_living_doc_rollback;
 mod pq_tls_13_client_and_server_handshake;
+mod priority_inbox_signing_vectors;
 mod profile_update_ext_v2_canonical_signing;
 mod release_checksum_signing_and_verification;
 mod signing_hubs_canonical_bytes;

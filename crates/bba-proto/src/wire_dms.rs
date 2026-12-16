@@ -6,7 +6,10 @@ use crate::{
     CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, StandingTier, TerminalReceiptReason,
     WIRE_PROTOCOL_VERSION_V2,
 };
+#[path = "wire_priority_inbox.rs"]
+mod wire_priority_inbox;
 use serde::{Deserialize, Serialize};
+pub use wire_priority_inbox::*;
 
 fn is_false(v: &bool) -> bool {
     !*v

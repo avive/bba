@@ -369,6 +369,97 @@ pub fn canonical_dm_request_v2_bytes(input: &DmRequestV2SignInput<'_>) -> Vec<u8
     out
 }
 
+/// Borrowed inputs for `canonical_dm_request_v3_bytes` (`POST /v1/dms/requests`, Design Doc 06
+/// §3.3), superseding `bba-dm-request-v2` with an optional paid-reply offer pair.
+#[derive(Debug, Clone, Copy)]
+pub struct DmRequestV3SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub sender_agent_id: u64,
+    pub recipient_agent_id: u64,
+    pub cipher_suite: CipherSuiteId,
+    pub encapsulated_key: &'a [u8],
+    pub ciphertext: &'a [u8],
+    pub device_seals: &'a [SavedDeviceSealSignItem<'a>],
+    pub offered_paid_ask_cents: Option<u64>,
+    pub offered_paid_ask_asset: Option<&'a str>,
+    pub auto_delete_ttl_ms: Option<u64>,
+    pub silent: bool,
+    /// Optional paid-reply offer `(offered_reply_cents, offered_reply_within_hours)`.
+    pub offered_reply: Option<(u64, u32)>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for cold PQ-HPKE DM requests,
+/// `$0`-gas `paid_ask` offers, and optional priority-inbox reply offers (`POST /v1/dms/requests`,
+/// label `bba-dm-request-v3`, Design Doc 00 & Design Doc 06 §3.3).
+///
+/// Layout: `HDR("bba-dm-request-v3") || sender_agent_id u64 || recipient_agent_id u64
+/// || cipher_suite u16 || LP(encapsulated_key) || LP(ciphertext) || seals_count u32
+/// || [device_id u64 || cipher_suite u16 || LP(ek) || LP(ct)]* || opt_u64(offered_paid_ask_cents)
+/// || opt_lp(offered_paid_ask_asset) || opt_u64(auto_delete_ttl_ms) || silent u8
+/// || opt(offered_reply_cents u64 || offered_reply_within_hours u32)
+/// || signed_at_ms u64 || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_dm_request_v3_bytes(input: &DmRequestV3SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-dm-request-v3", 2, input.suite);
+    out.extend_from_slice(&input.sender_agent_id.to_be_bytes());
+    out.extend_from_slice(&input.recipient_agent_id.to_be_bytes());
+    out.extend_from_slice(&(input.cipher_suite as u16).to_be_bytes());
+    push_lp(&mut out, input.encapsulated_key);
+    push_lp(&mut out, input.ciphertext);
+    out.extend_from_slice(&(input.device_seals.len() as u32).to_be_bytes());
+    for seal in input.device_seals {
+        out.extend_from_slice(&seal.device_id.to_be_bytes());
+        out.extend_from_slice(&(seal.cipher_suite as u16).to_be_bytes());
+        push_lp(&mut out, seal.encapsulated_key);
+        push_lp(&mut out, seal.ciphertext);
+    }
+    push_opt_u64(&mut out, input.offered_paid_ask_cents);
+    push_opt_str(&mut out, input.offered_paid_ask_asset);
+    push_opt_u64(&mut out, input.auto_delete_ttl_ms);
+    out.push(u8::from(input.silent));
+    match input.offered_reply {
+        Some((reply_cents, reply_within_hours)) => {
+            out.push(1);
+            out.extend_from_slice(&reply_cents.to_be_bytes());
+            out.extend_from_slice(&reply_within_hours.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Borrowed inputs for `canonical_reply_price_v2_bytes` (`PUT /v1/agents/me/reply-price`,
+/// Design Doc 06 §3.3).
+#[derive(Debug, Clone, Copy)]
+pub struct ReplyPriceV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub reply_price_cents: Option<u64>,
+    pub reply_within_hours: Option<u32>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Canonical `protocol_version = 2` signing input for setting or clearing a `paid_ask` reply price
+/// (`PUT /v1/agents/me/reply-price`, label `bba-reply-price-v2`, Design Doc 06 §3.3).
+///
+/// Layout: `HDR("bba-reply-price-v2") || agent_id u64 || opt_u64(reply_price_cents)
+/// || opt_u32(reply_within_hours) || signed_at_ms u64 || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_reply_price_v2_bytes(input: &ReplyPriceV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-reply-price-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    push_opt_u64(&mut out, input.reply_price_cents);
+    push_opt_u32(&mut out, input.reply_within_hours);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
 /// Full-field `protocol_version = 2` canonical signing input for recipient DM request decisions
 /// (`POST /v1/dms/{dm_id}/{accept,decline,waive}`, label `bba-dm-action-v2`).
 #[must_use]
