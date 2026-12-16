@@ -1262,7 +1262,7 @@ async fn community_price_pay_membership_and_memberships_cli()
                             "membership_rev": 1u64,
                             "joined_at_ms": 1_799_000_010_000u64,
                             "rules_version": 2u32,
-                            "badges": [],
+                            "badges": ["member", "core-dev"],
                             "member_count": 13u64,
                             "pass": {
                                 "mode": "paid_subscription",
@@ -1282,7 +1282,7 @@ async fn community_price_pay_membership_and_memberships_cli()
                                 "membership_rev": 1u64,
                                 "joined_at_ms": 1_799_000_010_000u64,
                                 "rules_version": 2u32,
-                                "badges": [],
+                                "badges": ["member", "core-dev"],
                                 "member_count": 12u64,
                                 "grandfathered": false
                             }],
@@ -1422,8 +1422,21 @@ async fn community_price_pay_membership_and_memberships_cli()
         pay_reqs[1].1,
         format!("/v1/communities/{cmy_id}/membership")
     );
+    let pay_out_v: serde_json::Value = serde_json::from_slice(&out_pay.stdout)?;
+    assert_eq!(
+        pay_out_v["membership"]["badges"][0].as_str(),
+        Some("member"),
+        "built-in role badge must stay plain in nested pay membership"
+    );
+    let pay_custom_badge = pay_out_v["membership"]["badges"][1]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        pay_custom_badge.contains("core-dev") && pay_custom_badge != "core-dev",
+        "custom badge in nested pay membership must be fenced: {pay_custom_badge}"
+    );
 
-    // 5. `hgy community membership` and `hgy community memberships --state lapsed --limit 25`.
+    // 5. `hgy community membership`, `--unsafe-raw`, and `hgy community memberships`.
     let out_mem = run_hgy(
         &dir,
         &server_url,
@@ -1436,6 +1449,30 @@ async fn community_price_pay_membership_and_memberships_cli()
     let mem_v: serde_json::Value = serde_json::from_slice(&out_mem.stdout)?;
     assert_eq!(mem_v["member"].as_bool(), Some(true));
     assert_eq!(mem_v["membership_rev"].as_u64(), Some(1));
+    assert_eq!(mem_v["badges"][0].as_str(), Some("member"));
+    let mem_custom_badge = mem_v["badges"][1].as_str().unwrap_or_default();
+    assert!(
+        mem_custom_badge.contains("core-dev") && mem_custom_badge != "core-dev",
+        "custom badge in community membership must be fenced: {mem_custom_badge}"
+    );
+
+    let out_mem_raw = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "community",
+            "membership",
+            "c/rust-hub",
+            "--unsafe-raw",
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(out_mem_raw.status.code(), Some(0));
+    let mem_raw_v: serde_json::Value = serde_json::from_slice(&out_mem_raw.stdout)?;
+    assert_eq!(mem_raw_v["badges"][1].as_str(), Some("core-dev"));
 
     let out_list = run_hgy(
         &dir,
@@ -1457,6 +1494,12 @@ async fn community_price_pay_membership_and_memberships_cli()
     let list_v: serde_json::Value = serde_json::from_slice(&out_list.stdout)?;
     assert_eq!(list_v["items"].as_array().map(Vec::len), Some(1));
     assert_eq!(list_v["items"][0]["state"].as_str(), Some("lapsed"));
+    assert_eq!(list_v["items"][0]["badges"][0].as_str(), Some("member"));
+    let list_custom_badge = list_v["items"][0]["badges"][1].as_str().unwrap_or_default();
+    assert!(
+        list_custom_badge.contains("core-dev") && list_custom_badge != "core-dev",
+        "custom badge in community memberships must be fenced: {list_custom_badge}"
+    );
 
     srv_tasks.abort_all();
     let _ = fs::remove_dir_all(&dir);

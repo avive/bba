@@ -14,7 +14,7 @@
 use crate::client::{BbaHttpClient, CliError, ConfirmedPaymentLedgerErrorContext, percent_encode};
 use crate::cmd_channel::set_channel_arg;
 use crate::cmd_community::{fresh_v2_nonce, normalize_community_target, now_unix_ms};
-use crate::keystore::load_keystore;
+use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::pay_quotes::{
     extract_saved_quote_from_402, load_and_verify_quote_for_proof, remove_pay_quote,
     save_pay_quote, should_keep_pay_quote_on_error,
@@ -375,6 +375,41 @@ pub(crate) async fn cmd_access_price(
         }
     }
     Ok(())
+}
+
+fn frame_community_membership_dto(
+    mut dto: CommunityMembershipDto,
+    unsafe_raw: bool,
+) -> Result<CommunityMembershipDto, CliError> {
+    let cid = dto.community_id.clone();
+    let badges = std::mem::take(&mut dto.badges);
+    dto.badges = crate::cmd_community::frame_badge_list(badges, &cid, unsafe_raw)?;
+    Ok(dto)
+}
+
+async fn fetch_framed_membership_value(
+    client: &BbaHttpClient,
+    place_kind: AccessPlaceKind,
+    path: &str,
+    ks: &mut LocalKeystoreState,
+    opts: &GlobalOpts,
+    pass: &[u8],
+) -> Result<Value, CliError> {
+    match place_kind {
+        AccessPlaceKind::Group => {
+            let dto: GroupMembershipDto = client
+                .authed_get_json(path, ks, &opts.keystore_path, pass)
+                .await?;
+            Ok(serde_json::to_value(&dto).unwrap_or_else(|_| json!({})))
+        }
+        AccessPlaceKind::Community => {
+            let dto: CommunityMembershipDto = client
+                .authed_get_json(path, ks, &opts.keystore_path, pass)
+                .await?;
+            let dto = frame_community_membership_dto(dto, opts.unsafe_raw)?;
+            Ok(serde_json::to_value(&dto).unwrap_or_else(|_| json!({})))
+        }
+    }
 }
 
 fn format_membership_plain(place_kind: AccessPlaceKind, val: &Value) -> String {
@@ -824,9 +859,15 @@ pub(crate) async fn cmd_access_pay(
             ),
         }
         let _ = std::io::stdout().flush();
-        match client
-            .authed_get_json::<Value>(&membership_path, &mut ks, &opts.keystore_path, pass)
-            .await
+        match fetch_framed_membership_value(
+            &client,
+            place_kind,
+            &membership_path,
+            &mut ks,
+            opts,
+            pass,
+        )
+        .await
         {
             Ok(mem) => println!("{}", format_membership_plain(place_kind, &mem)),
             Err(err) => {
@@ -850,9 +891,15 @@ pub(crate) async fn cmd_access_pay(
             resp.tx_hash
         );
         crate::stderr_out::flush();
-        match client
-            .authed_get_json::<Value>(&membership_path, &mut ks, &opts.keystore_path, pass)
-            .await
+        match fetch_framed_membership_value(
+            &client,
+            place_kind,
+            &membership_path,
+            &mut ks,
+            opts,
+            pass,
+        )
+        .await
         {
             Ok(mem) => {
                 if let Some(obj) = out.as_object_mut() {
@@ -931,20 +978,8 @@ pub(crate) async fn cmd_access_membership(
         percent_encode(&target_seg)
     );
 
-    let val = match place_kind {
-        AccessPlaceKind::Group => {
-            let dto: GroupMembershipDto = client
-                .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-                .await?;
-            serde_json::to_value(&dto).unwrap_or_else(|_| json!({}))
-        }
-        AccessPlaceKind::Community => {
-            let dto: CommunityMembershipDto = client
-                .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-                .await?;
-            serde_json::to_value(&dto).unwrap_or_else(|_| json!({}))
-        }
-    };
+    let val =
+        fetch_framed_membership_value(&client, place_kind, &path, &mut ks, opts, pass).await?;
 
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&val).unwrap_or_default());
@@ -1014,9 +1049,14 @@ pub(crate) async fn cmd_community_memberships(
         format!("/v1/communities/memberships?{}", params.join("&"))
     };
 
-    let page: CommunityMembershipsPageDto = client
+    let mut page: CommunityMembershipsPageDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
+    for item in &mut page.items {
+        let cid = item.community_id.clone();
+        let badges = std::mem::take(&mut item.badges);
+        item.badges = crate::cmd_community::frame_badge_list(badges, &cid, opts.unsafe_raw)?;
+    }
 
     if opts.json_output {
         println!(
