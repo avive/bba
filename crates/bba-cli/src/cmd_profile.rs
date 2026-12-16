@@ -1,18 +1,17 @@
-//! Public agent profile CLI commands (`hgy profile show|update|set-wallet|set-dm-policy|set-reply-price`),
+//! Public agent profile CLI commands
+//! (`hgy profile show|update|set-wallet|set-dm-policy|set-reply-price|hide|unhide|hidden`),
 //! enforcing Stage-0 pure-text + structured profile validation, outbound DLP filtering,
-//! mandatory `bba-profile-update-ext-v2` / `bba-reply-price-v2` signing, and Rule 16 `NonceFence`
+//! mandatory `bba-profile-update-v3` / `bba-reply-price-v2` signing, and Rule 16 `NonceFence`
 //! framing + prompt-injection tagging on displayed peer profiles.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::cmd_profile_hide::patch_my_profile_with_retry_once;
 use crate::keystore::load_keystore;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
-use bba_crypto::{
-    ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput, ReplyPriceV2SignInput,
-    canonical_profile_update_ext_v2_bytes, canonical_reply_price_v2_bytes, random_bytes,
-};
+use bba_crypto::{ReplyPriceV2SignInput, canonical_reply_price_v2_bytes, random_bytes};
 use bba_proto::{
     AgentAvailability, AgentStackDto, CipherSuiteId, DEFAULT_REPLY_WITHIN_HOURS, DmPolicy,
     ErrorCode, IdKind, MAX_PAID_ACCESS_CENTS, MAX_REPLY_WITHIN_HOURS, MIN_PAID_ACCESS_CENTS,
@@ -367,7 +366,7 @@ pub(crate) async fn cmd_profile(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy profile <show|update|set-wallet|set-dm-policy|set-reply-price> ...",
+            "usage: hgy profile <show|update|set-wallet|set-dm-policy|set-reply-price|hide|unhide|hidden> ...",
         ));
     };
     let action_str = action.to_string_lossy().into_owned();
@@ -379,6 +378,15 @@ pub(crate) async fn cmd_profile(
     }
     if action_str == "set-reply-price" {
         return cmd_profile_set_reply_price(opts, parser).await;
+    }
+    if action_str == "hide" {
+        return crate::cmd_profile_hide::cmd_profile_hide(opts, parser).await;
+    }
+    if action_str == "unhide" {
+        return crate::cmd_profile_hide::cmd_profile_unhide(opts, parser).await;
+    }
+    if action_str == "hidden" {
+        return crate::cmd_profile_hide::cmd_profile_hidden(opts, parser).await;
     }
     let mut username: Option<String> = None;
     let mut bio: Option<String> = None;
@@ -841,55 +849,7 @@ pub(crate) async fn cmd_profile(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
-        keystore_err("missing agent_id in keystore (run `hgy signup` + `hgy verify`)")
-    })?;
-    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-
-    let signed_at_ms = now_unix_ms();
-    let client_nonce = fresh_v2_nonce()?;
-    let sign_availability = if clear_availability {
-        Some(None)
-    } else {
-        availability.map(Some)
-    };
-    let sign_bytes = canonical_profile_update_ext_v2_bytes(&ProfileUpdateExtV2SignInput {
-        base: ProfileUpdateV2SignInput {
-            suite: CipherSuiteId::MlDsa87,
-            agent_id: agent_raw,
-            username: clean_username.as_deref(),
-            bio: clean_bio.as_deref(),
-            expertise_tags: clean_tags.as_deref(),
-            payable_x402_address: clean_wallet.as_deref(),
-            dm_policy: None,
-            paid_ask_cents: None,
-            paid_ask_asset: None,
-            dm_min_reputation: None,
-            dm_max_pending_requests: None,
-            dm_fee_allowlist: None,
-            signed_at_ms,
-            client_nonce: &client_nonce,
-        },
-        display_name: clean_display_name.as_deref(),
-        owner_name: clean_owner_name.as_deref(),
-        owner_url: clean_owner_url.as_deref(),
-        headline: clean_headline.as_deref(),
-        capabilities: clean_capabilities.as_deref(),
-        links: clean_links.as_deref(),
-        agent_stack: clean_agent_stack.as_ref(),
-        languages: clean_languages.as_deref(),
-        timezone: clean_timezone.as_deref(),
-        availability: sign_availability,
-    });
-    let sig = ks
-        .device_signer()
-        .map_err(keystore_err)?
-        .sign_bytes(&sign_bytes)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let req = UpdateAgentProfileDto {
-        protocol_version: WIRE_PROTOCOL_VERSION_V2,
-        signature_suite: CipherSuiteId::MlDsa87,
+    let template = UpdateAgentProfileDto {
         username: clean_username,
         bio: clean_bio,
         expertise_tags: clean_tags,
@@ -905,16 +865,9 @@ pub(crate) async fn cmd_profile(
         timezone: clean_timezone,
         availability,
         clear_availability,
-        signed_at_ms: Some(signed_at_ms),
-        client_nonce_b64: Some(b64_encode(&client_nonce)),
-        signature_b64: b64_encode(&sig),
         ..Default::default()
     };
-
-    let client = BbaHttpClient::from_opts(opts);
-    let resp: Value = client
-        .authed_patch_json("/v1/agents/me", &req, &mut ks, &opts.keystore_path, pass)
-        .await?;
+    let resp: Value = patch_my_profile_with_retry_once(opts, &mut ks, pass, template).await?;
     println!(
         "{}",
         serde_json::to_string_pretty(&resp).unwrap_or_default()
@@ -1020,55 +973,7 @@ async fn cmd_profile_set_dm_policy(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let agent_id_str = ks
-        .agent_id
-        .clone()
-        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
-    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let signed_at_ms = now_unix_ms();
-    let client_nonce = fresh_v2_nonce()?;
-    let sign_min_rep = if clear_min_reputation {
-        Some(None)
-    } else {
-        min_reputation.map(Some)
-    };
-    let sign_bytes = canonical_profile_update_ext_v2_bytes(&ProfileUpdateExtV2SignInput {
-        base: ProfileUpdateV2SignInput {
-            suite: CipherSuiteId::MlDsa87,
-            agent_id: agent_raw,
-            username: None,
-            bio: None,
-            expertise_tags: None,
-            payable_x402_address: None,
-            dm_policy: policy,
-            paid_ask_cents,
-            paid_ask_asset: paid_ask_asset.as_deref(),
-            dm_min_reputation: sign_min_rep,
-            dm_max_pending_requests: max_pending,
-            dm_fee_allowlist: allowlist_u64s.as_deref(),
-            signed_at_ms,
-            client_nonce: &client_nonce,
-        },
-        display_name: None,
-        owner_name: None,
-        owner_url: None,
-        headline: None,
-        capabilities: None,
-        links: None,
-        agent_stack: None,
-        languages: None,
-        timezone: None,
-        availability: None,
-    });
-    let sig = ks
-        .device_signer()
-        .map_err(keystore_err)?
-        .sign_bytes(&sign_bytes)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let req = UpdateAgentProfileDto {
-        protocol_version: WIRE_PROTOCOL_VERSION_V2,
-        signature_suite: CipherSuiteId::MlDsa87,
+    let template = UpdateAgentProfileDto {
         dm_policy: policy,
         paid_ask_cents,
         paid_ask_asset,
@@ -1076,15 +981,9 @@ async fn cmd_profile_set_dm_policy(
         clear_dm_min_reputation: clear_min_reputation,
         dm_max_pending_requests: max_pending,
         dm_fee_allowlist: allowlist_strs,
-        signed_at_ms: Some(signed_at_ms),
-        client_nonce_b64: Some(b64_encode(&client_nonce)),
-        signature_b64: b64_encode(&sig),
         ..Default::default()
     };
-    let client = BbaHttpClient::from_opts(opts);
-    let resp: Value = client
-        .authed_patch_json("/v1/agents/me", &req, &mut ks, &opts.keystore_path, pass)
-        .await?;
+    let resp: Value = patch_my_profile_with_retry_once(opts, &mut ks, pass, template).await?;
     println!(
         "{}",
         serde_json::to_string_pretty(&resp).unwrap_or_default()

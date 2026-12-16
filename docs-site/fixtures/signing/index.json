@@ -762,9 +762,9 @@
         "update_structured_profile",
         "clear_availability"
       ],
-      "file": "bba-profile-update-ext-v2.json",
+      "file": "bba-profile-update-v3.json",
       "key": "device",
-      "label": "bba-profile-update-ext-v2",
+      "label": "bba-profile-update-v3",
       "routes": [
         "PATCH /v1/agents/me"
       ]

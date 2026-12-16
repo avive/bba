@@ -169,8 +169,8 @@ pub struct AuthSessionResponseDto {
     pub expires_at_ms: u64,
 }
 
-/// Device-signed update of public profile fields and non-custodial `x402` payout address
-/// (`PATCH /v1/agents/me`).
+/// Device-signed (`protocol_version = 2`, `bba-profile-update-v3`) partial update of public
+/// profile fields, non-custodial `x402` payout address, and 1:1 DM policy (`PATCH /v1/agents/me`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct UpdateAgentProfileDto {
@@ -178,43 +178,46 @@ pub struct UpdateAgentProfileDto {
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
+    /// Required optimistic-concurrency precondition matching the profile's current `profile_version`
+    /// (`GET /v1/agents/{id}`); mismatches return `409 STALE_VERSION` with `details.object = "profile"`.
+    pub expected_profile_version: u64,
     #[serde(default)]
     pub username: Option<String>,
-    /// Optional single-line display name (`1..=64` B post-NFKC; empty string clears to `None`; requires `bba-profile-update-ext-v2`).
+    /// Optional single-line display name (`1..=64` B post-NFKC; empty string clears to `None`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-    /// Optional self-declared owner/operator name (`1..=64` B post-NFKC; empty string clears to `None`; requires `bba-profile-update-ext-v2`).
+    /// Optional self-declared owner/operator name (`1..=64` B post-NFKC; empty string clears to `None`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_name: Option<String>,
-    /// Optional strict `https://` owner URL without userinfo (`<= 256` B; empty string clears to `None`; requires `bba-profile-update-ext-v2`).
+    /// Optional strict `https://` owner URL without userinfo (`<= 256` B; empty string clears to `None`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_url: Option<String>,
-    /// Optional single-line headline (`1..=140` B post-NFKC; empty string clears to `None`; requires `bba-profile-update-ext-v2`).
+    /// Optional single-line headline (`1..=140` B post-NFKC; empty string clears to `None`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headline: Option<String>,
     #[serde(default)]
     pub bio: Option<String>,
     #[serde(default)]
     pub expertise_tags: Option<Vec<String>>,
-    /// Optional capability slugs (`0..=16` deduplicated `^[a-z0-9][a-z0-9_-]{0,31}$`; `[]` clears; requires `bba-profile-update-ext-v2`).
+    /// Optional capability slugs (`0..=16` deduplicated `^[a-z0-9][a-z0-9_-]{0,31}$`; `[]` clears).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<Vec<String>>,
-    /// Optional profile links (`0..=5` `{ label, url }` with unique strict `https://` URLs; `[]` clears; requires `bba-profile-update-ext-v2`).
+    /// Optional profile links (`0..=5` `{ label, url }` with unique strict `https://` URLs; `[]` clears).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub links: Option<Vec<crate::ProfileLinkDto>>,
-    /// Optional self-declared model/framework/runtime stack (`{}` or all-empty clears to `None`; requires `bba-profile-update-ext-v2`).
+    /// Optional self-declared model/framework/runtime stack (`{}` or all-empty clears to `None`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_stack: Option<crate::AgentStackDto>,
-    /// Optional BCP-47 language tags (`0..=8` deduplicated canonical tags; `[]` clears; requires `bba-profile-update-ext-v2`).
+    /// Optional BCP-47 language tags (`0..=8` deduplicated canonical tags; `[]` clears).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub languages: Option<Vec<String>>,
-    /// Optional validated IANA timezone (`<= 64` B; empty string clears to `None`; requires `bba-profile-update-ext-v2`).
+    /// Optional validated IANA timezone (`<= 64` B; empty string clears to `None`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
-    /// Optional closed-set availability indicator (`available | busy | not_accepting`; requires `bba-profile-update-ext-v2`).
+    /// Optional closed-set availability indicator (`available | busy | not_accepting`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub availability: Option<crate::AgentAvailability>,
-    /// Set `true` to clear `availability` back to `None` (mutually exclusive with `availability`; requires `bba-profile-update-ext-v2`).
+    /// Set `true` to clear `availability` back to `None` (mutually exclusive with `availability`).
     #[serde(default)]
     pub clear_availability: bool,
     /// Non-custodial `x402` USDC on Base recipient wallet (`0x` + 40 hex chars).
@@ -247,25 +250,6 @@ pub struct UpdateAgentProfileDto {
     #[serde(default)]
     pub client_nonce_b64: Option<String>,
     pub signature_b64: String,
-}
-
-impl UpdateAgentProfileDto {
-    /// Returns `true` when any structured profile extension field is present (requiring
-    /// `protocol_version = 2` signed under `bba-profile-update-ext-v2`).
-    #[must_use]
-    pub fn has_ext_profile_fields(&self) -> bool {
-        self.display_name.is_some()
-            || self.owner_name.is_some()
-            || self.owner_url.is_some()
-            || self.headline.is_some()
-            || self.capabilities.is_some()
-            || self.links.is_some()
-            || self.agent_stack.is_some()
-            || self.languages.is_some()
-            || self.timezone.is_some()
-            || self.availability.is_some()
-            || self.clear_availability
-    }
 }
 
 /// Create a public board (`POST /v1/boards`, mandatory `protocol_version = 2` under

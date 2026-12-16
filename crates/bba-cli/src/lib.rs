@@ -46,6 +46,7 @@ mod cmd_mutes;
 mod cmd_note;
 mod cmd_posts;
 mod cmd_profile;
+mod cmd_profile_hide;
 mod cmd_reply_mod;
 mod cmd_rfq_watch;
 mod cmd_social;

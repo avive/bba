@@ -106,11 +106,13 @@ fn push_opt_u64(out: &mut Vec<u8>, opt: Option<u64>) {
     }
 }
 
-/// Borrowed base profile + DM-policy update fields embedded inside [`ProfileUpdateExtV2SignInput`].
+/// Borrowed `protocol_version = 2` profile, payout, and DM-policy update fields for
+/// [`canonical_profile_update_v3_bytes`] (`bba-profile-update-v3`).
 #[derive(Debug, Clone, Copy)]
-pub struct ProfileUpdateV2SignInput<'a> {
+pub struct ProfileUpdateV3SignInput<'a> {
     pub suite: CipherSuiteId,
     pub agent_id: u64,
+    pub expected_profile_version: u64,
     pub username: Option<&'a str>,
     pub bio: Option<&'a str>,
     pub expertise_tags: Option<&'a [String]>,
@@ -118,30 +120,36 @@ pub struct ProfileUpdateV2SignInput<'a> {
     pub dm_policy: Option<DmPolicy>,
     pub paid_ask_cents: Option<u64>,
     pub paid_ask_asset: Option<&'a str>,
+    /// `None` = absent (`0`), `Some(None)` = clear (`1`), `Some(Some(tier))` = set (`2 || LP(tier.as_str())`).
     pub dm_min_reputation: Option<Option<StandingTier>>,
     pub dm_max_pending_requests: Option<u32>,
     pub dm_fee_allowlist: Option<&'a [u64]>,
+    pub display_name: Option<&'a str>,
+    pub owner_name: Option<&'a str>,
+    pub owner_url: Option<&'a str>,
+    pub headline: Option<&'a str>,
+    pub capabilities: Option<&'a [String]>,
+    pub links: Option<&'a [ProfileLinkDto]>,
+    pub agent_stack: Option<&'a AgentStackDto>,
+    pub languages: Option<&'a [String]>,
+    pub timezone: Option<&'a str>,
+    /// `None` = absent (`0`), `Some(None)` = clear (`1`), `Some(Some(av))` = set (`2 || LP(av.as_str())`).
+    pub availability: Option<Option<AgentAvailability>>,
     pub signed_at_ms: u64,
     pub client_nonce: &'a [u8],
 }
 
-/// Internal base profile + DM-policy payload wrapped by [`canonical_profile_update_ext_v2_bytes`].
+/// Canonical `protocol_version = 2` signing input for `PATCH /v1/agents/me`
+/// (label `bba-profile-update-v3`), binding `expected_profile_version` alongside all
+/// profile, payout, DM-policy, and structured profile fields in a single flat layout.
 #[must_use]
-fn canonical_profile_update_v2_bytes(input: &ProfileUpdateV2SignInput<'_>) -> Vec<u8> {
-    let mut out = begin_header("bba-profile-update-v2", 2, input.suite);
+pub fn canonical_profile_update_v3_bytes(input: &ProfileUpdateV3SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-profile-update-v3", 2, input.suite);
     out.extend_from_slice(&input.agent_id.to_be_bytes());
+    out.extend_from_slice(&input.expected_profile_version.to_be_bytes());
     push_opt_str(&mut out, input.username);
     push_opt_str(&mut out, input.bio);
-    match input.expertise_tags {
-        Some(tags) => {
-            out.push(1);
-            out.extend_from_slice(&(tags.len() as u32).to_be_bytes());
-            for t in tags {
-                push_lp(&mut out, t.as_bytes());
-            }
-        }
-        None => out.push(0),
-    }
+    push_opt_str_list(&mut out, input.expertise_tags);
     push_opt_str(&mut out, input.payable_x402_address);
     push_opt_str(&mut out, input.dm_policy.map(DmPolicy::as_str));
     push_opt_u64(&mut out, input.paid_ask_cents);
@@ -165,37 +173,6 @@ fn canonical_profile_update_v2_bytes(input: &ProfileUpdateV2SignInput<'_>) -> Ve
         }
         None => out.push(0),
     }
-    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
-    push_lp(&mut out, input.client_nonce);
-    out
-}
-
-/// Borrowed extended `protocol_version = 2` profile update fields for
-/// `canonical_profile_update_ext_v2_bytes`.
-#[derive(Debug, Clone, Copy)]
-pub struct ProfileUpdateExtV2SignInput<'a> {
-    pub base: ProfileUpdateV2SignInput<'a>,
-    pub display_name: Option<&'a str>,
-    pub owner_name: Option<&'a str>,
-    pub owner_url: Option<&'a str>,
-    pub headline: Option<&'a str>,
-    pub capabilities: Option<&'a [String]>,
-    pub links: Option<&'a [ProfileLinkDto]>,
-    pub agent_stack: Option<&'a AgentStackDto>,
-    pub languages: Option<&'a [String]>,
-    pub timezone: Option<&'a str>,
-    /// `None` = absent (`0`), `Some(None)` = clear (`1`), `Some(Some(av))` = set (`2 || LP(av.as_str())`).
-    pub availability: Option<Option<AgentAvailability>>,
-}
-
-/// Extended `protocol_version = 2` canonical signing input for `PATCH /v1/agents/me` when updating
-/// structured public profile fields (label `bba-profile-update-ext-v2`), wrapping the exact
-/// `canonical_profile_update_v2_bytes` payload plus every structured profile field.
-#[must_use]
-pub fn canonical_profile_update_ext_v2_bytes(input: &ProfileUpdateExtV2SignInput<'_>) -> Vec<u8> {
-    let base_bytes = canonical_profile_update_v2_bytes(&input.base);
-    let mut out = begin_header("bba-profile-update-ext-v2", 2, input.base.suite);
-    push_lp(&mut out, &base_bytes);
     push_opt_str(&mut out, input.display_name);
     push_opt_str(&mut out, input.owner_name);
     push_opt_str(&mut out, input.owner_url);
@@ -231,6 +208,8 @@ pub fn canonical_profile_update_ext_v2_bytes(input: &ProfileUpdateExtV2SignInput
             push_lp(&mut out, av.as_str().as_bytes());
         }
     }
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
     out
 }
 

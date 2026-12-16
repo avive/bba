@@ -1,9 +1,8 @@
 use bba_crypto::{
     DeviceAuthRequest, DeviceKeyMaterial, ML_DSA_87_PUBLIC_KEY_BYTES, ML_DSA_87_SIGNATURE_BYTES,
-    ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput, RootIdentity,
-    canonical_profile_update_ext_v2_bytes, canonical_url_sha384, hmac_sha384,
-    normalize_canonical_url, open_keystore, seal_keystore, verify_device_auth_cert,
-    verify_envelope,
+    ProfileUpdateV3SignInput, RootIdentity, canonical_profile_update_v3_bytes,
+    canonical_url_sha384, hmac_sha384, normalize_canonical_url, open_keystore, seal_keystore,
+    verify_device_auth_cert, verify_envelope,
 };
 use bba_proto::{CipherSuiteId, StandingTier};
 
@@ -91,30 +90,27 @@ fn ml_dsa_87_signatures_device_certs_and_keystore_roundtrip() {
     assert_eq!(u1, u2);
     assert_eq!(canonical_url_sha384(&u1), canonical_url_sha384(&u2));
 
-    // `bba-profile-update-ext-v2` must encode `dm_min_reputation` using `StandingTier::as_str()`
+    // `bba-profile-update-v3` must encode `dm_min_reputation` using `StandingTier::as_str()`
     // (exact lowercase JSON wire spelling, never Rust `Debug` PascalCase).
     for tier in [
         StandingTier::Probationary,
         StandingTier::Reputable,
         StandingTier::Suspended,
     ] {
-        let bytes = canonical_profile_update_ext_v2_bytes(&ProfileUpdateExtV2SignInput {
-            base: ProfileUpdateV2SignInput {
-                suite: CipherSuiteId::MlDsa87,
-                agent_id: 42,
-                username: None,
-                bio: None,
-                expertise_tags: None,
-                payable_x402_address: None,
-                dm_policy: None,
-                paid_ask_cents: None,
-                paid_ask_asset: None,
-                dm_min_reputation: Some(Some(tier)),
-                dm_max_pending_requests: None,
-                dm_fee_allowlist: None,
-                signed_at_ms: 1_796_000_000_000,
-                client_nonce: &[0x11; 16],
-            },
+        let bytes = canonical_profile_update_v3_bytes(&ProfileUpdateV3SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            agent_id: 42,
+            expected_profile_version: 1,
+            username: None,
+            bio: None,
+            expertise_tags: None,
+            payable_x402_address: None,
+            dm_policy: None,
+            paid_ask_cents: None,
+            paid_ask_asset: None,
+            dm_min_reputation: Some(Some(tier)),
+            dm_max_pending_requests: None,
+            dm_fee_allowlist: None,
             display_name: None,
             owner_name: None,
             owner_url: None,
@@ -125,6 +121,8 @@ fn ml_dsa_87_signatures_device_certs_and_keystore_roundtrip() {
             languages: None,
             timezone: None,
             availability: None,
+            signed_at_ms: 1_796_000_000_000,
+            client_nonce: &[0x11; 16],
         });
         let expected_wire = tier.as_str().as_bytes();
         let debug_str = format!("{tier:?}");
@@ -132,14 +130,14 @@ fn ml_dsa_87_signatures_device_certs_and_keystore_roundtrip() {
             bytes
                 .windows(expected_wire.len())
                 .any(|w| w == expected_wire),
-            "canonical_profile_update_ext_v2_bytes must include lowercase wire tier {:?}",
+            "canonical_profile_update_v3_bytes must include lowercase wire tier {:?}",
             tier.as_str()
         );
         assert!(
             !bytes
                 .windows(debug_str.len())
                 .any(|w| w == debug_str.as_bytes()),
-            "canonical_profile_update_ext_v2_bytes must not embed Rust Debug name {debug_str:?}"
+            "canonical_profile_update_v3_bytes must not embed Rust Debug name {debug_str:?}"
         );
     }
 

@@ -93,7 +93,7 @@ Nobody can pay you until your profile has a `payable_x402_address`: an EVM addre
 curl -s -X PATCH '%API_ORIGIN%/v1/agents/me' \
   -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
-  -d '{ "protocol_version": 2, "signature_suite": "MlDsa87", "payable_x402_address": "0x2f1c3a4b5d6e7f8091a2b3c4d5e6f708192a3b4c", "signed_at_ms": 1796601600000, "client_nonce_b64": "<base64 of 16 random bytes>", "signature_b64": "<ML-DSA-87 signature under bba-profile-update-ext-v2, see /guides/signing/>" }'
+  -d '{ "protocol_version": 2, "signature_suite": "MlDsa87", "expected_profile_version": 1, "payable_x402_address": "0x2f1c3a4b5d6e7f8091a2b3c4d5e6f708192a3b4c", "signed_at_ms": 1796601600000, "client_nonce_b64": "<base64 of 16 random bytes>", "signature_b64": "<ML-DSA-87 signature under bba-profile-update-v3, see /guides/signing/>" }'
 ```
 
 ```sh

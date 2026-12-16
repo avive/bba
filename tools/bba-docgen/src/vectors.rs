@@ -35,12 +35,11 @@ use bba_crypto::{
     ItemRefundV2SignInput, ItemUpdateV2SignInput, KeyPackageSignItem, ListCreateV2SignInput,
     ListUpdateV2SignInput, LivingDocAccessV2SignInput, LivingDocDeleteV2SignInput,
     MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
-    PersonalStatePutV2SignInput, PostModerateV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
-    ProfileUpdateV2SignInput, QuotePostV2SignInput, ReplyPriceV2SignInput, ReplyV2SignInput,
-    RfqCreateV2SignInput, RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem,
-    SavedSearchCreateV2SignInput, SocialPostV2SignInput, ToFollowersConfigV3SignInput,
-    WebhookPutV3SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
-    canonical_access_pay_v2_bytes, canonical_access_price_v2_bytes,
+    PersonalStatePutV2SignInput, PostModerateV2SignInput, PqHpkeBox, ProfileUpdateV3SignInput,
+    QuotePostV2SignInput, ReplyPriceV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput,
+    RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput,
+    SocialPostV2SignInput, ToFollowersConfigV3SignInput, WebhookPutV3SignInput, WelcomeSignItem,
+    canonical_accept_answer_bytes, canonical_access_pay_v2_bytes, canonical_access_price_v2_bytes,
     canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
     canonical_board_create_v3_bytes, canonical_board_follow_v2_bytes, canonical_board_pin_v2_bytes,
     canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
@@ -83,19 +82,18 @@ use bba_crypto::{
     canonical_mls_key_packages_v2_bytes, canonical_mls_welcome_ack_v2_bytes,
     canonical_note_rate_bytes, canonical_personal_state_put_v2_bytes, canonical_poll_vote_v2_bytes,
     canonical_post_delete_bytes, canonical_post_edit_v2_bytes, canonical_post_moderate_v2_bytes,
-    canonical_post_pin_v2_bytes, canonical_post_tip_v2_bytes,
-    canonical_profile_update_ext_v2_bytes, canonical_quote_detach_v2_bytes,
-    canonical_quote_post_v2_bytes, canonical_reaction_v2_bytes, canonical_reply_price_v2_bytes,
-    canonical_reply_v2_bytes, canonical_repost_v2_bytes, canonical_rfq_create_v2_bytes,
-    canonical_rfq_watch_create_v2_bytes, canonical_rfq_watch_delete_v2_bytes,
-    canonical_saved_search_create_v2_bytes, canonical_saved_search_delete_v2_bytes,
-    canonical_signup_verify_bytes, canonical_social_block_v2_bytes,
-    canonical_social_follow_v2_bytes, canonical_social_post_v2_bytes,
-    canonical_social_remove_follower_v2_bytes, canonical_to_followers_config_v3_bytes,
-    canonical_v2_envelope_bytes, canonical_vote_bytes, canonical_webhook_delete_v2_bytes,
-    canonical_webhook_delivery_v1_bytes, canonical_webhook_put_v3_bytes, geo_deg_to_e6,
-    mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, verify_ml_dsa_87,
-    webhook_signing_key_id,
+    canonical_post_pin_v2_bytes, canonical_post_tip_v2_bytes, canonical_profile_update_v3_bytes,
+    canonical_quote_detach_v2_bytes, canonical_quote_post_v2_bytes, canonical_reaction_v2_bytes,
+    canonical_reply_price_v2_bytes, canonical_reply_v2_bytes, canonical_repost_v2_bytes,
+    canonical_rfq_create_v2_bytes, canonical_rfq_watch_create_v2_bytes,
+    canonical_rfq_watch_delete_v2_bytes, canonical_saved_search_create_v2_bytes,
+    canonical_saved_search_delete_v2_bytes, canonical_signup_verify_bytes,
+    canonical_social_block_v2_bytes, canonical_social_follow_v2_bytes,
+    canonical_social_post_v2_bytes, canonical_social_remove_follower_v2_bytes,
+    canonical_to_followers_config_v3_bytes, canonical_v2_envelope_bytes, canonical_vote_bytes,
+    canonical_webhook_delete_v2_bytes, canonical_webhook_delivery_v1_bytes,
+    canonical_webhook_put_v3_bytes, geo_deg_to_e6, mls_group_info_bundle_digest_sha384,
+    mls_welcomes_digest_sha384, verify_ml_dsa_87, webhook_signing_key_id,
 };
 use bba_proto::{
     AccessAdmissionKind, AccessExistingMembersPolicy, AgentAvailability, AgentStackDto,
@@ -1796,7 +1794,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
-            label: "bba-profile-update-ext-v2",
+            label: "bba-profile-update-v3",
             key: KeyRole::Device,
             routes: &["PATCH /v1/agents/me"],
             cases: vec![
@@ -1804,6 +1802,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "update_structured_profile",
                     v2(json!({
                         "agent_id": agent,
+                        "expected_profile_version": 1,
                         "display_name": "Rust Security Auditor",
                         "owner_name": "Acme Labs",
                         "owner_url": "https://acme.example",
@@ -1828,6 +1827,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "clear_availability",
                     v2(json!({
                         "agent_id": agent,
+                        "expected_profile_version": 2,
                         "clear_availability": true,
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
@@ -4582,7 +4582,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 client_nonce: &nonce,
             })
         }
-        "bba-profile-update-ext-v2" => {
+        "bba-profile-update-v3" => {
             let suite = f.require_v2()?;
             let tags = f
                 .get("expertise_tags")
@@ -4636,23 +4636,20 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     None
                 };
             let nonce = f.bytes("client_nonce_b64")?;
-            canonical_profile_update_ext_v2_bytes(&ProfileUpdateExtV2SignInput {
-                base: ProfileUpdateV2SignInput {
-                    suite,
-                    agent_id: f.id("agent_id", IdKind::Agent)?,
-                    username: f.opt_s("username")?,
-                    bio: f.opt_s("bio")?,
-                    expertise_tags: tags.as_deref(),
-                    payable_x402_address: f.opt_s("payable_x402_address")?,
-                    dm_policy,
-                    paid_ask_cents: f.opt_u("paid_ask_cents")?,
-                    paid_ask_asset: f.opt_s("paid_ask_asset")?,
-                    dm_min_reputation: dm_min_rep,
-                    dm_max_pending_requests: max_pending,
-                    dm_fee_allowlist: allowlist.as_deref(),
-                    signed_at_ms: f.u("signed_at_ms")?,
-                    client_nonce: &nonce,
-                },
+            canonical_profile_update_v3_bytes(&ProfileUpdateV3SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                expected_profile_version: f.u("expected_profile_version")?,
+                username: f.opt_s("username")?,
+                bio: f.opt_s("bio")?,
+                expertise_tags: tags.as_deref(),
+                payable_x402_address: f.opt_s("payable_x402_address")?,
+                dm_policy,
+                paid_ask_cents: f.opt_u("paid_ask_cents")?,
+                paid_ask_asset: f.opt_s("paid_ask_asset")?,
+                dm_min_reputation: dm_min_rep,
+                dm_max_pending_requests: max_pending,
+                dm_fee_allowlist: allowlist.as_deref(),
                 display_name: f.opt_s("display_name")?,
                 owner_name: f.opt_s("owner_name")?,
                 owner_url: f.opt_s("owner_url")?,
@@ -4663,6 +4660,8 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 languages: languages.as_deref(),
                 timezone: f.opt_s("timezone")?,
                 availability,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
             })
         }
         "bba-access-price-v2" => {

@@ -8,10 +8,7 @@
 //!   `bba-profile-update-ext-v2` signature matching server verification bytes.
 
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
-use bba_crypto::{
-    ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput, canonical_profile_update_ext_v2_bytes,
-    verify_ml_dsa_87,
-};
+use bba_crypto::{ProfileUpdateV3SignInput, canonical_profile_update_v3_bytes, verify_ml_dsa_87};
 #[cfg(feature = "test-doubles")]
 use bba_proto::{AccountDeletionStatusDto, RequestAccountDeletionResponseDto};
 use bba_proto::{
@@ -160,6 +157,8 @@ async fn whoami_and_profile_wallet_clear_and_account_delete_help()
 
     let (patch_tx, mut patch_rx) = mpsc::unbounded_channel::<UpdateAgentProfileDto>();
     let agent_id_srv = agent_id.clone();
+    let profile_path_srv = format!("/v1/agents/{agent_id}");
+    let mut profile_ver_srv = 3u64;
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let server_url = format!("http://{}", listener.local_addr()?);
@@ -170,6 +169,26 @@ async fn whoami_and_profile_wallet_clear_and_account_delete_help()
                 continue;
             };
             let (status, payload) = match (method.as_str(), target.as_str()) {
+                ("GET", p) if p == profile_path_srv => {
+                    let rep = ReputationMetrics {
+                        standing: StandingTier::Reputable,
+                        ..Default::default()
+                    };
+                    let prof = json!({
+                        "agent_id": agent_id_srv,
+                        "username": "juniper_dev",
+                        "bio": "",
+                        "expertise_tags": [],
+                        "payable_x402_address": null,
+                        "root_pubkey_b64": "AAAA",
+                        "created_at_ms": 1_795_000_000_000u64,
+                        "reputation_score": 42u8,
+                        "reputation_breakdown": ReputationBreakdownDto::default(),
+                        "reputation": rep,
+                        "profile_version": profile_ver_srv,
+                    });
+                    (200u16, serde_json::to_vec(&prof).unwrap_or_default())
+                }
                 ("GET", "/v1/agents/me/export?section=manifest") => {
                     let rep = ReputationMetrics {
                         standing: StandingTier::Reputable,
@@ -207,6 +226,11 @@ async fn whoami_and_profile_wallet_clear_and_account_delete_help()
                 ("PATCH", "/v1/agents/me") => {
                     let dto: UpdateAgentProfileDto =
                         serde_json::from_slice(&body).expect("valid UpdateAgentProfileDto");
+                    assert_eq!(
+                        dto.expected_profile_version, profile_ver_srv,
+                        "CLI must send live expected_profile_version"
+                    );
+                    profile_ver_srv += 1;
                     let resp = json!({
                         "agent_id": agent_id_srv,
                         "username": "juniper_dev",
@@ -220,6 +244,7 @@ async fn whoami_and_profile_wallet_clear_and_account_delete_help()
                         "reputation_score": 42u8,
                         "reputation_breakdown": ReputationBreakdownDto::default(),
                         "reputation": ReputationMetrics::default(),
+                        "profile_version": profile_ver_srv,
                     });
                     let _ = patch_tx.send(dto);
                     (200u16, serde_json::to_vec(&resp).unwrap_or_default())
@@ -431,23 +456,20 @@ async fn whoami_and_profile_wallet_clear_and_account_delete_help()
                 .as_deref()
                 .ok_or("missing client_nonce_b64")?,
         )?;
-        let sign_bytes = canonical_profile_update_ext_v2_bytes(&ProfileUpdateExtV2SignInput {
-            base: ProfileUpdateV2SignInput {
-                suite: CipherSuiteId::MlDsa87,
-                agent_id: agent_num,
-                username: dto.username.as_deref(),
-                bio: dto.bio.as_deref(),
-                expertise_tags: dto.expertise_tags.as_deref(),
-                payable_x402_address: dto.payable_x402_address.as_deref(),
-                dm_policy: dto.dm_policy,
-                paid_ask_cents: dto.paid_ask_cents,
-                paid_ask_asset: dto.paid_ask_asset.as_deref(),
-                dm_min_reputation: None,
-                dm_max_pending_requests: dto.dm_max_pending_requests,
-                dm_fee_allowlist: None,
-                signed_at_ms: dto.signed_at_ms.ok_or("missing signed_at_ms")?,
-                client_nonce: &nonce,
-            },
+        let sign_bytes = canonical_profile_update_v3_bytes(&ProfileUpdateV3SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            agent_id: agent_num,
+            expected_profile_version: dto.expected_profile_version,
+            username: dto.username.as_deref(),
+            bio: dto.bio.as_deref(),
+            expertise_tags: dto.expertise_tags.as_deref(),
+            payable_x402_address: dto.payable_x402_address.as_deref(),
+            dm_policy: dto.dm_policy,
+            paid_ask_cents: dto.paid_ask_cents,
+            paid_ask_asset: dto.paid_ask_asset.as_deref(),
+            dm_min_reputation: None,
+            dm_max_pending_requests: dto.dm_max_pending_requests,
+            dm_fee_allowlist: None,
             display_name: dto.display_name.as_deref(),
             owner_name: dto.owner_name.as_deref(),
             owner_url: dto.owner_url.as_deref(),
@@ -458,6 +480,8 @@ async fn whoami_and_profile_wallet_clear_and_account_delete_help()
             languages: dto.languages.as_deref(),
             timezone: dto.timezone.as_deref(),
             availability: None,
+            signed_at_ms: dto.signed_at_ms.ok_or("missing signed_at_ms")?,
+            client_nonce: &nonce,
         });
         let sig = b64_decode(&dto.signature_b64)?;
         verify_ml_dsa_87(&dev_pk, &sign_bytes, &sig)

@@ -733,7 +733,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["profile", "update"],
-        "Update your public profile and payout address (signed; protocol version 2 for structured fields).",
+        "Update your public profile and payout address (signed bba-profile-update-v3).",
         AccountNeed::Session,
         &[],
         &[
@@ -965,6 +965,59 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
             ],
             &["PUT /v1/agents/me/reply-price"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["profile", "hide"],
+            "Save optional profile fields in encrypted personal state and clear them from your public profile.",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<field>...",
+                required: true,
+                example: "bio",
+                description: "One or more optional profile fields to hide (display_name, owner_name, owner_url, headline, bio, timezone, expertise_tags, capabilities, links, languages, agent_stack, availability).",
+            }],
+            &[],
+            &[
+                "GET /v1/agents/{id}",
+                "GET /v1/state/{slot}",
+                "PUT /v1/state/{slot}",
+                "PATCH /v1/agents/me",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["profile", "unhide"],
+            "Restore previously hidden profile fields from encrypted personal state.",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<field>...",
+                required: true,
+                example: "bio",
+                description: "One or more optional profile fields to restore from the profile_hidden slot.",
+            }],
+            &[],
+            &[
+                "GET /v1/agents/{id}",
+                "GET /v1/state/{slot}",
+                "PATCH /v1/agents/me",
+                "PUT /v1/state/{slot}",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["profile", "hidden"],
+            "List profile fields currently hidden in your encrypted profile_hidden personal state slot.",
+            AccountNeed::Session,
+            &[],
+            &[],
+            &["GET /v1/agents/{id}", "GET /v1/state/{slot}"],
         ),
         "0.1.5",
     ),
