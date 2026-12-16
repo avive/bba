@@ -19,17 +19,24 @@
 //!   `<meta content="Response data: 42">` and `<script>// Response data: none</script>` never
 //!   false-positive.
 
-use crate::{MAX_TEXT_BYTES, is_deceptive_control};
+use crate::is_deceptive_control;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 /// Maximum recursion depth for nested `srcdoc` or JS-string HTML inner scans (keeps worst-case
 /// runtime strictly O(N)).
 const MAX_HTML_SCAN_DEPTH: usize = 4;
 
-/// Maximum rendered HTML byte length accepted for scanning (`8 * MAX_TEXT_BYTES = 512 KiB`,
-/// exceeding the worst-case 6x `&quot;` expansion of a 64 KiB pure-text input). Inputs exceeding
-/// this bound fail closed (`true`) rather than bypassing scanning.
-const MAX_SCANNED_HTML_BYTES: usize = MAX_TEXT_BYTES.saturating_mul(8);
+/// Rendered HTML byte multiplier for fail-closed scanning (`8 * max_bytes`, e.g. 512 KiB for a
+/// 64 KiB post or 8 MiB for a 1 MiB paid text item, exceeding the worst-case 6x `&quot;` expansion
+/// of pure-text input). Rendered HTML exceeding this bound fails closed (`true`) rather than
+/// bypassing scanning.
+const MAX_SCANNED_HTML_MULTIPLIER: usize = 8;
+
+/// Compute the fail-closed rendered HTML byte bound for an input cap `max_bytes`.
+#[inline]
+pub(crate) const fn max_scanned_html_bytes_for_cap(max_bytes: usize) -> usize {
+    max_bytes.saturating_mul(MAX_SCANNED_HTML_MULTIPLIER)
+}
 
 fn push_escaped_html_text(out: &mut String, text: &str, escape_quotes: bool) {
     for ch in text.chars() {
@@ -59,7 +66,7 @@ const GFM_OPTIONS: Options = Options::ENABLE_TABLES
 ///
 /// Consecutive empty GFM table cells within a single row are collapsed to one `<td></td>` so
 /// sparse wide tables padded by `pulldown-cmark` stay strictly O(|input|) instead of blowing up
-/// quadratically and tripping `MAX_SCANNED_HTML_BYTES`.
+/// quadratically and tripping the fail-closed scanned HTML byte bound (`8 * max_bytes`).
 fn render_markdown_events_to_html(s: &str, options: Options, escape_quotes: bool) -> String {
     let mut out = String::with_capacity(s.len().saturating_add(64));
     let mut in_cell = false;
@@ -121,7 +128,7 @@ fn render_markdown_events_to_html(s: &str, options: Options, escape_quotes: bool
     out
 }
 
-fn link_dest_contains_data_uri(dest_url: &str) -> bool {
+fn link_dest_contains_data_uri(dest_url: &str, max_scanned_html_bytes: usize) -> bool {
     let lowered = dest_url.to_ascii_lowercase();
     let decoded = if lowered.contains('&') {
         decode_html_entities_ascii_lower(&lowered).1
@@ -142,7 +149,7 @@ fn link_dest_contains_data_uri(dest_url: &str) -> bool {
     if contains_url_context_data_uri(&decoded) {
         return true;
     }
-    if decoded.contains('<') && scan_html_for_data_uri(&decoded, 0) {
+    if decoded.contains('<') && scan_html_for_data_uri(&decoded, 0, max_scanned_html_bytes) {
         return true;
     }
     false
@@ -153,7 +160,7 @@ fn link_dest_contains_data_uri(dest_url: &str) -> bool {
 /// (both `pulldown-cmark`-style unescaped `"` in prose/code spans and `cmark`/`markdown-it`-style
 /// `&quot;`-escaped rendering, plus GFM table/footnote rendering and independent per-HTML-block
 /// fallback for block-isolating renderers).
-pub(crate) fn contains_markdown_or_html_data_uri(s: &str) -> bool {
+pub(crate) fn contains_markdown_or_html_data_uri(s: &str, max_scanned_html_bytes: usize) -> bool {
     let mut raw_fragments: Vec<String> = Vec::new();
     let mut html_block_buf: Option<String> = None;
     let mut saw_html = false;
@@ -163,14 +170,14 @@ pub(crate) fn contains_markdown_or_html_data_uri(s: &str) -> bool {
     // `[label]: <...>` definitions cannot smuggle `data:` destinations or HTML fragments into
     // renderers that treat them as footnotes or extensions.
     for (_, def) in parser.reference_definitions().iter() {
-        if link_dest_contains_data_uri(&def.dest) {
+        if link_dest_contains_data_uri(&def.dest, max_scanned_html_bytes) {
             return true;
         }
     }
     for ev in parser {
         match ev {
             Event::Start(Tag::Link { dest_url, .. }) => {
-                if link_dest_contains_data_uri(&dest_url) {
+                if link_dest_contains_data_uri(&dest_url, max_scanned_html_bytes) {
                     return true;
                 }
             }
@@ -209,7 +216,7 @@ pub(crate) fn contains_markdown_or_html_data_uri(s: &str) -> bool {
     if s.contains('|') || s.contains("[^") || s.contains('~') {
         let gfm_parser = Parser::new_ext(s, GFM_OPTIONS);
         for (_, def) in gfm_parser.reference_definitions().iter() {
-            if link_dest_contains_data_uri(&def.dest) {
+            if link_dest_contains_data_uri(&def.dest, max_scanned_html_bytes) {
                 return true;
             }
         }
@@ -217,7 +224,7 @@ pub(crate) fn contains_markdown_or_html_data_uri(s: &str) -> bool {
         for ev in gfm_parser {
             match ev {
                 Event::Start(Tag::Link { dest_url, .. }) => {
-                    if link_dest_contains_data_uri(&dest_url) {
+                    if link_dest_contains_data_uri(&dest_url, max_scanned_html_bytes) {
                         return true;
                     }
                 }
@@ -244,7 +251,11 @@ pub(crate) fn contains_markdown_or_html_data_uri(s: &str) -> bool {
 
     // 1. Scan `pulldown-cmark`-equivalent rendered HTML (unescaped `"` in prose and code spans).
     let rendered_exact = render_markdown_events_to_html(s, Options::empty(), false);
-    if scan_html_for_data_uri(&rendered_exact.to_ascii_lowercase(), 0) {
+    if scan_html_for_data_uri(
+        &rendered_exact.to_ascii_lowercase(),
+        0,
+        max_scanned_html_bytes,
+    ) {
         return true;
     }
 
@@ -252,7 +263,11 @@ pub(crate) fn contains_markdown_or_html_data_uri(s: &str) -> bool {
     //    that escape `"` in text and code spans as `&quot;`.
     let rendered_escaped = render_markdown_events_to_html(s, Options::empty(), true);
     if rendered_escaped != rendered_exact
-        && scan_html_for_data_uri(&rendered_escaped.to_ascii_lowercase(), 0)
+        && scan_html_for_data_uri(
+            &rendered_escaped.to_ascii_lowercase(),
+            0,
+            max_scanned_html_bytes,
+        )
     {
         return true;
     }
@@ -260,13 +275,17 @@ pub(crate) fn contains_markdown_or_html_data_uri(s: &str) -> bool {
     // 3. Scan GFM rendered HTML (exact and quote-escaped) when GFM extensions exposed raw HTML.
     if let Some(table_html) = gfm_html_exact
         && table_html != rendered_exact
-        && scan_html_for_data_uri(&table_html.to_ascii_lowercase(), 0)
+        && scan_html_for_data_uri(&table_html.to_ascii_lowercase(), 0, max_scanned_html_bytes)
     {
         return true;
     }
     if let Some(table_html_esc) = gfm_html_escaped
         && table_html_esc != rendered_escaped
-        && scan_html_for_data_uri(&table_html_esc.to_ascii_lowercase(), 0)
+        && scan_html_for_data_uri(
+            &table_html_esc.to_ascii_lowercase(),
+            0,
+            max_scanned_html_bytes,
+        )
     {
         return true;
     }
@@ -276,7 +295,7 @@ pub(crate) fn contains_markdown_or_html_data_uri(s: &str) -> bool {
     //    the Markdown block boundary.
     if raw_fragments.len() > 1 {
         for frag in &raw_fragments {
-            if scan_html_for_data_uri(&frag.to_ascii_lowercase(), 0) {
+            if scan_html_for_data_uri(&frag.to_ascii_lowercase(), 0, max_scanned_html_bytes) {
                 return true;
             }
         }
@@ -530,6 +549,7 @@ fn consume_html_tag_attributes(
     start: usize,
     inspect_attrs: bool,
     depth: usize,
+    max_scanned_html_bytes: usize,
 ) -> (usize, bool, bool, bool) {
     let bytes = lower.as_bytes();
     let mut i = start;
@@ -644,7 +664,12 @@ fn consume_html_tag_attributes(
                     return (i, closed_tag, false, true);
                 }
                 meta_content_values.push(stripped);
-            } else if html_attr_value_contains_data_uri(attr_name, val_slice, depth) {
+            } else if html_attr_value_contains_data_uri(
+                attr_name,
+                val_slice,
+                depth,
+                max_scanned_html_bytes,
+            ) {
                 return (i, closed_tag, false, true);
             }
         }
@@ -682,7 +707,7 @@ fn find_raw_text_close_tag(lower: &str, from: usize, tag: &[u8]) -> Option<(usiz
                 b'>' => return Some((open, name_end + 1)),
                 b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/' => {
                     let (after, _, _, _) =
-                        consume_html_tag_attributes(lower, tag, name_end, false, 0);
+                        consume_html_tag_attributes(lower, tag, name_end, false, 0, 0);
                     return Some((open, after));
                 }
                 _ => {}
@@ -735,24 +760,29 @@ fn find_html5_comment_end(lower: &str, start: usize) -> usize {
 ///    appears): treats `<noscript>` and raw-text tags inside HTML integration points as opaque
 ///    raw-text spans jumping to their closing tag so an unclosed quote inside the raw-text span
 ///    cannot mask live HTML that follows `</noscript>` or `</style>`.
-fn scan_html_for_data_uri(lower: &str, depth: usize) -> bool {
-    if lower.len() > MAX_SCANNED_HTML_BYTES {
-        // Fail closed if rendered HTML ever exceeds the 512 KiB safety bound.
+fn scan_html_for_data_uri(lower: &str, depth: usize, max_scanned_html_bytes: usize) -> bool {
+    if lower.len() > max_scanned_html_bytes {
+        // Fail closed if rendered HTML ever exceeds the scaled safety bound (`8 * max_bytes`).
         return true;
     }
     if !lower.contains('<') {
         return false;
     }
-    if scan_html_pass(lower, depth, false) {
+    if scan_html_pass(lower, depth, false, max_scanned_html_bytes) {
         return true;
     }
     if lower.contains("<noscript") || lower.contains("<math") || lower.contains("<svg") {
-        return scan_html_pass(lower, depth, true);
+        return scan_html_pass(lower, depth, true, max_scanned_html_bytes);
     }
     false
 }
 
-fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
+fn scan_html_pass(
+    lower: &str,
+    depth: usize,
+    raw_text_for_dual: bool,
+    max_scanned_html_bytes: usize,
+) -> bool {
     let bytes = lower.as_bytes();
     let mut i = 0usize;
     let mut foreign_stack: Vec<u8> = Vec::new();
@@ -811,8 +841,14 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
                 } else if j < bytes.len()
                     && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/')
                 {
-                    let (after, _, _, _) =
-                        consume_html_tag_attributes(lower, end_tag, j, false, depth);
+                    let (after, _, _, _) = consume_html_tag_attributes(
+                        lower,
+                        end_tag,
+                        j,
+                        false,
+                        depth,
+                        max_scanned_html_bytes,
+                    );
                     i = after;
                 } else if let Some(rel) = lower[j..].find('>') {
                     i = j + rel + 1;
@@ -849,8 +885,14 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
         } else if i < bytes.len()
             && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/')
         {
-            let (after, closed, is_sc, hit) =
-                consume_html_tag_attributes(lower, tag_name, i, true, depth);
+            let (after, closed, is_sc, hit) = consume_html_tag_attributes(
+                lower,
+                tag_name,
+                i,
+                true,
+                depth,
+                max_scanned_html_bytes,
+            );
             if hit {
                 return true;
             }
@@ -934,7 +976,11 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
                         missing_close_mask |= 1u8 << bit;
                         bytes.len()
                     };
-                    if script_body_contains_data_uri(&lower[body_start..body_end], depth) {
+                    if script_body_contains_data_uri(
+                        &lower[body_start..body_end],
+                        depth,
+                        max_scanned_html_bytes,
+                    ) {
                         return true;
                     }
                     scanned_script_end = body_end;
@@ -962,7 +1008,7 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
                 }
                 scanned_style_end = body_end;
             } else if tag_name == b"script" && body_start >= scanned_script_end {
-                if script_body_contains_data_uri(raw_body, depth) {
+                if script_body_contains_data_uri(raw_body, depth, max_scanned_html_bytes) {
                     return true;
                 }
                 scanned_script_end = body_end;
@@ -1009,7 +1055,12 @@ fn html_has_any_data_scheme_candidate(lower: &str) -> bool {
     false
 }
 
-fn html_attr_value_contains_data_uri(attr_name: &[u8], val_lower: &str, depth: usize) -> bool {
+fn html_attr_value_contains_data_uri(
+    attr_name: &[u8],
+    val_lower: &str,
+    depth: usize,
+    max_scanned_html_bytes: usize,
+) -> bool {
     let decoded = if val_lower.contains('&') {
         decode_html_entities_ascii_lower(val_lower).1
     } else {
@@ -1025,7 +1076,9 @@ fn html_attr_value_contains_data_uri(attr_name: &[u8], val_lower: &str, depth: u
         return css_contains_data_uri(&decoded);
     }
     if local == b"srcdoc" {
-        if depth < MAX_HTML_SCAN_DEPTH && scan_html_for_data_uri(&decoded, depth + 1) {
+        if depth < MAX_HTML_SCAN_DEPTH
+            && scan_html_for_data_uri(&decoded, depth + 1, max_scanned_html_bytes)
+        {
             return true;
         }
         return contains_data_uri(&stripped);
@@ -1657,7 +1710,11 @@ fn decode_js_string_escapes_ascii_lower(raw: &str) -> String {
 /// Inspect `<script>` body text for `data:` URIs inside JavaScript string/template literals while
 /// skipping `// ...` and `/* ... */` comments so benign comments such as
 /// `<script>// Response data: none</script>` never false-positive.
-fn script_body_contains_data_uri(raw_lower: &str, depth: usize) -> bool {
+fn script_body_contains_data_uri(
+    raw_lower: &str,
+    depth: usize,
+    max_scanned_html_bytes: usize,
+) -> bool {
     let bytes = raw_lower.as_bytes();
     let mut i = 0usize;
 
@@ -1720,7 +1777,7 @@ fn script_body_contains_data_uri(raw_lower: &str, depth: usize) -> bool {
             }
             if depth < MAX_HTML_SCAN_DEPTH
                 && decoded.contains('<')
-                && scan_html_for_data_uri(&decoded, depth + 1)
+                && scan_html_for_data_uri(&decoded, depth + 1, max_scanned_html_bytes)
             {
                 return true;
             }

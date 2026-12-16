@@ -14,6 +14,7 @@
 
 pub mod backup_ops;
 pub mod inbox_recovery_cache;
+pub mod item_crypto;
 pub mod mls_inspect;
 pub mod mls_storage;
 pub mod mls_wire;
@@ -24,6 +25,7 @@ pub mod signing_access_pay;
 pub mod signing_account_delete;
 pub mod signing_dms;
 pub mod signing_hubs;
+pub mod signing_items;
 pub mod signing_lists;
 pub mod signing_mls;
 pub mod signing_primitives;
@@ -31,6 +33,7 @@ pub mod signing_v2;
 pub mod tls;
 pub use backup_ops::*;
 pub use inbox_recovery_cache::*;
+pub use item_crypto::*;
 pub use mls_inspect::*;
 pub use mls_storage::*;
 pub use mls_wire::*;
@@ -41,6 +44,7 @@ pub use signing_access_pay::*;
 pub use signing_account_delete::*;
 pub use signing_dms::*;
 pub use signing_hubs::*;
+pub use signing_items::*;
 pub use signing_lists::*;
 pub use signing_mls::*;
 pub use signing_primitives::{

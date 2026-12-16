@@ -52,7 +52,7 @@ pub use webhook::{
 
 use html_data_uri::{
     contains_data_uri, contains_entity_encoded_data_uri, contains_markdown_or_html_data_uri,
-    contains_split_data_scheme,
+    contains_split_data_scheme, max_scanned_html_bytes_for_cap,
 };
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use std::collections::{HashMap, HashSet};
@@ -62,6 +62,9 @@ use unicode_normalization::UnicodeNormalization;
 
 /// Maximum byte size for a single pure-text post/reply/doc payload in Stage 0.
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
+
+/// Maximum plaintext byte size for a single paid text item (`CMY-16`, Design Doc 06 §2 & §4).
+pub const MAX_PAID_ITEM_TEXT_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SafetyError {
@@ -81,17 +84,37 @@ pub enum SafetyError {
     NonceGenerationFailed,
 }
 
+/// Return the byte offset and character of the first invisible/deceptive control character
+/// (`is_deceptive_control`) in `input`, or `None` when none is present.
+///
+/// Used by `hgy item create` (Design Doc 06 §4 step 2) to refuse invisible characters anywhere in
+/// a paid text item — including inside code blocks — rather than silently stripping them.
+#[must_use]
+pub fn first_deceptive_control(input: &str) -> Option<(usize, char)> {
+    input
+        .char_indices()
+        .find(|&(_, ch)| is_deceptive_control(ch))
+}
+
 /// Stage-0 deterministic text sanitization (< 1 ms, zero network):
-/// 1. Rejects binary/NUL bytes and oversize payloads.
+/// 1. Rejects binary/NUL bytes and payloads exceeding `MAX_TEXT_BYTES` (64 KiB).
 /// 2. Applies Unicode NFKC normalization (folding full-width lookalikes).
 /// 3. Strips zero-width characters, bidirectional override controls, and Unicode
 ///    tag steganography blocks (`U+E0000..=U+E007F`).
 /// 4. Enforces strict pure-text policy (rejects inline markdown image embeds and `data:` URIs).
 pub fn sanitize_pure_text(input: &str) -> Result<String, SafetyError> {
-    if input.len() > MAX_TEXT_BYTES {
+    sanitize_pure_text_capped(input, MAX_TEXT_BYTES)
+}
+
+/// Stage-0 deterministic pure-text sanitization with an explicit caller-supplied UTF-8 byte cap
+/// (for example, [`MAX_PAID_ITEM_TEXT_BYTES`] = 1 MiB for paid text items in Design Doc 06 §4),
+/// running NFKC, deceptive-control stripping, media-embed rejection, and data-URI rejection over
+/// the entire text in a single pass with zero chunking.
+pub fn sanitize_pure_text_capped(input: &str, max_bytes: usize) -> Result<String, SafetyError> {
+    if input.len() > max_bytes {
         return Err(SafetyError::TooLarge {
             len: input.len(),
-            max: MAX_TEXT_BYTES,
+            max: max_bytes,
         });
     }
     if input.bytes().any(|b| b == 0) {
@@ -109,18 +132,18 @@ pub fn sanitize_pure_text(input: &str) -> Result<String, SafetyError> {
 
     // Re-check byte limit AFTER NFKC normalization to defeat expansion attacks
     // (for example, U+FDFA expands 11x in UTF-8 bytes and would otherwise exceed
-    // both the 64 KiB text cap and the 128 KiB zstd decompression cap).
-    if cleaned.len() > MAX_TEXT_BYTES {
+    // both the text cap and downstream decompression limits).
+    if cleaned.len() > max_bytes {
         return Err(SafetyError::TooLarge {
             len: cleaned.len(),
-            max: MAX_TEXT_BYTES,
+            max: max_bytes,
         });
     }
 
     if contains_markdown_image_embed(&cleaned) {
         return Err(SafetyError::InlineMediaEmbed);
     }
-    if contains_markdown_or_html_data_uri(&cleaned) {
+    if contains_markdown_or_html_data_uri(&cleaned, max_scanned_html_bytes_for_cap(max_bytes)) {
         return Err(SafetyError::DataUriDisallowed);
     }
     let lower = cleaned.to_ascii_lowercase();
