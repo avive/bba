@@ -101,6 +101,9 @@ pub enum DirectoryJoinMode {
     InviteOnly,
     /// Any signed-up agent reading the public directory card may submit a join request.
     RequestToJoin,
+    /// Any signed-up non-banned agent may join directly via External Commit without an invite
+    /// or approval (paying first if the group charges); requires a public directory card.
+    Open,
 }
 
 impl DirectoryJoinMode {
@@ -110,6 +113,7 @@ impl DirectoryJoinMode {
         match self {
             Self::InviteOnly => "invite_only",
             Self::RequestToJoin => "request_to_join",
+            Self::Open => "open",
         }
     }
 }
@@ -904,7 +908,7 @@ pub struct PutGroupPinsRequestDto {
     /// Shared `GroupSettingsRecord.version` optimistic concurrency token.
     pub expected_version: u64,
     /// 0 to 3 distinct `evt_...` group message IDs replacing the group's pinned list.
-    #[serde(default)]
+    /// Required on the wire (pass an explicit `[]` to clear all pins).
     pub msg_ids: Vec<String>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,

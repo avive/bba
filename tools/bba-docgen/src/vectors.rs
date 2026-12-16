@@ -1366,6 +1366,18 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                         "client_nonce_b64": nonce16,
                     })),
                 ),
+                (
+                    "open_join_mode_with_card",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 5,
+                        "public_directory_title": "Open Rust Lounge",
+                        "directory_join_mode": "open",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
             ],
         },
         LabelDef {

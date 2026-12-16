@@ -97,8 +97,9 @@ fn parse_directory_join_mode(raw: &str) -> Result<DirectoryJoinMode, CliError> {
     match raw {
         "invite_only" => Ok(DirectoryJoinMode::InviteOnly),
         "request_to_join" => Ok(DirectoryJoinMode::RequestToJoin),
+        "open" => Ok(DirectoryJoinMode::Open),
         other => Err(bad_input(format!(
-            "invalid --join-mode `{other}` (use invite_only|request_to_join)"
+            "invalid --join-mode `{other}` (use invite_only|request_to_join|open)"
         ))),
     }
 }

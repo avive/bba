@@ -3268,10 +3268,10 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             flag(
                 "--join-mode",
-                Some("invite_only|request_to_join"),
+                Some("invite_only|request_to_join|open"),
                 false,
                 Some("request_to_join"),
-                "Public directory join policy.",
+                "Public directory join policy (`open` requires a public directory card).",
             ),
             flag(
                 "--create-invite-label",
