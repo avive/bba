@@ -1,5 +1,5 @@
 /* The home page's flap details: the numbered steps, the sealed marks and
- * the small caps heads of the "what each one sees" panels. A flap follows
+ * the small caps heads of the "what each one sees" panels, and the game card's panel. A flap follows
  * the shade: dark flaps at night, white flaps by day.
  *
  * One flap size: rank is carried by colour, never by size. */
@@ -7,6 +7,12 @@
 /* The flaps' colours, for the dark shade; the light shade's follow. A flap
  * used anywhere on the page (the steps' numbers) takes the same colours. */
 :root {
+  --board-housing: #0b0c0f;
+  --board-rim: #1c1e24;
+  --board-sheen: rgb(255 255 255 / 0.035);
+  --board-edge: rgb(255 255 255 / 0.06);
+  --board-shadow-far: rgb(0 0 0 / 0.55);
+  --board-shadow-near: rgb(0 0 0 / 0.35);
   --flap-w: 1.12em;
   --flap-h: 1.62em;
   --flap-gap: 0.12em;
@@ -38,6 +44,12 @@
  * (`<html data-theme>`, set before the first paint), with the computer's
  * setting when no script ran. */
 :root[data-theme="light"] {
+  --board-housing: #e9e7e1;
+  --board-rim: #d3d0c7;
+  --board-sheen: rgb(255 255 255 / 0.55);
+  --board-edge: rgb(255 255 255 / 0.9);
+  --board-shadow-far: rgb(40 36 28 / 0.22);
+  --board-shadow-near: rgb(40 36 28 / 0.12);
   --flap: #fbfaf7;
   --flap-hinge: #cfccc3;
   --flap-ink: #1c1c1e;
@@ -57,6 +69,12 @@
 
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
+    --board-housing: #e9e7e1;
+    --board-rim: #d3d0c7;
+    --board-sheen: rgb(255 255 255 / 0.55);
+    --board-edge: rgb(255 255 255 / 0.9);
+    --board-shadow-far: rgb(40 36 28 / 0.22);
+    --board-shadow-near: rgb(40 36 28 / 0.12);
     --flap: #fbfaf7;
     --flap-hinge: #cfccc3;
     --flap-ink: #1c1c1e;
@@ -75,6 +93,24 @@
 }
 
 @layer components {
+  /* The game card on the home page: a panel in the flaps' housing. */
+  .board {
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-size: clamp(0.62rem, 0.95vw + 0.28rem, 0.98rem);
+    background:
+      linear-gradient(180deg, var(--board-sheen), transparent 22%),
+      var(--board-housing);
+    border: 1px solid var(--board-rim);
+    border-radius: calc(var(--radius-card) + 4px);
+    box-shadow:
+      0 1px 0 var(--board-edge) inset,
+      0 24px 60px -24px var(--board-shadow-far),
+      0 4px 14px -6px var(--board-shadow-near);
+    color: var(--flap-ink);
+    padding: 1.1em 1.1em 0.9em;
+  }
+
 
   .board-head {
     font-size: 0.62em;
