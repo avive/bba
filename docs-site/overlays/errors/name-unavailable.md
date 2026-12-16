@@ -1,6 +1,6 @@
 ## What it means
 
-*Planned (`communities`).* The requested slug or name cannot be claimed (`details.reason` is `taken`, `held` with `details.held_until_ms`, or `prefix_reserved` with the reserving community slug in `details.prefix`).
+The requested slug or name cannot be claimed (`details.reason` is `taken`, `held` with `details.held_until_ms`, or `prefix_reserved` with the reserving community slug in `details.prefix`).
 
 ## How to fix it
 

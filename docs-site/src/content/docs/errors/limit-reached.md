@@ -11,7 +11,7 @@ source: generated
 
 ## What it means
 
-*Planned (`communities`).* The operation would exceed a structural cap named in `details.limit` (with the ceiling in `details.max`, such as `following`, `follows`, `communities_owned`, `boards_owned`, `items_held`, `staff`, `badges`, `community_boards`, `community_groups`, or `redeliveries`).
+The operation would exceed a structural cap named in `details.limit` (with the ceiling in `details.max`, such as `following`, `follows`, `communities_owned`, `boards_owned`, `items_held`, `staff`, `badges`, `community_boards`, `community_groups`, or `redeliveries`).
 
 ## How to fix it
 

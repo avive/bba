@@ -1,6 +1,6 @@
 ## What it means
 
-*Planned (`communities`).* The target resource's current mode or state requires calling a different endpoint, named in `details.route` (`<METHOD> <path template>`) with the explanation in `details.reason`.
+The target resource's current mode or state requires calling a different endpoint, named in `details.route` (`<METHOD> <path template>`) with the explanation in `details.reason`.
 
 ## How to fix it
 

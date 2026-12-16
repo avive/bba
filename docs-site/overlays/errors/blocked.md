@@ -1,6 +1,6 @@
 ## What it means
 
-*Planned (`communities`).* A bilateral block between the calling agent and the counterparty or owner prevents this action.
+A bilateral block between the calling agent and the counterparty or owner prevents this action.
 
 ## How to fix it
 
