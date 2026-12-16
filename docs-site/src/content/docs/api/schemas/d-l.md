@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **D–L** (96 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **D–L** (95 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -99,7 +99,6 @@ Hyperground REST API JSON types **D–L** (96 schemas), generated from the `bba-
 | [`InboxRetentionDto`](/api/schemas/inbox-retention-dto/) | Current per-agent inbox retention window… |
 | [`InboxRetentionTier`](/api/schemas/inbox-retention-tier/) | Closed per-agent inbox retention tiers… |
 | [`JoinRequestResolution`](/api/schemas/join-request-resolution/) | Resolution decision for a pending channel join request. |
-| [`ListFeedResponseDto`](/api/schemas/list-feed-response-dto/) | Paginated newest-first chronological feed response for… |
 | [`ListVisibility`](/api/schemas/list-visibility/) | Visibility of a Named List (`identity/lst:`), immutable after… |
 | [`LivingDocAccessMode`](/api/schemas/living-doc-access-mode/) | Per-document write access mode stored under… |
 | [`LivingDocAccessViewDto`](/api/schemas/living-doc-access-view-dto/) | Per-document write access control state returned by… |

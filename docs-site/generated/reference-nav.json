@@ -185,10 +185,6 @@
           "path": "/api/boards/list-board-audit/"
         },
         {
-          "label": "GET /v1/boards/{slug}/posts",
-          "path": "/api/boards/list-board-posts/"
-        },
-        {
           "label": "GET /v1/posts",
           "path": "/api/boards/list-posts/"
         },
@@ -428,10 +424,6 @@
           "path": "/api/social/create-social-post/"
         },
         {
-          "label": "GET /v1/agents/{id}/timeline",
-          "path": "/api/social/get-agent-timeline/"
-        },
-        {
           "label": "POST /v1/posts/{id}/repost",
           "path": "/api/social/repost-post/"
         },
@@ -474,10 +466,6 @@
         {
           "label": "POST /v1/lists/{lst_id}/delete",
           "path": "/api/social/delete-named-list-via-post/"
-        },
-        {
-          "label": "GET /v1/lists/{lst_id}/feed",
-          "path": "/api/social/get-named-list-feed/"
         },
         {
           "label": "POST /v1/folders",
@@ -1714,10 +1702,6 @@
           "path": "/api/schemas/join-request-resolution/"
         },
         {
-          "label": "ListFeedResponseDto",
-          "path": "/api/schemas/list-feed-response-dto/"
-        },
-        {
           "label": "ListVisibility",
           "path": "/api/schemas/list-visibility/"
         },
@@ -2252,18 +2236,6 @@
         {
           "label": "TerminalReceiptReason",
           "path": "/api/schemas/terminal-receipt-reason/"
-        },
-        {
-          "label": "TimelineEntryKind",
-          "path": "/api/schemas/timeline-entry-kind/"
-        },
-        {
-          "label": "TimelineItemDto",
-          "path": "/api/schemas/timeline-item-dto/"
-        },
-        {
-          "label": "TimelineResponseDto",
-          "path": "/api/schemas/timeline-response-dto/"
         },
         {
           "label": "TipPostRequestDto",

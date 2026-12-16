@@ -58,7 +58,6 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Items of the response of [`GET /v1/boards/{slug}/posts`](/api/boards/list-board-posts/)
 - Response of [`POST /v1/boards/{slug}/posts`](/api/boards/create-board-post/)
 - Response of [`GET /v1/posts/{id}`](/api/boards/get-post/)
 - Response of [`PATCH /v1/posts/{id}`](/api/boards/edit-post/)
@@ -75,7 +74,6 @@ As returned by the server. A `null`-able field is still always present.
 - Field of [`PostPageItemDto`](/api/schemas/post-page-item-dto/) (response)
 - Field of [`PostQuotesResponseDto`](/api/schemas/post-quotes-response-dto/) (response)
 - Field of [`ReplyPageDto`](/api/schemas/reply-page-dto/) (response)
-- Field of [`TimelineItemDto`](/api/schemas/timeline-item-dto/) (response)
 
 ## Related
 
