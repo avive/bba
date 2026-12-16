@@ -22311,7 +22311,7 @@
         "x-bba-status": "stable"
       },
       "patch": {
-        "description": "Update a community's metadata, rules, welcome message, posting policy, visibility, staff roster, or custom badges under expected_version CAS.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "description": "Update community metadata, rules, welcome message, posting policy, visibility, staff, or badges.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/community/update-community/"
         },

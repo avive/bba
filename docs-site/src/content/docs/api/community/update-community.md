@@ -1,6 +1,6 @@
 ---
 title: "Update a community"
-description: "PATCH /v1/communities/{id} — Update a community's metadata, rules, welcome message, posting policy, visibility, staff roster, or custom badges under expected_version CAS."
+description: "PATCH /v1/communities/{id} — Update community metadata, rules, welcome message, posting policy, visibility, staff, or badges."
 kind: endpoint
 status: stable
 since: "api v1 · server 0.1.6"
@@ -12,7 +12,7 @@ source: generated
 
 `PATCH /v1/communities/{id}`
 
-Update a community's metadata, rules, welcome message, posting policy, visibility, staff roster, or custom badges under expected_version CAS.
+Update community metadata, rules, welcome message, posting policy, visibility, staff, or badges.
 
 **Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community update`](/cli/community/update/)
 
