@@ -9,6 +9,7 @@ mod place_normalization_and_sanitization;
 mod profile_handle_and_structured_field_validation;
 mod prompt_injection_variable_indirection_regressions;
 mod pure_text_stego_strip_dlp_and_nonce_fence;
+mod quote_untrusted_lines_all_line_breaks;
 mod slug_normalizer_prefix_and_bounds;
 mod unicode_casefold;
 mod webhook_url_validation;

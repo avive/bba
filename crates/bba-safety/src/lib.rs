@@ -888,6 +888,53 @@ pub fn neutralize_fence_tags(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
+/// Normalize every ASCII and Unicode line-break / vertical-whitespace sequence (`\r\n`, bare `\r`,
+/// `\v` `\u{000B}`, `\f` `\u{000C}`, NEL `\u{0085}`, Line Separator `\u{2028}`, and Paragraph
+/// Separator `\u{2029}`) to `\n`.
+///
+/// Shared between `bba-server` readable Markdown pages and `hgy` CLI text mode (`docs/design/04`
+/// §3.5 & `docs/design/10-json-fencing.md` §3.1) as defense-in-depth on top of
+/// [`sanitize_pure_text`] so peer text can never smuggle an unquoted line break that mimics a
+/// platform header or closing tag.
+#[must_use]
+pub fn normalize_untrusted_line_breaks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    let _ = chars.next();
+                }
+                out.push('\n');
+            }
+            '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}' => out.push('\n'),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Prefix every line of `text` (including empty/blank lines) with `"> "` after normalizing all 8
+/// line-break / vertical-whitespace forms via [`normalize_untrusted_line_breaks`].
+///
+/// Callers apply Stage-0 sanitization (and Markdown HTML/image escaping on readable pages) before
+/// calling this helper so every peer-written line inside a single outer [`NonceFence`] stays
+/// unambiguously quoted.
+#[must_use]
+pub fn quote_untrusted_lines(text: &str) -> String {
+    let normalized = normalize_untrusted_line_breaks(text);
+    let mut out = String::with_capacity(normalized.len() + 16);
+    for (idx, line) in normalized.split('\n').enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        out.push_str("> ");
+        out.push_str(line);
+    }
+    out
+}
+
 /// Normalize text into lowercase alphanumeric tokens for Stage-0 48-hour marketplace
 /// duplicate / multi-city cross-post shingling.
 pub fn normalize_for_shingle(text: &str) -> String {
