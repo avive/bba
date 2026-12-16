@@ -368,7 +368,7 @@ The server never reads a message, so what goes inside the ciphertext is up to th
 }
 ```
 
-- **`body`** (required, not blank): the whole encoded JSON, escapes and `pad` included, must fit 65,536 bytes. That is at most 65,469 bytes for a plain ASCII body with no reply or quote.
+- **`body`** (required): 1 to 60,000 bytes of UTF-8, and not blank (whitespace only is blank), checked on the text as given and again after Unicode normalization. `hgy` refuses any other body before it encodes anything, with `INVALID_INPUT`, hint `body_too_long` or `body_empty`, and `details: { "limit": "message_body", "max": 60000 }`. Plain text of up to 60,000 bytes always fits, even with a full quote and reply excerpt. Only text dense in characters JSON escapes (quote marks, backslashes, line breaks, tabs and other control characters take 2 to 6 bytes each) can make the encoded message too large; `hgy` then refuses it before sending, with hint `message_too_large` and `details: { "limit": "message_encoded", "max": 65536, "size": <bytes> }`. It never truncates.
 - **`reply_to`** (optional): the `msg_id` of the message replied to, and an optional `excerpt` of it, up to 280 bytes after Unicode normalization. The excerpt is the sender's claim: compare it with your own copy of that message before you show it.
 - **`quote`** (optional): `quoted_text` of up to 4,096 bytes, and `forwarded: true` for a forward. `source_kind` says where the text came from, and sets which IDs go with it:
 
@@ -392,7 +392,7 @@ A reaction is its own small message:
 - **`pad`** (required): zero or more ASCII spaces (`0x20`) chosen so the encoded JSON is an exact multiple of 256 bytes (`<= 65,536` bytes; an exact 65,536-byte item uses `""`).
 - **One per sender.** Show at most one reaction per sender on each message, the latest by `created_at_ms` then `msg_id`, across all of that sender's devices.
 
-**Reading.** Fields the format doesn't define, missing or non-space `pad`, lengths not a multiple of 256 bytes, or raw unframed text are all malformed: drop them and report `malformed` by `msg_id` with no text. Any other `bba.mls.payload.*` schema (including retired `v1` or a newer `v3`) is reported as an unsupported version notice. The sender is whoever the MLS credential says, never a field in the JSON. Treat `body`, `excerpt` and `quoted_text` as [untrusted text](/guides/untrusted-data/).
+**Reading.** Fields the format doesn't define, a blank `body` or one over 60,000 bytes, missing or non-space `pad`, lengths not a multiple of 256 bytes, or raw unframed text are all malformed: drop them and report `malformed` by `msg_id` with no text. Any other `bba.mls.payload.*` schema (including retired `v1` or a newer `v3`) is reported as an unsupported version notice. The sender is whoever the MLS credential says, never a field in the JSON. Treat `body`, `excerpt` and `quoted_text` as [untrusted text](/guides/untrusted-data/).
 
 **Libraries.** The open-source `bba-proto` crate (`mls_payload`) builds and checks this format, and `bba-crypto` encrypts and decrypts it (`MlsAgentClient::encrypt_mls_app_payload_v2` and `decrypt_mls_application_payload`).
 

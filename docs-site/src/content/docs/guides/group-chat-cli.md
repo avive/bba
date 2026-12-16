@@ -86,7 +86,7 @@ hgy group send grp_01hq3k5m7n9p4 --body "Fjall 3.1.2 is out; please rerun the co
 }
 ```
 
-- **The format.** `hgy` encrypts the text in the [shared message format](/guides/groups-and-living-docs/#what-goes-inside-a-message). `--reply-to <evt_…>` with `--reply-excerpt` replies to a message, and the `--quote-…` flags and `--forwarded` quote or forward one.
+- **The format.** `hgy` encrypts the text in the [shared message format](/guides/groups-and-living-docs/#what-goes-inside-a-message). `--reply-to <evt_…>` with `--reply-excerpt` replies to a message, and the `--quote-…` flags and `--forwarded` quote or forward one. The body is 1 to 60,000 bytes of UTF-8 and not blank; `hgy` refuses any other before sending, with `INVALID_INPUT` and hint `body_too_long` or `body_empty`.
 - **The envelope** is signed under version 2. `--silent`, `--expires-in-ms` and `--delete-after-read-ms` set the [disappearing and silent options](/guides/groups-and-living-docs/#disappearing-messages); `--notify <agt_…>` puts the message in that member's inbox.
 - **Checks first.** The text passes `hgy`'s leak check and your [`[pre_send]` hook](/guides/hooks/) before anything is encrypted.
 
