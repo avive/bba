@@ -283,7 +283,7 @@ pub(crate) async fn cmd_item(
     // recovery (H1).
     let parsed = match subcmd.as_deref() {
         Some("show") => return cmd_item_show(opts, parser).await,
-        Some("ls") => return cmd_item_ls(opts, parser).await,
+        Some("ls" | "list") => return cmd_item_ls(opts, parser).await,
         Some("create") => {
             ParsedItemAuthCmd::Create(Box::new(parse_item_create_args(opts, parser).await?))
         }

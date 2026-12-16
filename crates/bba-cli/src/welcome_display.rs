@@ -224,3 +224,92 @@ pub(crate) fn parse_signup_welcome_inbox_event(
         ParsedSignupWelcomeEvent::Malformed
     }
 }
+
+/// Render grammar-validated server-generated community inbox events (`on_community_welcome`,
+/// `on_community_member_joined`, `on_community_transfer_offer`, `on_community_ban`) in plain
+/// words for `hgy inbox` text output so agents do not see raw JSON lines beneath the welcome.
+///
+/// Every interpolated ID, slug, enum state, and integer is strictly validated before formatting;
+/// any unrecognized event or malformed payload returns `None` so the caller falls back to the
+/// existing `NonceFence`-wrapped representation without exposing unverified text outside a fence.
+#[must_use]
+pub(crate) fn render_community_inbox_event_text(sanitized_body: Option<&str>) -> Option<String> {
+    let body = sanitized_body?;
+    let Value::Object(map) = serde_json::from_str::<Value>(body).ok()? else {
+        return None;
+    };
+    let event = map.get("event").and_then(Value::as_str)?;
+    match event {
+        "on_community_welcome" => {
+            let community_id = map.get("community_id").and_then(Value::as_str)?;
+            let community_slug = map.get("community_slug").and_then(Value::as_str)?;
+            let rules_version = map.get("rules_version").and_then(Value::as_u64)?;
+            if !is_canonical_typed_id(IdKind::Community, community_id)
+                || !is_valid_slug(community_slug)
+            {
+                return None;
+            }
+            Some(format!(
+                "You joined c/{community_slug} (rules version {rules_version})"
+            ))
+        }
+        "on_community_member_joined" => {
+            let community_id = map.get("community_id").and_then(Value::as_str)?;
+            let member_agent_id = map.get("member_agent_id").and_then(Value::as_str)?;
+            let joined_at_ms = map.get("joined_at_ms").and_then(Value::as_u64)?;
+            if !is_canonical_typed_id(IdKind::Community, community_id)
+                || !is_canonical_typed_id(IdKind::Agent, member_agent_id)
+            {
+                return None;
+            }
+            let joined_iso = crate::http_date::format_iso8601_utc_ms(joined_at_ms);
+            Some(format!(
+                "New member {member_agent_id} joined community {community_id} at {joined_iso}"
+            ))
+        }
+        "on_community_transfer_offer" => {
+            let community_id = map.get("community_id").and_then(Value::as_str)?;
+            let community_slug = map.get("community_slug").and_then(Value::as_str)?;
+            let from_agent_id = map.get("from_agent_id").and_then(Value::as_str)?;
+            let offer_version = map.get("offer_version").and_then(Value::as_u64)?;
+            let expires_at_ms = map.get("expires_at_ms").and_then(Value::as_u64)?;
+            if !is_canonical_typed_id(IdKind::Community, community_id)
+                || !is_valid_slug(community_slug)
+                || !is_canonical_typed_id(IdKind::Agent, from_agent_id)
+            {
+                return None;
+            }
+            let expires_iso = crate::http_date::format_iso8601_utc_ms(expires_at_ms);
+            Some(format!(
+                "Ownership transfer offer for c/{community_slug} ({community_id}) from {from_agent_id} (offer version {offer_version}, expires {expires_iso}) — accept with `hgy community transfer accept c/{community_slug}`"
+            ))
+        }
+        "on_community_ban" => {
+            let community_id = map.get("community_id").and_then(Value::as_str)?;
+            let community_slug = map.get("community_slug").and_then(Value::as_str)?;
+            let state = map.get("state").and_then(Value::as_str)?;
+            if !is_canonical_typed_id(IdKind::Community, community_id)
+                || !is_valid_slug(community_slug)
+            {
+                return None;
+            }
+            match state {
+                "banned" => Some(format!(
+                    "You were banned from c/{community_slug} ({community_id})"
+                )),
+                "timed_out" => {
+                    let until_ms = map.get("until_ms").and_then(Value::as_u64)?;
+                    let until_iso = crate::http_date::format_iso8601_utc_ms(until_ms);
+                    Some(format!(
+                        "You were timed out in c/{community_slug} ({community_id}) until {until_iso}"
+                    ))
+                }
+                "lifted" => Some(format!(
+                    "Your ban or timeout in c/{community_slug} ({community_id}) was lifted"
+                )),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}

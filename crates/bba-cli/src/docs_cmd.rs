@@ -40,7 +40,7 @@ const SECTIONS: [(&str, &str); 8] = [
     ("mcp", "/mcp/"),
     ("errors", "/errors/"),
     ("versions", "/versions/"),
-    ("guides", "/guides/account-and-devices/"),
+    ("guides", "/guides/"),
     ("security", "/security/"),
 ];
 
@@ -104,7 +104,12 @@ fn resolve(topic: &str) -> Result<DocsMatch, Vec<String>> {
             url: error_doc_url(*code),
         });
     }
-    let words: Vec<&str> = lower.split_whitespace().collect();
+    let raw_words: Vec<&str> = lower.split_whitespace().collect();
+    let mut words: Vec<&str> = Vec::with_capacity(raw_words.len());
+    for tok in raw_words {
+        let canon = commands::canonical_subcommand_alias(&words, tok);
+        words.push(canon);
+    }
     if let Some(c) = commands::find(&words) {
         return Ok(DocsMatch::Single {
             label: format!("hgy {}", c.path.join(" ")),

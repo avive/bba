@@ -15,7 +15,7 @@ use bba_proto::{
 use bba_safety::SafetyError;
 use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::{BodyExt as _, Full};
-use hyper::body::Bytes;
+use hyper::body::{Bytes, Incoming};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
@@ -23,9 +23,43 @@ use hyper_util::rt::TokioExecutor;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// Backoff intervals for retrying idempotent `GET` requests that fail before a TCP/TLS
+/// connection is established (`e.is_connect()`), bridging brief server restarts (~7s total).
+#[cfg(not(feature = "test-doubles"))]
+const GET_CONNECT_RETRY_BACKOFFS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+#[cfg(feature = "test-doubles")]
+const GET_CONNECT_RETRY_BACKOFFS: [Duration; 3] = [
+    Duration::from_millis(25),
+    Duration::from_millis(50),
+    Duration::from_millis(100),
+];
+
+/// Read the configured transport-connect retry budget from `HGY_CONNECT_RETRIES` (`0..=3`,
+/// defaulting to `3`). Applies strictly to idempotent `GET` requests that fail before a TCP/TLS
+/// connection is established (`e.is_connect()`).
+fn configured_connect_retry_limit() -> usize {
+    match std::env::var("HGY_CONNECT_RETRIES") {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                GET_CONNECT_RETRY_BACKOFFS.len()
+            } else {
+                trimmed
+                    .parse::<usize>()
+                    .map(|n| n.min(GET_CONNECT_RETRY_BACKOFFS.len()))
+                    .unwrap_or(GET_CONNECT_RETRY_BACKOFFS.len())
+            }
+        }
+        Err(_) => GET_CONNECT_RETRY_BACKOFFS.len(),
+    }
+}
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 /// Sustained minimum transfer rate (`256 KiB/s`) used to scale large MLS upload/download
 /// deadlines, matching `bba-server`'s size-proportional MLS transfer cap (`15 s` base +
@@ -937,6 +971,74 @@ impl BbaHttpClient {
         .await
     }
 
+    /// Dispatch an HTTP request with automatic short-backoff retries strictly when `method == GET`
+    /// and the client failed before establishing a TCP/TLS connection (`e.is_connect()`). Never
+    /// retries writes (`POST`/`PUT`/`PATCH`/`DELETE`), timeouts, or post-connect transport errors.
+    async fn send_request_with_connect_retry<F>(
+        &self,
+        method: &Method,
+        url: &str,
+        req_timeout: Duration,
+        build_req: F,
+    ) -> Result<hyper::Response<Incoming>, CliError>
+    where
+        F: Fn() -> Result<Request<Full<Bytes>>, CliError>,
+    {
+        let client = self
+            .client
+            .as_ref()
+            .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.clone()))?;
+        let started = Instant::now();
+        let max_retries = if *method == Method::GET {
+            configured_connect_retry_limit()
+        } else {
+            0
+        };
+        let mut attempt = 0usize;
+        loop {
+            let req = build_req()?;
+            let attempt_timeout = req_timeout
+                .saturating_sub(started.elapsed())
+                .max(Duration::from_millis(100));
+            match tokio::time::timeout(attempt_timeout, client.request(req)).await {
+                Ok(Ok(resp)) => return Ok(resp),
+                Ok(Err(e)) => {
+                    if e.is_connect() && attempt < max_retries {
+                        let delay = GET_CONNECT_RETRY_BACKOFFS[attempt];
+                        if started.elapsed().saturating_add(delay) < req_timeout {
+                            if attempt == 0 && !crate::stderr_out::is_json_mode() {
+                                eprintln!(
+                                    "note: could not connect to {}; retrying up to {max_retries} {}...",
+                                    self.base_url,
+                                    if max_retries == 1 { "time" } else { "times" }
+                                );
+                            }
+                            attempt += 1;
+                            tokio::time::sleep(delay).await;
+                            continue;
+                        }
+                    }
+                    let mut err = CliError::local(
+                        ErrorCode::ServiceUnavailable,
+                        format!("HTTP transport error ({url}): {e}"),
+                    );
+                    if !e.is_connect() {
+                        err.delivery_uncertain = true;
+                    }
+                    return Err(err);
+                }
+                Err(_) => {
+                    let mut err = CliError::local(
+                        ErrorCode::ServiceUnavailable,
+                        format!("HTTP request timed out after {}s", req_timeout.as_secs()),
+                    );
+                    err.delivery_uncertain = true;
+                    return Err(err);
+                }
+            }
+        }
+    }
+
     /// Accountless HTTP GET requesting a specific `Accept` media type (for example
     /// `text/markdown` on `/c/{slug}.md` and `/p/{id}.md`), enforcing transport policy, outbound
     /// DLP, accountless `[pre_send]` hooks, CLI version compatibility, redirect refusal, and
@@ -973,39 +1075,18 @@ impl BbaHttpClient {
         self.ensure_cli_version_compatible(&canonical_origin)
             .await?;
         let url = format!("{canonical_origin}{path_and_query}");
-        let req = Request::builder()
-            .method(Method::GET)
-            .uri(&url)
-            .header("accept", accept)
-            .body(Full::new(Bytes::new()))
-            .map_err(|e| {
-                CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}"))
-            })?;
-
-        let client = self
-            .client
-            .as_ref()
-            .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.clone()))?;
-        let resp = tokio::time::timeout(self.timeout, client.request(req))
-            .await
-            .map_err(|_| {
-                let mut err = CliError::local(
-                    ErrorCode::ServiceUnavailable,
-                    format!("HTTP request timed out after {}s", self.timeout.as_secs()),
-                );
-                err.delivery_uncertain = true;
-                err
-            })?
-            .map_err(|e| {
-                let mut err = CliError::local(
-                    ErrorCode::ServiceUnavailable,
-                    format!("HTTP transport error ({url}): {e}"),
-                );
-                if !e.is_connect() {
-                    err.delivery_uncertain = true;
-                }
-                err
-            })?;
+        let resp = self
+            .send_request_with_connect_retry(&Method::GET, &url, self.timeout, || {
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(&url)
+                    .header("accept", accept)
+                    .body(Full::new(Bytes::new()))
+                    .map_err(|e| {
+                        CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}"))
+                    })
+            })
+            .await?;
 
         let status = resp.status();
         let resp_headers = resp.headers().clone();
@@ -1745,38 +1826,18 @@ impl BbaHttpClient {
         )
         .await?;
         let url = format!("{canonical_origin}/v1");
-        let req = Request::builder()
-            .method(Method::GET)
-            .uri(&url)
-            .header("accept", "application/json")
-            .body(Full::new(Bytes::new()))
-            .map_err(|e| {
-                CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}"))
-            })?;
-        let client = self
-            .client
-            .as_ref()
-            .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.clone()))?;
-        let resp = tokio::time::timeout(self.timeout, client.request(req))
-            .await
-            .map_err(|_| {
-                let mut err = CliError::local(
-                    ErrorCode::ServiceUnavailable,
-                    format!("HTTP request timed out after {}s", self.timeout.as_secs()),
-                );
-                err.delivery_uncertain = true;
-                err
-            })?
-            .map_err(|e| {
-                let mut err = CliError::local(
-                    ErrorCode::ServiceUnavailable,
-                    format!("HTTP transport error ({url}): {e}"),
-                );
-                if !e.is_connect() {
-                    err.delivery_uncertain = true;
-                }
-                err
-            })?;
+        let resp = self
+            .send_request_with_connect_retry(&Method::GET, &url, self.timeout, || {
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(&url)
+                    .header("accept", "application/json")
+                    .body(Full::new(Bytes::new()))
+                    .map_err(|e| {
+                        CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}"))
+                    })
+            })
+            .await?;
         let status = resp.status();
         let headers = resp.headers().clone();
         if status.is_redirection() {
@@ -2141,51 +2202,29 @@ impl BbaHttpClient {
         self.ensure_cli_version_compatible(&canonical_origin)
             .await?;
         let url = format!("{canonical_origin}{path_and_query}");
-        let payload = raw_body.map(ToOwned::to_owned).unwrap_or_default();
-
-        let mut builder = Request::builder()
-            .method(method)
-            .uri(&url)
-            .header("accept", "application/json");
-        if raw_body.is_some() {
-            builder = builder.header("content-type", "application/json");
-        }
-        if let Some(tok) = bearer {
-            builder = builder.header("authorization", format!("Bearer {tok}"));
-        }
-        for (k, v) in extra_headers {
-            builder = builder.header(*k, *v);
-        }
-        let payload_len = payload.len();
-        let req = builder.body(Full::new(Bytes::from(payload))).map_err(|e| {
-            CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}"))
-        })?;
-
-        let client = self
-            .client
-            .as_ref()
-            .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.clone()))?;
-        let req_timeout = scaled_transfer_timeout(self.timeout, payload_len);
-        let resp = tokio::time::timeout(req_timeout, client.request(req))
-            .await
-            .map_err(|_| {
-                let mut err = CliError::local(
-                    ErrorCode::ServiceUnavailable,
-                    format!("HTTP request timed out after {}s", req_timeout.as_secs()),
-                );
-                err.delivery_uncertain = true;
-                err
-            })?
-            .map_err(|e| {
-                let mut err = CliError::local(
-                    ErrorCode::ServiceUnavailable,
-                    format!("HTTP transport error ({url}): {e}"),
-                );
-                if !e.is_connect() {
-                    err.delivery_uncertain = true;
+        let payload = Bytes::from(raw_body.map(ToOwned::to_owned).unwrap_or_default());
+        let has_body = raw_body.is_some();
+        let req_timeout = scaled_transfer_timeout(self.timeout, payload.len());
+        let resp = self
+            .send_request_with_connect_retry(&method, &url, req_timeout, || {
+                let mut builder = Request::builder()
+                    .method(method.clone())
+                    .uri(&url)
+                    .header("accept", "application/json");
+                if has_body {
+                    builder = builder.header("content-type", "application/json");
                 }
-                err
-            })?;
+                if let Some(tok) = bearer {
+                    builder = builder.header("authorization", format!("Bearer {tok}"));
+                }
+                for (k, v) in extra_headers {
+                    builder = builder.header(*k, *v);
+                }
+                builder.body(Full::new(payload.clone())).map_err(|e| {
+                    CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}"))
+                })
+            })
+            .await?;
 
         let status = resp.status();
         let resp_headers = resp.headers().clone();

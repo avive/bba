@@ -64,6 +64,7 @@ async fn run_bba(
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HGY_CONNECT_RETRIES", "0")
         .env("HGY_SERVER", server_url)
         .env("HGY_KEYSTORE", home.join("keystore.json"));
     for &(k, v) in extra_env {

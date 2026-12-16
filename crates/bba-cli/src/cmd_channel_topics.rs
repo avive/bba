@@ -33,7 +33,7 @@ pub(crate) async fn cmd_channel_topic(
     };
     match action.to_string_lossy().as_ref() {
         "create" => cmd_topic_create(opts, parser).await,
-        "ls" => cmd_topic_list(opts, parser).await,
+        "ls" | "list" => cmd_topic_list(opts, parser).await,
         "close" => cmd_topic_set_closed(opts, parser, true).await,
         "reopen" => cmd_topic_set_closed(opts, parser, false).await,
         other => Err(bad_input(format!(

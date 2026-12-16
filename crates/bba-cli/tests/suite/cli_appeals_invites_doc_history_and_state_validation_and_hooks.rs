@@ -55,6 +55,7 @@ async fn run_hgy(
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HGY_SERVER", "http://127.0.0.1:9")
+        .env("HGY_CONNECT_RETRIES", "0")
         .env("HGY_KEYSTORE", home.join("keystore.json"))
         .env("HGY_PASSPHRASE", "unused-local-validation-pass");
     cmd.output().await

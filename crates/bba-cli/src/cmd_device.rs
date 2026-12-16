@@ -195,7 +195,7 @@ pub async fn cmd_device(
     };
 
     match action.as_str() {
-        "list" => cmd_device_list(opts, parser).await,
+        "list" | "ls" => cmd_device_list(opts, parser).await,
         "add" => cmd_device_add(opts, parser).await,
         "bind" => cmd_device_bind(opts, parser).await,
         "revoke" => cmd_device_revoke(opts, parser).await,

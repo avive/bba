@@ -588,8 +588,13 @@ async fn cmd_community_show(
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
+        let member_word = if framed.community.member_count == 1 {
+            "member"
+        } else {
+            "members"
+        };
         println!(
-            "c/{} ({}) — {} members | posting: {} | version: {}",
+            "c/{} ({}) — {} {member_word} | posting: {} | version: {}",
             framed.community.slug,
             framed.community.community_id,
             framed.community.member_count,
@@ -727,8 +732,13 @@ async fn cmd_community_insights(
             serde_json::to_string_pretty(&insights).unwrap_or_default()
         );
     } else {
+        let member_word = if insights.member_count == 1 {
+            "member"
+        } else {
+            "members"
+        };
         println!(
-            "c/{} ({}) — {} members | counting_since={} | as_of_ms={}",
+            "c/{} ({}) — {} {member_word} | counting_since={} | as_of_ms={}",
             insights.slug,
             insights.community_id,
             insights.member_count,

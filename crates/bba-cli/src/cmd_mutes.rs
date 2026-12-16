@@ -171,7 +171,7 @@ pub(crate) async fn cmd_mute(
         Some("account") => cmd_mute_account(opts, parser).await,
         Some("keyword") => cmd_mute_keyword(opts, parser).await,
         Some("tag") => cmd_mute_tag(opts, parser).await,
-        Some("ls") => cmd_mute_ls(opts, parser).await,
+        Some("ls" | "list") => cmd_mute_ls(opts, parser).await,
         Some("sync") => cmd_mute_sync(opts, parser).await,
         Some(other) => Err(bad_input(format!(
             "unknown mute subcommand `{other}` (use account|keyword|tag|ls|sync)"

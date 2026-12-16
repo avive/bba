@@ -764,6 +764,11 @@ impl InboxDecryptContext {
                 }
                 crate::welcome_display::ParsedSignupWelcomeEvent::NotSignupWelcome => {}
             }
+            if let Some(rendered) = crate::welcome_display::render_community_inbox_event_text(
+                dec.sanitized_body.as_deref(),
+            ) {
+                return rendered;
+            }
         }
         let event_id = sanitize_summary_token(&item.event_id);
         let ts = item.created_at_ms;

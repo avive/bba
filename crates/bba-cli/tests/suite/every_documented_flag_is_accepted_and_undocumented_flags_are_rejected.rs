@@ -32,6 +32,7 @@ fn run(home: &PathBuf, argv: &[String]) -> std::io::Result<(Option<i32>, String)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HGY_KEYSTORE", home.join("keystore.json"))
         .env("HGY_SERVER", "http://127.0.0.1:9")
+        .env("HGY_CONNECT_RETRIES", "0")
         .output()?;
     Ok((
         out.status.code(),

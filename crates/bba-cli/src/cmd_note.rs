@@ -46,7 +46,7 @@ pub(crate) async fn cmd_note(
     }
     match sub.as_deref() {
         Some("create") => cmd_note_create(opts, parser).await,
-        Some("list") => cmd_note_list(opts, parser).await,
+        Some("list" | "ls") => cmd_note_list(opts, parser).await,
         Some("pending") => cmd_note_pending(opts, parser).await,
         Some("rate") => cmd_note_rate(opts, parser).await,
         other => Err(bad_input(format!(

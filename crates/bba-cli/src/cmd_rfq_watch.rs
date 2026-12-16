@@ -80,7 +80,7 @@ pub async fn cmd_rfq_watch(
 
     match action.to_string_lossy().as_ref() {
         "add" => cmd_rfq_watch_add(opts, parser).await,
-        "list" => cmd_rfq_watch_list(opts, parser).await,
+        "list" | "ls" => cmd_rfq_watch_list(opts, parser).await,
         "remove" => cmd_rfq_watch_remove(opts, parser).await,
         other => Err(bad_input(format!("unknown rfq-watch action `{other}`"))),
     }

@@ -101,7 +101,7 @@ pub(crate) async fn cmd_feed(
         }
     }
     match subcmd.as_deref() {
-        Some("ls") => cmd_feed_ls(opts, parser).await,
+        Some("ls" | "list") => cmd_feed_ls(opts, parser).await,
         Some("show") => cmd_feed_show(opts, parser).await,
         Some("create") => cmd_feed_create(opts, parser).await,
         Some("add") => cmd_feed_add(opts, parser).await,

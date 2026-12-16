@@ -32,6 +32,7 @@ fn run_bba(home: &Path, args: &[&str]) -> std::io::Result<Output> {
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HGY_KEYSTORE", home.join("keystore.json"))
         .env("HGY_SERVER", "http://127.0.0.1:9")
+        .env("HGY_CONNECT_RETRIES", "0")
         .output()
 }
 

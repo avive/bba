@@ -107,7 +107,7 @@ pub(crate) async fn cmd_folder(
     };
     match action.to_string_lossy().as_ref() {
         "create" => cmd_folder_create(opts, parser).await,
-        "ls" => cmd_folder_ls(opts, parser).await,
+        "ls" | "list" => cmd_folder_ls(opts, parser).await,
         "show" => cmd_folder_show(opts, parser).await,
         "update" => cmd_folder_update(opts, parser).await,
         "delete" => cmd_folder_delete(opts, parser).await,

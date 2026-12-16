@@ -293,6 +293,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
                 .env("HGY_KEYSTORE", &init_ks)
                 .env("HGY_PASSPHRASE_FILE", &init_pass)
                 .env("HGY_SERVER", "http://127.0.0.1:9")
+                .env("HGY_CONNECT_RETRIES", "0")
                 .stdin(Stdio::null())
                 .output()
                 .await?;
@@ -350,6 +351,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
                     .env("PATH", std::env::var("PATH").unwrap_or_default())
                     .env("HGY_KEYSTORE", &unreachable_ks)
                     .env("HGY_SERVER", "http://127.0.0.1:9")
+                    .env("HGY_CONNECT_RETRIES", "0")
                     .stdin(Stdio::null())
                     .output(),
             )

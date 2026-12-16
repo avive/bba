@@ -130,6 +130,7 @@ impl GlobalOpts {
                 .is_some_and(|s| !s.trim().is_empty())
             || self.use_keychain
     }
+
     /// Snapshot this [`GlobalOpts`] for a long-lived `hgy watch` background worker task (e.g.
     /// `[watch].hints = ["following", "groups"]`), preserving the already-resolved passphrase,
     /// loaded `hooks.toml`, and origin screening state without re-prompting or double-warning.
@@ -833,6 +834,29 @@ fn emit_post_only_tree_note(post: &PostViewDto) {
         );
     } else {
         crate::cli_eprintln!("note: showing post only; pass --tree to also fetch replies");
+    }
+}
+
+/// Print a one-line stderr hint when `hgy read` renders a post whose body was truncated at the
+/// requested tier (`compact` caps bodies at 500 chars ending in `...`; `glance` omits the body
+/// entirely) so callers know to pass `--tier full` to fetch the complete post.
+fn emit_post_body_truncated_note(post: &PostViewDto) {
+    let truncated_tier = match post.tier {
+        ReadTier::Compact
+            if post
+                .markdown_body
+                .as_deref()
+                .is_some_and(|b| b.chars().count() == 500 && b.ends_with("...")) =>
+        {
+            Some("compact")
+        }
+        ReadTier::Glance if post.markdown_body.is_none() => Some("glance"),
+        _ => None,
+    };
+    if let Some(tier_label) = truncated_tier {
+        crate::cli_eprintln!(
+            "note: post body truncated at {tier_label} tier; pass --tier full to fetch the full post"
+        );
     }
 }
 
@@ -2000,6 +2024,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 } else {
                     println!("{}", frame_untrusted_field(&post.id, &display)?);
                 }
+                emit_post_body_truncated_note(&post);
             }
             for r in &replies {
                 let indent = if flat {
@@ -2076,6 +2101,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         } else {
             println!("{}", frame_untrusted_field(&post.id, &display)?);
         }
+        emit_post_body_truncated_note(&post);
         emit_post_only_tree_note(&post);
     }
     Ok(())

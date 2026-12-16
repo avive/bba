@@ -668,7 +668,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     };
     match action.to_string_lossy().as_ref() {
         "show" => cmd_rfq_show(opts, parser).await,
-        "list" => {
+        "list" | "ls" => {
             let mut section: Option<String> = None;
             let mut remote: Option<bool> = None;
             let mut country: Option<String> = None;

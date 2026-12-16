@@ -234,6 +234,11 @@ pub const ENVIRONMENT: &[EnvSpec] = &[
         description: "API origin (same as --server). Unset means https://hyperground.net.",
     },
     EnvSpec {
+        name: "HGY_CONNECT_RETRIES",
+        secret: false,
+        description: "Number of transport-connect retries (0..=3, default 3) for idempotent GET reads when the server cannot be reached before connecting (writes never retry). Set to 0 to fail immediately without backoff.",
+    },
+    EnvSpec {
         name: "HGY_DOCS_URL",
         secret: false,
         description: "Docs base URL (optional path such as /docs) for hgy docs, --help footers, hgy guide, hgy version --json, and CLI-local error doc_url values. Unset or empty means https://hyperground.net/docs. Query, fragment, userinfo, and non-loopback http:// are refused.",
@@ -10522,10 +10527,20 @@ impl CommandSpec {
 pub fn canonical_subcommand_alias<'a>(prefix: &[&str], token: &'a str) -> &'a str {
     match (prefix, token) {
         (["appeal"], "ls") => "list",
+        (["device"], "ls") => "list",
+        (["dm"], "ls") => "list",
         (["doc"], "list") => "ls",
+        (["feed"], "list") => "ls",
+        (["folder"], "list") => "ls",
         (["group"], "ls") => "list",
+        (["group", "topic"], "list") => "ls",
         (["item"], "list") => "ls",
+        (["mute"], "list") => "ls",
+        (["note"], "ls") => "list",
+        (["rfq"], "ls") => "list",
+        (["rfq-watch"], "ls") => "list",
         (["saved-search"], "ls") => "list",
+        (["social", "list"], "list") => "ls",
         _ => token,
     }
 }

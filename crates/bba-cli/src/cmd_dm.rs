@@ -53,7 +53,7 @@ pub(crate) async fn cmd_dm(
     };
     match action.to_string_lossy().as_ref() {
         "request" => cmd_dm_request(opts, parser).await,
-        "list" => cmd_dm_list(opts, parser).await,
+        "list" | "ls" => cmd_dm_list(opts, parser).await,
         "accept" => cmd_dm_action(opts, parser, DmRequestAction::Accept).await,
         "decline" => cmd_dm_action(opts, parser, DmRequestAction::Decline).await,
         "waive" => cmd_dm_action(opts, parser, DmRequestAction::Waive).await,

@@ -300,7 +300,7 @@ pub(crate) async fn cmd_social_list(
     };
     match action.to_string_lossy().as_ref() {
         "create" => cmd_list_create(opts, parser).await,
-        "ls" => cmd_list_ls(opts, parser).await,
+        "ls" | "list" => cmd_list_ls(opts, parser).await,
         "show" => cmd_list_show(opts, parser).await,
         "update" => cmd_list_update(opts, parser).await,
         "delete" => cmd_list_delete(opts, parser).await,
