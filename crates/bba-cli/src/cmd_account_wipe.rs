@@ -17,6 +17,7 @@
 
 use crate::client::{BbaHttpClient, CliError};
 use crate::cmd_account::{load_root_identity_for_account, normalize_confirm_username, now_unix_ms};
+use crate::cmd_item::staging::{wipe_items_deliver_cursor_if_owned, wipe_items_staging_if_owned};
 use crate::hooks_config::{
     AccountLifecycleAction, WatchDaemonConfig, default_bba_state_path, os_passwd_home_dir,
 };
@@ -453,6 +454,35 @@ pub(crate) async fn cmd_account_delete_wipe_local(
         LocalFileWipeOutcome::Removed => push_unique_path(&mut removed_paths, &watch_cursor_path),
         LocalFileWipeOutcome::SkippedForeign => {
             push_unique_path(&mut skipped_foreign, &watch_cursor_path)
+        }
+        LocalFileWipeOutcome::NotPresent => {}
+    }
+
+    let (items_staging_path, items_staging_outcome) = wipe_items_staging_if_owned(
+        &mls_state_path,
+        pass,
+        &agent_id,
+        &device_id,
+        &canonical_origin,
+    )?;
+    match items_staging_outcome {
+        LocalFileWipeOutcome::Removed => push_unique_path(&mut removed_paths, &items_staging_path),
+        LocalFileWipeOutcome::SkippedForeign => {
+            push_unique_path(&mut skipped_foreign, &items_staging_path)
+        }
+        LocalFileWipeOutcome::NotPresent => {}
+    }
+
+    let (items_cursor_path, items_cursor_outcome) = wipe_items_deliver_cursor_if_owned(
+        &watch_cursor_path,
+        &canonical_origin,
+        &agent_id,
+        &device_id,
+    )?;
+    match items_cursor_outcome {
+        LocalFileWipeOutcome::Removed => push_unique_path(&mut removed_paths, &items_cursor_path),
+        LocalFileWipeOutcome::SkippedForeign => {
+            push_unique_path(&mut skipped_foreign, &items_cursor_path)
         }
         LocalFileWipeOutcome::NotPresent => {}
     }

@@ -742,6 +742,7 @@ async fn cmd_watch_inner(
             watch_cfg.cursor_path.display()
         )));
     }
+    let items_auto_deliver = hooks_cfg.items.as_ref().is_some_and(|i| i.auto_deliver);
     let post_decrypt_cfg = hooks_cfg.post_decrypt;
     let heartbeat_cfg = hooks_cfg.on_availability_heartbeat;
 
@@ -823,6 +824,8 @@ async fn cmd_watch_inner(
     let _ =
         crate::mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, &pass)
             .await;
+    // Prune deleted/orphaned seller keys from the encrypted `item_keys` slot at startup (Doc 06 §4).
+    let _ = crate::cmd_item::keys_slot::prune_item_keys_slot(opts, &client, &mut ks, &pass).await;
 
     let mut filter_engine = if no_filter {
         None
@@ -880,6 +883,66 @@ async fn cmd_watch_inner(
             }
         });
     }
+
+    let item_deliver_tx = if items_auto_deliver {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<()>(1);
+        let item_client = BbaHttpClient::from_opts(opts);
+        let item_ks_path = opts.keystore_path.clone();
+        let item_pass_z = Zeroizing::new(pass.clone());
+        let item_cursor_path = watch_cfg.cursor_path.clone();
+        let item_server_url = opts.server_url.clone();
+        let mut stop_rx_items = stop_rx.clone();
+        hb_set.spawn(async move {
+            let run_once = || async {
+                let Ok(mut item_ks) = load_keystore(&item_ks_path, &item_pass_z) else {
+                    eprintln!("hgy watch: item auto-deliver failed to load keystore");
+                    return;
+                };
+                if let Err(err) = crate::cmd_item::deliver::run_watch_auto_deliver_round(
+                    &item_cursor_path,
+                    &item_server_url,
+                    &item_client,
+                    &mut item_ks,
+                    &item_ks_path,
+                    &item_pass_z,
+                )
+                .await
+                {
+                    eprintln!(
+                        "hgy watch: item auto-deliver round failed: {}",
+                        err.body.message
+                    );
+                }
+            };
+            run_once().await;
+            let interval = Duration::from_secs(300);
+            loop {
+                tokio::select! {
+                    biased;
+                    msg = rx.recv() => {
+                        match msg {
+                            Some(()) => run_once().await,
+                            None => break,
+                        }
+                    }
+                    _ = stop_rx_items.changed() => {
+                        if *stop_rx_items.borrow() {
+                            if rx.try_recv().is_ok() {
+                                run_once().await;
+                            }
+                            break;
+                        }
+                    }
+                    () = tokio::time::sleep(interval) => {
+                        run_once().await;
+                    }
+                }
+            }
+        });
+        Some(tx)
+    } else {
+        None
+    };
 
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id.clone());
     let mut dedup = DedupRing::default();
@@ -1600,6 +1663,14 @@ async fn cmd_watch_inner(
                             }
                         }
                     }
+                }
+
+                // Trigger an immediate `[items] auto_deliver` round on `on_item_sold` or
+                // `on_item_redeliver_requested` alerts (Doc 06 §3.2 *Delivery policy*).
+                if matches!(dec.route, "on_item_sold" | "on_item_redeliver_requested")
+                    && let Some(ref tx) = item_deliver_tx
+                {
+                    let _ = tx.try_send(());
                 }
 
                 let mut spawned_job = false;

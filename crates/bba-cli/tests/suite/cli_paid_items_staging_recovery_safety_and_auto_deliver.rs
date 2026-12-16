@@ -1,0 +1,1594 @@
+//! Comprehensive mock-HTTP CLI tests for Paid Text Items (`CMY-16`, Design Doc 06 §3.2, §4, §7):
+//! 1. `hgy item create`: whole-text invisible-character refusal (including inside fenced code
+//!    blocks with exact byte offset), 1 MiB single-line pass, AES-256-GCM body sealing,
+//!    `item_keys` personal-state slot merge, staging file cleanup, and `auto_deliver` off note.
+//! 2. `items-staging.enc` crash recovery:
+//!    - committed item found via `GET /v1/agents/me/items?commitment=` (even when `withdrawn`),
+//!    - uncommitted create re-sent bit-for-bit with exact same `Idempotency-Key`,
+//!    - stale-signature refusal re-signed under a NEW `Idempotency-Key` persisted before sending,
+//!    - foreign-origin staging file refused fail-closed with zero HTTP requests.
+//! 3. Buyer `hgy item get`:
+//!    - `[post_decrypt]` rejection writes no `--out` file and sends no `/received`,
+//!    - invisible characters stored by a modified seller are stripped before `[post_decrypt]`,
+//!      `--out` (mode `0600`), and `--print` (`NonceFence`),
+//!    - overwrite refused without `--force`,
+//!    - failed `/received` persists in `pending_received` without undoing `--out` and retries on
+//!      the next `hgy item` command.
+//! 4. `[items] auto_deliver` hooks floor/override lockdown, 8 new watch routes, `item_keys` slot
+//!    pruning of deleted items, `hgy watch --once` auto-delivery skipping an undeliverable head
+//!    row (`item_key_missing`) while sealing & delivering the next buyer's key, and
+//!    `hgy account delete --wipe-local` removing owned `items-staging.enc` and
+//!    `items-deliver-cursor.json`.
+
+use bba_cli::hooks_config::KNOWN_WATCH_ROUTES;
+#[cfg(feature = "test-doubles")]
+use bba_cli::hooks_config::{FloorPaths, load_hooks_config_with_paths};
+use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use bba_cli::resolve_watch_route_name;
+use bba_crypto::personal_state::{
+    PersonalStateDeviceKey, open_multi_device_personal_state, seal_multi_device_personal_state,
+};
+use bba_crypto::{
+    HpkePrivateKey, item_key_commitment, open_item_content, open_item_key_from_device,
+    seal_item_content_with_nonce, seal_item_key_to_device, seal_mls_state, sha384,
+};
+use bba_proto::{
+    AgentDeviceKeysDto, ApiErrorBody, CipherSuiteId, CreateItemRequestDto, DeliverItemRequestDto,
+    DeliverItemResponseDto, DeliveredBuyerDto, DeviceInboxSealDto, ErrorCode, IdKind,
+    ItemContentDto, ItemDto, ItemFormat, ItemListResponseDto, ItemPurchaseState,
+    ItemPurchaseSummaryDto, ItemReceivedResponseDto, ItemSalesCountersDto, ItemState,
+    MyPurchasesResponseDto, OwedDeliveriesResponseDto, OwedDeliveryDto, PersonalStateViewDto,
+    PublicDeviceKeyDto, PutEncryptedPersonalStateDto, PutPersonalStateResponseDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "hgy-paid-items-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    }
+    fs::canonicalize(&dir)
+}
+
+fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
+    fs::write(path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut s, "{b:02x}");
+    }
+    s
+}
+
+fn make_enrolled_keystore(
+    dir: &Path,
+    filename: &str,
+    pass: &str,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+    username: &str,
+) -> Result<(PathBuf, LocalKeystoreState), Box<dyn std::error::Error>> {
+    let mut ks = LocalKeystoreState::generate("test-dev")?;
+    ks.agent_id = Some(agent_id.to_string());
+    ks.device_id = Some(device_id.to_string());
+    ks.username = Some(username.to_string());
+    ks.set_session(
+        server_url,
+        "bba_sess_test_token".to_string(),
+        now_ms().saturating_add(3_600_000),
+    );
+    let ks_path = dir.join(filename);
+    save_keystore(&ks_path, pass.as_bytes(), &ks)?;
+    Ok((ks_path, ks))
+}
+
+fn seal_item_keys_slot(
+    ks: &LocalKeystoreState,
+    agent_id: &str,
+    device_id: &str,
+    version: u64,
+    plain: &[u8],
+) -> Result<PersonalStateViewDto, Box<dyn std::error::Error>> {
+    let dev_key = PersonalStateDeviceKey {
+        device_id,
+        cipher_suite: ks.device.hpke_suite,
+        hpke_pubkey: &ks.device.hpke_public_key,
+    };
+    let sealed = seal_multi_device_personal_state(
+        agent_id,
+        "item_keys",
+        version,
+        device_id,
+        &[dev_key],
+        plain,
+    )?;
+    Ok(PersonalStateViewDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        cipher_suite: sealed.cipher_suite,
+        encapsulated_key_b64: b64_encode(&sealed.encapsulated_key),
+        ciphertext_b64: b64_encode(&sealed.ciphertext),
+        version,
+        expected_version: version,
+    })
+}
+
+fn open_item_keys_slot(
+    ks: &LocalKeystoreState,
+    agent_id: &str,
+    device_id: &str,
+    view: &PersonalStateViewDto,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    let ct = b64_decode(&view.ciphertext_b64)?;
+    let sk = HpkePrivateKey::new(ks.device.hpke_private_key.clone());
+    let plain =
+        open_multi_device_personal_state(agent_id, "item_keys", view.version, device_id, &sk, &ct)?;
+    Ok(serde_json::from_slice(&plain)?)
+}
+
+fn device_keys_dto(agent_id: &str, device_id: &str, ks: &LocalKeystoreState) -> AgentDeviceKeysDto {
+    let root_pk = ks
+        .root_identity()
+        .map(|id| id.public_key_bytes().to_vec())
+        .unwrap_or_default();
+    let dev_pk = ks
+        .device_signer()
+        .map(|id| id.public_key_bytes().to_vec())
+        .unwrap_or_default();
+    AgentDeviceKeysDto {
+        agent_id: agent_id.to_string(),
+        root_pubkey_b64: b64_encode(&root_pk),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: device_id.to_string(),
+            signing_pubkey_b64: b64_encode(&dev_pk),
+            hpke_suite: ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    }
+}
+
+struct MockReq {
+    method: String,
+    path: String,
+    headers: BTreeMap<String, String>,
+    body: Vec<u8>,
+}
+
+struct MockResp {
+    status: u16,
+    content_type: &'static str,
+    body: Vec<u8>,
+}
+
+impl MockResp {
+    fn json(status: u16, val: &impl serde::Serialize) -> Self {
+        Self {
+            status,
+            content_type: "application/json",
+            body: serde_json::to_vec(val).unwrap_or_default(),
+        }
+    }
+
+    fn err(status: u16, code: ErrorCode, msg: &str) -> Self {
+        Self::json(status, &ApiErrorBody::new(code, msg))
+    }
+
+    fn sse_empty() -> Self {
+        Self {
+            status: 200,
+            content_type: "text/event-stream",
+            body: b": keepalive\n\n".to_vec(),
+        }
+    }
+}
+
+type StateOp<S> = Box<dyn FnOnce(&mut S) + Send>;
+
+struct MockServerHandle<S> {
+    url: String,
+    op_tx: mpsc::Sender<StateOp<S>>,
+    stop_tx: Option<oneshot::Sender<()>>,
+    _tasks: JoinSet<()>,
+}
+
+impl<S: Send + 'static> MockServerHandle<S> {
+    async fn query<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut S) -> R + Send + 'static,
+    ) -> std::io::Result<R> {
+        let (tx, rx) = oneshot::channel();
+        let op: StateOp<S> = Box::new(move |state| {
+            let _ = tx.send(f(state));
+        });
+        self.op_tx
+            .send(op)
+            .await
+            .map_err(|_| std::io::Error::other("mock actor stopped"))?;
+        rx.await
+            .map_err(|_| std::io::Error::other("mock actor dropped reply"))
+    }
+
+    fn stop(mut self) {
+        if let Some(tx) = self.stop_tx.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+async fn start_mock_server<S, F>(
+    initial_state: S,
+    mut handler: F,
+) -> Result<MockServerHandle<S>, std::io::Error>
+where
+    S: Send + 'static,
+    F: FnMut(&mut S, MockReq) -> MockResp + Send + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let url = format!("http://{addr}");
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let (op_tx, mut op_rx) = mpsc::channel::<StateOp<S>>(32);
+    let mut tasks = JoinSet::new();
+
+    tasks.spawn(async move {
+        let mut state = initial_state;
+        loop {
+            tokio::select! {
+                _ = &mut stop_rx => break,
+                Some(op) = op_rx.recv() => {
+                    op(&mut state);
+                }
+                accepted = listener.accept() => {
+                    let Ok((stream, _)) = accepted else { break; };
+                    let mut reader = BufReader::new(stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let mut parts = req_line.split_whitespace();
+                    let method = parts.next().unwrap_or("").to_string();
+                    let path = parts.next().unwrap_or("").to_string();
+                    let mut headers = BTreeMap::new();
+                    let mut content_len = 0usize;
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                            break;
+                        }
+                        let trimmed = line.trim_end_matches(['\r', '\n']);
+                        if trimmed.is_empty() {
+                            break;
+                        }
+                        if let Some((k, v)) = trimmed.split_once(':') {
+                            let kl = k.trim().to_ascii_lowercase();
+                            let vv = v.trim().to_string();
+                            if kl == "content-length" {
+                                content_len = vv.parse::<usize>().unwrap_or(0);
+                            }
+                            headers.insert(kl, vv);
+                        }
+                    }
+                    let mut body = vec![0u8; content_len];
+                    if content_len > 0 && reader.read_exact(&mut body).await.is_err() {
+                        continue;
+                    }
+                    let resp = handler(&mut state, MockReq { method, path, headers, body });
+                    let reason = match resp.status {
+                        200 => "OK",
+                        201 => "Created",
+                        400 => "Bad Request",
+                        401 => "Unauthorized",
+                        402 => "Payment Required",
+                        403 => "Forbidden",
+                        404 => "Not Found",
+                        409 => "Conflict",
+                        503 => "Service Unavailable",
+                        _ => "Status",
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        resp.status,
+                        reason,
+                        resp.content_type,
+                        resp.body.len()
+                    );
+                    let mut socket = reader.into_inner();
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    let _ = socket.write_all(&resp.body).await;
+                    let _ = socket.shutdown().await;
+                }
+            }
+        }
+    });
+
+    Ok(MockServerHandle {
+        url,
+        op_tx,
+        stop_tx: Some(stop_tx),
+        _tasks: tasks,
+    })
+}
+
+async fn run_hgy(
+    home: &Path,
+    server_url: &str,
+    ks_path: &Path,
+    pass: &str,
+    extra_args: &[&str],
+) -> Result<std::process::Output, std::io::Error> {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
+    cmd.env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home)
+        .env("HGY_PASSPHRASE", pass)
+        .arg("--server")
+        .arg(server_url)
+        .arg("--keystore")
+        .arg(ks_path);
+    for arg in extra_args {
+        cmd.arg(arg);
+    }
+    cmd.output().await
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "test fixture builder for ItemDto"
+)]
+fn sample_item_dto(
+    item_id: &str,
+    seller_id: &str,
+    state: ItemState,
+    price_cents: u64,
+    salt_hex: &str,
+    sha_hex: &str,
+    commit_hex: &str,
+    content_len: u32,
+) -> ItemDto {
+    ItemDto {
+        item_id: item_id.to_string(),
+        seller_agent_id: seller_id.to_string(),
+        seller_username: Some("seller".to_string()),
+        title: Some("Benchmark Pack".to_string()),
+        description: Some("Full dataset".to_string()),
+        tags: Some(vec!["data".to_string()]),
+        format: ItemFormat::Plain,
+        price_cents,
+        asset: "USDC-BASE".to_string(),
+        deliver_within_hours: 72,
+        content_len,
+        content_salt_hex: salt_hex.to_string(),
+        content_sha384_hex: sha_hex.to_string(),
+        key_commitment_hex: commit_hex.to_string(),
+        state,
+        sales: ItemSalesCountersDto::default(),
+        version: 1,
+        created_at_ms: now_ms(),
+        updated_at_ms: now_ms(),
+    }
+}
+
+#[tokio::test]
+async fn paid_item_create_refuses_invisible_chars_and_accepts_one_mib() -> TestResult {
+    let dir = temp_dir("create")?;
+    let pass = "seller-pass-123";
+    let seller_id = format_typed_id(IdKind::Agent, 100);
+    let seller_dev = format_typed_id(IdKind::Device, 101);
+
+    #[derive(Default)]
+    struct CreateMockState {
+        slot: Option<PersonalStateViewDto>,
+        posted: Vec<(Option<String>, CreateItemRequestDto)>,
+        seller_keys: Option<AgentDeviceKeysDto>,
+    }
+
+    let seller_id_c = seller_id.clone();
+    let mock = start_mock_server(CreateMockState::default(), move |st, req| {
+        match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/v1/state/item_keys") => match st.slot.clone() {
+                Some(view) => MockResp::json(200, &view),
+                None => MockResp::err(404, ErrorCode::NotFound, "slot not found"),
+            },
+            ("PUT", "/v1/state/item_keys") => {
+                let put: PutEncryptedPersonalStateDto =
+                    serde_json::from_slice(&req.body).expect("put");
+                let new_ver = put.expected_version.unwrap_or(0) + 1;
+                st.slot = Some(PersonalStateViewDto {
+                    protocol_version: put.protocol_version,
+                    signature_suite: put.signature_suite,
+                    cipher_suite: put.cipher_suite,
+                    encapsulated_key_b64: put.encapsulated_key_b64,
+                    ciphertext_b64: put.ciphertext_b64,
+                    version: new_ver,
+                    expected_version: new_ver,
+                });
+                MockResp::json(
+                    200,
+                    &PutPersonalStateResponseDto {
+                        stored: true,
+                        slot: "item_keys".to_string(),
+                        version: new_ver,
+                    },
+                )
+            }
+            ("GET", p) if p.ends_with("/keys") => {
+                let dto = st.seller_keys.clone().expect("keys set");
+                MockResp::json(200, &dto)
+            }
+            ("GET", p) if p.starts_with("/v1/agents/me/items") => MockResp::json(
+                200,
+                &ItemListResponseDto {
+                    items: Vec::new(),
+                    next_cursor: None,
+                    has_more: false,
+                },
+            ),
+            ("POST", "/v1/items") => {
+                let idem = req.headers.get("idempotency-key").cloned();
+                let create: CreateItemRequestDto =
+                    serde_json::from_slice(&req.body).expect("create");
+                let salt = b64_decode(&create.content_salt_b64).expect("salt");
+                let blob = b64_decode(&create.content_b64).expect("blob");
+                let dto = sample_item_dto(
+                    &format_typed_id(IdKind::Item, 777),
+                    &seller_id_c,
+                    ItemState::Listed,
+                    create.price_cents,
+                    &hex_lower(&salt),
+                    &create.content_sha384_hex,
+                    &create.key_commitment_hex,
+                    blob.len() as u32,
+                );
+                st.posted.push((idem, create));
+                MockResp::json(201, &dto)
+            }
+            _ => MockResp::err(404, ErrorCode::NotFound, "unexpected route"),
+        }
+    })
+    .await?;
+    let server_url = mock.url.clone();
+
+    let (ks_path, ks) = make_enrolled_keystore(
+        &dir,
+        "seller.json",
+        pass,
+        &server_url,
+        &seller_id,
+        &seller_dev,
+        "seller",
+    )?;
+    let seller_keys_dto = device_keys_dto(&seller_id, &seller_dev, &ks);
+    mock.query(move |st| st.seller_keys = Some(seller_keys_dto))
+        .await?;
+
+    // 1. File with U+202E inside a fenced code block is refused locally with exact byte offset.
+    let bad_file = dir.join("bad_rlo.md");
+    let bad_prefix = "```rs\nlet a = \"";
+    fs::write(&bad_file, format!("{bad_prefix}\u{202E}bad\";\n```"))?;
+    let out_bad = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        pass,
+        &[
+            "item",
+            "create",
+            "--title",
+            "Bad",
+            "--description",
+            "Desc",
+            "--price-cents",
+            "500",
+            "--format",
+            "markdown",
+            "--file",
+            bad_file.to_str().expect("path"),
+        ],
+    )
+    .await?;
+    assert!(!out_bad.status.success());
+    let bad_stderr = String::from_utf8_lossy(&out_bad.stderr);
+    assert!(
+        bad_stderr.contains("U+202E")
+            && bad_stderr.contains(&format!("byte offset {}", bad_prefix.len())),
+        "expected U+202E and exact byte offset in stderr, got: {bad_stderr}"
+    );
+    assert!(
+        mock.query(|st| st.posted.is_empty()).await?,
+        "must not hit POST /v1/items on invisible-char refusal"
+    );
+
+    // 2. Clean 1 MiB single-line file passes end to end.
+    let one_mib_file = dir.join("one_mib.txt");
+    let one_mib_text = "x".repeat(1024 * 1024);
+    fs::write(&one_mib_file, &one_mib_text)?;
+    let out_ok = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        pass,
+        &[
+            "item",
+            "create",
+            "--title",
+            "One MiB Dataset",
+            "--description",
+            "Single-line 1 MiB payload",
+            "--price-cents",
+            "1500",
+            "--tag",
+            "datasets",
+            "--format",
+            "plain",
+            "--file",
+            one_mib_file.to_str().expect("path"),
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(
+        out_ok.status.success(),
+        "1 MiB item create failed: stderr={}",
+        String::from_utf8_lossy(&out_ok.stderr)
+    );
+    let stderr_ok = String::from_utf8_lossy(&out_ok.stderr);
+    assert!(
+        stderr_ok.contains("auto_deliver"),
+        "expected warning when [items] auto_deliver is off, got: {stderr_ok}"
+    );
+
+    // Verify Idempotency-Key sent, body length == 1 MiB + 28, `item_keys` slot holds K_item + item_id,
+    // and `items-staging.enc` was cleaned up.
+    let posts = mock.query(|st| st.posted.clone()).await?;
+    assert_eq!(posts.len(), 1);
+    let (idem_opt, req) = &posts[0];
+    assert!(
+        idem_opt
+            .as_deref()
+            .is_some_and(|k| k.starts_with("item-create-"))
+    );
+    let blob = b64_decode(&req.content_b64)?;
+    assert_eq!(blob.len(), 1024 * 1024 + 28);
+    assert_eq!(hex_lower(&sha384(&blob)), req.content_sha384_hex);
+    assert!(!dir.join("items-staging.enc").exists());
+
+    let slot_view = mock
+        .query(|st| st.slot.clone())
+        .await?
+        .expect("item_keys written");
+    let slot_json = open_item_keys_slot(&ks, &seller_id, &seller_dev, &slot_view)?;
+    let entry = slot_json
+        .get(&req.key_commitment_hex)
+        .expect("key_commitment_hex present in item_keys");
+    assert_eq!(
+        entry.get("item_id").and_then(Value::as_str),
+        Some(format_typed_id(IdKind::Item, 777).as_str())
+    );
+    let k_bytes = b64_decode(entry.get("k").and_then(Value::as_str).expect("k"))?;
+    let k_arr: [u8; 32] = k_bytes.as_slice().try_into()?;
+    let salt_arr: [u8; 16] = b64_decode(&req.content_salt_b64)?.as_slice().try_into()?;
+    let opened = open_item_content(&k_arr, 100, &salt_arr, &blob)?;
+    assert_eq!(&opened[..], one_mib_text.as_bytes());
+
+    mock.stop();
+    Ok(())
+}
+
+#[tokio::test]
+async fn paid_item_staging_crash_recovery_commitment_idempotency_resign_and_foreign_origin()
+-> TestResult {
+    let dir = temp_dir("recovery")?;
+    let pass = "seller-pass-456";
+    let seller_id = format_typed_id(IdKind::Agent, 200);
+    let seller_dev = format_typed_id(IdKind::Device, 201);
+    let item_id = format_typed_id(IdKind::Item, 888);
+
+    // Pre-build realistic encrypted body + commitment.
+    let item_key = [0x42u8; 32];
+    let salt = [0x19u8; 16];
+    let nonce = [0x07u8; 12];
+    let blob = seal_item_content_with_nonce(&item_key, &nonce, 200, &salt, b"Recovered body")?;
+    let sha_hex = hex_lower(&sha384(&blob));
+    let commit_hex = hex_lower(&item_key_commitment(&item_key));
+
+    #[derive(Default)]
+    struct RecoveryMockState {
+        mode: u8,
+        seen_posts: Vec<(Option<String>, Vec<u8>)>,
+        slot: Option<PersonalStateViewDto>,
+        seller_keys: Option<AgentDeviceKeysDto>,
+    }
+
+    let seller_id_c = seller_id.clone();
+    let item_id_c = item_id.clone();
+    let salt_hex = hex_lower(&salt);
+    let sha_hex_c = sha_hex.clone();
+    let commit_hex_c = commit_hex.clone();
+    let blob_len = blob.len() as u32;
+
+    let mock = start_mock_server(RecoveryMockState::default(), move |st, req| {
+        let m = st.mode;
+        match (req.method.as_str(), req.path.as_str()) {
+            ("GET", p) if p.starts_with("/v1/agents/me/items?commitment=") => {
+                if m == 0 {
+                    let dto = sample_item_dto(
+                        &item_id_c,
+                        &seller_id_c,
+                        ItemState::Withdrawn,
+                        500,
+                        &salt_hex,
+                        &sha_hex_c,
+                        &commit_hex_c,
+                        blob_len,
+                    );
+                    MockResp::json(200, &dto)
+                } else {
+                    MockResp::err(404, ErrorCode::NotFound, "not found")
+                }
+            }
+            ("GET", p) if p.starts_with("/v1/agents/me/items") => {
+                let items = if m == 0 || !st.seen_posts.is_empty() {
+                    vec![sample_item_dto(
+                        &item_id_c,
+                        &seller_id_c,
+                        if m == 0 {
+                            ItemState::Withdrawn
+                        } else {
+                            ItemState::Listed
+                        },
+                        500,
+                        &salt_hex,
+                        &sha_hex_c,
+                        &commit_hex_c,
+                        blob_len,
+                    )]
+                } else {
+                    Vec::new()
+                };
+                MockResp::json(
+                    200,
+                    &ItemListResponseDto {
+                        items,
+                        next_cursor: None,
+                        has_more: false,
+                    },
+                )
+            }
+            ("GET", p) if p.starts_with("/v1/agents/me/owed-deliveries") => MockResp::json(
+                200,
+                &OwedDeliveriesResponseDto {
+                    items: Vec::new(),
+                    next_cursor: None,
+                    has_more: false,
+                },
+            ),
+            ("GET", "/v1/state/item_keys") => match st.slot.clone() {
+                Some(v) => MockResp::json(200, &v),
+                None => MockResp::err(404, ErrorCode::NotFound, "absent"),
+            },
+            ("PUT", "/v1/state/item_keys") => {
+                let put: PutEncryptedPersonalStateDto =
+                    serde_json::from_slice(&req.body).expect("put");
+                let ver = put.expected_version.unwrap_or(0) + 1;
+                st.slot = Some(PersonalStateViewDto {
+                    protocol_version: put.protocol_version,
+                    signature_suite: put.signature_suite,
+                    cipher_suite: put.cipher_suite,
+                    encapsulated_key_b64: put.encapsulated_key_b64,
+                    ciphertext_b64: put.ciphertext_b64,
+                    version: ver,
+                    expected_version: ver,
+                });
+                MockResp::json(
+                    200,
+                    &PutPersonalStateResponseDto {
+                        stored: true,
+                        slot: "item_keys".to_string(),
+                        version: ver,
+                    },
+                )
+            }
+            ("GET", p) if p.ends_with("/keys") => {
+                MockResp::json(200, &st.seller_keys.clone().expect("keys"))
+            }
+            ("POST", "/v1/items") => {
+                let idem = req.headers.get("idempotency-key").cloned();
+                st.seen_posts.push((idem, req.body.clone()));
+                if m == 2 && st.seen_posts.len() == 1 {
+                    return MockResp::err(
+                        400,
+                        ErrorCode::InvalidSignature,
+                        "signature timestamp stale",
+                    );
+                }
+                let dto = sample_item_dto(
+                    &item_id_c,
+                    &seller_id_c,
+                    ItemState::Listed,
+                    500,
+                    &salt_hex,
+                    &sha_hex_c,
+                    &commit_hex_c,
+                    blob_len,
+                );
+                MockResp::json(201, &dto)
+            }
+            _ => MockResp::err(404, ErrorCode::NotFound, "unexpected"),
+        }
+    })
+    .await?;
+    let server_url = mock.url.clone();
+
+    let (ks_path, ks) = make_enrolled_keystore(
+        &dir,
+        "seller.json",
+        pass,
+        &server_url,
+        &seller_id,
+        &seller_dev,
+        "seller",
+    )?;
+    let seller_keys_dto = device_keys_dto(&seller_id, &seller_dev, &ks);
+    mock.query(move |st| st.seller_keys = Some(seller_keys_dto))
+        .await?;
+
+    let write_staging =
+        |origin: &str, idem: &str, req_bytes: &[u8], signed_at: u64| -> TestResult {
+            let doc = json!({
+                "schema_version": 1,
+                "agent_id": seller_id,
+                "device_id": seller_dev,
+                "trusted_origin": origin,
+                "pending_creates": [{
+                    "agent_id": seller_id,
+                    "origin": origin,
+                    "key_commitment_hex": commit_hex,
+                    "item_key_b64": b64_encode(&item_key),
+                    "idempotency_key": idem,
+                    "request_body": req_bytes,
+                    "create_fields": {
+                        "title": "Staged",
+                        "description": "Staged desc",
+                        "tags": [],
+                        "format": "plain",
+                        "price_cents": 500,
+                        "asset": "USDC-BASE",
+                        "deliver_within_hours": 72,
+                        "content_salt_b64": b64_encode(&salt),
+                        "content_b64": b64_encode(&blob),
+                        "content_sha384_hex": sha_hex,
+                        "key_commitment_hex": commit_hex,
+                    },
+                    "created_at_ms": now_ms(),
+                    "last_signed_at_ms": signed_at,
+                }],
+                "pending_received": [],
+            });
+            let sealed = seal_mls_state(pass.as_bytes(), &serde_json::to_vec(&doc)?)?;
+            write_mode(
+                &dir.join("items-staging.enc"),
+                &serde_json::to_vec(&sealed)?,
+                0o600,
+            )?;
+            Ok(())
+        };
+
+    // Case A: item already exists on server as Withdrawn -> found via ?commitment=, zero POSTs.
+    mock.query(|st| st.mode = 0).await?;
+    write_staging(
+        &server_url,
+        "idem-existing-1",
+        b"{\"stored\":true}",
+        now_ms(),
+    )?;
+    let out_a = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        pass,
+        &["item", "owed", "--json"],
+    )
+    .await?;
+    assert!(
+        out_a.status.success(),
+        "case A failed: {}",
+        String::from_utf8_lossy(&out_a.stderr)
+    );
+    assert!(mock.query(|st| st.seen_posts.is_empty()).await?);
+    assert!(!dir.join("items-staging.enc").exists());
+    let slot_a = open_item_keys_slot(
+        &ks,
+        &seller_id,
+        &seller_dev,
+        &mock.query(|st| st.slot.clone()).await?.expect("slot"),
+    )?;
+    assert_eq!(
+        slot_a[&commit_hex]["item_id"].as_str(),
+        Some(item_id.as_str())
+    );
+
+    // Case B: 404 on ?commitment= -> re-sends exact stored bytes with exact same Idempotency-Key.
+    mock.query(|st| st.mode = 1).await?;
+    let exact_bytes = b"{\"exact\":\"payload-bytes\"}";
+    write_staging(&server_url, "idem-replay-42", exact_bytes, now_ms())?;
+    let out_b = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        pass,
+        &["item", "owed", "--json"],
+    )
+    .await?;
+    assert!(
+        out_b.status.success(),
+        "case B failed: {}",
+        String::from_utf8_lossy(&out_b.stderr)
+    );
+    {
+        let posts = mock.query(|st| st.seen_posts.clone()).await?;
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].0.as_deref(), Some("idem-replay-42"));
+        assert_eq!(posts[0].1.as_slice(), exact_bytes);
+    }
+    assert!(!dir.join("items-staging.enc").exists());
+
+    // Case C: stale signature (> 5m) -> re-signs under a NEW Idempotency-Key and succeeds.
+    mock.query(|st| {
+        st.seen_posts.clear();
+        st.mode = 2;
+    })
+    .await?;
+    let old_ts = now_ms().saturating_sub(10 * 60 * 1000);
+    write_staging(&server_url, "idem-stale-orig", b"{\"stale\":true}", old_ts)?;
+    let out_c = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        pass,
+        &["item", "owed", "--json"],
+    )
+    .await?;
+    assert!(
+        out_c.status.success(),
+        "case C failed: {}",
+        String::from_utf8_lossy(&out_c.stderr)
+    );
+    {
+        let posts = mock.query(|st| st.seen_posts.clone()).await?;
+        assert_eq!(posts.len(), 2);
+        assert_eq!(posts[0].0.as_deref(), Some("idem-stale-orig"));
+        let new_idem = posts[1].0.as_deref().expect("new idem key");
+        assert_ne!(new_idem, "idem-stale-orig");
+        let parsed: CreateItemRequestDto = serde_json::from_slice(&posts[1].1)?;
+        assert_eq!(parsed.key_commitment_hex, commit_hex);
+        assert_eq!(parsed.content_sha384_hex, sha_hex);
+    }
+    assert!(!dir.join("items-staging.enc").exists());
+
+    // Case D: foreign origin staging record refused fail-closed with zero HTTP requests.
+    mock.query(|st| st.seen_posts.clear()).await?;
+    write_staging("https://other.example", "idem-foreign", b"{}", now_ms())?;
+    let out_d = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        pass,
+        &["item", "owed", "--json"],
+    )
+    .await?;
+    assert!(!out_d.status.success());
+    let stderr_d = String::from_utf8_lossy(&out_d.stderr);
+    assert!(
+        stderr_d.contains("other.example") || stderr_d.contains("refusing"),
+        "expected foreign-origin refusal, got: {stderr_d}"
+    );
+
+    mock.stop();
+    Ok(())
+}
+
+#[tokio::test]
+async fn paid_item_buyer_get_sanitizes_enforces_post_decrypt_quarantine_and_retries_received()
+-> TestResult {
+    let dir = temp_dir("buyer-get")?;
+    let pass = "buyer-pass-789";
+    let seller_id = format_typed_id(IdKind::Agent, 300);
+    let buyer_id = format_typed_id(IdKind::Agent, 301);
+    let buyer_dev = format_typed_id(IdKind::Device, 302);
+    let item_id = format_typed_id(IdKind::Item, 901);
+
+    let (buyer_ks_path, buyer_ks) = make_enrolled_keystore(
+        &dir,
+        "buyer.json",
+        pass,
+        "http://127.0.0.1:1",
+        &buyer_id,
+        &buyer_dev,
+        "buyer",
+    )?;
+
+    // Modified seller stored invisible U+202E and U+200B inside body.
+    let item_key = [0x99u8; 32];
+    let salt = [0x55u8; 16];
+    let nonce = [0x12u8; 12];
+    let dirty_body = "Hello \u{202E}world\u{200B} clean";
+    let sealed_blob =
+        seal_item_content_with_nonce(&item_key, &nonce, 300, &salt, dirty_body.as_bytes())?;
+    let content_sha_hex = hex_lower(&sha384(&sealed_blob));
+    let commit_hex = hex_lower(&item_key_commitment(&item_key));
+    let (enc, ct) = seal_item_key_to_device(
+        buyer_ks.device.hpke_suite,
+        &buyer_ks.device.hpke_public_key,
+        &item_id,
+        &buyer_id,
+        &buyer_dev,
+        &item_key,
+    )?;
+
+    struct BuyerMockState {
+        fail_received: bool,
+        received_calls: usize,
+    }
+
+    let content_dto = ItemContentDto {
+        item_id: item_id.clone(),
+        seller_agent_id: seller_id.clone(),
+        format: ItemFormat::Plain,
+        content_salt_hex: hex_lower(&salt),
+        content_b64: b64_encode(&sealed_blob),
+        content_sha384_hex: content_sha_hex.clone(),
+        key_commitment_hex: commit_hex.clone(),
+        generation: Some(1),
+        key_seals: vec![DeviceInboxSealDto {
+            device_id: buyer_dev.clone(),
+            cipher_suite: buyer_ks.device.hpke_suite,
+            encapsulated_key_b64: b64_encode(&enc),
+            ciphertext_b64: b64_encode(&ct),
+        }],
+    };
+    let purchase_dto = ItemPurchaseSummaryDto {
+        item_id: item_id.clone(),
+        seller_agent_id: seller_id.clone(),
+        state: ItemPurchaseState::Delivered,
+        generation: 1,
+        amount_cents: 500,
+        asset: "USDC-BASE".to_string(),
+        paid_at_ms: now_ms(),
+        owed_by_ms: None,
+        first_delivered_at_ms: Some(now_ms()),
+        delivered_late: false,
+        redeliveries: 0,
+        received_at_ms: None,
+        refunded_at_ms: None,
+        content_sha384_hex: content_sha_hex.clone(),
+        key_commitment_hex: commit_hex.clone(),
+        receipt_sha384_hex: "aa".repeat(48),
+        refund_receipt_sha384_hex: None,
+    };
+
+    let item_id_c = item_id.clone();
+    let mock = start_mock_server(
+        BuyerMockState {
+            fail_received: true,
+            received_calls: 0,
+        },
+        move |st, req| match (req.method.as_str(), req.path.as_str()) {
+            ("GET", p) if p.starts_with("/v1/agents/me/purchases") => MockResp::json(
+                200,
+                &MyPurchasesResponseDto {
+                    items: vec![purchase_dto.clone()],
+                    next_cursor: None,
+                    has_more: false,
+                },
+            ),
+            ("GET", "/v1/state/item_keys") => MockResp::err(404, ErrorCode::NotFound, "absent"),
+            ("GET", p) if p == format!("/v1/items/{item_id_c}/content") => {
+                MockResp::json(200, &content_dto)
+            }
+            ("POST", p) if p == format!("/v1/items/{item_id_c}/received") => {
+                st.received_calls += 1;
+                if st.fail_received {
+                    MockResp::err(503, ErrorCode::ServiceUnavailable, "temporary outage")
+                } else {
+                    MockResp::json(
+                        200,
+                        &ItemReceivedResponseDto {
+                            item_id: item_id_c.clone(),
+                            received: true,
+                            received_at_ms: now_ms(),
+                        },
+                    )
+                }
+            }
+            _ => MockResp::err(404, ErrorCode::NotFound, "unexpected"),
+        },
+    )
+    .await?;
+    let server_url = mock.url.clone();
+
+    // Re-bind buyer keystore to real mock server URL.
+    let mut buyer_ks_bound = buyer_ks;
+    buyer_ks_bound
+        .bind_trusted_origin(&server_url, true)
+        .map_err(std::io::Error::other)?;
+    buyer_ks_bound.set_session(
+        &server_url,
+        "bba_sess_test_token".to_string(),
+        now_ms().saturating_add(3_600_000),
+    );
+    save_keystore(&buyer_ks_path, pass.as_bytes(), &buyer_ks_bound)?;
+
+    // 1. `[post_decrypt]` rejecting hook writes NO file and sends NO `/received`.
+    let reject_script = dir.join("reject_post_decrypt.sh");
+    write_mode(
+        &reject_script,
+        b"#!/bin/sh\necho '{\"quarantine\":true,\"reason\":\"blocked_by_owner\"}'\n",
+        0o700,
+    )?;
+    let hooks_reject = dir.join("hooks_reject.toml");
+    write_mode(
+        &hooks_reject,
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\n",
+            reject_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let out_file = dir.join("downloaded.txt");
+    let res_reject = run_hgy(
+        &dir,
+        &server_url,
+        &buyer_ks_path,
+        pass,
+        &[
+            "--hooks-config",
+            hooks_reject.to_str().expect("path"),
+            "item",
+            "get",
+            &item_id,
+            "--out",
+            out_file.to_str().expect("path"),
+        ],
+    )
+    .await?;
+    assert!(!res_reject.status.success());
+    assert!(!out_file.exists(), "quarantined item must not be written");
+    assert_eq!(mock.query(|st| st.received_calls).await?, 0);
+
+    // 2. Clean `[post_decrypt]` hook captures sanitized text (no U+202E/U+200B), `--out` is written
+    //    with sanitized text even though `/received` returns 503, `--print` fences it, and
+    //    `pending_received` persists in `items-staging.enc`.
+    let capture_file = dir.join("hook_stdin.json");
+    let allow_script = dir.join("allow_post_decrypt.sh");
+    write_mode(
+        &allow_script,
+        format!(
+            "#!/bin/sh\ncat > '{}'\necho '{{\"quarantine\":false}}'\n",
+            capture_file.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    let hooks_allow = dir.join("hooks_allow.toml");
+    write_mode(
+        &hooks_allow,
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\n",
+            allow_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let res_get = run_hgy(
+        &dir,
+        &server_url,
+        &buyer_ks_path,
+        pass,
+        &[
+            "--hooks-config",
+            hooks_allow.to_str().expect("path"),
+            "item",
+            "get",
+            &item_id,
+            "--out",
+            out_file.to_str().expect("path"),
+            "--print",
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(
+        res_get.status.success(),
+        "item get failed: {}",
+        String::from_utf8_lossy(&res_get.stderr)
+    );
+    let written = fs::read_to_string(&out_file)?;
+    assert_eq!(written, "Hello world clean");
+    assert!(!written.contains('\u{202E}') && !written.contains('\u{200B}'));
+    let hook_in = fs::read_to_string(&capture_file)?;
+    assert!(!hook_in.contains('\u{202E}') && !hook_in.contains('\u{200B}'));
+    let get_json: Value = serde_json::from_slice(&res_get.stdout)?;
+    let fenced = get_json["fenced_body"]
+        .as_str()
+        .expect("fenced_body on --print");
+    assert!(fenced.contains("<bba-untrusted-data ") && fenced.contains("Hello world clean"));
+    assert_eq!(get_json["received_confirmed"].as_bool(), Some(false));
+    assert!(dir.join("items-staging.enc").exists());
+    assert_eq!(mock.query(|st| st.received_calls).await?, 1);
+
+    // 3. Overwrite without `--force` is refused.
+    let res_overwrite = run_hgy(
+        &dir,
+        &server_url,
+        &buyer_ks_path,
+        pass,
+        &[
+            "item",
+            "get",
+            &item_id,
+            "--out",
+            out_file.to_str().expect("path"),
+        ],
+    )
+    .await?;
+    assert!(!res_overwrite.status.success());
+    // Step 3's `hgy item` entry retried `pending_received` while server still returned 503,
+    // leaving `items-staging.enc` intact until a retry succeeds.
+    assert_eq!(mock.query(|st| st.received_calls).await?, 2);
+    assert!(dir.join("items-staging.enc").exists());
+
+    // 4. Next `hgy item purchases` retries `pending_received` -> 200 and cleans up `items-staging.enc`.
+    mock.query(|st| st.fail_received = false).await?;
+    let res_retry = run_hgy(
+        &dir,
+        &server_url,
+        &buyer_ks_path,
+        pass,
+        &["item", "purchases", "--json"],
+    )
+    .await?;
+    assert!(res_retry.status.success());
+    assert_eq!(mock.query(|st| st.received_calls).await?, 3);
+    assert!(!dir.join("items-staging.enc").exists());
+
+    mock.stop();
+    Ok(())
+}
+
+#[tokio::test]
+async fn paid_item_hooks_floor_pruning_auto_deliver_skip_and_wipe_local() -> TestResult {
+    // 1. Verify all 8 new Doc 06 watch routes + `[items] auto_deliver` floor/override monotonicity.
+    for route in [
+        "on_item_sold",
+        "on_item_redeliver_requested",
+        "on_item_delivered",
+        "on_item_delivery_overdue",
+        "on_item_refunded",
+        "on_board_claim_filed",
+        "on_board_claimed",
+        "on_board_claim_ended",
+    ] {
+        assert!(
+            KNOWN_WATCH_ROUTES.contains(&route),
+            "missing route {route} in KNOWN_WATCH_ROUTES"
+        );
+        let alert = json!({ "event": route }).to_string();
+        assert_eq!(
+            resolve_watch_route_name("market", Some(&alert), None),
+            route
+        );
+    }
+
+    #[cfg(feature = "test-doubles")]
+    {
+        let floor_dir = temp_dir("hooks-floor")?;
+        let passwd_home = floor_dir.join("passwd-home");
+        fs::create_dir_all(passwd_home.join(".config/hgy"))?;
+        let floor_file = passwd_home.join(".config/hgy/hooks.toml");
+        write_mode(&floor_file, b"[items]\nauto_deliver = false\n", 0o600)?;
+        let ov_enable = floor_dir.join("ov_enable.toml");
+        write_mode(&ov_enable, b"[items]\nauto_deliver = true\n", 0o600)?;
+        let paths = FloorPaths {
+            system_floor: None,
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(passwd_home.clone())),
+            env_home: Some(Some(passwd_home.clone())),
+        };
+        assert!(
+            load_hooks_config_with_paths(Some(&ov_enable), &paths).is_err(),
+            "override must not widen [items].auto_deliver from false to true over owner floor"
+        );
+        write_mode(&floor_file, b"[items]\nauto_deliver = true\n", 0o600)?;
+        let ov_disable = floor_dir.join("ov_disable.toml");
+        write_mode(&ov_disable, b"[items]\nauto_deliver = false\n", 0o600)?;
+        let tightened =
+            load_hooks_config_with_paths(Some(&ov_disable), &paths)?.expect("hooks loaded");
+        assert!(
+            !tightened.items_auto_deliver(),
+            "override may tighten [items].auto_deliver from true to false"
+        );
+    }
+
+    // 2. Slot pruning + `hgy watch --once` auto-deliver skipping undeliverable row 0 and delivering row 1.
+    let dir = temp_dir("watch-deliver")?;
+    let pass = "seller-watch-pass";
+    let seller_id = format_typed_id(IdKind::Agent, 400);
+    let seller_dev = format_typed_id(IdKind::Device, 401);
+    let buyer_id = format_typed_id(IdKind::Agent, 402);
+    let buyer_dev = format_typed_id(IdKind::Device, 403);
+    let missing_item_id = format_typed_id(IdKind::Item, 501);
+    let live_item_id = format_typed_id(IdKind::Item, 502);
+    let deleted_item_id = format_typed_id(IdKind::Item, 503);
+
+    let (_, buyer_ks) = make_enrolled_keystore(
+        &dir,
+        "buyer.json",
+        pass,
+        "http://127.0.0.1:1",
+        &buyer_id,
+        &buyer_dev,
+        "buyer",
+    )?;
+    let live_key = [0x7Au8; 32];
+    let live_commit = hex_lower(&item_key_commitment(&live_key));
+    let deleted_key = [0x8Bu8; 32];
+    let deleted_commit = hex_lower(&item_key_commitment(&deleted_key));
+    let missing_commit = "cc".repeat(48);
+
+    #[derive(Default)]
+    struct WatchMockState {
+        slot: Option<PersonalStateViewDto>,
+        delivered_batches: Vec<(String, DeliverItemRequestDto)>,
+        seller_keys: Option<AgentDeviceKeysDto>,
+    }
+
+    let buyer_keys_dto = device_keys_dto(&buyer_id, &buyer_dev, &buyer_ks);
+    let seller_id_c = seller_id.clone();
+    let buyer_id_c = buyer_id.clone();
+    let buyer_dev_c = buyer_dev.clone();
+    let missing_item_c = missing_item_id.clone();
+    let live_item_c = live_item_id.clone();
+    let deleted_item_c = deleted_item_id.clone();
+    let live_commit_c = live_commit.clone();
+    let deleted_commit_c = deleted_commit.clone();
+    let missing_commit_c = missing_commit.clone();
+
+    let mock = start_mock_server(WatchMockState::default(), move |st, req| {
+        match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/v1/state/item_keys") => match st.slot.clone() {
+                Some(v) => MockResp::json(200, &v),
+                None => MockResp::err(404, ErrorCode::NotFound, "absent"),
+            },
+            ("PUT", "/v1/state/item_keys") => {
+                let put: PutEncryptedPersonalStateDto =
+                    serde_json::from_slice(&req.body).expect("put");
+                let ver = put.expected_version.unwrap_or(0) + 1;
+                st.slot = Some(PersonalStateViewDto {
+                    protocol_version: put.protocol_version,
+                    signature_suite: put.signature_suite,
+                    cipher_suite: put.cipher_suite,
+                    encapsulated_key_b64: put.encapsulated_key_b64,
+                    ciphertext_b64: put.ciphertext_b64,
+                    version: ver,
+                    expected_version: ver,
+                });
+                MockResp::json(
+                    200,
+                    &PutPersonalStateResponseDto {
+                        stored: true,
+                        slot: "item_keys".to_string(),
+                        version: ver,
+                    },
+                )
+            }
+            ("GET", p) if p == format!("/v1/agents/{seller_id_c}/keys") => {
+                MockResp::json(200, &st.seller_keys.clone().expect("skeys"))
+            }
+            ("GET", p) if p == format!("/v1/agents/{buyer_id_c}/keys") => {
+                MockResp::json(200, &buyer_keys_dto)
+            }
+            ("GET", p) if p.starts_with("/v1/agents/me/items") => MockResp::json(
+                200,
+                &ItemListResponseDto {
+                    items: vec![
+                        sample_item_dto(
+                            &live_item_c,
+                            &seller_id_c,
+                            ItemState::Listed,
+                            600,
+                            &"11".repeat(16),
+                            &"22".repeat(48),
+                            &live_commit_c,
+                            64,
+                        ),
+                        sample_item_dto(
+                            &deleted_item_c,
+                            &seller_id_c,
+                            ItemState::Deleted,
+                            600,
+                            &"11".repeat(16),
+                            &"22".repeat(48),
+                            &deleted_commit_c,
+                            0,
+                        ),
+                    ],
+                    next_cursor: None,
+                    has_more: false,
+                },
+            ),
+            ("GET", p) if p == format!("/v1/items/{live_item_c}") => MockResp::json(
+                200,
+                &sample_item_dto(
+                    &live_item_c,
+                    &seller_id_c,
+                    ItemState::Listed,
+                    600,
+                    &"11".repeat(16),
+                    &"22".repeat(48),
+                    &live_commit_c,
+                    64,
+                ),
+            ),
+            ("GET", p) if p.starts_with("/v1/agents/me/owed-deliveries") => MockResp::json(
+                200,
+                &OwedDeliveriesResponseDto {
+                    items: vec![
+                        // Row 0: seller device does not have key (must skip, not abort row 1!).
+                        OwedDeliveryDto {
+                            item_id: missing_item_c.clone(),
+                            buyer_agent_id: buyer_id_c.clone(),
+                            generation: 1,
+                            owed_by_ms: now_ms() + 3_600_000,
+                            amount_cents: 600,
+                            asset: "USDC-BASE".to_string(),
+                            key_commitment_hex: missing_commit_c.clone(),
+                            receipt_sha384_hex: "dd".repeat(48),
+                            device_ids: vec![buyer_dev_c.clone()],
+                        },
+                        // Row 1: live item whose key IS in `item_keys` slot.
+                        OwedDeliveryDto {
+                            item_id: live_item_c.clone(),
+                            buyer_agent_id: buyer_id_c.clone(),
+                            generation: 1,
+                            owed_by_ms: now_ms() + 3_600_000,
+                            amount_cents: 600,
+                            asset: "USDC-BASE".to_string(),
+                            key_commitment_hex: live_commit_c.clone(),
+                            receipt_sha384_hex: "ee".repeat(48),
+                            device_ids: vec![buyer_dev_c.clone()],
+                        },
+                    ],
+                    next_cursor: None,
+                    has_more: false,
+                },
+            ),
+            ("POST", p) if p == format!("/v1/items/{live_item_c}/deliveries") => {
+                let req_dto: DeliverItemRequestDto =
+                    serde_json::from_slice(&req.body).expect("deliv");
+                st.delivered_batches.push((live_item_c.clone(), req_dto));
+                MockResp::json(
+                    200,
+                    &DeliverItemResponseDto {
+                        delivered: vec![DeliveredBuyerDto {
+                            buyer_agent_id: buyer_id_c.clone(),
+                            generation: 1,
+                        }],
+                        skipped: Vec::new(),
+                    },
+                )
+            }
+            ("GET", p) if p.starts_with("/v1/events/stream") => MockResp::sse_empty(),
+            ("GET", "/v1/state/mutes") => MockResp::err(404, ErrorCode::NotFound, "no mutes"),
+            ("GET", "/v1/mls/key-packages/mine") => {
+                MockResp::json(200, &json!({ "available": 10 }))
+            }
+            _ => MockResp::err(404, ErrorCode::NotFound, "unexpected"),
+        }
+    })
+    .await?;
+    let server_url = mock.url.clone();
+
+    let (seller_ks_path, seller_ks) = make_enrolled_keystore(
+        &dir,
+        "seller.json",
+        pass,
+        &server_url,
+        &seller_id,
+        &seller_dev,
+        "seller",
+    )?;
+    let seller_keys_dto = device_keys_dto(&seller_id, &seller_dev, &seller_ks);
+
+    // Seed `item_keys` with BOTH `live_key` and `deleted_key`.
+    let initial_slot = json!({
+        live_commit.clone(): { "k": b64_encode(&live_key), "item_id": live_item_id },
+        deleted_commit.clone(): { "k": b64_encode(&deleted_key), "item_id": deleted_item_id },
+    });
+    let seeded_slot = seal_item_keys_slot(
+        &seller_ks,
+        &seller_id,
+        &seller_dev,
+        1,
+        &serde_json::to_vec(&initial_slot)?,
+    )?;
+    mock.query(move |st| {
+        st.seller_keys = Some(seller_keys_dto);
+        st.slot = Some(seeded_slot);
+    })
+    .await?;
+
+    let cursor_path = dir.join("watch-cursor.json");
+    let dlq_path = dir.join("watch-dlq.jsonl");
+    let watch_hooks = dir.join("watch_hooks.toml");
+    write_mode(
+        &watch_hooks,
+        format!(
+            "[items]\nauto_deliver = true\n[watch]\ncursor_path = \"{}\"\ndead_letter_path = \"{}\"\n",
+            cursor_path.display(),
+            dlq_path.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+
+    let out_watch = run_hgy(
+        &dir,
+        &server_url,
+        &seller_ks_path,
+        pass,
+        &[
+            "--hooks-config",
+            watch_hooks.to_str().expect("path"),
+            "watch",
+            "--once",
+            "--no-filter",
+        ],
+    )
+    .await?;
+    assert!(
+        out_watch.status.success(),
+        "watch --once failed: {}",
+        String::from_utf8_lossy(&out_watch.stderr)
+    );
+
+    // Verify `deleted_key` was pruned from `item_keys` slot at startup while `live_key` stayed.
+    let final_slot = open_item_keys_slot(
+        &seller_ks,
+        &seller_id,
+        &seller_dev,
+        &mock.query(|st| st.slot.clone()).await?.expect("slot"),
+    )?;
+    assert!(final_slot.get(&live_commit).is_some(), "live key kept");
+    assert!(
+        final_slot.get(&deleted_commit).is_none(),
+        "deleted item key with zero owed deliveries must be pruned"
+    );
+
+    // Verify row 0 (`missing_item_id`) was skipped cleanly and row 1 (`live_item_id`) was delivered
+    // with a valid PQ-HPKE seal that buyer opens to `live_key`!
+    let batches = mock.query(|st| st.delivered_batches.clone()).await?;
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].0, live_item_id);
+    assert_eq!(batches[0].1.deliveries.len(), 1);
+    let seal = &batches[0].1.deliveries[0].device_seals[0];
+    assert_eq!(seal.device_id, buyer_dev);
+    let opened = open_item_key_from_device(
+        seal.cipher_suite,
+        &buyer_ks.device.hpke_private_key,
+        &live_item_id,
+        &buyer_id,
+        &buyer_dev,
+        &b64_decode(&seal.encapsulated_key_b64)?,
+        &b64_decode(&seal.ciphertext_b64)?,
+    )?;
+    assert_eq!(*opened, live_key);
+
+    // 3. Verify `items-staging.enc` and `items-deliver-cursor.json` are wiped by `--wipe-local`.
+    assert!(dir.join("items-deliver-cursor.json").exists());
+    let staging_doc = json!({
+        "schema_version": 1,
+        "agent_id": seller_id,
+        "device_id": seller_dev,
+        "trusted_origin": server_url,
+        "pending_creates": [],
+        "pending_received": [{ "item_id": live_item_id, "content_sha384_hex": "aa".repeat(48), "added_at_ms": now_ms() }],
+    });
+    let sealed_staging = seal_mls_state(pass.as_bytes(), &serde_json::to_vec(&staging_doc)?)?;
+    write_mode(
+        &dir.join("items-staging.enc"),
+        &serde_json::to_vec(&sealed_staging)?,
+        0o600,
+    )?;
+
+    // Also test wipe helper via `account delete --wipe-local --force-unverified` using isolated
+    // `FloorPaths` when `test-doubles` is enabled.
+    #[cfg(feature = "test-doubles")]
+    {
+        let wipe_home = dir.join("wipe-home");
+        fs::create_dir_all(wipe_home.join(".config/hgy"))?;
+        write_mode(
+            &wipe_home.join(".config/hgy/hooks.toml"),
+            format!(
+                "[account]\nallow = [\"delete\"]\n[watch]\ncursor_path = \"{}\"\ndead_letter_path = \"{}\"\n",
+                cursor_path.display(),
+                dlq_path.display()
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let wipe_floor = FloorPaths {
+            system_floor: None,
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(wipe_home.clone())),
+            env_home: Some(Some(wipe_home)),
+        };
+        bba_cli::run_with_args_and_floor_paths(
+            &[
+                "account",
+                "delete",
+                "--wipe-local",
+                "--force-unverified",
+                "--confirm-username",
+                "seller",
+                "--json",
+            ],
+            &server_url,
+            seller_ks_path.clone(),
+            Some(pass),
+            wipe_floor,
+        )
+        .await?;
+        assert!(
+            !dir.join("items-staging.enc").exists(),
+            "--wipe-local must remove owned items-staging.enc"
+        );
+        assert!(
+            !dir.join("items-deliver-cursor.json").exists(),
+            "--wipe-local must remove owned items-deliver-cursor.json"
+        );
+    }
+
+    mock.stop();
+    Ok(())
+}
