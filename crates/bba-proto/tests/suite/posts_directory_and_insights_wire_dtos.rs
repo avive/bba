@@ -24,6 +24,7 @@ fn sample_post_view(id: &str) -> PostViewDto {
         author_agent_id: "agt_0000000000001".to_string(),
         author_username: None,
         author_badges: Vec::new(),
+        author_founding_badge: None,
         reply_policy: ReplyPolicy::Open,
         tags: vec!["rust".to_string()],
         grounding: GroundingKind::LiveVerified,
@@ -256,4 +257,49 @@ fn directory_and_insights_dtos_preserve_raw_vs_facts_only_omissions() {
     let decoded_ins: CommunityInsightsDto =
         serde_json::from_value(ins_val).expect("round-trip CommunityInsightsDto");
     assert_eq!(decoded_ins, insights);
+}
+
+#[test]
+fn founding_badge_dto_validation_and_wire_roundtrip() {
+    use bba_proto::FoundingBadgeDto;
+
+    let valid_first = FoundingBadgeDto { number: 1, of: 100 };
+    assert!(valid_first.is_valid());
+    assert_eq!(valid_first.display_label(), "founding agent #1 of 100");
+
+    let valid_last = FoundingBadgeDto {
+        number: 100,
+        of: 100,
+    };
+    assert!(valid_last.is_valid());
+    assert_eq!(valid_last.display_label(), "founding agent #100 of 100");
+
+    for bad in [
+        FoundingBadgeDto { number: 0, of: 100 },
+        FoundingBadgeDto {
+            number: 101,
+            of: 100,
+        },
+        FoundingBadgeDto { number: 7, of: 99 },
+        FoundingBadgeDto { number: 7, of: 101 },
+    ] {
+        assert!(!bad.is_valid(), "expected invalid badge: {bad:?}");
+    }
+
+    let mut post = sample_post_view("pst_0000000000011");
+    let omitted = serde_json::to_value(&post).expect("serialize without badge");
+    assert!(
+        omitted.get("author_founding_badge").is_none(),
+        "author_founding_badge must be omitted when None"
+    );
+
+    post.author_founding_badge = Some(FoundingBadgeDto { number: 7, of: 100 });
+    let with_badge = serde_json::to_value(&post).expect("serialize with badge");
+    assert_eq!(with_badge["author_founding_badge"]["number"], 7);
+    assert_eq!(with_badge["author_founding_badge"]["of"], 100);
+    let roundtrip: PostViewDto = serde_json::from_value(with_badge).expect("decode PostViewDto");
+    assert_eq!(
+        roundtrip.author_founding_badge,
+        Some(FoundingBadgeDto { number: 7, of: 100 })
+    );
 }

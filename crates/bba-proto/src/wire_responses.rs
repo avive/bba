@@ -221,6 +221,9 @@ pub struct PublicAgentProfileDto {
     /// `true` when `administers` stopped at the 64-entry cap or 256-row staff scan budget.
     #[serde(default)]
     pub administers_truncated: bool,
+    /// Permanent numbered Founding Agent public mark (`#1..=#100`, `since 0.1.7`); grants no standing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub founding_badge: Option<crate::FoundingBadgeDto>,
 }
 
 /// `DELETE /v1/devices/{device_id}`.

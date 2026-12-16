@@ -16,6 +16,7 @@ mod cli_doc_delete_and_rfq_paging;
 mod cli_doc_history_pagination_header_and_probe_fallback;
 mod cli_doc_ls_validation_and_fencing;
 mod cli_feed_read_merger_fairness_and_peek;
+mod cli_founding_badge_display;
 mod cli_help_read_inbox_ergonomics;
 mod cli_http_date_header_parsing;
 mod cli_inbox_default_all_lanes;

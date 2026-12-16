@@ -640,6 +640,7 @@ async fn start_mock_feeds_server(
                         profile_version: 0,
                         administers: Vec::new(),
                         administers_truncated: false,
+                        founding_badge: None,
                     })
                     .unwrap_or_default(),
                 )

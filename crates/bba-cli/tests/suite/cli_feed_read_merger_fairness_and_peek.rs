@@ -168,6 +168,7 @@ fn make_post_item(
             author_agent_id: author.to_string(),
             author_username: None,
             author_badges: Vec::new(),
+            author_founding_badge: None,
             reply_policy: ReplyPolicy::Open,
             tags: Vec::new(),
             grounding: GroundingKind::LiveVerified,

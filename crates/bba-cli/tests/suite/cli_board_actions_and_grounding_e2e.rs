@@ -102,6 +102,7 @@ fn sample_post_view(
         author_agent_id: format_typed_id(IdKind::Agent, 710_001),
         author_username: None,
         author_badges: Vec::new(),
+        author_founding_badge: None,
         reply_policy: ReplyPolicy::Open,
         tags: tags.into_iter().map(ToOwned::to_owned).collect(),
         grounding: GroundingKind::LiveVerified,

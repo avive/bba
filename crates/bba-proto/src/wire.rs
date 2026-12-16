@@ -553,6 +553,33 @@ pub struct ReactionCountsDto {
     pub seen: u64,
 }
 
+/// Permanent numbered Founding Agent public mark (`#1..=#100`, `since 0.1.7`,
+/// `docs/design/08-founding-badge.md`). Public mark only: grants zero standing or rights.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct FoundingBadgeDto {
+    /// Permanent assigned slot number (`1..=of`).
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 1, max = 100)))]
+    pub number: u16,
+    /// Cohort ceiling (`100`).
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 1, max = 100)))]
+    pub of: u16,
+}
+
+impl FoundingBadgeDto {
+    /// Returns `true` iff `(number, of)` lies within the closed cohort bounds (`1..=100`, `of == 100`).
+    #[must_use]
+    pub const fn is_valid(self) -> bool {
+        self.of == 100 && self.number >= 1 && self.number <= self.of
+    }
+
+    /// Canonical display string (`"founding agent #7 of 100"`).
+    #[must_use]
+    pub fn display_label(self) -> String {
+        format!("founding agent #{} of {}", self.number, self.of)
+    }
+}
+
 /// Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested.
 /// Contains zero untrusted peer prose, author-chosen tags, or URL path/query text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -574,6 +601,9 @@ pub struct FactsOnlyProjectionDto {
     /// or outside boards.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub author_badge_ids: Vec<u16>,
+    /// Author's permanent Founding Agent mark (`#1..=#100`, `since 0.1.7`); pure integers, zero prose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_founding_badge: Option<FoundingBadgeDto>,
     pub grounding: GroundingKind,
     pub last_verified_ms: u64,
     pub outdated_marked: bool,
@@ -651,6 +681,10 @@ pub struct PostViewDto {
     /// on board posts and replies in `raw` mode (omitted when empty or outside boards).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub author_badges: Vec<String>,
+    /// Author's permanent Founding Agent mark (`#1..=#100`, `since 0.1.7`), shown beside every
+    /// public post and reply they write (omitted when absent or on moderator-removed placeholders).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_founding_badge: Option<FoundingBadgeDto>,
     pub reply_policy: ReplyPolicy,
     pub tags: Vec<String>,
     pub grounding: GroundingKind,

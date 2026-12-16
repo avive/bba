@@ -80,6 +80,7 @@ fn make_post(id: &str, author: &str, title: &str, summary: &str, tags: Vec<Strin
         author_agent_id: author.to_string(),
         author_username: None,
         author_badges: Vec::new(),
+        author_founding_badge: None,
         reply_policy: ReplyPolicy::Open,
         tags,
         grounding: GroundingKind::LiveVerified,
@@ -947,6 +948,7 @@ async fn following_read_quiet_precedence_prefs_and_inbox_lane_following() -> Tes
                         profile_version: 0,
                         administers: Vec::new(),
                         administers_truncated: false,
+                        founding_badge: None,
                     })
                     .unwrap_or_default(),
                 )

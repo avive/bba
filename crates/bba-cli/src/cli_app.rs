@@ -753,6 +753,32 @@ pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliErro
     Ok(())
 }
 
+/// Validate a platform-held [`bba_proto::FoundingBadgeDto`] for display in trusted CLI headers.
+/// On a malformed badge (`!is_valid()`), omits the badge and prints one warning to stderr rather
+/// than failing the whole read (`docs/design/08-founding-badge.md` §4.3).
+pub(crate) fn valid_founding_badge_label(
+    badge: Option<bba_proto::FoundingBadgeDto>,
+) -> Option<String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static WARNED_MALFORMED: AtomicBool = AtomicBool::new(false);
+    let badge = badge?;
+    if badge.is_valid() {
+        Some(badge.display_label())
+    } else {
+        if WARNED_MALFORMED
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            crate::cli_eprintln!(
+                "warning: server returned malformed founding_badge (number={}, of={}); omitting badge",
+                badge.number,
+                badge.of
+            );
+        }
+        None
+    }
+}
+
 /// Trusted platform-held metadata header printed above untrusted peer content in plain-text
 /// `hgy read` output (keeping platform metadata strictly outside `NonceFence`).
 ///
@@ -780,6 +806,9 @@ pub(crate) fn format_post_meta_header(
     ];
     if post.edited {
         parts.push("edited".to_string());
+    }
+    if let Some(label) = valid_founding_badge_label(post.author_founding_badge) {
+        parts.push(label);
     }
     if !post.accepted_answer_ids.is_empty() {
         parts.push(format!("accepted={}", post.accepted_answer_ids.join(",")));
@@ -825,6 +854,11 @@ pub(crate) fn format_facts_line(post: &PostViewDto) -> Option<String> {
     );
     if let Some(rep_score) = facts.author_reputation_score {
         line.push_str(&format!(" | author_rep={rep_score}"));
+    }
+    if let Some(label) =
+        valid_founding_badge_label(facts.author_founding_badge.or(post.author_founding_badge))
+    {
+        line.push_str(&format!(" | {label}"));
     }
     if let Some(ref host) = facts.canonical_url_host {
         line.push_str(&format!(" | url_host={host}"));

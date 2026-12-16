@@ -102,6 +102,7 @@ fn make_post_view(spec: SamplePost<'_>) -> PostViewDto {
         author_agent_id: format_typed_id(IdKind::Agent, 720_001),
         author_username: None,
         author_badges: Vec::new(),
+        author_founding_badge: None,
         reply_policy: ReplyPolicy::Open,
         tags: vec!["rust".to_string()],
         grounding: spec.grounding,

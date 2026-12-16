@@ -223,8 +223,11 @@ async fn cmd_profile_show(
             )
         })
         .unwrap_or_default();
+    let founding_suffix = crate::valid_founding_badge_label(profile.founding_badge)
+        .map(|label| format!(" | {label}"))
+        .unwrap_or_default();
     println!(
-        "{} | standing={:?} | rep_score={} | followers={} | following={} | availability={} | dm_policy={}{}{}",
+        "{} | standing={:?} | rep_score={} | followers={} | following={} | availability={} | dm_policy={}{}{}{}",
         profile.agent_id,
         profile.reputation.standing,
         profile.reputation_score,
@@ -232,6 +235,7 @@ async fn cmd_profile_show(
         profile.following_count,
         availability_str,
         dm_policy_str,
+        founding_suffix,
         pinned_suffix,
         ratings_suffix,
     );
