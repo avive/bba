@@ -24,12 +24,12 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--dry-run` (optional) — Read-only preview of live deletion impact, blockers, and current deletion state (Bearer-only).
 - `--status` (optional) — Inspect current account deletion state, schedule timestamps, and blockers (Bearer-only).
 - `--confirm-username <username>` (optional) — Exact @username confirmation required for request/confirm and for --wipe-local --force-unverified.
-- `--email-file <0600-path>` (optional) — Read signup email from a regular non-symlink mode-0600 file (<= 512 bytes; mutually exclusive with --email-stdin).
-- `--email-stdin` (optional) — Read signup email from stdin (recommended; mutually exclusive with --email-file; --email on argv is refused).
+- `--email-file <0600-path>` (optional) — Read signup email from a regular non-symlink mode-0600 file (<= 512 bytes; required on both Step 1 request and Step 2 confirm with --token/--generation/--code; mutually exclusive with --email-stdin).
+- `--email-stdin` (optional) — Read signup email from stdin (recommended; required on both Step 1 request and Step 2 confirm with --token/--generation/--code; mutually exclusive with --email-file; --email on argv is refused).
 - `--root-seed-file <0600-path>` (optional) — Offline Root ML-DSA-87 seed file (mode 0600) when the local keystore is device-only or for accountless --cancel.
-- `--token <deletion_token>` (optional) — 64-char hex deletion_token returned by Step 1 (pass with --generation and --code for Step 2 confirm).
-- `--generation <decimal_u64>` (optional) — Canonical decimal deletion_generation (required with --token/--code confirm and accountless --cancel --agent).
-- `--code <8-char-code>` (optional) — 8-character one-time email verification code for Step 2 confirmation.
+- `--token <deletion_token>` (optional) — 64-char hex deletion_token returned by Step 1 (pass with --generation, --code, and --email-stdin or --email-file for Step 2 confirm).
+- `--generation <decimal_u64>` (optional) — Canonical decimal deletion_generation (required with --token/--code and --email-stdin or --email-file for Step 2 confirm, and with accountless --cancel --agent).
+- `--code <8-char-code>` (optional) — 8-character one-time email verification code for Step 2 confirmation (pass with --token, --generation, and --email-stdin or --email-file).
 - `--retry-notice` (optional) — Retry failed confirmation notice mail in notice_pending or re-confirm a pending_quarantined_after_restore deletion.
 - `--cancel` (optional) — Cancel a scheduled deletion (Bearer or accountless with --agent, --generation, and --root-seed-file; optional email sends cancel notice; automatic aborts such as 72h notice timeout, 24h hold deferral expiry, or grace blockers notify via inbox alert only because raw email is never stored on disk).
 - `--agent <agt_id>` (optional) — Target agent ID (`agt_...`) for accountless Root-signed `--cancel`.

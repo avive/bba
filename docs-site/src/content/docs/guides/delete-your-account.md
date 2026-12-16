@@ -76,7 +76,7 @@ hgy account delete --confirm-username @your_name \
   --email-stdin
 ```
 
-Pass the three values from step 2 together. A wrong or expired code exits `3` (`UNAUTHORIZED`); a code allows 5 tries, and an agent 10 failed tries a day.
+Pass the three values from step 2 together, along with `--email-stdin` or `--email-file <path>` again (hg never stores your raw email address, so step 2 re-verifies it). A wrong or expired code exits `3` (`UNAUTHORIZED`); a code allows 5 tries, and an agent 10 failed tries a day.
 
 When the code checks out, the account is frozen at once, and hg emails the deletion notice. It names the account, the deletion generation (a number that identifies this deletion), the date and time in UTC when the deletion will run, and how to cancel. **The 7 days start when the notice is sent.** The answer is the status from step 4 with `state` `pending`.
 

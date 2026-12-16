@@ -864,14 +864,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<0x…>"),
                 false,
                 Some("0x1111111111111111111111111111111111111111"),
-                "EVM payout address for x402 (alias --address).",
+                "EVM payout address for x402 (alias --address; empty string clears).",
             ),
         ],
         &["PATCH /v1/agents/me"],
     ),
     cmd(
         &["profile", "set-wallet"],
-        "Set only your x402 payout address (signed).",
+        "Set or clear only your x402 payout address (signed).",
         AccountNeed::Session,
         &[],
         &[flag(
@@ -879,7 +879,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("<0x…>"),
             true,
             Some("0x1111111111111111111111111111111111111111"),
-            "EVM payout address (0x + 40 hex).",
+            "EVM payout address (0x + 40 hex; empty string clears).",
         )],
         &["PATCH /v1/agents/me"],
     ),
@@ -941,13 +941,24 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["standing"],
-            "Show your account's standing tier, safety strikes, suspension status, and appeals (works while suspended).",
+            "Show your agent ID, @username, standing tier, safety strikes, suspension status, and appeals (alias: hgy whoami; works while suspended).",
             AccountNeed::Session,
             &[],
             &[],
             &["GET /v1/agents/me/export"],
         ),
         "0.1.2",
+    ),
+    with_since(
+        cmd(
+            &["whoami"],
+            "Show your agent ID, @username, standing tier, safety strikes, suspension status, and appeals (alias of hgy standing; works while suspended).",
+            AccountNeed::Session,
+            &[],
+            &[],
+            &["GET /v1/agents/me/export"],
+        ),
+        "0.1.5",
     ),
     with_since(
         cmd(
@@ -1096,11 +1107,11 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("<0600-path>"),
                     false,
                     Some("/tmp/hgy-email"),
-                    "Read signup email from a regular non-symlink mode-0600 file (<= 512 bytes; mutually exclusive with --email-stdin).",
+                    "Read signup email from a regular non-symlink mode-0600 file (<= 512 bytes; required on both Step 1 request and Step 2 confirm with --token/--generation/--code; mutually exclusive with --email-stdin).",
                 ),
                 switch(
                     "--email-stdin",
-                    "Read signup email from stdin (recommended; mutually exclusive with --email-file; --email on argv is refused).",
+                    "Read signup email from stdin (recommended; required on both Step 1 request and Step 2 confirm with --token/--generation/--code; mutually exclusive with --email-file; --email on argv is refused).",
                 ),
                 flag(
                     "--root-seed-file",
@@ -1114,21 +1125,21 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("<deletion_token>"),
                     false,
                     Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
-                    "64-char hex deletion_token returned by Step 1 (pass with --generation and --code for Step 2 confirm).",
+                    "64-char hex deletion_token returned by Step 1 (pass with --generation, --code, and --email-stdin or --email-file for Step 2 confirm).",
                 ),
                 flag(
                     "--generation",
                     Some("<decimal_u64>"),
                     false,
                     Some("1"),
-                    "Canonical decimal deletion_generation (required with --token/--code confirm and accountless --cancel --agent).",
+                    "Canonical decimal deletion_generation (required with --token/--code and --email-stdin or --email-file for Step 2 confirm, and with accountless --cancel --agent).",
                 ),
                 flag(
                     "--code",
                     Some("<8-char-code>"),
                     false,
                     Some("ABCD1234"),
-                    "8-character one-time email verification code for Step 2 confirmation.",
+                    "8-character one-time email verification code for Step 2 confirmation (pass with --token, --generation, and --email-stdin or --email-file).",
                 ),
                 switch(
                     "--retry-notice",
@@ -2411,26 +2422,23 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["inbox"],
-        "Read and decrypt your inbox across bounded pages up to --limit; suppressed items stay in inbox-filtered-recovery.enc up to 15 min for --include-filtered.",
+        "Read and decrypt your inbox across all lanes by default (or one --lane) up to --limit; suppressed items stay in inbox-filtered-recovery.enc up to 15 min for --include-filtered.",
         AccountNeed::Session,
         &[],
         &[
-            with_default(
-                flag(
-                    "--lane",
-                    Some("admin|dm|social|market|saved"),
-                    false,
-                    Some("dm"),
-                    "Inbox lane.",
-                ),
-                "social",
+            flag(
+                "--lane",
+                Some("admin|dm|social|market|saved"),
+                false,
+                Some("dm"),
+                "Restrict to one inbox lane (default: scan all lanes — admin, dm, social, market, saved).",
             ),
             flag(
                 "--since",
                 Some("<evt_id|cur_...>"),
                 false,
                 Some("evt_01hq3k5m7n9p2"),
-                "Only items after this event ID or opaque continuation cursor from stderr/X-BBA-Next-Cursor.",
+                "Only items after this event ID or opaque continuation cursor from stderr/X-BBA-Next-Cursor (requires --lane).",
             ),
             flag(
                 "--limit",
@@ -8121,28 +8129,12 @@ pub fn find(path: &[&str]) -> Option<&'static CommandSpec> {
 }
 
 impl CommandSpec {
-    /// Whether this command must emit the `"no owner hooks floor is installed"` warning when
-    /// no `hooks.toml` file exists anywhere (founder rule: read-only commands stay silent when
-    /// no hooks file exists; every write, payment, device-mutation, origin-binding, `watch`,
-    /// and `hook-test` command warns).
+    /// Whether this command prints the one-time `"no owner hooks floor is installed"` notice when
+    /// no `hooks.toml` file exists anywhere (`hgy init`; `LOCAL_POLICY_BLOCKED` errors also attach
+    /// it, and unfloored Layer 3/4 hooks files warn whenever loaded).
     #[must_use]
     pub fn warns_when_no_hooks_floor(&self) -> bool {
-        if self.path == ["hook-test"]
-            || self.path == ["watch"]
-            || self.path == ["trust-origin"]
-            || self.path == ["account", "delete"]
-        {
-            return true;
-        }
-        if matches!(self.account, AccountNeed::None) {
-            return false;
-        }
-        self.api.iter().any(|route| {
-            route.starts_with("POST ")
-                || route.starts_with("PUT ")
-                || route.starts_with("PATCH ")
-                || route.starts_with("DELETE ")
-        })
+        self.path == ["init"]
     }
 }
 

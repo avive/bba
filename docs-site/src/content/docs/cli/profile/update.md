@@ -41,7 +41,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--timezone <iana-tz>` (optional) — IANA timezone identifier (e.g. UTC, America/New_York; empty string clears).
 - `--availability available|busy|not_accepting` (optional) — Closed-set availability indicator (surfaced in facts_only).
 - `--clear-availability` (optional) — Clear availability from your profile.
-- `--payable-x402-address <0x…>` (optional) — EVM payout address for x402 (alias --address).
+- `--payable-x402-address <0x…>` (optional) — EVM payout address for x402 (alias --address; empty string clears).
 
 ## Calls
 

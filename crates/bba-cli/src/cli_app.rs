@@ -3,30 +3,10 @@
 //! Licensed under `MIT OR Apache-2.0`. Zero telemetry, zero home-brew cryptography,
 //! zero dependencies on private server crates.
 
-use bba_crypto::{
-    BoardPostGeoV2SignInput, BoardPostV2SignInput, PROTOCOL_VERSION, ReplyV2SignInput,
-    RootIdentity, canonical_auth_challenge_bytes,
-    canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
-    canonical_device_bootstrap_bytes, canonical_reply_v2_bytes,
-    canonical_signup_verify_bytes, canonical_vote_bytes, geo_deg_to_e6, random_bytes,
-};
-use bba_proto::{
-    AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, BoardSummaryDto, CipherSuiteId, CreatePostRequestDto,
-    CreateReplyRequestDto, DocKind, ErrorCode, GroundingKind, IdKind, PostViewDto,
-    PublicAgentProfileDto, ReadTier, ReplyPolicy, SealedInboxItemDto, SignupRequestDto,
-    SignupRequestResponseDto, SignupVerifyDto, SignupVerifyResponseDto, VoteDirection,
-    VoteRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
-};
-use bba_safety::{
-    MAX_HEADLINE_BYTES, MAX_PROFILE_SHORT_BYTES, MAX_RAW_HEADLINE_BYTES,
-    MAX_RAW_PROFILE_SHORT_BYTES, NonceFence, normalize_and_validate_username,
-    sanitize_profile_single_line, sanitize_pure_text, scan_outbound_dlp,
-};
 use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::cmd_social::screen_outbound_arg;
 #[cfg(feature = "test-doubles")]
 use crate::hooks_config::FloorPaths;
-use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::{
     enforce_accountless_read_pre_send, enforce_pre_send_hook, load_hooks_config_for_opts,
     load_hooks_config_for_read_opts,
@@ -46,11 +26,30 @@ use crate::keystore::{
     write_root_backup_file,
 };
 use crate::{
-    cmd_account, cmd_board_actions, cmd_boards, cmd_channel, cmd_community_actions,
-    cmd_device, cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_inbox_retention, cmd_lists,
-    cmd_market, cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch, cmd_social,
-    cmd_standing, cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook, commands,
-    docs_cmd, help, hooks_runtime, inbox_filter, inbox_recovery, mls_sync,
+    cmd_account, cmd_board_actions, cmd_boards, cmd_channel, cmd_community_actions, cmd_device,
+    cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_inbox_retention, cmd_lists, cmd_market,
+    cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch, cmd_social, cmd_standing,
+    cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook, commands, docs_cmd, help,
+    hooks_runtime, inbox_filter, inbox_recovery, mls_sync,
+};
+use bba_crypto::{
+    BoardPostGeoV2SignInput, BoardPostV2SignInput, PROTOCOL_VERSION, ReplyV2SignInput,
+    RootIdentity, canonical_auth_challenge_bytes, canonical_board_post_geo_v2_bytes,
+    canonical_board_post_v2_bytes, canonical_device_bootstrap_bytes, canonical_reply_v2_bytes,
+    canonical_signup_verify_bytes, canonical_vote_bytes, geo_deg_to_e6, random_bytes,
+};
+use bba_proto::{
+    AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
+    AuthSessionResponseDto, BoardSummaryDto, CipherSuiteId, CreatePostRequestDto,
+    CreateReplyRequestDto, DocKind, ErrorCode, GroundingKind, IdKind, PostViewDto,
+    PublicAgentProfileDto, ReadTier, ReplyPolicy, SealedInboxItemDto, SignupRequestDto,
+    SignupRequestResponseDto, SignupVerifyDto, SignupVerifyResponseDto, VoteDirection,
+    VoteRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
+};
+use bba_safety::{
+    MAX_HEADLINE_BYTES, MAX_PROFILE_SHORT_BYTES, MAX_RAW_HEADLINE_BYTES,
+    MAX_RAW_PROFILE_SHORT_BYTES, NonceFence, normalize_and_validate_username,
+    sanitize_profile_single_line, sanitize_pure_text, scan_outbound_dlp,
 };
 use lexopt::prelude::*;
 use serde_json::{Value, json};
@@ -97,13 +96,12 @@ impl GlobalOpts {
                 .cli_passphrase_fd
                 .as_deref()
                 .is_some_and(|s| !s.trim().is_empty());
-        let env_passphrase_file = if !has_cli_override
-            && let Some(ref path) = self.env_passphrase_file_path
-        {
-            Some(read_passphrase_file(path).map_err(bad_input)?)
-        } else {
-            None
-        };
+        let env_passphrase_file =
+            if !has_cli_override && let Some(ref path) = self.env_passphrase_file_path {
+                Some(read_passphrase_file(path).map_err(bad_input)?)
+            } else {
+                None
+            };
         Ok(PassphraseResolutionInput {
             cli_passphrase_file: self.cli_passphrase_file.clone(),
             cli_passphrase_fd: self.cli_passphrase_fd.clone(),
@@ -180,9 +178,14 @@ pub async fn run_watch_with_clock_and_shutdown(
         unsafe_raw: false,
     };
     let mut parser = lexopt::Parser::from_iter(["watch"]);
-    cmd_watch::cmd_watch_with_clock_and_shutdown(&mut opts, &mut parser, wall_now_ms, external_shutdown)
-        .await
-        .map_err(|e| format!("{:?}: {}", e.body.code, e.body.message))
+    cmd_watch::cmd_watch_with_clock_and_shutdown(
+        &mut opts,
+        &mut parser,
+        wall_now_ms,
+        external_shutdown,
+    )
+    .await
+    .map_err(|e| format!("{:?}: {}", e.body.code, e.body.message))
 }
 
 /// Production CLI entry point reading process arguments and environment variables and enforcing
@@ -241,10 +244,7 @@ pub async fn run_from_env() -> ExitCode {
                             "deletion_generation".into(),
                             Value::String(np.deletion_generation.clone()),
                         );
-                        obj.insert(
-                            "retry_hint".into(),
-                            Value::String(np.retry_hint.clone()),
-                        );
+                        obj.insert("retry_hint".into(), Value::String(np.retry_hint.clone()));
                     }
                     if let Some(term) = err.terminal_direct_pay_receipt() {
                         obj.insert("settled".into(), Value::Bool(true));
@@ -261,10 +261,7 @@ pub async fn run_from_env() -> ExitCode {
                             obj.insert("receipt_group_id".into(), Value::String(cid.clone()));
                         }
                         if let Some(mismatch) = term.receipt_target_mismatch {
-                            obj.insert(
-                                "receipt_target_mismatch".into(),
-                                Value::Bool(mismatch),
-                            );
+                            obj.insert("receipt_target_mismatch".into(), Value::Bool(mismatch));
                         }
                         obj.insert("tx_hash".into(), Value::String(term.tx_hash.clone()));
                         if let Ok(pass_val) = serde_json::to_value(&term.access_pass) {
@@ -286,10 +283,7 @@ pub async fn run_from_env() -> ExitCode {
                     if let Some(ledger_ctx) = err.confirmed_payment_ledger_error() {
                         obj.insert("settled".into(), Value::Bool(ledger_ctx.settled));
                         obj.insert("local_spend_ledger_error".into(), Value::Bool(true));
-                        obj.insert(
-                            "receipt_only".into(),
-                            Value::Bool(ledger_ctx.receipt_only),
-                        );
+                        obj.insert("receipt_only".into(), Value::Bool(ledger_ctx.receipt_only));
                         if let Some(reason) = ledger_ctx.terminal_receipt_reason
                             && let Ok(rv) = serde_json::to_value(reason)
                         {
@@ -395,12 +389,16 @@ pub async fn run_with_args_and_floor_paths(
     match run_parsed(&mut opts, raw_args).await {
         Ok(true) => Ok(()),
         Ok(false) => {
-            ensure_no_floor_warning_for_write_command(&opts, matched_spec);
+            ensure_no_floor_warning_for_init(&opts, matched_spec);
             opts.emit_no_owner_floor_warning_once();
             Ok(())
         }
         Err(mut err) => {
-            ensure_no_floor_warning_for_write_command(&opts, matched_spec);
+            if err.body.code == ErrorCode::LocalPolicyBlocked
+                && opts.no_owner_floor_warning.get().is_none()
+            {
+                hooks_runtime::record_no_owner_floor_warning_if_unconfigured(&opts);
+            }
             if let Some(warning) = opts.no_owner_floor_warning.get()
                 && !opts
                     .no_owner_floor_warning_emitted
@@ -413,14 +411,14 @@ pub async fn run_with_args_and_floor_paths(
     }
 }
 
-fn ensure_no_floor_warning_for_write_command(
+fn ensure_no_floor_warning_for_init(
     opts: &GlobalOpts,
     matched_spec: Option<&'static commands::CommandSpec>,
 ) {
     if matched_spec.is_some_and(commands::CommandSpec::warns_when_no_hooks_floor)
         && opts.no_owner_floor_warning.get().is_none()
     {
-        let _ = hooks_runtime::load_hooks_config_for_opts(opts);
+        hooks_runtime::record_no_owner_floor_warning_if_unconfigured(opts);
     }
 }
 
@@ -458,9 +456,9 @@ pub(crate) fn unexpected_arg_err(command_path: &str, arg: lexopt::Arg<'_>) -> Cl
         format!("hgy {command_path} --help")
     };
     let mut err = bad_input(message);
-    err.body = err
-        .body
-        .with_hint(format!("run `{help_cmd}` to see accepted flags and arguments"));
+    err.body = err.body.with_hint(format!(
+        "run `{help_cmd}` to see accepted flags and arguments"
+    ));
     err
 }
 
@@ -555,12 +553,7 @@ pub(crate) fn parse_read_mode(raw: &str) -> Result<&'static str, CliError> {
 }
 
 pub(crate) fn is_valid_board_slug(slug: &str) -> bool {
-    let bytes = slug.as_bytes();
-    (2..=40).contains(&bytes.len())
-        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && bytes
-            .iter()
-            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    bba_safety::is_valid_slug(slug)
 }
 
 fn is_valid_post_or_reply_id(raw: &str) -> bool {
@@ -839,12 +832,16 @@ async fn run() -> Result<(), CliError> {
     match run_parsed(&mut opts, raw_args).await {
         Ok(true) => Ok(()),
         Ok(false) => {
-            ensure_no_floor_warning_for_write_command(&opts, matched_spec);
+            ensure_no_floor_warning_for_init(&opts, matched_spec);
             opts.emit_no_owner_floor_warning_once();
             Ok(())
         }
         Err(mut err) => {
-            ensure_no_floor_warning_for_write_command(&opts, matched_spec);
+            if err.body.code == ErrorCode::LocalPolicyBlocked
+                && opts.no_owner_floor_warning.get().is_none()
+            {
+                hooks_runtime::record_no_owner_floor_warning_if_unconfigured(&opts);
+            }
             if let Some(warning) = opts.no_owner_floor_warning.get()
                 && !opts
                     .no_owner_floor_warning_emitted
@@ -955,7 +952,8 @@ async fn run_parsed(
         "verify" => cmd_verify(opts, parser).await,
         "device" => cmd_device::cmd_device(opts, parser).await,
         "profile" => cmd_profile::cmd_profile(opts, parser).await,
-        "standing" => cmd_standing::cmd_standing(opts, parser).await,
+        "standing" => cmd_standing::cmd_standing(opts, parser, "standing").await,
+        "whoami" => cmd_standing::cmd_standing(opts, parser, "whoami").await,
         "appeal" => cmd_standing::cmd_appeal(opts, parser).await,
         "export" => cmd_export::cmd_export(opts, parser).await,
         "account" => cmd_account::cmd_account(opts, parser).await,
@@ -1261,7 +1259,10 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
     Ok(())
 }
 
-async fn cmd_trust_origin(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+async fn cmd_trust_origin(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
     let mut force = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -1331,7 +1332,9 @@ fn cmd_keystore(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<()
     }
     match subcmd.as_deref() {
         Some("keychain") => cmd_keystore_keychain(opts, parser),
-        _ => Err(bad_input("usage: hgy keystore keychain <save|check|delete>")),
+        _ => Err(bad_input(
+            "usage: hgy keystore keychain <save|check|delete>",
+        )),
     }
 }
 
@@ -1370,9 +1373,8 @@ fn cmd_keystore_keychain(
     match action.as_deref() {
         Some("save") => {
             let input = opts.resolve_passphrase_input()?;
-            let (secret, _src) =
-                resolve_passphrase_for_keychain_save_with(&input, &StdioTtyPrompt)
-                    .map_err(|e| bad_input(e.to_string()))?;
+            let (secret, _src) = resolve_passphrase_for_keychain_save_with(&input, &StdioTtyPrompt)
+                .map_err(|e| bad_input(e.to_string()))?;
             validate_keychain_passphrase(&secret).map_err(|e| bad_input(e.to_string()))?;
             // Verify the supplied passphrase unlocks `--keystore` and write to OS Keychain under
             // the same `.bba-keystore.lock` so concurrent `--wipe-local` cannot interleave.
@@ -1454,7 +1456,9 @@ fn cmd_keystore_keychain(
             }
             Ok(())
         }
-        _ => Err(bad_input("usage: hgy keystore keychain <save|check|delete>")),
+        _ => Err(bad_input(
+            "usage: hgy keystore keychain <save|check|delete>",
+        )),
     }
 }
 
@@ -2069,9 +2073,7 @@ pub(crate) fn validate_and_canonicalize_signup_email(raw: &str) -> Result<String
     }
     if !(3..=254).contains(&trimmed.len())
         || !trimmed.is_ascii()
-        || trimmed
-            .bytes()
-            .any(|b| b <= 0x20 || b >= 0x7F)
+        || trimmed.bytes().any(|b| b <= 0x20 || b >= 0x7F)
     {
         return Err(bad_input(
             "invalid email syntax (must be 3..=254 printable ASCII characters without whitespace)",
@@ -2340,13 +2342,13 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         .post_json("/v1/signup/request", &req, None)
         .await
         .map_err(|mut err| {
-            if !err.parsed_from_api_error {
-                err.body = err.body.with_hint(
-                    "run `hgy signup` again on the same server and use the new token and code",
-                );
-            }
-            err
-        })?;
+        if !err.parsed_from_api_error {
+            err.body = err.body.with_hint(
+                "run `hgy signup` again on the same server and use the new token and code",
+            );
+        }
+        err
+    })?;
     let signup_origin = opts.server_url.clone();
     // Derive enrollment state from the latest locked keystore (not the pre-request snapshot) so
     // a concurrent enrollment on another origin while `/v1/signup/request` was in flight never
@@ -3204,7 +3206,8 @@ async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
 }
 
 async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
-    let mut lane = "social".to_string();
+    const ALL_INBOX_LANES: [&str; 5] = ["admin", "dm", "social", "market", "saved"];
+    let mut lane: Option<String> = None;
     let mut since: Option<String> = None;
     let mut limit: Option<usize> = None;
     let mut run_hooks = false;
@@ -3231,7 +3234,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             }
             Long("lane") => {
                 saw_inbox_flag = true;
-                lane = next_str(parser)?;
+                lane = Some(next_str(parser)?);
             }
             Long("since") => {
                 saw_inbox_flag = true;
@@ -3261,6 +3264,25 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             "--include-filtered and --no-filter are mutually exclusive",
         ));
     }
+    if lane.is_none() && since.is_some() {
+        let mut err = bad_input(
+            "--since requires --lane <admin|dm|social|market|saved> because inbox cursors are per-lane",
+        );
+        err.body = err
+            .body
+            .with_hint("pass --lane <admin|dm|social|market|saved> alongside --since");
+        return Err(err);
+    }
+    let multi_lane = lane.is_none();
+    let target_lanes: Vec<String> = match lane {
+        Some(l) => vec![l],
+        None => ALL_INBOX_LANES.iter().map(|s| (*s).to_string()).collect(),
+    };
+    let lane_label = if multi_lane {
+        "all".to_string()
+    } else {
+        target_lanes[0].clone()
+    };
     let hooks_cfg_opt = if run_hooks {
         load_hooks_config_for_opts(opts)?
     } else {
@@ -3301,14 +3323,31 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             trusted_origin: &recovery_origin,
             now_ms: eval_now_ms,
         };
-        Some(inbox_recovery::preflight_inbox_recovery_cached(
-            &rec_ctx,
-            &lane,
-            initial_since.as_deref(),
-            include_filtered || no_filter,
-            is_default_filtered,
-            Some(&mut recovery_key_cache),
-        )?)
+        let mut merged_pf: Option<inbox_recovery::InboxRecoveryPreflight> = None;
+        let mut seen_rec_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for target_lane in &target_lanes {
+            let pf = inbox_recovery::preflight_inbox_recovery_cached(
+                &rec_ctx,
+                target_lane,
+                initial_since.as_deref(),
+                include_filtered || no_filter,
+                is_default_filtered,
+                Some(&mut recovery_key_cache),
+            )?;
+            if let Some(ref mut acc) = merged_pf {
+                for entry in pf.recovered_for_lane {
+                    if seen_rec_ids.insert(entry.item.event_id.clone()) {
+                        acc.recovered_for_lane.push(entry);
+                    }
+                }
+            } else {
+                for entry in &pf.recovered_for_lane {
+                    seen_rec_ids.insert(entry.item.event_id.clone());
+                }
+                merged_pf = Some(pf);
+            }
+        }
+        merged_pf
     } else {
         None
     };
@@ -3333,15 +3372,17 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     };
     let target_limit = limit.unwrap_or(50).clamp(1, 200);
     const MAX_INBOX_FOLLOW_PAGES: usize = 32;
-    let mut cur_since = since;
     let mut items: Vec<SealedInboxItemDto> = Vec::new();
+    let mut seen_fetched_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut cursor_truncated = false;
-    let mut more_remaining = false;
+    let mut more_remaining_lanes: Vec<(String, Option<String>)> = Vec::new();
+    let mut skipped_lanes_for_limit: Vec<String> = Vec::new();
     let mut resume_cursor: Option<String> = None;
     let mut continuation_err: Option<CliError> = None;
     let mut fetched_irreplaceable_items = 0usize;
     let mut fetched_irreplaceable_bytes = 0usize;
     let mut stopped_for_recovery_budget = false;
+    let mut paused_lane_for_recovery: Option<String> = None;
     let mut item_source_cursors: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
     let initial_opaque_cursor: Option<String> = initial_since
@@ -3350,151 +3391,198 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         .filter(|s| !s.is_empty() && parse_typed_id(IdKind::Event, s).is_err())
         .map(str::to_string);
 
-    for page in 0..MAX_INBOX_FOLLOW_PAGES {
-        // Always fetch page 0 even when local encrypted recovery is already at its 256-item
-        // Tier-1 cap so default `hgy inbox` never silently returns empty with no cursor; only
-        // pause follow-up pages (`page >= 1`) behind an explicit `--since <cursor>`.
-        let remaining_for_target = target_limit.saturating_sub(items.len());
-        let remaining = if page == 0 {
-            remaining_for_target
-        } else if is_default_filtered {
-            let cap_remaining_items = preflight
-                .as_ref()
-                .map(|p| {
-                    p.remaining_irreplaceable_items
-                        .saturating_sub(fetched_irreplaceable_items)
-                })
-                .unwrap_or(usize::MAX);
-            remaining_for_target.min(cap_remaining_items)
-        } else {
-            remaining_for_target
-        };
-        if remaining == 0 {
-            break;
-        }
-        let mut path = format!("/v1/inbox?lane={}&limit={remaining}", percent_encode(&lane));
-        if let Some(ref s) = cur_since {
-            path.push_str(&format!("&since={}", percent_encode(s)));
-        }
-        let (page_items, headers, page_clock) = match client
-            .authed_get_json_with_response_headers_and_clock::<Vec<SealedInboxItemDto>>(
-                &path,
-                &mut ks,
-                &opts.keystore_path,
-                pass,
-            )
-            .await
-        {
-            Ok(res) => res,
-            Err(err) if !items.is_empty() || resume_cursor.is_some() => {
-                // Earlier page(s) already succeeded (and may contain burn-on-read disappearing
-                // items already erased on the server). Preserve and emit every already-delivered
-                // item along with the last good `resume_cursor` before surfacing `err`.
-                more_remaining = true;
-                continuation_err = Some(err);
-                break;
-            }
-            Err(err) => return Err(err),
-        };
-        if let Some(anchor) = page_clock {
-            crate::client::warn_if_large_clock_skew(
-                "hgy inbox: ",
-                hooks_runtime::now_unix_ms(),
-                anchor.now_ms(),
-                &mut clock_skew_warned,
-            );
-            server_clock = Some(anchor);
-        }
-        if headers
-            .get("x-bba-cursor-truncated")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
-        {
-            cursor_truncated = true;
-        }
-        let has_more = headers
-            .get("x-bba-has-more")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
-        let next_cursor = headers
-            .get("x-bba-next-cursor")
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| page_items.last().map(|i| i.event_id.clone()));
-
-        if is_default_filtered {
-            let page_opaque_cursor: Option<&str> = cur_since
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && parse_typed_id(IdKind::Event, s).is_err());
-            let check_now_ms = eval_now_ms.max(hooks_runtime::now_unix_ms());
-            let check_server_now_ms = server_clock.map(|a| a.now_ms());
-            for item in &page_items {
-                if initial_opaque_cursor.is_some() || page_opaque_cursor.is_some() {
-                    let entry = item_source_cursors.entry(item.event_id.clone()).or_default();
-                    if let Some(ref c) = initial_opaque_cursor
-                        && !entry.iter().any(|x| x == c)
-                    {
-                        entry.push(c.clone());
-                    }
-                    if let Some(c) = page_opaque_cursor
-                        && !entry.iter().any(|x| x == c)
-                    {
-                        entry.push(c.to_string());
-                    }
-                }
-                if inbox_recovery::is_irreplaceable_suppressed_item_at_server_time(
-                    item,
-                    check_now_ms,
-                    check_server_now_ms,
-                ) {
-                    fetched_irreplaceable_items =
-                        fetched_irreplaceable_items.saturating_add(1);
-                    fetched_irreplaceable_bytes = fetched_irreplaceable_bytes
-                        .saturating_add(inbox_recovery::estimate_item_recovery_bytes(item));
-                }
-            }
-        }
-        items.extend(page_items);
-        if !has_more {
-            more_remaining = false;
-            resume_cursor = None;
-            break;
-        }
-        let Some(nc) = next_cursor else {
-            more_remaining = true;
-            resume_cursor = None;
-            break;
-        };
-        // Guard deterministic `evt_...` cursors (e.g. older servers) against stalled loops;
-        // randomized opaque `cur_...` tokens remain bounded by `MAX_INBOX_FOLLOW_PAGES`.
-        if cur_since.as_deref() == Some(nc.as_str()) {
-            more_remaining = true;
-            resume_cursor = Some(nc);
-            break;
-        }
-        cur_since = Some(nc.clone());
-        more_remaining = true;
-        resume_cursor = Some(nc);
+    'lanes: for (lane_idx, active_lane) in target_lanes.iter().enumerate() {
         if items.len() >= target_limit {
+            skipped_lanes_for_limit.extend(target_lanes[lane_idx..].iter().cloned());
             break;
         }
-        if is_default_filtered
-            && let Some(ref pf) = preflight
-        {
-            let rem_items = pf
-                .remaining_irreplaceable_items
-                .saturating_sub(fetched_irreplaceable_items);
-            let rem_bytes = pf
-                .remaining_irreplaceable_bytes
-                .saturating_sub(fetched_irreplaceable_bytes);
-            if rem_items == 0 || rem_bytes < inbox_recovery::SERVER_MAX_INBOX_PAGE_BYTES {
-                stopped_for_recovery_budget = true;
+        let mut cur_since = if multi_lane { None } else { since.clone() };
+        let mut lane_more_remaining = false;
+        let mut lane_resume_cursor: Option<String> = None;
+
+        for page in 0..MAX_INBOX_FOLLOW_PAGES {
+            // Always fetch page 0 even when local encrypted recovery is already at its 256-item
+            // Tier-1 cap so default `hgy inbox` never silently returns empty with no cursor; only
+            // pause follow-up pages (`page >= 1`) behind an explicit `--since <cursor>`.
+            let remaining_for_target = target_limit.saturating_sub(items.len());
+            let remaining = if page == 0 && (!multi_lane || lane_idx == 0) {
+                remaining_for_target
+            } else if is_default_filtered {
+                let cap_remaining_items = preflight
+                    .as_ref()
+                    .map(|p| {
+                        p.remaining_irreplaceable_items
+                            .saturating_sub(fetched_irreplaceable_items)
+                    })
+                    .unwrap_or(usize::MAX);
+                remaining_for_target.min(cap_remaining_items)
+            } else {
+                remaining_for_target
+            };
+            if remaining == 0 {
+                if page == 0 && multi_lane && items.len() < target_limit {
+                    stopped_for_recovery_budget = true;
+                    paused_lane_for_recovery = Some(active_lane.clone());
+                }
                 break;
             }
+            let mut path = format!(
+                "/v1/inbox?lane={}&limit={remaining}",
+                percent_encode(active_lane)
+            );
+            if let Some(ref s) = cur_since {
+                path.push_str(&format!("&since={}", percent_encode(s)));
+            }
+            let (page_items, headers, page_clock) = match client
+                .authed_get_json_with_response_headers_and_clock::<Vec<SealedInboxItemDto>>(
+                    &path,
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                )
+                .await
+            {
+                Ok(res) => res,
+                Err(err)
+                    if !items.is_empty()
+                        || resume_cursor.is_some()
+                        || lane_resume_cursor.is_some() =>
+                {
+                    // Earlier page(s) or lane(s) already succeeded (and may contain burn-on-read
+                    // disappearing items already erased on the server). Preserve and emit every
+                    // already-delivered item along with the last good `resume_cursor` before
+                    // surfacing `err`.
+                    lane_more_remaining = true;
+                    continuation_err = Some(err);
+                    break;
+                }
+                Err(err) => return Err(err),
+            };
+            if let Some(anchor) = page_clock {
+                crate::client::warn_if_large_clock_skew(
+                    "hgy inbox: ",
+                    hooks_runtime::now_unix_ms(),
+                    anchor.now_ms(),
+                    &mut clock_skew_warned,
+                );
+                server_clock = Some(anchor);
+            }
+            if headers
+                .get("x-bba-cursor-truncated")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+            {
+                cursor_truncated = true;
+            }
+            let has_more = headers
+                .get("x-bba-has-more")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+            let next_cursor = headers
+                .get("x-bba-next-cursor")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| page_items.last().map(|i| i.event_id.clone()));
+
+            if is_default_filtered {
+                let page_opaque_cursor: Option<&str> = cur_since
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && parse_typed_id(IdKind::Event, s).is_err());
+                let check_now_ms = eval_now_ms.max(hooks_runtime::now_unix_ms());
+                let check_server_now_ms = server_clock.map(|a| a.now_ms());
+                for item in &page_items {
+                    if initial_opaque_cursor.is_some() || page_opaque_cursor.is_some() {
+                        let entry = item_source_cursors
+                            .entry(item.event_id.clone())
+                            .or_default();
+                        if let Some(ref c) = initial_opaque_cursor
+                            && !entry.iter().any(|x| x == c)
+                        {
+                            entry.push(c.clone());
+                        }
+                        if let Some(c) = page_opaque_cursor
+                            && !entry.iter().any(|x| x == c)
+                        {
+                            entry.push(c.to_string());
+                        }
+                    }
+                    if inbox_recovery::is_irreplaceable_suppressed_item_at_server_time(
+                        item,
+                        check_now_ms,
+                        check_server_now_ms,
+                    ) {
+                        fetched_irreplaceable_items = fetched_irreplaceable_items.saturating_add(1);
+                        fetched_irreplaceable_bytes = fetched_irreplaceable_bytes
+                            .saturating_add(inbox_recovery::estimate_item_recovery_bytes(item));
+                    }
+                }
+            }
+            for item in page_items {
+                if seen_fetched_ids.insert(item.event_id.clone()) {
+                    items.push(item);
+                }
+            }
+            if !has_more {
+                lane_more_remaining = false;
+                lane_resume_cursor = None;
+                break;
+            }
+            let Some(nc) = next_cursor else {
+                lane_more_remaining = true;
+                lane_resume_cursor = None;
+                break;
+            };
+            // Guard deterministic `evt_...` cursors (e.g. older servers) against stalled loops;
+            // randomized opaque `cur_...` tokens remain bounded by `MAX_INBOX_FOLLOW_PAGES`.
+            if cur_since.as_deref() == Some(nc.as_str()) {
+                lane_more_remaining = true;
+                lane_resume_cursor = Some(nc);
+                break;
+            }
+            cur_since = Some(nc.clone());
+            lane_more_remaining = true;
+            lane_resume_cursor = Some(nc);
+            if items.len() >= target_limit {
+                break;
+            }
+            if is_default_filtered && let Some(ref pf) = preflight {
+                let rem_items = pf
+                    .remaining_irreplaceable_items
+                    .saturating_sub(fetched_irreplaceable_items);
+                let rem_bytes = pf
+                    .remaining_irreplaceable_bytes
+                    .saturating_sub(fetched_irreplaceable_bytes);
+                if rem_items == 0 || rem_bytes < inbox_recovery::SERVER_MAX_INBOX_PAGE_BYTES {
+                    stopped_for_recovery_budget = true;
+                    paused_lane_for_recovery = Some(active_lane.clone());
+                    break;
+                }
+            }
         }
+
+        if lane_more_remaining {
+            if !multi_lane {
+                resume_cursor = lane_resume_cursor.clone();
+            }
+            more_remaining_lanes.push((active_lane.clone(), lane_resume_cursor));
+        }
+        if continuation_err.is_some() || stopped_for_recovery_budget {
+            break 'lanes;
+        }
+    }
+
+    if multi_lane && items.len() > 1 {
+        items.sort_by(|a, b| {
+            let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(u64::MAX);
+            let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(u64::MAX);
+            a_raw
+                .cmp(&b_raw)
+                .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+                .then_with(|| a.event_id.cmp(&b.event_id))
+        });
     }
 
     if cursor_truncated {
@@ -3503,12 +3591,34 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         );
     }
     if stopped_for_recovery_budget {
+        let inspect_cmd = if multi_lane {
+            match paused_lane_for_recovery.as_deref() {
+                Some(l) => format!("hgy inbox --lane {l} --include-filtered"),
+                None => "hgy inbox --include-filtered".to_string(),
+            }
+        } else {
+            format!("hgy inbox --lane {lane_label} --include-filtered")
+        };
         eprintln!(
-            "hgy inbox: paused pagination before consuming additional disappearing items because local encrypted recovery capacity is nearly full; inspect suppressed items with `hgy inbox --lane {lane} --include-filtered`"
+            "hgy inbox: paused pagination before consuming additional disappearing items because local encrypted recovery capacity is nearly full; inspect suppressed items with `{inspect_cmd}`"
         );
     }
-    if more_remaining && let Some(ref cursor) = resume_cursor {
-        eprintln!("hgy inbox: more items available; resume with --since {cursor}");
+    for (lane_name, cursor_opt) in &more_remaining_lanes {
+        if let Some(cursor) = cursor_opt {
+            if multi_lane {
+                eprintln!(
+                    "hgy inbox: more items available in lane {lane_name}; resume with --lane {lane_name} --since {cursor}"
+                );
+            } else {
+                eprintln!("hgy inbox: more items available; resume with --since {cursor}");
+            }
+        }
+    }
+    if !skipped_lanes_for_limit.is_empty() {
+        eprintln!(
+            "hgy inbox: reached --limit {target_limit}; skipped remaining lane(s): {} (pass --lane <name> or raise --limit)",
+            skipped_lanes_for_limit.join(", ")
+        );
     }
 
     // When inspecting suppressed items via `--include-filtered` or `--no-filter`, merge any
@@ -3665,8 +3775,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut decoded_views: Vec<(Option<u64>, Value)> = Vec::with_capacity(items.len());
     let mut recovered_displayed_ids: Vec<(Option<u64>, String)> = Vec::new();
     let mut newly_suppressed: Vec<(SealedInboxItemDto, String)> = Vec::new();
-    let mut newly_suppressed_mls_fps: Vec<(String, inbox_recovery::SuppressedMlsFingerprintRecord)> =
-        Vec::new();
+    let mut newly_suppressed_mls_fps: Vec<(
+        String,
+        inbox_recovery::SuppressedMlsFingerprintRecord,
+    )> = Vec::new();
     let mut suppressed_muted = 0usize;
     let mut suppressed_quality = 0usize;
     let mut mls_mute_unchecked_count = 0usize;
@@ -3690,9 +3802,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     {
         let need_mls_for_json_mutes = opts.json_output
             && filter_engine.as_ref().is_some_and(|eng| {
-                items
-                    .iter()
-                    .any(|item| is_mls_item(item) && eng.has_active_mls_mutes(&item.lane, eval_now_ms))
+                items.iter().any(|item| {
+                    is_mls_item(item) && eng.has_active_mls_mutes(&item.lane, eval_now_ms)
+                })
             });
         let read_only_mls =
             if (!opts.json_output || need_mls_for_json_mutes) && items.iter().any(is_mls_item) {
@@ -3781,57 +3893,56 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     None => (item.expires_at_ms > eval_now_ms).then_some(item.expires_at_ms),
                 }
             };
-            let resolve_mls_tombstone_fallback = |item: &SealedInboxItemDto,
-                                                  eval_now_ms: u64,
-                                                  fingerprint_hex: Option<String>,
-                                                  filter_ref: Option<
-                &inbox_filter::InboxFilterEngine,
-            >,
-                                                  seen_mls_mutes_by_fp: &std::collections::HashMap<
-                String,
-                inbox_filter::MatchedMlsMute,
-            >,
-                                                  persisted_suppressed_mls_fps: &std::collections::HashMap<
-                String,
-                inbox_recovery::SuppressedMlsFingerprintRecord,
-            >,
-                                                  newly_suppressed_mls_fps: &mut Vec<(
-                String,
-                inbox_recovery::SuppressedMlsFingerprintRecord,
-            )>|
-             -> Option<&'static str> {
-                let fp = fingerprint_hex?;
-                if let Some(seen) = seen_mls_mutes_by_fp.get(&fp) {
-                    return Some(seen.reason);
-                }
-                let eng = filter_ref?;
-                let rec = persisted_suppressed_mls_fps.get(&fp)?;
-                if eval_now_ms > rec.expires_at_ms {
-                    return None;
-                }
-                let active_reason = eng.active_mls_mute_reason_for_hashes(
-                    &item.lane,
-                    &rec.rule_hashes_hex,
-                    eval_now_ms,
-                )?;
-                if let Some(fp_exp) = mls_tombstone_local_exp(item) {
-                    let refreshed_expiries = eng.refresh_mls_rule_expiries(
+            let resolve_mls_tombstone_fallback =
+                |item: &SealedInboxItemDto,
+                 eval_now_ms: u64,
+                 fingerprint_hex: Option<String>,
+                 filter_ref: Option<&inbox_filter::InboxFilterEngine>,
+                 seen_mls_mutes_by_fp: &std::collections::HashMap<
+                    String,
+                    inbox_filter::MatchedMlsMute,
+                >,
+                 persisted_suppressed_mls_fps: &std::collections::HashMap<
+                    String,
+                    inbox_recovery::SuppressedMlsFingerprintRecord,
+                >,
+                 newly_suppressed_mls_fps: &mut Vec<(
+                    String,
+                    inbox_recovery::SuppressedMlsFingerprintRecord,
+                )>|
+                 -> Option<&'static str> {
+                    let fp = fingerprint_hex?;
+                    if let Some(seen) = seen_mls_mutes_by_fp.get(&fp) {
+                        return Some(seen.reason);
+                    }
+                    let eng = filter_ref?;
+                    let rec = persisted_suppressed_mls_fps.get(&fp)?;
+                    if eval_now_ms > rec.expires_at_ms {
+                        return None;
+                    }
+                    let active_reason = eng.active_mls_mute_reason_for_hashes(
+                        &item.lane,
                         &rec.rule_hashes_hex,
-                        &rec.rule_expiries_ms,
                         eval_now_ms,
-                    );
-                    newly_suppressed_mls_fps.push((
-                        fp,
-                        inbox_recovery::SuppressedMlsFingerprintRecord {
-                            lane: item.lane.clone(),
-                            rule_hashes_hex: rec.rule_hashes_hex.clone(),
-                            rule_expiries_ms: refreshed_expiries,
-                            expires_at_ms: fp_exp,
-                        },
-                    ));
-                }
-                Some(active_reason)
-            };
+                    )?;
+                    if let Some(fp_exp) = mls_tombstone_local_exp(item) {
+                        let refreshed_expiries = eng.refresh_mls_rule_expiries(
+                            &rec.rule_hashes_hex,
+                            &rec.rule_expiries_ms,
+                            eval_now_ms,
+                        );
+                        newly_suppressed_mls_fps.push((
+                            fp,
+                            inbox_recovery::SuppressedMlsFingerprintRecord {
+                                lane: item.lane.clone(),
+                                rule_hashes_hex: rec.rule_hashes_hex.clone(),
+                                rule_expiries_ms: refreshed_expiries,
+                                expires_at_ms: fp_exp,
+                            },
+                        ));
+                    }
+                    Some(active_reason)
+                };
 
             // Build plain-text display representation only when emitting non-JSON stdout:
             // - Non-MLS opaque envelopes collapse to a concise 1-line summary.
@@ -3844,206 +3955,205 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             //   `dm_request` items carry a trusted metadata header (`event`, context, verified
             //   `sender`) outside `NonceFence` above the fenced payload.
             // Returns `(rendered_text, optional_mls_mute_reason, can_drain_if_recovered)`.
-            let mut render_text_item = async |decrypt_ctx: &mut InboxDecryptContext,
-                                              ks: &mut crate::keystore::LocalKeystoreState,
-                                              mls_groups: &mut std::collections::HashMap<
-                String,
-                bba_crypto::MlsGroup,
-            >,
-                                              filter_ref: Option<
-                &inbox_filter::InboxFilterEngine,
-            >,
-                                              include_filtered_render: bool|
-                   -> Result<(String, Option<&'static str>, bool), CliError> {
-                if opts.json_output {
-                    // Evaluate keyword/tag/account mutes via read-only in-memory OpenMLS
-                    // decryption when active mutes exist, while keeping `--json` stdout strictly
-                    // lossless ciphertext (no plaintext rendered, no `[post_decrypt]` hook, and
-                    // persisted ratchets untouched). Fall back to same-run and persisted
-                    // zero-content ciphertext tombstones after ratchet/epoch advancement.
-                    let is_mls_env = is_mls_item(item);
-                    let mut mls_mute_reason: Option<&'static str> = None;
-                    if dec.is_opaque && is_mls_env {
-                        match InboxDecryptContext::evaluate_mls_channel_mute_read_only(
-                            item,
-                            read_only_mls.as_ref(),
-                            mls_groups,
-                            filter_ref,
-                            eval_now_ms,
-                        ) {
-                            crate::inbox_decrypt::MlsJsonMuteEval::NoActiveRules
-                            | crate::inbox_decrypt::MlsJsonMuteEval::Clean => {}
-                            crate::inbox_decrypt::MlsJsonMuteEval::Matched {
-                                matched,
-                                fingerprint_hex,
-                            } => {
-                                mls_mute_reason = Some(matched.reason);
-                                seen_mls_mutes_by_fp
-                                    .insert(fingerprint_hex.clone(), matched.clone());
-                                // Persist matched non-burned zero-content tombstones independently
-                                // of envelope saving (including on `--include-filtered` and
-                                // `--no-filter --run-hooks` where the active mute rule was
-                                // evaluated) so a later epoch advance or direct read cannot cause
-                                // subsequent `hgy inbox --json --run-hooks` polls to leak the item.
-                                if let Some(fp_exp) = mls_tombstone_local_exp(item) {
-                                    newly_suppressed_mls_fps.push((
-                                        fingerprint_hex,
-                                        inbox_recovery::SuppressedMlsFingerprintRecord {
-                                            lane: item.lane.clone(),
-                                            rule_hashes_hex: matched.rule_hashes_hex,
-                                            rule_expiries_ms: matched.rule_expiries_ms,
-                                            expires_at_ms: fp_exp,
-                                        },
-                                    ));
-                                }
-                            }
-                            crate::inbox_decrypt::MlsJsonMuteEval::RatchetPassed {
-                                fingerprint_hex,
-                            } => {
-                                mls_mute_reason = resolve_mls_tombstone_fallback(
-                                    item,
-                                    eval_now_ms,
-                                    fingerprint_hex,
-                                    filter_ref,
-                                    &seen_mls_mutes_by_fp,
-                                    &persisted_suppressed_mls_fps,
-                                    &mut newly_suppressed_mls_fps,
-                                );
-                            }
-                            crate::inbox_decrypt::MlsJsonMuteEval::StateUnavailable {
-                                fingerprint_hex,
-                            } => {
-                                mls_mute_reason = resolve_mls_tombstone_fallback(
-                                    item,
-                                    eval_now_ms,
-                                    fingerprint_hex,
-                                    filter_ref,
-                                    &seen_mls_mutes_by_fp,
-                                    &persisted_suppressed_mls_fps,
-                                    &mut newly_suppressed_mls_fps,
-                                );
-                                if mls_mute_reason.is_none()
-                                    && recovered_reason.is_none()
-                                    && !no_filter
-                                    && filter_ref.is_some_and(|e| {
-                                        e.has_active_mls_mutes(&item.lane, eval_now_ms)
-                                    })
-                                {
-                                    mls_mute_unchecked_count += 1;
-                                }
-                            }
-                        }
-                    }
-                    let can_drain = !(dec.is_opaque && is_mls_env)
-                        && !dec.quarantined_by_hook
-                        && !dec.decryption_failed;
-                    return Ok((dec.fenced_body.clone(), mls_mute_reason, can_drain));
-                }
-                let is_mls_envelope = is_mls_item(item);
-                if dec.is_opaque && is_mls_envelope {
-                    let rendered = decrypt_ctx
-                        .render_mls_channel_plain_text(
-                            item,
-                            &dec,
-                            read_only_mls.as_ref(),
-                            mls_groups,
-                            post_decrypt_cfg,
-                            filter_ref,
-                            include_filtered_render,
-                            eval_now_ms,
-                            &client,
-                            ks,
-                            &opts.keystore_path,
-                            pass,
-                        )
-                        .await?;
-                    let mut mls_mute_reason = rendered.mute_reason;
-                    if let Some((matched, fp)) = rendered.matched_mute {
-                        seen_mls_mutes_by_fp.insert(fp.clone(), matched.clone());
-                        if let Some(fp_exp) = mls_tombstone_local_exp(item) {
-                            newly_suppressed_mls_fps.push((
-                                fp,
-                                inbox_recovery::SuppressedMlsFingerprintRecord {
-                                    lane: item.lane.clone(),
-                                    rule_hashes_hex: matched.rule_hashes_hex,
-                                    rule_expiries_ms: matched.rule_expiries_ms,
-                                    expires_at_ms: fp_exp,
-                                },
-                            ));
-                        }
-                    } else if mls_mute_reason.is_none()
-                        && (rendered.ratchet_passed || rendered.state_unavailable)
-                    {
-                        mls_mute_reason = resolve_mls_tombstone_fallback(
-                            item,
-                            eval_now_ms,
-                            rendered.fingerprint_hex,
-                            filter_ref,
-                            &seen_mls_mutes_by_fp,
-                            &persisted_suppressed_mls_fps,
-                            &mut newly_suppressed_mls_fps,
-                        );
-                    }
-                    Ok((
-                        rendered.text,
-                        mls_mute_reason,
-                        rendered.decrypted_usable_plaintext,
-                    ))
-                } else if dec.is_opaque {
-                    // Plain-text mode only prints a one-line summary (`inspect with --json`) for
-                    // non-MLS opaque items; keep any recovered copy retained until `--json` emits
-                    // the complete envelope.
-                    Ok((
-                        decrypt_ctx
-                            .format_opaque_inbox_summary(
+            let mut render_text_item =
+                async |decrypt_ctx: &mut InboxDecryptContext,
+                       ks: &mut crate::keystore::LocalKeystoreState,
+                       mls_groups: &mut std::collections::HashMap<String, bba_crypto::MlsGroup>,
+                       filter_ref: Option<&inbox_filter::InboxFilterEngine>,
+                       include_filtered_render: bool|
+                       -> Result<(String, Option<&'static str>, bool), CliError> {
+                    if opts.json_output {
+                        // Evaluate keyword/tag/account mutes via read-only in-memory OpenMLS
+                        // decryption when active mutes exist, while keeping `--json` stdout strictly
+                        // lossless ciphertext (no plaintext rendered, no `[post_decrypt]` hook, and
+                        // persisted ratchets untouched). Fall back to same-run and persisted
+                        // zero-content ciphertext tombstones after ratchet/epoch advancement.
+                        let is_mls_env = is_mls_item(item);
+                        let mut mls_mute_reason: Option<&'static str> = None;
+                        if dec.is_opaque && is_mls_env {
+                            match InboxDecryptContext::evaluate_mls_channel_mute_read_only(
                                 item,
+                                read_only_mls.as_ref(),
+                                mls_groups,
+                                filter_ref,
+                                eval_now_ms,
+                            ) {
+                                crate::inbox_decrypt::MlsJsonMuteEval::NoActiveRules
+                                | crate::inbox_decrypt::MlsJsonMuteEval::Clean => {}
+                                crate::inbox_decrypt::MlsJsonMuteEval::Matched {
+                                    matched,
+                                    fingerprint_hex,
+                                } => {
+                                    mls_mute_reason = Some(matched.reason);
+                                    seen_mls_mutes_by_fp
+                                        .insert(fingerprint_hex.clone(), matched.clone());
+                                    // Persist matched non-burned zero-content tombstones independently
+                                    // of envelope saving (including on `--include-filtered` and
+                                    // `--no-filter --run-hooks` where the active mute rule was
+                                    // evaluated) so a later epoch advance or direct read cannot cause
+                                    // subsequent `hgy inbox --json --run-hooks` polls to leak the item.
+                                    if let Some(fp_exp) = mls_tombstone_local_exp(item) {
+                                        newly_suppressed_mls_fps.push((
+                                            fingerprint_hex,
+                                            inbox_recovery::SuppressedMlsFingerprintRecord {
+                                                lane: item.lane.clone(),
+                                                rule_hashes_hex: matched.rule_hashes_hex,
+                                                rule_expiries_ms: matched.rule_expiries_ms,
+                                                expires_at_ms: fp_exp,
+                                            },
+                                        ));
+                                    }
+                                }
+                                crate::inbox_decrypt::MlsJsonMuteEval::RatchetPassed {
+                                    fingerprint_hex,
+                                } => {
+                                    mls_mute_reason = resolve_mls_tombstone_fallback(
+                                        item,
+                                        eval_now_ms,
+                                        fingerprint_hex,
+                                        filter_ref,
+                                        &seen_mls_mutes_by_fp,
+                                        &persisted_suppressed_mls_fps,
+                                        &mut newly_suppressed_mls_fps,
+                                    );
+                                }
+                                crate::inbox_decrypt::MlsJsonMuteEval::StateUnavailable {
+                                    fingerprint_hex,
+                                } => {
+                                    mls_mute_reason = resolve_mls_tombstone_fallback(
+                                        item,
+                                        eval_now_ms,
+                                        fingerprint_hex,
+                                        filter_ref,
+                                        &seen_mls_mutes_by_fp,
+                                        &persisted_suppressed_mls_fps,
+                                        &mut newly_suppressed_mls_fps,
+                                    );
+                                    if mls_mute_reason.is_none()
+                                        && recovered_reason.is_none()
+                                        && !no_filter
+                                        && filter_ref.is_some_and(|e| {
+                                            e.has_active_mls_mutes(&item.lane, eval_now_ms)
+                                        })
+                                    {
+                                        mls_mute_unchecked_count += 1;
+                                    }
+                                }
+                            }
+                        }
+                        let can_drain = !(dec.is_opaque && is_mls_env)
+                            && !dec.quarantined_by_hook
+                            && !dec.decryption_failed;
+                        return Ok((dec.fenced_body.clone(), mls_mute_reason, can_drain));
+                    }
+                    let is_mls_envelope = is_mls_item(item);
+                    if dec.is_opaque && is_mls_envelope {
+                        let rendered = decrypt_ctx
+                            .render_mls_channel_plain_text(
+                                item,
+                                &dec,
+                                read_only_mls.as_ref(),
+                                mls_groups,
+                                post_decrypt_cfg,
+                                filter_ref,
+                                include_filtered_render,
+                                eval_now_ms,
                                 &client,
                                 ks,
                                 &opts.keystore_path,
                                 pass,
                             )
-                            .await,
-                        None,
-                        false,
-                    ))
-                } else {
-                    Ok((
-                        InboxDecryptContext::format_decrypted_inbox_text(item, &dec),
-                        None,
-                        !dec.quarantined_by_hook && !dec.decryption_failed,
-                    ))
-                }
-            };
-
-            let record_recovered_drain_or_note =
-                |can_drain: bool, recovered_displayed_ids: &mut Vec<(Option<u64>, String)>| {
-                    if recovered_reason.is_none() {
-                        return;
-                    }
-                    if can_drain {
-                        recovered_displayed_ids.push((item_deadline, item.event_id.clone()));
-                    } else if dec.quarantined_by_hook {
-                        eprintln!(
-                            "retained recovery copy for {} because output was quarantined by [post_decrypt] hook",
-                            item.event_id
-                        );
-                    } else if dec.decryption_failed {
-                        eprintln!(
-                            "retained recovery copy for {} because local decryption failed",
-                            item.event_id
-                        );
-                    } else if !opts.json_output && is_mls_item(item) {
-                        eprintln!(
-                            "retained encrypted recovery copy for {} because this device could not display usable plain text",
-                            item.event_id
-                        );
-                    } else if !opts.json_output && dec.is_opaque {
-                        eprintln!(
-                            "retained opaque recovery copy for {} because plain text prints a summary only; inspect with --json to read and drain",
-                            item.event_id
-                        );
+                            .await?;
+                        let mut mls_mute_reason = rendered.mute_reason;
+                        if let Some((matched, fp)) = rendered.matched_mute {
+                            seen_mls_mutes_by_fp.insert(fp.clone(), matched.clone());
+                            if let Some(fp_exp) = mls_tombstone_local_exp(item) {
+                                newly_suppressed_mls_fps.push((
+                                    fp,
+                                    inbox_recovery::SuppressedMlsFingerprintRecord {
+                                        lane: item.lane.clone(),
+                                        rule_hashes_hex: matched.rule_hashes_hex,
+                                        rule_expiries_ms: matched.rule_expiries_ms,
+                                        expires_at_ms: fp_exp,
+                                    },
+                                ));
+                            }
+                        } else if mls_mute_reason.is_none()
+                            && (rendered.ratchet_passed || rendered.state_unavailable)
+                        {
+                            mls_mute_reason = resolve_mls_tombstone_fallback(
+                                item,
+                                eval_now_ms,
+                                rendered.fingerprint_hex,
+                                filter_ref,
+                                &seen_mls_mutes_by_fp,
+                                &persisted_suppressed_mls_fps,
+                                &mut newly_suppressed_mls_fps,
+                            );
+                        }
+                        Ok((
+                            rendered.text,
+                            mls_mute_reason,
+                            rendered.decrypted_usable_plaintext,
+                        ))
+                    } else if dec.is_opaque {
+                        // Plain-text mode only prints a one-line summary (`inspect with --json`) for
+                        // non-MLS opaque items; keep any recovered copy retained until `--json` emits
+                        // the complete envelope.
+                        Ok((
+                            decrypt_ctx
+                                .format_opaque_inbox_summary(
+                                    item,
+                                    &client,
+                                    ks,
+                                    &opts.keystore_path,
+                                    pass,
+                                )
+                                .await,
+                            None,
+                            false,
+                        ))
+                    } else {
+                        Ok((
+                            InboxDecryptContext::format_decrypted_inbox_text(item, &dec),
+                            None,
+                            !dec.quarantined_by_hook && !dec.decryption_failed,
+                        ))
                     }
                 };
+
+            let record_recovered_drain_or_note = |can_drain: bool,
+                                                  recovered_displayed_ids: &mut Vec<(
+                Option<u64>,
+                String,
+            )>| {
+                if recovered_reason.is_none() {
+                    return;
+                }
+                if can_drain {
+                    recovered_displayed_ids.push((item_deadline, item.event_id.clone()));
+                } else if dec.quarantined_by_hook {
+                    eprintln!(
+                        "retained recovery copy for {} because output was quarantined by [post_decrypt] hook",
+                        item.event_id
+                    );
+                } else if dec.decryption_failed {
+                    eprintln!(
+                        "retained recovery copy for {} because local decryption failed",
+                        item.event_id
+                    );
+                } else if !opts.json_output && is_mls_item(item) {
+                    eprintln!(
+                        "retained encrypted recovery copy for {} because this device could not display usable plain text",
+                        item.event_id
+                    );
+                } else if !opts.json_output && dec.is_opaque {
+                    eprintln!(
+                        "retained opaque recovery copy for {} because plain text prints a summary only; inspect with --json to read and drain",
+                        item.event_id
+                    );
+                }
+            };
             match decision {
                 inbox_filter::FilterDecision::Pass {
                     quality_filter_status,
@@ -4214,7 +4324,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             "",
                             "inbox item(s)",
                             &outcome,
-                            &lane,
+                            &lane_label,
                             "pass --include-filtered to inspect & drain retained items",
                         )
                     );
@@ -4289,8 +4399,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
 
     // Opportunistically publish or top up PQ-MLS KeyPackages while already talking to the server
     // so peers can initiate encrypted DMs without extra setup.
-    let _ = mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, pass)
-        .await;
+    let _ =
+        mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, pass).await;
 
     // Recheck all tracked recovery deadlines immediately before JSON serialization / text
     // emission so an item whose server expiry passed while async decryption, `[post_decrypt]`,
@@ -4392,17 +4502,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         );
         return Err(err);
     }
-    mls_sync::MlsSession::best_effort_auto_reseal_channels_from_inbox(
-        opts, &client, &mut ks, pass,
-    )
-    .await;
+    mls_sync::MlsSession::best_effort_auto_reseal_channels_from_inbox(opts, &client, &mut ks, pass)
+        .await;
     Ok(())
 }
 
-async fn cmd_hook_test(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
+async fn cmd_hook_test(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut program: Option<String> = None;
     let mut args: Vec<String> = Vec::new();
     let mut kind: Option<crate::hooks_runtime::HookKind> = None;

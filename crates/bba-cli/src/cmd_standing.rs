@@ -189,10 +189,11 @@ fn print_appeal_plain_detail(appeal: &SuspensionAppealDto) {
     }
 }
 
-/// `hgy standing [--json]`
+/// `hgy standing [--json]` (also aliased as `hgy whoami [--json]`)
 pub(crate) async fn cmd_standing(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
+    command_name: &str,
 ) -> Result<(), CliError> {
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -200,7 +201,7 @@ pub(crate) async fn cmd_standing(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(crate::unexpected_arg_err("standing", arg));
+        return Err(crate::unexpected_arg_err(command_name, arg));
     }
 
     let pass = require_passphrase(opts)?;

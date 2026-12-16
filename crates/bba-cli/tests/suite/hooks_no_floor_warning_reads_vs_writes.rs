@@ -1,15 +1,12 @@
 //! Verifies that in a sandbox with no `hooks.toml` installed anywhere:
-//! 1. Read-only commands (`hgy market get`, `hgy market relay read`, pure MLS reads with no
-//!    write side effect, and every read-only/local command in the command table) stay silent on
-//!    `stderr`.
-//! 2. Every write, payment, mutating device, `watch`, and `hook-test` command across the ENTIRE
-//!    command table — including writes that run no `[pre_send]` hook (`market sold`, `market
-//!    delete`, `channel create`, `inbox retention set`, `webhook delete`, `social pin`, etc.) —
-//!    emits the `"no owner hooks floor"` warning when no trusted owner floor exists, while
-//!    `<write-command> --help` stays silent.
-//! 3. An MLS "read" command that actually performs a write (e.g. `hgy dm list` uploading initial
-//!    KeyPackages) warns on the run that writes and stays silent on the subsequent pure-read run.
-//! 4. A read command with an unfloored Layer 3/4 override hooks file still enforces `[pre_send]`
+//! 1. Read-only commands (`hgy market get`, `hgy market relay read`, `hgy dm list`), ordinary
+//!    write commands (`hgy market sold`, `hgy post`, etc.), and `--help` (including `hgy init
+//!    --help`) stay silent on `stderr` and omit `"hooks_floor_warning"` on unrelated errors.
+//! 2. `hgy init` emits the one-time `"no owner hooks floor"` notice on `stderr` when no trusted
+//!    owner floor exists.
+//! 3. `LOCAL_POLICY_BLOCKED` errors (`hgy account delete`, `hgy device add/revoke/recover`)
+//!    attach `"hooks_floor_warning"` in JSON stderr when no trusted owner floor exists.
+//! 4. An unfloored Layer 3/4 override hooks file (`HGY_HOOKS_CONFIG`) still enforces `[pre_send]`
 //!    and warns.
 
 use crate::common::market_relay_mock::{
@@ -70,8 +67,9 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         String::from_utf8_lossy(&read_out.stderr)
     );
 
-    // 3. Help output on write commands must never emit a hooks floor warning on stderr.
+    // 3. Help output on `init` and write commands must never emit a hooks floor warning on stderr.
     for help_args in [
+        &["init", "--help"][..],
         &["market", "sold", "--help"][..],
         &["post", "--help"][..],
         &["group", "create", "--help"][..],
@@ -198,8 +196,8 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         let empty_home = dir.join("empty-home");
         fs::create_dir_all(&empty_home)?;
 
-        // 4a. Live succeeding write that runs NO `[pre_send]` hook (`hgy market sold`) must
-        //     still emit the `"no owner hooks floor"` warning on stderr.
+        // 4a. Live succeeding write (`hgy market sold`) and MLS KeyPackage upload (`hgy dm list`)
+        //     with no `hooks.toml` anywhere stay quiet on stderr (no repeated no-floor spam).
         let sold_out = seller
             .run_bba(&server.url, &["market", "sold", "--id", &listing_id])
             .await?;
@@ -211,12 +209,11 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         );
         let sold_stderr = String::from_utf8_lossy(&sold_out.stderr);
         assert!(
-            sold_stderr.contains("no owner hooks floor"),
-            "live write without [pre_send] (`hgy market sold`) must emit no-floor warning: {sold_stderr}"
+            !sold_stderr.contains("no owner hooks floor")
+                && !sold_stderr.contains("hooks_floor_warning"),
+            "live write with no hooks.toml anywhere (`hgy market sold`) must stay quiet: {sold_stderr}"
         );
 
-        // 4b. MLS "read" that actually writes (`hgy dm list` uploading initial KeyPackages on a
-        //     fresh MLS state) must warn on the write run and stay silent on the second run.
         let dm_first = seller.run_bba(&server.url, &["dm", "list"]).await?;
         assert_eq!(
             dm_first.status.code(),
@@ -231,8 +228,9 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         );
         let dm_first_stderr = String::from_utf8_lossy(&dm_first.stderr);
         assert!(
-            dm_first_stderr.contains("no owner hooks floor"),
-            "MLS read that uploads KeyPackages must emit no-floor warning: {dm_first_stderr}"
+            !dm_first_stderr.contains("no owner hooks floor")
+                && !dm_first_stderr.contains("hooks_floor_warning"),
+            "MLS read with no hooks.toml anywhere must stay quiet: {dm_first_stderr}"
         );
 
         let dm_second = seller.run_bba(&server.url, &["dm", "list"]).await?;
@@ -254,9 +252,69 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
             "pure-read second dm list with no MLS write must stay silent: {dm_second_stderr}"
         );
 
-        // 4c. Sweep EVERY command in the static command table (`hgy help --all --format json`)
-        //     in an isolated empty `$HOME` with unreachable loopback server.
-        let unreachable_ks = empty_home.join("keystore.json");
+        // 4b. `hgy init` emits the one-time `"no owner hooks floor"` notice on stderr.
+        let init_pass = dir.join("init-pass.txt");
+        write_mode(&init_pass, b"strong-init-passphrase-123\n", 0o600)?;
+        let init_ks = empty_home.join("init-keystore.json");
+        let init_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .args(["init", "--label", "warn-check"])
+            .env_clear()
+            .env("HOME", &empty_home)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HGY_KEYSTORE", &init_ks)
+            .env("HGY_PASSPHRASE_FILE", &init_pass)
+            .stdin(Stdio::null())
+            .output()
+            .await?;
+        assert_eq!(init_out.status.code(), Some(0));
+        let init_stderr = String::from_utf8_lossy(&init_out.stderr);
+        assert!(
+            init_stderr.contains("no owner hooks floor"),
+            "hgy init without an owner floor must print the one-time notice: {init_stderr}"
+        );
+
+        // 4b-2. Explicit `LOCAL_POLICY_BLOCKED` failures (exit 4) with no owner floor attach
+        //       `"hooks_floor_warning"` in JSON stderr.
+        for blocked_args in [
+            &[
+                "account",
+                "delete",
+                "--confirm-username",
+                "alice",
+                "--email-stdin",
+            ][..],
+            &["device", "add", "--label", "phone"][..],
+        ] {
+            let blocked_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+                .args(blocked_args)
+                .env_clear()
+                .env("HOME", &empty_home)
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env("HGY_KEYSTORE", &init_ks)
+                .env("HGY_PASSPHRASE_FILE", &init_pass)
+                .env("HGY_SERVER", "http://127.0.0.1:9")
+                .stdin(Stdio::null())
+                .output()
+                .await?;
+            assert_eq!(
+                blocked_out.status.code(),
+                Some(4),
+                "expected exit 4 (LOCAL_POLICY_BLOCKED) for {blocked_args:?}: {}",
+                String::from_utf8_lossy(&blocked_out.stderr)
+            );
+            let blocked_json: Value = serde_json::from_slice(&blocked_out.stderr)?;
+            assert_eq!(blocked_json["code"], "LOCAL_POLICY_BLOCKED");
+            assert!(
+                blocked_json["hooks_floor_warning"]
+                    .as_str()
+                    .is_some_and(|w| w.contains("no owner hooks floor")),
+                "LOCAL_POLICY_BLOCKED on {blocked_args:?} must carry hooks_floor_warning: {blocked_json}"
+            );
+        }
+
+        // 4c. `LOCAL_POLICY_BLOCKED` failures (exit 4) with no owner floor attach
+        //     `"hooks_floor_warning"`, while unrelated errors across the command table stay quiet.
+        let unreachable_ks = empty_home.join("missing-keystore.json");
         for command in commands {
             let path: Vec<String> = command["path"]
                 .as_array()
@@ -304,16 +362,21 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
             let stderr = String::from_utf8_lossy(&out.stderr);
             let warned =
                 stderr.contains("hooks_floor_warning") || stderr.contains("no owner hooks floor");
-            if write_labels.contains(&label) {
+            let is_local_policy_blocked = out.status.code() == Some(4)
+                && serde_json::from_str::<Value>(&stderr)
+                    .ok()
+                    .and_then(|v| v["code"].as_str().map(str::to_string))
+                    .as_deref()
+                    == Some("LOCAL_POLICY_BLOCKED");
+            if is_local_policy_blocked {
                 assert!(
                     warned,
-                    "write-type command `hgy {label}` (args={argv:?}, exit={:?}) must warn when no owner floor is installed; stderr: {stderr}",
-                    out.status.code()
+                    "LOCAL_POLICY_BLOCKED error on `hgy {label}` (args={argv:?}) must attach hooks_floor_warning; stderr: {stderr}"
                 );
             } else {
                 assert!(
                     !warned,
-                    "read-only/local command `hgy {label}` (args={argv:?}, exit={:?}) must stay silent when no hooks file exists; stderr: {stderr}",
+                    "non-policy-blocked command `hgy {label}` (args={argv:?}, exit={:?}) must stay quiet when no hooks file exists; stderr: {stderr}",
                     out.status.code()
                 );
             }

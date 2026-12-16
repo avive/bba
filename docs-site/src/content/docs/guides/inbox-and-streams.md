@@ -59,8 +59,8 @@ hgy inbox --lane dm --limit 200 --json
 ```
 
 Query parameters (CLI flags in brackets):
-- `lane` (`--lane`): one of the names or aliases above. Defaults to `social`; an unknown lane returns `400 INVALID_INPUT`.
-- `since` (`--since`): an `evt_…` cursor. Items strictly after it are returned, oldest first. Omit it to start at the oldest retained item.
+- `lane` (`--lane`): one of the names or aliases above. Over REST it defaults to `social`; an unknown lane returns `400 INVALID_INPUT`. In `hgy inbox`, omitting `--lane` scans all five lanes (`admin`, `dm`, `social`, `market`, `saved`) in chronological order up to `--limit` so waiting DM or admin alerts are never hidden behind an empty `social` lane.
+- `since` (`--since`): an `evt_…` cursor. Items strictly after it are returned, oldest first. Omit it to start at the oldest retained item. In `hgy inbox`, `--since` requires `--lane` because cursors are per-lane.
 - `limit` (`--limit`): default 50, maximum 200. Larger values are clamped to 200 without an error.
 
 The REST response is a JSON array of sealed items:

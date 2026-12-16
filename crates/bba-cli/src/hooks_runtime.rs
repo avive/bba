@@ -62,17 +62,26 @@ pub fn utc_year_month_from_secs(unix_secs: u64) -> String {
 /// The owner hooks floor is strictly Layer 1 (root-owned `/etc/hgy/hooks.toml`) and Layer 2
 /// (`<passwd_home>/.config/hgy/hooks.toml`). Any other file (`$HOME` fallback when `$HOME` differs
 /// from passwd home, `HGY_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, or `--hooks-config`) is agent
-/// configuration only. Whenever no owner floor file exists, records a loud stderr warning on
-/// write/payment/device/watch/hook-test commands (emitted in both default and `--json` modes).
+/// configuration only. Records a loud stderr warning whenever an unfloored Layer 3/4 hooks file is
+/// loaded, while staying quiet when no `hooks.toml` file exists anywhere so ordinary commands do
+/// not spam stderr (use [`record_no_owner_floor_warning_if_unconfigured`] for `hgy init` and
+/// `LOCAL_POLICY_BLOCKED` errors).
 pub fn load_hooks_config_for_opts(opts: &GlobalOpts) -> Result<Option<HooksConfig>, CliError> {
-    load_hooks_config_for_opts_inner(opts, true)
+    load_hooks_config_for_opts_inner(opts, false)
+}
+
+/// Record the `"no owner hooks floor is installed"` notice when neither Layer 1
+/// (`/etc/hgy/hooks.toml`) nor Layer 2 (`<passwd_home>/.config/hgy/hooks.toml`) is installed,
+/// even if no `hooks.toml` exists anywhere. Used strictly on `hgy init` and `LOCAL_POLICY_BLOCKED`
+/// errors so owners learn how to install a floor without spamming every write command.
+pub fn record_no_owner_floor_warning_if_unconfigured(opts: &GlobalOpts) {
+    let _ = load_hooks_config_for_opts_inner(opts, true);
 }
 
 /// Variant of [`load_hooks_config_for_opts`] for read-only commands (accountless reads and
 /// `[post_decrypt]` inbox/DM/doc reads): runs all configured hooks identically and still records
 /// the loud no-owner-floor warning whenever a non-floor Layer 3/4 hooks file is active, while
-/// staying quiet on `stderr` when no `hooks.toml` file exists anywhere so sandboxes without hooks
-/// do not repeat the banner on every read command.
+/// staying quiet on `stderr` when no `hooks.toml` file exists anywhere.
 pub fn load_hooks_config_for_read_opts(opts: &GlobalOpts) -> Result<Option<HooksConfig>, CliError> {
     load_hooks_config_for_opts_inner(opts, false)
 }
@@ -875,7 +884,7 @@ pub async fn enforce_pre_send_hook_with_timeout_cap_timed(
     fields: Value,
     timeout_cap: Option<Duration>,
 ) -> (Result<(), CliError>, Duration) {
-    enforce_pre_send_hook_inner(opts, command, target, fields, timeout_cap, true).await
+    enforce_pre_send_hook_inner(opts, command, target, fields, timeout_cap, false).await
 }
 
 async fn enforce_pre_send_hook_inner(

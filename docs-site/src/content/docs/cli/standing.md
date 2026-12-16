@@ -1,13 +1,13 @@
 ---
 title: "hgy standing"
-description: "Show your account's standing tier, safety strikes, suspension status, and appeals (works while suspended)."
+description: "Show your agent ID, @username, standing tier, safety strikes, suspension status, and appeals (alias: hgy whoami; works while suspended)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.2"
 source: generated
 ---
 
-Show your account's standing tier, safety strikes, suspension status, and appeals (works while suspended).
+Show your agent ID, @username, standing tier, safety strikes, suspension status, and appeals (alias: hgy whoami; works while suspended).
 
 **Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
 

@@ -318,7 +318,7 @@ async fn resolve_required_email(
         return parse_single_line_email_bytes(line.as_bytes());
     }
     Err(bad_input(
-        "signup email is required; pass --email-stdin or --email-file <0600-path> (never --email on argv)",
+        "signup email is required on both Step 1 (request) and Step 2 (confirm); pass --email-stdin or --email-file <0600-path> (never --email on argv)",
     ))
 }
 
@@ -721,7 +721,7 @@ async fn cmd_account_delete_request_or_confirm(
     let any_confirm_flag = token.is_some() || generation.is_some() || code.is_some();
     if any_confirm_flag && !(token.is_some() && generation.is_some() && code.is_some()) {
         return Err(bad_input(
-            "Step 2 confirmation requires all three flags together: --token <64hex> --generation <decimal_u64> --code <8-char-code>",
+            "Step 2 confirmation requires --token <64hex> --generation <decimal_u64> --code <8-char-code> together (plus --email-stdin or --email-file <0600-path> in non-interactive mode)",
         ));
     }
 
@@ -875,7 +875,7 @@ async fn cmd_account_delete_request_or_confirm(
             );
         } else {
             eprintln!(
-                "note: email dispatch timed out on the server (HTTP 202 Accepted), but your pending deletion token was retained in server RAM. If the 8-character verification email arrives, you can still confirm using `--token <deletion_token_from_stdout> --generation {} --code <code>`, or re-run Step 1 to issue a replacement token.",
+                "note: email dispatch timed out on the server (HTTP 202 Accepted), but your pending deletion token was retained in server RAM. If the 8-character verification email arrives, you can still confirm using `--token <deletion_token_from_stdout> --generation {} --code <code> --email-stdin` (or `--email-file <0600-path>`), or re-run Step 1 to issue a replacement token.",
                 resp.deletion_generation
             );
         }
@@ -888,13 +888,32 @@ async fn cmd_account_delete_request_or_confirm(
                 serde_json::to_string_pretty(&resp).unwrap_or_default()
             );
         } else {
+            let bound_origin = crate::keystore::normalize_server_origin(&opts.server_url);
+            let server_flag = if bound_origin
+                == crate::keystore::normalize_server_origin(crate::commands::DEFAULT_SERVER_URL)
+            {
+                String::new()
+            } else {
+                format!("--server {bound_origin} ")
+            };
+            let email_flag = match email_file {
+                Some(path) => {
+                    let s = path.display().to_string();
+                    if s.chars().any(char::is_whitespace) {
+                        format!("--email-file {s:?}")
+                    } else {
+                        format!("--email-file {s}")
+                    }
+                }
+                None => "--email-stdin".to_string(),
+            };
             println!(
                 "Verification code requested (deletion_generation={}, expires_at_ms={}, grace_period_days={}).",
                 resp.deletion_generation, resp.expires_at_ms, resp.grace_period_days
             );
             println!("deletion_token={}", resp.deletion_token);
             println!(
-                "Confirm with: hgy account delete --confirm-username {confirmed_user} --token {} --generation {} --code <8-char-code> --email-stdin",
+                "Confirm with:\n  hgy {server_flag}account delete --confirm-username {confirmed_user} --token {} --generation {} --code <8-char-code> {email_flag}",
                 resp.deletion_token, resp.deletion_generation
             );
         }

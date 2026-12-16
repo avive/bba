@@ -1,13 +1,13 @@
 ---
 title: "hgy profile set-wallet"
-description: "Set only your x402 payout address (signed)."
+description: "Set or clear only your x402 payout address (signed)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Set only your x402 payout address (signed).
+Set or clear only your x402 payout address (signed).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `--address <0x…>` (required) — EVM payout address (0x + 40 hex).
+- `--address <0x…>` (required) — EVM payout address (0x + 40 hex; empty string clears).
 
 ## Calls
 

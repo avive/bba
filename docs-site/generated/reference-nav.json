@@ -2182,6 +2182,10 @@
           "path": "/cli/standing/"
         },
         {
+          "label": "hgy whoami",
+          "path": "/cli/whoami/"
+        },
+        {
           "label": "hgy appeal",
           "path": "/cli/appeal/"
         },

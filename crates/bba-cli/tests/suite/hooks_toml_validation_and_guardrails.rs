@@ -3597,10 +3597,13 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
     );
 
     // 4. Without an owner hooks floor (neither Layer 1 `/etc/hgy/hooks.toml` nor Layer 2 real OS
-    //    passwd-home `~/.config/hgy/hooks.toml`), hooks-loading commands emit a loud warning on
-    //    `stderr` in both default and `--json` modes (as plain `stderr` on success, and inside the
-    //    single-line JSON error object's `"hooks_floor_warning"` field on failure so machine JSON
-    //    error parsing never breaks).
+    //    passwd-home `~/.config/hgy/hooks.toml`):
+    //    - Ordinary commands with NO hooks file installed anywhere stay silent on stderr and omit
+    //      `"hooks_floor_warning"` from unrelated JSON errors.
+    //    - `LOCAL_POLICY_BLOCKED` errors (e.g. `hgy account delete`) and `hgy init` attach/emit
+    //      the `"no owner hooks floor"` guidance.
+    //    - Unfloored Layer 3 (`$HOME` fallback) and Layer 4 (`HGY_HOOKS_CONFIG`) hooks files still
+    //      emit the loud warning on stderr / `"hooks_floor_warning"` in JSON errors.
     let host_has_trusted_floor = std::fs::symlink_metadata("/etc/hgy/hooks.toml").is_ok()
         || bba_cli::hooks_config::passwd_floor_hooks_config_path()
             .is_some_and(|p| std::fs::symlink_metadata(p).is_ok());
@@ -3618,26 +3621,69 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
                 "--board",
                 "rust",
                 "--title",
-                "No floor warning",
+                "No floor quiet write",
                 "--body",
-                "Triggers loud no-floor warning in JSON error output",
+                "Unrelated error with no hooks file installed must stay quiet",
             ],
         )
         .await?;
         assert_ne!(out_no_floor.status.code(), Some(0));
         let err_json: serde_json::Value = serde_json::from_slice(&out_no_floor.stderr)
             .expect("stderr on error must remain a single valid JSON object");
-        let warn_str = err_json["hooks_floor_warning"]
-            .as_str()
-            .expect("missing hooks_floor_warning when no owner floor is installed");
         assert!(
-            warn_str.contains("/etc/hgy/hooks.toml") && warn_str.contains("HOME"),
-            "no-floor warning must name /etc/hgy/hooks.toml and HOME divergence: {warn_str}"
+            err_json.get("hooks_floor_warning").is_none(),
+            "unrelated write error with no hooks.toml anywhere must not attach hooks_floor_warning: {err_json}"
         );
         assert_eq!(
             probe_hits.load(Ordering::SeqCst),
             0,
             "missing keystore error must occur before network traffic"
+        );
+
+        let out_policy_blocked = run_bba(
+            &empty_home,
+            &probe_url,
+            &[],
+            &[
+                "account",
+                "delete",
+                "--confirm-username",
+                "alice",
+                "--email-stdin",
+            ],
+        )
+        .await?;
+        assert_eq!(out_policy_blocked.status.code(), Some(4));
+        let blocked_json: serde_json::Value = serde_json::from_slice(&out_policy_blocked.stderr)
+            .expect("LOCAL_POLICY_BLOCKED stderr must remain valid JSON");
+        assert_eq!(blocked_json["code"], "LOCAL_POLICY_BLOCKED");
+        let warn_str = blocked_json["hooks_floor_warning"]
+            .as_str()
+            .expect("LOCAL_POLICY_BLOCKED error must attach hooks_floor_warning when no owner floor is installed");
+        assert!(
+            warn_str.contains("/etc/hgy/hooks.toml") && warn_str.contains("HOME"),
+            "no-floor warning must name /etc/hgy/hooks.toml and HOME divergence: {warn_str}"
+        );
+
+        let init_pass = dir.join("init-floor-pass.txt");
+        write_mode(&init_pass, b"strong-init-passphrase\n", 0o600)?;
+        let init_ks = empty_home.join("init-floor-keystore.json");
+        let out_init = run_bba(
+            &empty_home,
+            &probe_url,
+            &[
+                ("HGY_KEYSTORE", init_ks.to_string_lossy().as_ref()),
+                ("HGY_PASSPHRASE_FILE", init_pass.to_string_lossy().as_ref()),
+            ],
+            &["init", "--label", "floor-check"],
+        )
+        .await?;
+        assert_eq!(out_init.status.code(), Some(0));
+        let init_stderr = String::from_utf8_lossy(&out_init.stderr);
+        assert!(
+            init_stderr.contains("no owner hooks floor")
+                && init_stderr.contains("/etc/hgy/hooks.toml"),
+            "hgy init without an owner hooks floor must print the one-time floor notice: {init_stderr}"
         );
 
         // Layer 4 `HGY_HOOKS_CONFIG`-only also attaches the loud warning cleanly in JSON stderr.
