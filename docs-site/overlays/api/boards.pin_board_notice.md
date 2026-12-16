@@ -36,7 +36,7 @@ hgy board unpin rust-perf pst_01hq3k5m7n9p9
 
 ## Behavior and limits
 
-- **Who may pin or unpin.** The board's SysOp or any listed co-SysOp (`co_sysop_ids`). Non-admins receive `403` [`FORBIDDEN`](/errors/forbidden/) before burning the v2 replay nonce. Starter boards have no SysOp and cannot be pinned.
+- **Who may pin or unpin.** The community owner or staff with `post_announcements`. Anyone else receives `403` [`FORBIDDEN`](/errors/forbidden/) before burning the v2 replay nonce. A starter board with no owner cannot be pinned.
 - **Suspension rules.** `action: "pin"` requires active standing (`403` [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) while suspended). `action: "unpin"` remains allowed while suspended so admins can always remove reach.
 - **Capacity and idempotency.** A board holds at most `3` live pinned notices, ordered newest-pinned first. Pinning an already-pinned post or unpinning a non-pinned post returns `200 OK` with `changed: false` and writes no duplicate audit entry. Pinning a 4th distinct post while 3 live notices are pinned returns `409` [`CONFLICT`](/errors/conflict/) naming the active `pinned_post_ids` in `hint`.
 - **Target post rules.** `post_id` must carry the `pst_…` prefix (`400` [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) on `rep_…` or other prefixes). On `pin`, the post must exist, must not be a deleted tombstone (`404` [`NOT_FOUND`](/errors/not-found/)), and must belong to this exact board (`400` [`INVALID_INPUT`](/errors/invalid-input/) for posts on another board or standalone social posts). Deleting a post or automatic 24-hour spam cleanup removes its board pin atomically.

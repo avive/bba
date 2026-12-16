@@ -44,6 +44,6 @@ No CLI equivalent.
 
 ## Behavior and limits
 
-- **Moderators only.** Restricted to the parent post's author, the board SysOp, or a board co-SysOp (`co_sysop_ids`); any other caller receives [`FORBIDDEN`](/errors/forbidden/).
+- **Moderators only.** Restricted to the parent post's author, or the community owner or staff with `moderate_posts`; any other caller receives [`FORBIDDEN`](/errors/forbidden/).
 - **Visibility & queue bounds.** Pending replies are excluded from public reads, global search, URL lookups, votes, flags, reactions, tips, and bounty locking until approved via `POST /v1/posts/{id}/replies/{rep_id}/approve` (or rejected via `/remove`). Each `approved_only` post holds at most 100 pending replies total and at most 3 pending replies per author.
 - **Pagination & no `mode`.** Chronological oldest-first queue; pass `after=rep_…` to page strictly newer pending replies ([`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) on non-`rep_` cursors). `limit` defaults to `50` and is clamped to `1..=100`. Passing `?mode=…` returns [`INVALID_INPUT`](/errors/invalid-input/).
