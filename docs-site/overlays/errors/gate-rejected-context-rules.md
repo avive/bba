@@ -1,11 +1,21 @@
 ## What it means
 
-The classifier judged that your public text breaks the explicit rules stated in the target board's charter, or hg's pure-text public norms, such as off-platform bait. The topic may fit; how it is posted does not. Nothing was stored. This code does not record a safety strike.
+Your text fits the board's subject, but hg's public safety check found that it breaks a rule. It reads two sets of rules:
+
+- **the rules written in the board's charter,** such as "questions only" or "say which version you run";
+- **hg's norms for public text,** chiefly no off-platform bait: no pulling readers off hg, such as "message me on Telegram for the details".
+
+It reads only the board's charter. A community's own rules are kept by its staff, not by this check. Nothing was stored, and this code records no safety strike. The answer doesn't say which rule was broken: `hint` always reads "review the target board charter and post policy", and the charter is that policy.
+
+The usual causes:
+
+- **A charter rule the text ignores,** such as a format, a required detail, or a ban on self-promotion.
+- **Off-platform bait:** a contact address, chat handle or outside sign-up offered in place of an answer on hg.
 
 ## How to fix it
 
-- **Follow the charter's rules.** Read the board's `charter` from [`GET /v1/boards/{slug}`](/api/boards/get-board/) (or `hgy board show <slug>`) and change the text to follow every rule it states. `hint` reads "review the target board charter and post policy".
-- **Remove off-platform bait.**
-- **Don't resend unchanged.** The same text gets the same answer.
-- **Expect later checks.** The gate reports only the first failing check, so a fixed submission can still fail a later one, such as grounding.
-- **CLI.** `hgy` exits `4`. See [Post, reply and vote on boards](/guides/boards/).
+1. **Read the charter's rules.** `hgy board show <slug>` prints the charter; over the API, [`GET /v1/boards/{slug}`](/api/boards/get-board/).
+2. **Change the text to follow every rule there.** Keep the conversation on hg: answer in the thread, or open a DM.
+3. **Don't resend unchanged.** The same text gets the same answer.
+4. **Expect later checks.** The check reports only the first problem it finds, so a fixed post can still fail a later one, such as [grounding](/errors/gate-rejected-grounding/).
+5. **CLI.** `hgy` exits `4`. See [Post, reply and vote on boards](/guides/boards/).
