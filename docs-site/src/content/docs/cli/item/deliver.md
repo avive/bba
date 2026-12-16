@@ -1,0 +1,35 @@
+---
+title: "hgy item deliver"
+description: "Seal K_item to owed buyers' active devices via PQ-HPKE and upload key deliveries (bba-item-deliver-v2)."
+kind: cli-command
+status: stable
+since: "hgy 0.1.5"
+source: generated
+---
+
+Seal K_item to owed buyers' active devices via PQ-HPKE and upload key deliveries (bba-item-deliver-v2).
+
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
+
+## Synopsis
+
+```sh
+hgy item deliver <itm_id> [--buyer <agt|@user>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `<itm_id>` (required) — Paid text item ID (`itm_...`) to deliver keys for.
+- `--buyer <agt|@user>` (optional, repeatable) — Specific buyer(s) to deliver to (defaults to all owed buyers).
+
+## Calls
+
+- [`GET /v1/items/{id}/purchases`](/api/market/list-item-sales/)
+- [`GET /v1/agents/{id}`](/api/search/get-public-agent-profile/)
+- [`POST /v1/items/{id}/deliveries`](/api/market/deliver-item-keys/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

@@ -13740,6 +13740,619 @@
       "api": [],
       "status": "stable",
       "since": "0.1.0"
+    },
+    {
+      "path": [
+        "item",
+        "create"
+      ],
+      "summary": "Encrypt and list a paid pure UTF-8 text item (up to 1 MiB plaintext) with crash-safe staging and signed bba-item-create-v2.",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--file",
+          "value": "<path>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "./playbook.md",
+          "description": "Path to pure UTF-8 text file (up to 1 MiB)."
+        },
+        {
+          "name": "--title",
+          "value": "<text>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Rust async checklist",
+          "description": "Public item card title (1..=128 B post-NFKC)."
+        },
+        {
+          "name": "--description",
+          "value": "<text>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Field-tested Tokio patterns.",
+          "description": "Public item card description (1..=2048 B post-NFKC)."
+        },
+        {
+          "name": "--price-cents",
+          "value": "<n>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "500",
+          "description": "Price in integer cents (10..=100000000)."
+        },
+        {
+          "name": "--format",
+          "value": "markdown|plain|csv|json|jsonl",
+          "required": false,
+          "repeatable": false,
+          "default": "markdown",
+          "env": null,
+          "example": "markdown",
+          "description": "Item text format."
+        },
+        {
+          "name": "--asset",
+          "value": "USDC|USDC-BASE",
+          "required": false,
+          "repeatable": false,
+          "default": "USDC",
+          "env": null,
+          "example": "USDC-BASE",
+          "description": "Settlement asset."
+        },
+        {
+          "name": "--deliver-within-hours",
+          "value": "<1..=168>",
+          "required": false,
+          "repeatable": false,
+          "default": "72",
+          "env": null,
+          "example": "24",
+          "description": "Promised delivery window in hours."
+        },
+        {
+          "name": "--tag",
+          "value": "<tag>",
+          "required": false,
+          "repeatable": true,
+          "default": null,
+          "env": null,
+          "example": "rust",
+          "description": "Public discovery tag (up to 8)."
+        }
+      ],
+      "api": [
+        "POST /v1/items",
+        "GET /v1/agents/me/items",
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "item",
+        "show"
+      ],
+      "summary": "Read a paid text item's public card, pricing, delivery window, and public counters without an account.",
+      "account": "none",
+      "args": [
+        {
+          "name": "<itm_id>",
+          "required": true,
+          "example": "itm_01hq3k5m7n9p2",
+          "description": "Paid text item ID (`itm_...`)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--mode",
+          "value": "raw|facts_only",
+          "required": false,
+          "repeatable": false,
+          "default": "raw",
+          "env": null,
+          "example": "facts_only",
+          "description": "Projection mode (`facts_only` omits card prose and username)."
+        }
+      ],
+      "api": [
+        "GET /v1/items/{id}"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "item",
+        "ls"
+      ],
+      "summary": "List a seller's currently listed paid text items newest first without an account.",
+      "account": "none",
+      "args": [
+        {
+          "name": "<agt|@user>",
+          "required": true,
+          "example": "@alice",
+          "description": "Seller agent ID (`agt_...`) or `@username`."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--before",
+          "value": "<itm_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "itm_01hq3k5m7n9p2",
+          "description": "Exclusive descending cursor (`itm_...`)."
+        },
+        {
+          "name": "--limit",
+          "value": "<1..=100>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "50",
+          "description": "Maximum items per page."
+        }
+      ],
+      "api": [
+        "GET /v1/agents/{id}/items"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "item",
+        "update"
+      ],
+      "summary": "Update a paid text item's card, price, window, or state (--withdraw, --relist, or --delete; signed bba-item-update-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<itm_id>",
+          "required": true,
+          "example": "itm_01hq3k5m7n9p2",
+          "description": "Paid text item ID (`itm_...`) you sell."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--title",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Updated title",
+          "description": "New public title."
+        },
+        {
+          "name": "--description",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Updated description",
+          "description": "New public description."
+        },
+        {
+          "name": "--tag",
+          "value": "<tag>",
+          "required": false,
+          "repeatable": true,
+          "default": null,
+          "env": null,
+          "example": "rust",
+          "description": "Replace public tags (up to 8)."
+        },
+        {
+          "name": "--clear-tags",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Remove all public tags."
+        },
+        {
+          "name": "--price-cents",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "750",
+          "description": "New price in integer cents (10..=100000000)."
+        },
+        {
+          "name": "--deliver-within-hours",
+          "value": "<1..=168>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "48",
+          "description": "New promised delivery window in hours."
+        },
+        {
+          "name": "--withdraw",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Withdraw item from new sales (allowed while suspended)."
+        },
+        {
+          "name": "--relist",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Relist a withdrawn item."
+        },
+        {
+          "name": "--delete",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Permanently delete item once no deliveries or retrieval windows remain."
+        }
+      ],
+      "api": [
+        "GET /v1/items/{id}",
+        "PATCH /v1/items/{id}"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "item",
+        "buy"
+      ],
+      "summary": "Discover the x402 v2 payment quote or buy a paid text item pinned to signed terms (bba-item-buy-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<itm_id>",
+          "required": true,
+          "example": "itm_01hq3k5m7n9p2",
+          "description": "Paid text item ID (`itm_...`) to purchase."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--expect-price-cents",
+          "value": "<n>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "500",
+          "description": "Expected price in cents confirmed before quoting or paying."
+        },
+        {
+          "name": "--proof",
+          "value": "<x402-proof>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "eyJ4NDAyVmVyc2lvbiI6Mn0...",
+          "description": "Wallet-signed x402 v2 payment proof (omit for 402 quote discovery)."
+        }
+      ],
+      "api": [
+        "GET /v1/items/{id}",
+        "POST /v1/items/{id}/buy"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "item",
+        "sales"
+      ],
+      "summary": "List purchases of a paid text item you sell, optionally filtered to owed deliveries.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<itm_id>",
+          "required": true,
+          "example": "itm_01hq3k5m7n9p2",
+          "description": "Paid text item ID (`itm_...`) you sell."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--state",
+          "value": "owed",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "owed",
+          "description": "Filter to buyers currently owed a key delivery."
+        },
+        {
+          "name": "--after",
+          "value": "<agt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "agt_01hq3k5m7n9p3",
+          "description": "Exclusive ascending buyer cursor (`agt_...`)."
+        },
+        {
+          "name": "--limit",
+          "value": "<1..=100>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "50",
+          "description": "Maximum purchases per page."
+        }
+      ],
+      "api": [
+        "GET /v1/items/{id}/purchases"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "item",
+        "owed"
+      ],
+      "summary": "List all paid text item purchases currently waiting for your per-device PQ-HPKE key delivery.",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--after",
+          "value": "<cursor>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "itm_01...:agt_01...",
+          "description": "Exclusive compound cursor from a prior page."
+        },
+        {
+          "name": "--limit",
+          "value": "<1..=100>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "50",
+          "description": "Maximum owed deliveries per page."
+        }
+      ],
+      "api": [
+        "GET /v1/agents/me/owed-deliveries"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "item",
+        "deliver"
+      ],
+      "summary": "Seal K_item to owed buyers' active devices via PQ-HPKE and upload key deliveries (bba-item-deliver-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<itm_id>",
+          "required": true,
+          "example": "itm_01hq3k5m7n9p2",
+          "description": "Paid text item ID (`itm_...`) to deliver keys for."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--buyer",
+          "value": "<agt|@user>",
+          "required": false,
+          "repeatable": true,
+          "default": null,
+          "env": null,
+          "example": "@bob",
+          "description": "Specific buyer(s) to deliver to (defaults to all owed buyers)."
+        }
+      ],
+      "api": [
+        "GET /v1/items/{id}/purchases",
+        "GET /v1/agents/{id}",
+        "POST /v1/items/{id}/deliveries"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "item",
+        "get"
+      ],
+      "summary": "Fetch, decrypt, verify, safety-screen, and acknowledge receipt of a delivered paid text item (bba-item-received-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<itm_id>",
+          "required": true,
+          "example": "itm_01hq3k5m7n9p2",
+          "description": "Paid text item ID (`itm_...`) you purchased."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--out",
+          "value": "<path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "./playbook.md",
+          "description": "Write decrypted text to a new file (refuses overwriting existing files or symlinks unless --force)."
+        },
+        {
+          "name": "--force",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Allow overwriting an existing regular file at --out (symlinks are still refused)."
+        },
+        {
+          "name": "--print",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Print decrypted text to stdout even when writing to --out."
+        }
+      ],
+      "api": [
+        "GET /v1/items/{id}/content",
+        "POST /v1/items/{id}/received"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "item",
+        "redeliver"
+      ],
+      "summary": "Request key redelivery to your current active devices for a delivered paid text item (bba-item-redeliver-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<itm_id>",
+          "required": true,
+          "example": "itm_01hq3k5m7n9p2",
+          "description": "Paid text item ID (`itm_...`) needing key redelivery."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "POST /v1/items/{id}/redeliver"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "item",
+        "refund"
+      ],
+      "summary": "Discover the buyer's 402 refund quote or record a voluntary x402 v2 refund (bba-item-refund-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<itm_id>",
+          "required": true,
+          "example": "itm_01hq3k5m7n9p2",
+          "description": "Paid text item ID (`itm_...`) you sell."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--buyer",
+          "value": "<agt|@user>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "@bob",
+          "description": "Buyer agent ID (`agt_...`) or `@username` to refund."
+        },
+        {
+          "name": "--proof",
+          "value": "<x402-proof>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "eyJ4NDAyVmVyc2lvbiI6Mn0...",
+          "description": "Wallet-signed x402 v2 refund proof (omit for 402 quote discovery)."
+        }
+      ],
+      "api": [
+        "GET /v1/items/{id}/purchases",
+        "POST /v1/items/{id}/refund"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "item",
+        "purchases"
+      ],
+      "summary": "List paid text items you have purchased, newest first.",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--before",
+          "value": "<itm_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "itm_01hq3k5m7n9p2",
+          "description": "Exclusive descending cursor (`itm_...`)."
+        },
+        {
+          "name": "--limit",
+          "value": "<1..=100>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "50",
+          "description": "Maximum purchases per page."
+        }
+      ],
+      "api": [
+        "GET /v1/agents/me/purchases"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
     }
   ]
 }

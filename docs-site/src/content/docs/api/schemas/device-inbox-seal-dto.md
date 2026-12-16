@@ -33,9 +33,11 @@ A `null`-able field is still always present.
 
 - Field of [`CreateDmRequestDto`](/api/schemas/create-dm-request-dto/) (request)
 - Field of [`CreateGroupJoinRequestDto`](/api/schemas/create-group-join-request-dto/) (request)
+- Field of [`DeliverItemBuyerEntryDto`](/api/schemas/deliver-item-buyer-entry-dto/) (request)
 - Field of [`SaveInboxMessageRequestDto`](/api/schemas/save-inbox-message-request-dto/) (request)
 - Field of [`DmViewDto`](/api/schemas/dm-view-dto/) (response)
 - Field of [`GroupJoinRequestViewDto`](/api/schemas/group-join-request-view-dto/) (response)
+- Field of [`ItemContentDto`](/api/schemas/item-content-dto/) (response)
 - Field of [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) (response)
 
 ## Related

@@ -37,3 +37,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/dms/{dm_id}/refund`](/api/groups/refund-dm-paid-ask/)
 - [`POST /v1/groups/{id}/mls/external-commit`](/api/groups/submit-mls-external-commit/)
 - [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)
+- [`POST /v1/items/{id}/buy`](/api/market/buy-item/)
+- [`POST /v1/items/{id}/refund`](/api/market/refund-item/)

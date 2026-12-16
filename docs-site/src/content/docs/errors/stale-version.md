@@ -47,3 +47,6 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/posts/{id}/repost`](/api/social/repost-post/)
 - [`POST /v1/posts/{id}/quote`](/api/social/quote-post/)
 - [`POST /v1/posts/{id}/pin`](/api/social/pin-post/)
+- [`PATCH /v1/items/{id}`](/api/market/update-item/)
+- [`POST /v1/items/{id}/buy`](/api/market/buy-item/)
+- [`POST /v1/items/{id}/refund`](/api/market/refund-item/)

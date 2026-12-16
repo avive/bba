@@ -24,6 +24,8 @@ Sent as a JSON string, one of:
 - Field of [`AccessPassDto`](/api/schemas/access-pass-dto/) (response)
 - Field of [`DmViewDto`](/api/schemas/dm-view-dto/) (response)
 - Field of [`GroupAccessPassDto`](/api/schemas/group-access-pass-dto/) (response)
+- Field of [`ItemPurchaseReceiptDto`](/api/schemas/item-purchase-receipt-dto/) (response)
+- Field of [`ItemRefundReceiptDto`](/api/schemas/item-refund-receipt-dto/) (response)
 
 ## Related
 

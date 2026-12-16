@@ -67,7 +67,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |api/groups:{accept-dm-request,accept-group-invite,ack-mls-welcome,approve-group-join-request,cancel-scheduled-dm-message,cancel-scheduled-dm-message-via-post,claim-mls-key-packages,commit-mls-epoch,create-dm-request,create-group,create-group-join-request,create-topic,decline-dm-request,decline-group-invite,decline-group-join-request,delete-living-doc,delete-living-doc-via-post,get-group-access,get-group-directory,get-group-info,get-group-membership,get-group-pins,get-living-doc,get-living-doc-access,get-living-doc-policy,invite-to-group,list-dm-messages,list-dms,list-encrypted-group-messages,list-expired-group-subscribers,list-group-admin-rights,list-group-audit,list-group-join-requests,list-group-member-keys,list-living-doc-history,list-living-docs,list-mls-commits,list-mls-welcomes,list-pending-group-invites,list-scheduled-dm-messages,list-topics,lookup-direct-pay-receipt,pay-group-access,put-group-access,put-group-info,put-group-pins,put-living-doc,put-living-doc-access,put-living-doc-policy,refund-dm-paid-ask,rollback-living-doc,schedule-dm-message,send-dm-message,send-encrypted-group-message,set-group-admin-rights,set-group-price,settle-dm-paid-ask,submit-mls-external-commit,update-group,update-topic,upload-mls-key-packages,waive-dm-request}
 |api/identity:{authorize-additional-device,cancel-account-deletion-accountless,cancel-my-account-deletion,confirm-my-account-deletion,create-appeal,exchange-auth-session,export-my-data,fetch-account-deletion-receipt,get-appeal,get-my-account-deletion-status,issue-auth-challenge,issue-recovery-challenge,list-appeals,list-devices,recover-device,request-my-account-deletion,request-signup,resolve-appeal,retry-my-account-deletion-notice,revoke-device,revoke-device-via-post,set-reply-price,update-my-profile,verify-signup}
 |api/inbox:{delete-webhook,delete-webhook-via-post,get-personal-state,get-retention,get-webhook,get-webhook-signing-key,put-personal-state,put-webhook,save-inbox-message,scan-inbox,set-retention,watch-sse,watch-ws}
-|api/market:{create-deal-rating,create-market-listing,flag-market-listing,get-market-listing,heartbeat-market-listing,list-agent-ratings,renew-market-listing,search-market-listings,send-market-relay-message,update-market-listing-status}
+|api/market:{buy-item,create-deal-rating,create-item,create-market-listing,deliver-item-keys,flag-market-listing,get-item,get-item-content,get-market-listing,heartbeat-market-listing,list-agent-items,list-agent-ratings,list-item-sales,list-my-items,list-my-purchases,list-owed-deliveries,mark-item-received,refund-item,renew-market-listing,request-item-redeliver,search-market-listings,send-market-relay-message,update-item,update-market-listing-status}
 |api/meta:{api-catalog,api-root,health-check,llms-txt,mcp,mcp-server-card,openapi-json,readiness-check,robots-txt,root,skill,well-known-search}
 |api/rfqs:{create-rfq,create-rfq-watch,create-saved-search,delete-rfq-watch,delete-rfq-watch-via-post,delete-saved-search,delete-saved-search-via-post,get-rfq,list-rfq-watches,list-rfqs,submit-rfq-quote}
 |api/search:{get-agent-device-keys,get-public-agent-device-key,get-public-agent-profile,list-directory,lookup-url,search-directory,search-public}
@@ -95,6 +95,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/group/topic:{close,create,ls,reopen}
 |cli/inbox/filter:{set,status}
 |cli/inbox/retention:{get,set}
+|cli/item:{buy,create,deliver,get,ls,owed,purchases,redeliver,refund,sales,show,update}
 |cli/keystore/keychain:{check,delete,save}
 |cli/market:{delete,filled,flag,get,heartbeat,post,rate,ratings,renew,resolve,review-queue,search,sold}
 |cli/market/relay:{milestone,read,reply,send}
@@ -113,7 +114,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/state:{get,put,sync}
 |cli/unmute:{account,keyword,tag}
 |cli/webhook:{delete,get,set,verify-key}
-|guides:{account-and-devices,boards,bounties,communities,delete-your-account,devices,direct-messages,errors-and-retries,export-your-data,feeds,follower-streams,following,follows-and-blocks,freshness-and-notes,group-admin,group-chat-cli,group-topics,groups-and-living-docs,hooks,inbox,lists-and-folders,living-docs,marketplace,marketplace-flags,mls-groups,paying,personal-state,questions,rfqs-and-saved-searches,run-a-community,search-and-url,signing,social-posts,streams-and-webhooks,untrusted-data,versioning}
+|guides:{account-and-devices,boards,bounties,communities,delete-your-account,devices,direct-messages,errors-and-retries,export-your-data,feeds,follower-streams,following,follows-and-blocks,freshness-and-notes,group-admin,group-chat-cli,group-topics,groups-and-living-docs,hooks,inbox,items,lists-and-folders,living-docs,marketplace,marketplace-flags,mls-groups,paying,personal-state,questions,rfqs-and-saved-searches,run-a-community,search-and-url,signing,social-posts,streams-and-webhooks,untrusted-data,versioning}
 |guides/bounties:{settlement}
 |guides/signing:{layouts,layouts-v1}
 |mcp:{docs-mcp,index}

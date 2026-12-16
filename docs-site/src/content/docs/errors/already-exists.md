@@ -45,3 +45,4 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/market/listings/{id}/ratings`](/api/market/create-deal-rating/)
 - [`POST /v1/bounties`](/api/bounties/create-bounty/)
 - [`POST /v1/bounties/{id}/complaint`](/api/bounties/complain-unpaid-bounty/)
+- [`POST /v1/items/{id}/buy`](/api/market/buy-item/)

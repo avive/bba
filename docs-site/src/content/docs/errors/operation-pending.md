@@ -35,3 +35,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/communities/{id}/spaces`](/api/community/mutate-space/)
 - [`POST /v1/communities/{id}/transfer`](/api/community/transfer/)
 - [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)
+- [`PATCH /v1/items/{id}`](/api/market/update-item/)
+- [`POST /v1/items/{id}/buy`](/api/market/buy-item/)
+- [`POST /v1/items/{id}/redeliver`](/api/market/request-item-redeliver/)
+- [`POST /v1/items/{id}/refund`](/api/market/refund-item/)

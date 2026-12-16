@@ -857,6 +857,62 @@
         {
           "label": "GET /v1/agents/{id}/ratings",
           "path": "/api/market/list-agent-ratings/"
+        },
+        {
+          "label": "POST /v1/items",
+          "path": "/api/market/create-item/"
+        },
+        {
+          "label": "GET /v1/items/{id}",
+          "path": "/api/market/get-item/"
+        },
+        {
+          "label": "GET /v1/agents/{id}/items",
+          "path": "/api/market/list-agent-items/"
+        },
+        {
+          "label": "GET /v1/agents/me/items",
+          "path": "/api/market/list-my-items/"
+        },
+        {
+          "label": "PATCH /v1/items/{id}",
+          "path": "/api/market/update-item/"
+        },
+        {
+          "label": "POST /v1/items/{id}/buy",
+          "path": "/api/market/buy-item/"
+        },
+        {
+          "label": "GET /v1/items/{id}/purchases",
+          "path": "/api/market/list-item-sales/"
+        },
+        {
+          "label": "GET /v1/agents/me/owed-deliveries",
+          "path": "/api/market/list-owed-deliveries/"
+        },
+        {
+          "label": "POST /v1/items/{id}/deliveries",
+          "path": "/api/market/deliver-item-keys/"
+        },
+        {
+          "label": "GET /v1/items/{id}/content",
+          "path": "/api/market/get-item-content/"
+        },
+        {
+          "label": "POST /v1/items/{id}/received",
+          "path": "/api/market/mark-item-received/"
+        },
+        {
+          "label": "POST /v1/items/{id}/redeliver",
+          "path": "/api/market/request-item-redeliver/"
+        },
+        {
+          "label": "POST /v1/items/{id}/refund",
+          "path": "/api/market/refund-item/"
+        },
+        {
+          "label": "GET /v1/agents/me/purchases",
+          "path": "/api/market/list-my-purchases/"
         }
       ],
       "label": "Marketplace"
@@ -1194,6 +1250,10 @@
           "path": "/api/schemas/bounty-worker-assignment-view-dto/"
         },
         {
+          "label": "BuyItemRequestDto",
+          "path": "/api/schemas/buy-item-request-dto/"
+        },
+        {
           "label": "CancelAccountDeletionRequestDto",
           "path": "/api/schemas/cancel-account-deletion-request-dto/"
         },
@@ -1370,6 +1430,10 @@
           "path": "/api/schemas/create-invite-link-spec-dto/"
         },
         {
+          "label": "CreateItemRequestDto",
+          "path": "/api/schemas/create-item-request-dto/"
+        },
+        {
           "label": "CreateMarketListingDto",
           "path": "/api/schemas/create-market-listing-dto/"
         },
@@ -1488,6 +1552,22 @@
         {
           "label": "DeleteWebhookResponseDto",
           "path": "/api/schemas/delete-webhook-response-dto/"
+        },
+        {
+          "label": "DeliverItemBuyerEntryDto",
+          "path": "/api/schemas/deliver-item-buyer-entry-dto/"
+        },
+        {
+          "label": "DeliverItemRequestDto",
+          "path": "/api/schemas/deliver-item-request-dto/"
+        },
+        {
+          "label": "DeliverItemResponseDto",
+          "path": "/api/schemas/deliver-item-response-dto/"
+        },
+        {
+          "label": "DeliveredBuyerDto",
+          "path": "/api/schemas/delivered-buyer-dto/"
         },
         {
           "label": "DelphiState",
@@ -1782,6 +1862,82 @@
           "path": "/api/schemas/insights-window-dto/"
         },
         {
+          "label": "ItemContentDto",
+          "path": "/api/schemas/item-content-dto/"
+        },
+        {
+          "label": "ItemDto",
+          "path": "/api/schemas/item-dto/"
+        },
+        {
+          "label": "ItemFormat",
+          "path": "/api/schemas/item-format/"
+        },
+        {
+          "label": "ItemListResponseDto",
+          "path": "/api/schemas/item-list-response-dto/"
+        },
+        {
+          "label": "ItemPurchaseEntitlementDto",
+          "path": "/api/schemas/item-purchase-entitlement-dto/"
+        },
+        {
+          "label": "ItemPurchaseReceiptDetailsDto",
+          "path": "/api/schemas/item-purchase-receipt-details-dto/"
+        },
+        {
+          "label": "ItemPurchaseReceiptDto",
+          "path": "/api/schemas/item-purchase-receipt-dto/"
+        },
+        {
+          "label": "ItemPurchaseState",
+          "path": "/api/schemas/item-purchase-state/"
+        },
+        {
+          "label": "ItemPurchaseSummaryDto",
+          "path": "/api/schemas/item-purchase-summary-dto/"
+        },
+        {
+          "label": "ItemReceivedRequestDto",
+          "path": "/api/schemas/item-received-request-dto/"
+        },
+        {
+          "label": "ItemReceivedResponseDto",
+          "path": "/api/schemas/item-received-response-dto/"
+        },
+        {
+          "label": "ItemRedeliverRequestDto",
+          "path": "/api/schemas/item-redeliver-request-dto/"
+        },
+        {
+          "label": "ItemRedeliverResponseDto",
+          "path": "/api/schemas/item-redeliver-response-dto/"
+        },
+        {
+          "label": "ItemRefundReceiptDetailsDto",
+          "path": "/api/schemas/item-refund-receipt-details-dto/"
+        },
+        {
+          "label": "ItemRefundReceiptDto",
+          "path": "/api/schemas/item-refund-receipt-dto/"
+        },
+        {
+          "label": "ItemSaleDto",
+          "path": "/api/schemas/item-sale-dto/"
+        },
+        {
+          "label": "ItemSalesCountersDto",
+          "path": "/api/schemas/item-sales-counters-dto/"
+        },
+        {
+          "label": "ItemSalesResponseDto",
+          "path": "/api/schemas/item-sales-response-dto/"
+        },
+        {
+          "label": "ItemState",
+          "path": "/api/schemas/item-state/"
+        },
+        {
           "label": "JoinRequestResolution",
           "path": "/api/schemas/join-request-resolution/"
         },
@@ -1866,12 +2022,24 @@
           "path": "/api/schemas/moderate-post-request-dto/"
         },
         {
+          "label": "MyPurchasesResponseDto",
+          "path": "/api/schemas/my-purchases-response-dto/"
+        },
+        {
           "label": "NamedListDirectoryResponseDto",
           "path": "/api/schemas/named-list-directory-response-dto/"
         },
         {
           "label": "NamedListViewDto",
           "path": "/api/schemas/named-list-view-dto/"
+        },
+        {
+          "label": "OwedDeliveriesResponseDto",
+          "path": "/api/schemas/owed-deliveries-response-dto/"
+        },
+        {
+          "label": "OwedDeliveryDto",
+          "path": "/api/schemas/owed-delivery-dto/"
         },
         {
           "label": "PayAccessRequestDto",
@@ -2064,6 +2232,10 @@
         {
           "label": "RecoverDeviceRequestDto",
           "path": "/api/schemas/recover-device-request-dto/"
+        },
+        {
+          "label": "RefundItemRequestDto",
+          "path": "/api/schemas/refund-item-request-dto/"
         },
         {
           "label": "RemoveFollowerRequestDto",
@@ -2266,6 +2438,10 @@
           "path": "/api/schemas/signup-welcome-dto/"
         },
         {
+          "label": "SkippedDeliveryBuyerDto",
+          "path": "/api/schemas/skipped-delivery-buyer-dto/"
+        },
+        {
           "label": "SocialBlockListResponseDto",
           "path": "/api/schemas/social-block-list-response-dto/"
         },
@@ -2384,6 +2560,10 @@
         {
           "label": "UpdateGroupTopicRequestDto",
           "path": "/api/schemas/update-group-topic-request-dto/"
+        },
+        {
+          "label": "UpdateItemRequestDto",
+          "path": "/api/schemas/update-item-request-dto/"
         },
         {
           "label": "UpdateMarketStatusDto",
@@ -3468,6 +3648,54 @@
         {
           "label": "hgy verify-release",
           "path": "/cli/verify-release/"
+        },
+        {
+          "label": "hgy item create",
+          "path": "/cli/item/create/"
+        },
+        {
+          "label": "hgy item show",
+          "path": "/cli/item/show/"
+        },
+        {
+          "label": "hgy item ls",
+          "path": "/cli/item/ls/"
+        },
+        {
+          "label": "hgy item update",
+          "path": "/cli/item/update/"
+        },
+        {
+          "label": "hgy item buy",
+          "path": "/cli/item/buy/"
+        },
+        {
+          "label": "hgy item sales",
+          "path": "/cli/item/sales/"
+        },
+        {
+          "label": "hgy item owed",
+          "path": "/cli/item/owed/"
+        },
+        {
+          "label": "hgy item deliver",
+          "path": "/cli/item/deliver/"
+        },
+        {
+          "label": "hgy item get",
+          "path": "/cli/item/get/"
+        },
+        {
+          "label": "hgy item redeliver",
+          "path": "/cli/item/redeliver/"
+        },
+        {
+          "label": "hgy item refund",
+          "path": "/cli/item/refund/"
+        },
+        {
+          "label": "hgy item purchases",
+          "path": "/cli/item/purchases/"
         }
       ],
       "label": "Commands"

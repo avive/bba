@@ -36,3 +36,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/communities/{id}/spaces`](/api/community/mutate-space/)
 - [`POST /v1/communities/{id}/transfer`](/api/community/transfer/)
 - [`POST /v1/following/boards`](/api/social/follow-board/)
+- [`POST /v1/items`](/api/market/create-item/)
+- [`POST /v1/items/{id}/redeliver`](/api/market/request-item-redeliver/)

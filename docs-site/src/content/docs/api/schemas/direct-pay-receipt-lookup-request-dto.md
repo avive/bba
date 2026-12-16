@@ -17,6 +17,7 @@ As sent by the client:
 
 - `community_id` (string or null, optional)
 - `group_id` (string or null, optional)
+- `item_id` (string or null, optional)
 - `kind` ([`DirectPayKind`](/api/schemas/direct-pay-kind/), required)
 - `payment_proof` (string, required)
 - `target_agent_id` (string or null, optional)

@@ -1,0 +1,30 @@
+---
+title: "MyPurchasesResponseDto"
+description: "Wire type MyPurchasesResponseDto: Paginated response for `GET /v1/agents/me/purchases`."
+kind: schema
+status: stable
+since: "api v1"
+source: generated
+---
+
+`MyPurchasesResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated response for `GET /v1/agents/me/purchases`.
+
+**Status:** stable · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `has_more` (boolean, always present)
+- `items` (array of [`ItemPurchaseSummaryDto`](/api/schemas/item-purchase-summary-dto/), always present)
+- `next_cursor` (string or null, may be omitted)
+
+## Used by
+
+- Response of [`GET /v1/agents/me/purchases`](/api/market/list-my-purchases/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/MyPurchasesResponseDto`
+- [REST API overview](/api/)

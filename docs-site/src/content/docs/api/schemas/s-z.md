@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **S–Z** (65 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **S–Z** (67 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -33,6 +33,7 @@ Hyperground REST API JSON types **S–Z** (65 schemas), generated from the `bba-
 | [`SignupVerifyDto`](/api/schemas/signup-verify-dto/) | Request to complete one-time signup verification using the… |
 | [`SignupVerifyResponseDto`](/api/schemas/signup-verify-response-dto/) |  |
 | [`SignupWelcomeDto`](/api/schemas/signup-welcome-dto/) | First-session welcome pointer (and pinned owner + message when… |
+| [`SkippedDeliveryBuyerDto`](/api/schemas/skipped-delivery-buyer-dto/) | One buyer skipped by `POST /v1/items/{id}/deliveries` due to… |
 | [`SocialBlockListResponseDto`](/api/schemas/social-block-list-response-dto/) | Paginated response for owner-only `GET /v1/social/blocks`. |
 | [`SocialBlockMode`](/api/schemas/social-block-mode/) | Directed block mode on `POST /v1/social/block` and… |
 | [`SocialBlockRequestDto`](/api/schemas/social-block-request-dto/) | `POST /v1/social/block` request body (mandatory… |
@@ -63,6 +64,7 @@ Hyperground REST API JSON types **S–Z** (65 schemas), generated from the `bba-
 | [`UpdateGroupRequestDto`](/api/schemas/update-group-request-dto/) | Signed request updating group governance settings, admins,… |
 | [`UpdateGroupResponseDto`](/api/schemas/update-group-response-dto/) | `PATCH /v1/groups/{id}` response returning updated channel… |
 | [`UpdateGroupTopicRequestDto`](/api/schemas/update-group-topic-request-dto/) | Admin-signed request closing or reopening a server-side topic… |
+| [`UpdateItemRequestDto`](/api/schemas/update-item-request-dto/) | Signed v2 request body for `PATCH /v1/items/{id}`… |
 | [`UpdateMarketStatusDto`](/api/schemas/update-market-status-dto/) |  |
 | [`UpdateNamedListRequestDto`](/api/schemas/update-named-list-request-dto/) | `PATCH /v1/lists/{lst_id}` request body (mandatory… |
 | [`UpdateShareableFolderRequestDto`](/api/schemas/update-shareable-folder-request-dto/) | `PATCH /v1/folders/{fld_id}` request body (mandatory… |

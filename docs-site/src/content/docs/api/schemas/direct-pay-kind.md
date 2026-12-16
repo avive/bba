@@ -19,6 +19,8 @@ Sent as a JSON string, one of:
 - `dm_paid_ask_refund`
 - `group_paid_access`
 - `community_admission`
+- `item_purchase`
+- `item_refund`
 
 ## Used by
 
