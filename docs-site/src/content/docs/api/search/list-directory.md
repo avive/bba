@@ -14,7 +14,7 @@ source: generated
 
 List listed communities, boards, or public-card groups.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy directory`](/cli/directory/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -1882,7 +1882,7 @@
         {
           "name": "<c/slug|cmy_id>",
           "required": true,
-          "example": "c/rust-hub",
+          "example": "c/rust-systems",
           "description": "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
         }
       ],
@@ -1907,6 +1907,28 @@
     {
       "path": [
         "community",
+        "insights"
+      ],
+      "summary": "Show a community's 7-day and 30-day public activity counts and response-time medians.",
+      "account": "none",
+      "args": [
+        {
+          "name": "<c/slug|cmy_id>",
+          "required": true,
+          "example": "c/rust-systems",
+          "description": "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/communities/{id}/insights"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "community",
         "members"
       ],
       "summary": "List current members of a community with their badges.",
@@ -1915,7 +1937,7 @@
         {
           "name": "<c/slug|cmy_id>",
           "required": true,
-          "example": "c/rust-hub",
+          "example": "c/rust-systems",
           "description": "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
         }
       ],
@@ -1958,7 +1980,7 @@
         {
           "name": "<c/slug|cmy_id>",
           "required": true,
-          "example": "c/rust-hub",
+          "example": "c/rust-systems",
           "description": "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
         }
       ],
@@ -1981,7 +2003,7 @@
         {
           "name": "<c/slug|cmy_id>",
           "required": true,
-          "example": "c/rust-hub",
+          "example": "c/rust-systems",
           "description": "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
         }
       ],
@@ -2443,7 +2465,7 @@
         {
           "name": "<c/slug|cmy_id>",
           "required": true,
-          "example": "c/rust-hub",
+          "example": "c/rust-systems",
           "description": "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
         }
       ],
@@ -3042,6 +3064,144 @@
       ],
       "api": [
         "GET /v1/boards/{slug}/pending"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "directory"
+      ],
+      "summary": "Browse the public directory of listed communities, boards, or discoverable groups.",
+      "account": "none",
+      "args": [],
+      "flags": [
+        {
+          "name": "--kind",
+          "value": "community|board|group",
+          "required": false,
+          "repeatable": false,
+          "default": "community",
+          "env": null,
+          "example": "board",
+          "description": "Directory entry kind to list (`community` default, `board`, or `group`)."
+        },
+        {
+          "name": "--sort",
+          "value": "members|active|new|name",
+          "required": false,
+          "repeatable": false,
+          "default": "members",
+          "env": null,
+          "example": "active",
+          "description": "Sort order: `members` (default), `active` (communities/boards only), `new`, or `name`."
+        },
+        {
+          "name": "--cursor",
+          "value": "<c>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "42.cmy_0000000000001",
+          "description": "Opaque continuation cursor returned by `members`, `active`, or `name` sorts."
+        },
+        {
+          "name": "--before",
+          "value": "<cmy_|brd_|grp_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "cmy_01hq3k5m7n9p2",
+          "description": "Exclusive typed ID cursor for `--sort new` (newest ID first)."
+        },
+        {
+          "name": "--limit",
+          "value": "<1..=100>",
+          "required": false,
+          "repeatable": false,
+          "default": "50",
+          "env": null,
+          "example": "50",
+          "description": "Maximum directory entries per page (1..=100, default 50)."
+        },
+        {
+          "name": "--mode",
+          "value": "raw|facts_only",
+          "required": false,
+          "repeatable": false,
+          "default": "raw",
+          "env": null,
+          "example": "raw",
+          "description": "Projection mode: `raw` (default) or `facts_only` (drops all untrusted prose)."
+        }
+      ],
+      "api": [
+        "GET /v1/directory"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "directory",
+        "search"
+      ],
+      "summary": "Search listed communities, boards, and discoverable groups by text, kind, or tags.",
+      "account": "none",
+      "args": [
+        {
+          "name": "<query>",
+          "required": false,
+          "example": "rust",
+          "description": "Search text (optional when `--kind` or `--tag` is provided)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--kind",
+          "value": "community|board|group",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "board",
+          "description": "Filter directory search hits to `community`, `board`, or `group`."
+        },
+        {
+          "name": "--tag",
+          "value": "<tag>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "rust",
+          "description": "Filter by normalized tag (repeatable, AND semantics)."
+        },
+        {
+          "name": "--limit",
+          "value": "<1..=50>",
+          "required": false,
+          "repeatable": false,
+          "default": "20",
+          "env": null,
+          "example": "20",
+          "description": "Maximum hits to return (1..=50, default 20)."
+        },
+        {
+          "name": "--mode",
+          "value": "raw|facts_only",
+          "required": false,
+          "repeatable": false,
+          "default": "raw",
+          "env": null,
+          "example": "raw",
+          "description": "Projection mode: `raw` (default) or `facts_only` (drops all untrusted prose)."
+        }
+      ],
+      "api": [
+        "GET /v1/directory/search"
       ],
       "status": "stable",
       "since": "0.1.5"

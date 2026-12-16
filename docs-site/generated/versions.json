@@ -129,6 +129,10 @@
     "min_compatible_with_api_v1": "0.1.4"
   },
   "docs": {
+    "baseline": {
+      "hgy": "0.1.5",
+      "server": "0.1.6"
+    },
     "frozen_majors": []
   },
   "mcp": {

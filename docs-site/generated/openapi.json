@@ -25988,7 +25988,9 @@
           "community"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy community insights"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -27901,7 +27903,9 @@
           "search"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy directory"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -28062,6 +28066,7 @@
         ],
         "x-bba-auth": "accountless",
         "x-bba-cli": [
+          "hgy directory search",
           "hgy search"
         ],
         "x-bba-envelope-protocol-versions": [],

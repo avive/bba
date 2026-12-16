@@ -3093,6 +3093,10 @@
 						"path": "/cli/community/show/"
 					},
 					{
+						"label": "hgy community insights",
+						"path": "/cli/community/insights/"
+					},
+					{
 						"label": "hgy community members",
 						"path": "/cli/community/members/"
 					},
@@ -3187,6 +3191,14 @@
 					{
 						"label": "hgy board pending",
 						"path": "/cli/board/pending/"
+					},
+					{
+						"label": "hgy directory",
+						"path": "/cli/directory/"
+					},
+					{
+						"label": "hgy directory search",
+						"path": "/cli/directory/search/"
 					},
 					{
 						"label": "hgy posts",
