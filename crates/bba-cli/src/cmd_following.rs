@@ -20,6 +20,9 @@ use crate::cmd_posts::{
 use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
 use crate::hooks_runtime::{enforce_pre_send_hook, now_unix_ms};
 use crate::inbox_filter::fetch_personal_mutes_state;
+use crate::inbox_recovery::{
+    InboxRecoveryContext, SuppressedFollowingEntry, save_suppressed_following_entries,
+};
 use crate::keystore::load_keystore;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, is_valid_board_slug,
@@ -103,7 +106,6 @@ pub(crate) fn post_matches_keyword_or_tag_mute(
 }
 
 /// Check whether an agent ID matches any active entry in `mutes.muted_accounts`.
-#[expect(dead_code, reason = "used by Slice 5b hgy feed read")]
 pub(crate) fn agent_is_muted(mutes: &PersonalMutesStateV1, agent_id: &str, now_ms: u64) -> bool {
     let target_num = parse_typed_id(IdKind::Agent, agent_id).ok();
     mutes.muted_accounts.iter().any(|e| {
@@ -283,15 +285,34 @@ pub(crate) async fn run_following_read(
     let mut json_items: Vec<Value> = Vec::with_capacity(page.items.len());
     let mut plain_blocks: Vec<String> = Vec::with_capacity(page.items.len());
     let mut suppressed_count: usize = 0;
+    let mut suppressed_log_entries: Vec<SuppressedFollowingEntry> = Vec::new();
 
     for item in page.items {
         let ref_disp = mutes_state.classify_following_ref_quietness(&item.public_ref, now_ms);
-        let kw_or_tag_muted =
-            post_matches_keyword_or_tag_mute(&mutes_state, &item.post, now_ms).is_some();
-        let is_muted = ref_disp == FollowingQuietDisposition::Muted || kw_or_tag_muted;
+        let kw_or_tag_reason = post_matches_keyword_or_tag_mute(&mutes_state, &item.post, now_ms);
+        let is_muted = ref_disp == FollowingQuietDisposition::Muted || kw_or_tag_reason.is_some();
         let is_silent = !is_muted && ref_disp == FollowingQuietDisposition::Silent;
 
         if is_muted && !args.show_muted {
+            let reason = if ref_disp == FollowingQuietDisposition::Muted {
+                if agent_is_muted(&mutes_state, &item.public_ref.actor_agent_id, now_ms)
+                    || agent_is_muted(&mutes_state, &item.public_ref.author_agent_id, now_ms)
+                {
+                    "muted_account"
+                } else {
+                    "muted_source"
+                }
+            } else {
+                kw_or_tag_reason.unwrap_or("muted")
+            };
+            suppressed_log_entries.push(SuppressedFollowingEntry {
+                saved_at_ms: now_ms,
+                event_id: item.event_id.clone(),
+                post_id: item.public_ref.post_id.clone(),
+                actor_agent_id: item.public_ref.actor_agent_id.clone(),
+                author_agent_id: item.public_ref.author_agent_id.clone(),
+                reason: reason.to_string(),
+            });
             suppressed_count += 1;
             continue;
         }
@@ -321,6 +342,32 @@ pub(crate) async fn run_following_read(
         }
     }
 
+    // Record hidden muted entries in the local encrypted suppressed-items log before advancing
+    // past the page (Design Doc 02 §6).
+    if !suppressed_log_entries.is_empty()
+        && let (Some(agent_id), Some(device_id), Some(origin)) = (
+            ks.agent_id.as_deref(),
+            ks.device_id.as_deref(),
+            ks.trusted_origin_str(),
+        )
+    {
+        let rec_ctx = InboxRecoveryContext {
+            keystore_path: &opts.keystore_path,
+            passphrase: pass,
+            agent_id,
+            device_id,
+            trusted_origin: origin,
+            now_ms,
+        };
+        if let Err(err) = save_suppressed_following_entries(&rec_ctx, &suppressed_log_entries) {
+            eprintln!(
+                "warning: failed to record {} suppressed following post(s) in local log: {}",
+                suppressed_log_entries.len(),
+                err.body.message
+            );
+        }
+    }
+
     if opts.json_output {
         let mut out = serde_json::Map::new();
         out.insert("items".to_string(), Value::Array(json_items));
@@ -340,10 +387,15 @@ pub(crate) async fn run_following_read(
         } else {
             println!("(no following posts)");
         }
-        if page.has_more
-            && let Some(ref nc) = page.next_cursor
-        {
-            println!("has_more=true next_cursor={nc}");
+        if page.has_more || page.next_cursor.is_some() {
+            println!(
+                "has_more={}{}",
+                page.has_more,
+                page.next_cursor
+                    .as_deref()
+                    .map(|c| format!(" next_cursor={c}"))
+                    .unwrap_or_default()
+            );
         }
     } else {
         for block in &plain_blocks {

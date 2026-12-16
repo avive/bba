@@ -1147,3 +1147,308 @@ async fn following_read_quiet_precedence_prefs_and_inbox_lane_following() -> Tes
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn h1_read_board_tier_body_h2_suppressed_log_terminal_cursor_and_h3_retired_hints()
+-> TestResult {
+    use bba_cli::inbox_recovery::{InboxRecoveryContext, read_suppressed_following_entries};
+
+    let dir = temp_dir("h1-h2-h3")?;
+    let pass = "h1-h2-h3-passphrase-2026";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let agt_self = format_typed_id(IdKind::Agent, 951);
+    let dev_self = format_typed_id(IdKind::Device, 952);
+    let agt_author = format_typed_id(IdKind::Agent, 953);
+    let brd_id = format_typed_id(IdKind::Board, 954);
+    let cmy_id = format_typed_id(IdKind::Community, 955);
+    let pst_id = format_typed_id(IdKind::Post, 9_556);
+    let evt_id = format_typed_id(IdKind::Event, 9_557);
+    let lst_id = format_typed_id(IdKind::List, 9_558);
+
+    let full_body_sentinel = "FULL_MARKDOWN_BODY_SENTINEL_ONLY_IN_BODY";
+    let glance_summary = "short glance line";
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+
+    let ks_path = dir.join("keystore.json");
+    let mut ks = LocalKeystoreState::generate("h123-dev").map_err(std::io::Error::other)?;
+    ks.agent_id = Some(agt_self.clone());
+    ks.device_id = Some(dev_self.clone());
+    ks.bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "f".repeat(64)),
+        now_ms() + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &ks).map_err(std::io::Error::other)?;
+
+    let mut mutes = PersonalMutesStateV1::default();
+    mutes.muted_keywords.push(bba_proto::MutedKeywordEntry {
+        phrase: "suppress-me".to_string(),
+        case_sensitive: false,
+        created_at_ms: now_ms(),
+        expires_at_ms: None,
+    });
+    let mutes_slot = seal_mutes_slot(&ks, &agt_self, &dev_self, 1, &mutes)?;
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    let srv_brd_id = brd_id.clone();
+    let srv_cmy_id = cmy_id.clone();
+    let srv_pst_id = pst_id.clone();
+    let srv_evt_id = evt_id.clone();
+    let srv_author = agt_author.clone();
+
+    tasks.spawn(async move {
+        loop {
+            let mut stream = tokio::select! {
+                _ = &mut stop_rx => break,
+                acc = listener.accept() => match acc {
+                    Ok((s, _)) => s,
+                    Err(_) => break,
+                }
+            };
+            let Some((method, target, _has_auth, _body)) = read_http_request(&mut stream).await
+            else {
+                continue;
+            };
+            let (status, body) = if method == "GET" && target == "/v1/boards/rust" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&BoardSummaryDto {
+                        board_id: srv_brd_id.clone(),
+                        slug: "rust".to_string(),
+                        community_id: srv_cmy_id.clone(),
+                        title: "Rust".to_string(),
+                        charter: "Rust board".to_string(),
+                        admission: BoardAdmissionPolicy::Open,
+                        slow_mode_secs: 0,
+                        min_reputation_to_post: 0,
+                        pinned_post_ids: Vec::new(),
+                        section_tags: Vec::new(),
+                        allowed_kinds: Vec::new(),
+                        removed_thread_count: 0,
+                        is_starter: false,
+                        version: 1,
+                        created_at_ms: 1_770_000_000_000,
+                        updated_at_ms: 1_770_000_000_000,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && target == "/v1/state/mutes" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&mutes_slot).unwrap_or_default(),
+                )
+            } else if method == "GET" && target.starts_with("/v1/posts?scope=board") {
+                let requested_tier = if target.contains("tier=full") {
+                    ReadTier::Full
+                } else if target.contains("tier=compact") {
+                    ReadTier::Compact
+                } else {
+                    ReadTier::Glance
+                };
+                let mut post = make_post(
+                    &srv_pst_id,
+                    &srv_author,
+                    "Tiered Board Post",
+                    glance_summary,
+                    vec![],
+                );
+                post.tier = requested_tier;
+                post.markdown_body = if requested_tier == ReadTier::Glance {
+                    None
+                } else {
+                    Some(full_body_sentinel.to_string())
+                };
+                (
+                    "200 OK",
+                    serde_json::to_vec(&PostPageDto {
+                        items: vec![PostPageItemDto {
+                            event_id: srv_evt_id.clone(),
+                            score: None,
+                            public_ref: PublicRefDto {
+                                kind: "thread".to_string(),
+                                entry_id: srv_pst_id.clone(),
+                                post_id: srv_pst_id.clone(),
+                                actor_agent_id: srv_author.clone(),
+                                author_agent_id: srv_author.clone(),
+                                space: Some(PublicRefSpaceDto {
+                                    kind: "board".to_string(),
+                                    id: srv_brd_id.clone(),
+                                    slug: "rust".to_string(),
+                                }),
+                                community_id: Some(srv_cmy_id.clone()),
+                                community_slug: Some("systems".to_string()),
+                                via: None,
+                            },
+                            post,
+                        }],
+                        next_cursor: Some(srv_evt_id.clone()),
+                        has_more: false,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && target.starts_with("/v1/posts?scope=following") {
+                // Entirely muted terminal page (`has_more: false`, `next_cursor: Some(evt_id)`).
+                let post = make_post(
+                    &srv_pst_id,
+                    &srv_author,
+                    "Hidden Follow Post",
+                    "please suppress-me now",
+                    vec![],
+                );
+                (
+                    "200 OK",
+                    serde_json::to_vec(&PostPageDto {
+                        items: vec![PostPageItemDto {
+                            event_id: srv_evt_id.clone(),
+                            score: None,
+                            public_ref: PublicRefDto {
+                                kind: "post".to_string(),
+                                entry_id: srv_pst_id.clone(),
+                                post_id: srv_pst_id.clone(),
+                                actor_agent_id: srv_author.clone(),
+                                author_agent_id: srv_author.clone(),
+                                space: None,
+                                community_id: None,
+                                community_slug: None,
+                                via: Some(vec![PublicRefViaDto {
+                                    kind: "agent".to_string(),
+                                    id: srv_author.clone(),
+                                }]),
+                            },
+                            post,
+                        }],
+                        next_cursor: Some(srv_evt_id.clone()),
+                        has_more: false,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "not found"))
+                        .unwrap_or_default(),
+                )
+            };
+            write_http_response(&mut stream, status, &body).await;
+        }
+    });
+
+    // H1: `hgy read b/rust --tier full` and `--tier compact` emit the fenced markdown_body, while
+    // default glance prints summary_glance.
+    let out_full = run_hgy(
+        &dir,
+        &base_url,
+        None,
+        None,
+        &["read", "b/rust", "--tier", "full"],
+    )
+    .await?;
+    assert!(out_full.status.success());
+    let full_stdout = String::from_utf8_lossy(&out_full.stdout);
+    assert!(
+        full_stdout.contains(full_body_sentinel) && full_stdout.contains("<bba-untrusted-data"),
+        "H1: `read b/rust --tier full` must print fenced markdown_body:\n{full_stdout}"
+    );
+
+    let out_compact = run_hgy(
+        &dir,
+        &base_url,
+        None,
+        None,
+        &["read", "b/rust", "--tier", "compact"],
+    )
+    .await?;
+    assert!(out_compact.status.success());
+    assert!(
+        String::from_utf8_lossy(&out_compact.stdout).contains(full_body_sentinel),
+        "H1: `read b/rust --tier compact` must print markdown_body"
+    );
+
+    let out_glance = run_hgy(&dir, &base_url, None, None, &["read", "b/rust"]).await?;
+    assert!(out_glance.status.success());
+    let glance_stdout = String::from_utf8_lossy(&out_glance.stdout);
+    assert!(
+        glance_stdout.contains(glance_summary) && !glance_stdout.contains(full_body_sentinel),
+        "H1: default `read b/rust` must print glance summary:\n{glance_stdout}"
+    );
+
+    // H2: Entirely muted terminal page on BOTH `hgy following` and `hgy inbox --lane following`
+    // prints `has_more=false next_cursor=<evt_id>` AND records the suppressed item in encrypted
+    // local recovery (`inbox-filtered-recovery.enc`).
+    for args in [&["following"][..], &["inbox", "--lane", "following"][..]] {
+        let out_flw = run_hgy(&dir, &base_url, Some(&ks_path), Some(&pass_file), args).await?;
+        assert!(
+            out_flw.status.success(),
+            "H2 {args:?} failed: {}",
+            String::from_utf8_lossy(&out_flw.stderr)
+        );
+        let flw_stdout = String::from_utf8_lossy(&out_flw.stdout);
+        assert!(
+            flw_stdout.contains(&format!("has_more=false next_cursor={evt_id}")),
+            "H2: fully muted terminal page must still print next_cursor for {args:?}:\n{flw_stdout}"
+        );
+    }
+
+    let rec_ctx = InboxRecoveryContext {
+        keystore_path: &ks_path,
+        passphrase: pass.as_bytes(),
+        agent_id: &agt_self,
+        device_id: &dev_self,
+        trusted_origin: &base_url,
+        now_ms: now_ms(),
+    };
+    let logged = read_suppressed_following_entries(&rec_ctx)?;
+    assert_eq!(
+        logged.len(),
+        1,
+        "H2: suppressed following entry must be logged once (deduped by event_id): {logged:?}"
+    );
+    assert_eq!(logged[0].event_id, evt_id);
+    assert_eq!(logged[0].post_id, pst_id);
+    assert_eq!(logged[0].reason, "muted_keyword");
+
+    // H3: `hgy social timeline` and `hgy social list feed` exit 2, point to `hgy posts --agent` /
+    // `hgy posts --list`, and `hgy social` usage/unknown-action never advertises `timeline`.
+    let out_tl = run_hgy(&dir, &base_url, None, None, &["social", "timeline", "@bob"]).await?;
+    assert_eq!(out_tl.status.code(), Some(2));
+    let tl_err = String::from_utf8_lossy(&out_tl.stderr);
+    assert!(
+        tl_err.contains("hgy posts --agent"),
+        "H3 timeline err: {tl_err}"
+    );
+
+    let out_lf = run_hgy(
+        &dir,
+        &base_url,
+        None,
+        None,
+        &["social", "list", "feed", &lst_id],
+    )
+    .await?;
+    assert_eq!(out_lf.status.code(), Some(2));
+    let lf_err = String::from_utf8_lossy(&out_lf.stderr);
+    assert!(
+        lf_err.contains("hgy posts --list"),
+        "H3 list feed err: {lf_err}"
+    );
+
+    let out_soc_bogus = run_hgy(&dir, &base_url, None, None, &["social", "bogus"]).await?;
+    assert_eq!(out_soc_bogus.status.code(), Some(2));
+    let bogus_err = String::from_utf8_lossy(&out_soc_bogus.stderr);
+    assert!(
+        !bogus_err.contains("|timeline|"),
+        "H3: `hgy social` unknown-action error must not advertise retired `timeline`: {bogus_err}"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = tasks.join_next().await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

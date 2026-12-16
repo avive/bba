@@ -304,8 +304,17 @@ pub(crate) async fn cmd_social_list(
         "show" => cmd_list_show(opts, parser).await,
         "update" => cmd_list_update(opts, parser).await,
         "delete" => cmd_list_delete(opts, parser).await,
+        "feed" => {
+            let mut err = bad_input(
+                "`hgy social list feed` was removed; use `hgy posts --list <lst_id>` instead",
+            );
+            err.body = err
+                .body
+                .with_hint("run `hgy posts --list <lst_id>` to read a named list's posts");
+            Err(err)
+        }
         other => Err(bad_input(format!(
-            "unknown social list action `{other}` (use create|ls|show|update|delete)"
+            "unknown social list action `{other}` (use create|ls|show|update|delete; to read a list's posts use `hgy posts --list <lst_id>`)"
         ))),
     }
 }

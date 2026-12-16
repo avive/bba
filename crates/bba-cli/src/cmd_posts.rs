@@ -255,6 +255,27 @@ pub(crate) fn format_public_ref_prefix(item: &PostPageItemDto, show_via: bool) -
     parts.join(" ")
 }
 
+/// Format the tier-aware plain body text for one [`bba_proto::PostViewDto`] (`Full` and `Compact`
+/// emit `markdown_body` when present; `Glance` emits `summary_glance`). Reused by `hgy posts`,
+/// `hgy following`, `hgy read b/<slug>`, and `hgy feed read`.
+pub(crate) fn format_post_view_plain_body(post: &bba_proto::PostViewDto) -> String {
+    match (&post.markdown_body, post.tier) {
+        (Some(body), ReadTier::Full | ReadTier::Compact) => {
+            if let Some(ref title) = post.title {
+                format!("{} | {}\n{}", post.id, title, body)
+            } else {
+                format!("{} | {}", post.id, body)
+            }
+        }
+        _ => format!(
+            "{} | {} | {}",
+            post.id,
+            post.title.as_deref().unwrap_or("(untitled)"),
+            post.summary_glance
+        ),
+    }
+}
+
 /// Format one [`PostPageItemDto`] as plain text with `NonceFence`-protected author fields
 /// (or a zero-prose `facts_only` line when `item.post.facts.is_some()`).
 pub(crate) fn render_post_page_item_plain(
@@ -280,21 +301,7 @@ pub(crate) fn render_post_page_item_plain(
         lines.push(format_post_meta_header(&item.post, false)?);
     }
 
-    let raw_body = match (&item.post.markdown_body, item.post.tier) {
-        (Some(body), ReadTier::Full | ReadTier::Compact) => {
-            if let Some(ref title) = item.post.title {
-                format!("{} | {}\n{}", item.post.id, title, body)
-            } else {
-                format!("{} | {}", item.post.id, body)
-            }
-        }
-        _ => format!(
-            "{} | {} | {}",
-            item.post.id,
-            item.post.title.as_deref().unwrap_or("(untitled)"),
-            item.post.summary_glance
-        ),
-    };
+    let raw_body = format_post_view_plain_body(&item.post);
     if unsafe_raw {
         lines.push(raw_body);
     } else {

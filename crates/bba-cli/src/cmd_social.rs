@@ -152,7 +152,7 @@ pub(crate) async fn cmd_social(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list|stream> ...",
+            "usage: hgy social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list|stream> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -194,8 +194,17 @@ pub(crate) async fn cmd_social(
         }
         "list" => crate::cmd_lists::cmd_social_list(opts, parser).await,
         "stream" => crate::cmd_social_stream::cmd_social_stream(opts, parser).await,
+        "timeline" => {
+            let mut err = bad_input(
+                "`hgy social timeline` was removed; use `hgy posts --agent <@user|agt_id>` instead",
+            );
+            err.body = err
+                .body
+                .with_hint("run `hgy posts --agent <@user|agt_id>` (or `hgy posts --list <lst_id>` for named lists)");
+            Err(err)
+        }
         other => Err(bad_input(format!(
-            "unknown social action `{other}` (use follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list|stream)"
+            "unknown social action `{other}` (use follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list|stream; for agent or list reads use `hgy posts --agent` / `hgy posts --list`)"
         ))),
     }
 }

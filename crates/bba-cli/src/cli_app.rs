@@ -1786,22 +1786,22 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 if !opts.unsafe_raw {
                     println!("{}", format_post_meta_header(p, false)?);
                 }
-                let raw = format!(
-                    "{} | {} | {}",
-                    p.id,
-                    p.title.as_deref().unwrap_or("(untitled)"),
-                    p.summary_glance
-                );
+                let raw = cmd_posts::format_post_view_plain_body(p);
                 if opts.unsafe_raw {
                     println!("{raw}");
                 } else {
                     println!("{}", frame_untrusted_field(&p.id, &raw)?);
                 }
             }
-            if page.has_more
-                && let Some(ref nc) = page.next_cursor
-            {
-                println!("has_more=true next_cursor={nc}");
+            if page.has_more || page.next_cursor.is_some() {
+                println!(
+                    "has_more={}{}",
+                    page.has_more,
+                    page.next_cursor
+                        .as_deref()
+                        .map(|c| format!(" next_cursor={c}"))
+                        .unwrap_or_default()
+                );
             }
         }
         return Ok(());

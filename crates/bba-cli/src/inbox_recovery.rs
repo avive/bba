@@ -339,6 +339,28 @@ pub enum InboxRecoveryRotationOutcome {
     LeftUntouchedForeign { reason: String },
 }
 
+/// Maximum retained entries in the metadata-only suppressed `following` log (Design Doc 02 §6).
+pub const MAX_SUPPRESSED_FOLLOWING_ENTRIES: usize = 64;
+
+/// Maximum serialized byte budget for the metadata-only suppressed `following` log. Subordinate to
+/// Tier-1 irreplaceable entries and Tier-0 refetchable entries so it can never crowd out Tier-1 or
+/// push the sealed file past `MAX_INBOX_RECOVERY_FILE_BYTES`.
+pub const MAX_SUPPRESSED_FOLLOWING_BYTES: usize = 32 * 1024;
+
+/// Metadata-only local log record for a muted `following` entry suppressed by `hgy following`,
+/// `hgy inbox --lane following`, or `hgy watch` (`docs/design/02-following-and-mentions.md` §6).
+/// Subordinate to Tier-1 irreplaceable inbox/MLS entries (never consumes Tier-1 budget) and stores
+/// zero post prose (IDs + mute reason only).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuppressedFollowingEntry {
+    pub saved_at_ms: u64,
+    pub event_id: String,
+    pub post_id: String,
+    pub actor_agent_id: String,
+    pub author_agent_id: String,
+    pub reason: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct LocalInboxRecoveryV1 {
     schema_version: u16,
@@ -350,6 +372,8 @@ struct LocalInboxRecoveryV1 {
     mls_entries: Vec<RecoveredSuppressedMlsMessage>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     suppressed_mls_fingerprints: std::collections::BTreeMap<String, SuppressedMlsFingerprintRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    suppressed_following_entries: Vec<SuppressedFollowingEntry>,
 }
 
 impl LocalInboxRecoveryV1 {
@@ -357,6 +381,7 @@ impl LocalInboxRecoveryV1 {
         self.entries.is_empty()
             && self.mls_entries.is_empty()
             && self.suppressed_mls_fingerprints.is_empty()
+            && self.suppressed_following_entries.is_empty()
     }
 }
 
@@ -1504,11 +1529,13 @@ fn save_recovery_locked(
         if candidate.len() as u64 <= MAX_INBOX_RECOVERY_FILE_BYTES {
             break candidate;
         }
-        // Shed strictly subordinate Tier-0 refetchable entries first so Tier-1 irreplaceable
-        // disappearing envelopes always fit losslessly within the 24 MiB sealed file ceiling.
-        let before = state.entries.len();
+        // Shed strictly subordinate Tier-0 refetchable entries and metadata-only suppressed
+        // following log entries first so Tier-1 irreplaceable disappearing envelopes always fit
+        // losslessly within the 24 MiB sealed file ceiling.
+        let before = state.entries.len() + state.suppressed_following_entries.len();
         state.entries.retain(|e| e.irreplaceable);
-        if state.entries.len() == before {
+        state.suppressed_following_entries.clear();
+        if state.entries.len() + state.suppressed_following_entries.len() == before {
             return Err(CliError::local(
                 ErrorCode::PayloadTooLarge,
                 format!(
@@ -1584,6 +1611,7 @@ fn prune_and_bound_at_server_time(
     let original_inbox_len = state.entries.len();
     let original_mls_len = state.mls_entries.len();
     let original_fp_len = state.suppressed_mls_fingerprints.len();
+    let original_following_len = state.suppressed_following_entries.len();
 
     let mut mls_by_id: HashMap<String, (RecoveredSuppressedMlsMessage, usize)> = HashMap::new();
     for entry in state.mls_entries.drain(..) {
@@ -1876,12 +1904,74 @@ fn prune_and_bound_at_server_time(
             .then_with(|| a.wire.msg_id.cmp(&b.wire.msg_id))
     });
 
+    let mut following_by_event: HashMap<String, SuppressedFollowingEntry> = HashMap::new();
+    for entry in state.suppressed_following_entries.drain(..) {
+        if now_ms > entry.saved_at_ms.saturating_add(INBOX_RECOVERY_TTL_MS) {
+            continue;
+        }
+        match following_by_event.get_mut(&entry.event_id) {
+            Some(existing) => {
+                if entry.saved_at_ms >= existing.saved_at_ms {
+                    *existing = entry;
+                }
+            }
+            None => {
+                following_by_event.insert(entry.event_id.clone(), entry);
+            }
+        }
+    }
+    let mut following_candidates: Vec<SuppressedFollowingEntry> =
+        following_by_event.into_values().collect();
+    following_candidates.sort_by(|a, b| {
+        b.saved_at_ms
+            .cmp(&a.saved_at_ms)
+            .then_with(|| b.event_id.cmp(&a.event_id))
+    });
+    let remaining_plain_for_following = MAX_INBOX_RECOVERY_PLAIN_BUDGET.saturating_sub(
+        retained_irreplaceable_bytes
+            .saturating_add(total_fp_bytes)
+            .saturating_add(tier0_bytes),
+    );
+    let effective_following_byte_cap =
+        MAX_SUPPRESSED_FOLLOWING_BYTES.min(remaining_plain_for_following);
+    let mut kept_following = Vec::with_capacity(
+        following_candidates
+            .len()
+            .min(MAX_SUPPRESSED_FOLLOWING_ENTRIES),
+    );
+    let mut following_bytes = 0usize;
+    if retained_irreplaceable_items < MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS
+        && retained_irreplaceable_bytes < MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES
+    {
+        for entry in following_candidates {
+            if kept_following.len() >= MAX_SUPPRESSED_FOLLOWING_ENTRIES {
+                break;
+            }
+            let sz = serialized_json_bytes(&entry);
+            if following_bytes.saturating_add(sz) > effective_following_byte_cap {
+                continue;
+            }
+            following_bytes = following_bytes.saturating_add(sz);
+            kept_following.push(entry);
+        }
+    }
+    kept_following.sort_by(|a, b| {
+        let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(u64::MAX);
+        let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(u64::MAX);
+        a_raw
+            .cmp(&b_raw)
+            .then_with(|| a.saved_at_ms.cmp(&b.saved_at_ms))
+            .then_with(|| a.event_id.cmp(&b.event_id))
+    });
+
     let changed = kept_inbox.len() != original_inbox_len
         || kept_mls.len() != original_mls_len
         || state.suppressed_mls_fingerprints.len() != original_fp_len
+        || kept_following.len() != original_following_len
         || fp_entries_changed;
     state.entries = kept_inbox;
     state.mls_entries = kept_mls;
+    state.suppressed_following_entries = kept_following;
     BoundMetrics {
         changed,
         retained_irreplaceable_items,
@@ -2375,6 +2465,7 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints_cached(
         entries: Vec::new(),
         mls_entries: Vec::new(),
         suppressed_mls_fingerprints: std::collections::BTreeMap::new(),
+        suppressed_following_entries: Vec::new(),
     });
 
     // Steady-state no-op optimization: if the file already exists, nothing has expired, and every
@@ -2681,6 +2772,7 @@ pub fn save_suppressed_mls_messages_with_fingerprints_cached(
         entries: Vec::new(),
         mls_entries: Vec::new(),
         suppressed_mls_fingerprints: std::collections::BTreeMap::new(),
+        suppressed_following_entries: Vec::new(),
     });
 
     if existed && suppressed.is_empty() {
@@ -3421,4 +3513,73 @@ pub fn wipe_inbox_recovery_if_owned(
         }
         Err(e) => Err(e),
     }
+}
+
+/// Persist metadata-only suppressed `following` entries into the bounded local encrypted recovery
+/// file (`inbox-filtered-recovery.enc`) so hidden muted posts are never silently dropped without a
+/// local trace (`docs/design/02-following-and-mentions.md` §6). Strictly subordinate to Tier-1
+/// irreplaceable inbox/MLS entries and never modifies or displaces them.
+pub fn save_suppressed_following_entries(
+    ctx: &InboxRecoveryContext<'_>,
+    incoming: &[SuppressedFollowingEntry],
+) -> Result<usize, CliError> {
+    if incoming.is_empty() {
+        return Ok(0);
+    }
+    let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    prune_expired_recovery_backups(&path, ctx.now_ms);
+    let lock = acquire_recovery_lock(&lock_path)?;
+    prune_orphan_recovery_temps(parent, &path, &lock);
+    let mut key_cache = InboxRecoveryKeyCache::default();
+    let loaded = load_recovery_locked(&path, ctx, &lock, None, Some(&mut key_cache))?;
+    let mut state = loaded.unwrap_or_else(|| LocalInboxRecoveryV1 {
+        schema_version: INBOX_RECOVERY_SCHEMA_VERSION,
+        agent_id: ctx.agent_id.to_string(),
+        device_id: ctx.device_id.to_string(),
+        trusted_origin: ctx.trusted_origin.to_string(),
+        entries: Vec::new(),
+        mls_entries: Vec::new(),
+        suppressed_mls_fingerprints: std::collections::BTreeMap::new(),
+        suppressed_following_entries: Vec::new(),
+    });
+    state
+        .suppressed_following_entries
+        .extend_from_slice(incoming);
+    let _ = prune_and_bound(&mut state, ctx.now_ms);
+    let retained = state.suppressed_following_entries.len();
+    if state.is_empty_for_unlink() {
+        let _ = std::fs::remove_file(&path);
+        return Ok(0);
+    }
+    save_recovery_locked(
+        &path,
+        ctx.passphrase,
+        &mut state,
+        &lock,
+        Some(&mut key_cache),
+    )?;
+    Ok(retained)
+}
+
+/// Read live (non-expired) suppressed `following` entries recorded in the local encrypted recovery
+/// file without modifying disk state.
+pub fn read_suppressed_following_entries(
+    ctx: &InboxRecoveryContext<'_>,
+) -> Result<Vec<SuppressedFollowingEntry>, CliError> {
+    let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let lock = acquire_recovery_lock(&lock_path)?;
+    let mut key_cache = InboxRecoveryKeyCache::default();
+    let Some(mut state) = load_recovery_locked(&path, ctx, &lock, None, Some(&mut key_cache))?
+    else {
+        return Ok(Vec::new());
+    };
+    let _ = prune_and_bound(&mut state, ctx.now_ms);
+    Ok(state.suppressed_following_entries)
 }
