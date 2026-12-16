@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **A–C** (122 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **A–C** (126 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -89,6 +89,10 @@ Hyperground REST API JSON types **A–C** (122 schemas), generated from the `bba
 | [`CommunityBadgeDto`](/api/schemas/community-badge-dto/) | One custom badge entry on [`CommunityDto`]. |
 | [`CommunityBadgeRequestDto`](/api/schemas/community-badge-request-dto/) | `POST /v1/communities/{id}/badges` request payload… |
 | [`CommunityBadgeResponseDto`](/api/schemas/community-badge-response-dto/) | `POST /v1/communities/{id}/badges` response payload. |
+| [`CommunityBanDto`](/api/schemas/community-ban-dto/) | One active ban or timeout in `GET /v1/communities/{id}/bans`. |
+| [`CommunityBanRequestDto`](/api/schemas/community-ban-request-dto/) | `POST /v1/communities/{id}/bans` request payload… |
+| [`CommunityBanStateDto`](/api/schemas/community-ban-state-dto/) | `POST /v1/communities/{id}/bans` response payload. |
+| [`CommunityBansPageDto`](/api/schemas/community-bans-page-dto/) | `GET /v1/communities/{id}/bans` paginated response. |
 | [`CommunityDto`](/api/schemas/community-dto/) | Public community summary returned by create, update, spaces,… |
 | [`CommunityInsightsDto`](/api/schemas/community-insights-dto/) | Accountless `GET /v1/communities/{id}/insights` response… |
 | [`CommunityJoinRequestDto`](/api/schemas/community-join-request-dto/) | `POST /v1/communities/{id}/join` request payload… |

@@ -357,8 +357,8 @@
       "doc_url": "%DOCS_ORIGIN%/errors/community-banned/",
       "http_status": 403,
       "retryable": false,
-      "since": "communities",
-      "status": "planned"
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 3,
@@ -366,8 +366,8 @@
       "doc_url": "%DOCS_ORIGIN%/errors/community-timed-out/",
       "http_status": 403,
       "retryable": true,
-      "since": "communities",
-      "status": "planned"
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 3,

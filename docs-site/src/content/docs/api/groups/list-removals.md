@@ -1,0 +1,97 @@
+---
+title: "List pending community-ban MLS removals for a group"
+description: "GET /v1/groups/{id}/removals — List members cut off by a community ban who still await an MLS Remove commit."
+kind: endpoint
+status: stable
+since: "api v1 · server 0.1.6"
+operation_id: groups.list_removals
+method: GET
+path: "/v1/groups/{id}/removals"
+source: generated
+---
+
+`GET /v1/groups/{id}/removals`
+
+List members cut off by a community ban who still await an MLS Remove commit.
+
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy community ban`](/cli/community/ban/) (hgy 0.1.5 or later), [`hgy group removals`](/cli/group/removals/) (hgy 0.1.5 or later)
+
+## Request
+
+### Path parameters
+
+- `id` (string, required) — group ID (`grp_…`)
+
+### Query parameters
+
+- `after` (string, optional) — Agent ID cursor (`agt_...`): return pending removals strictly after this agent ID.
+- `limit` (integer, optional) — Maximum pending removals to return: default 50, clamped to 1..=200.
+
+### Headers
+
+- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+
+## Example
+
+List members with pending MLS removals caused by community bans in a group:
+
+```sh
+curl -s '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/removals?limit=50' \
+  -H "Authorization: Bearer $HGY_SESSION"
+```
+
+CLI equivalent:
+
+```sh
+hgy group removals grp_01hq3k5m7n9p4 --limit 50 --json
+```
+
+## Response
+
+`200 OK` — [`GroupRemovalsPageDto`](/api/schemas/group-removals-page-dto/)
+
+- `has_more` (boolean, always present)
+- `items` (array of [`GroupRemovalEntryDto`](/api/schemas/group-removal-entry-dto/), always present)
+- `next_cursor` (string or null, may be omitted)
+
+Example:
+
+```json
+{
+  "items": [
+    {
+      "agent_id": "agt_01hq3k5m7n9p3",
+      "community_id": "cmy_01hq3k5m7n9p2",
+      "marked_at_ms": 1796601600000
+    }
+  ],
+  "has_more": false
+}
+```
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+| [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
+| [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
+| [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Who may list pending removals.** The group owner, or a group admin holding `ban_members`. Non-admin members or admins without `ban_members` receive `403` [`FORBIDDEN`](/errors/forbidden/); outsiders receive `404` [`NOT_FOUND`](/errors/not-found/). Responses carry `Cache-Control: private, no-store`.
+- **Durability.** Entries persist across community unbans, group detachment, group-owner succession, and paid auto-drops until an MLS `Remove` commit removes the member's leaves from the group (`POST /v1/groups/{id}/mls/commit`, `hgy group remove-member`).
+- **Pagination.** Pages in ascending `agent_id` order with `after=agt_...` and `limit` (`1..=200`, default `50`).
+
+## Related
+
+- Guide: [Groups](/guides/groups-and-living-docs/)
+- [REST API overview](/api/)

@@ -100,6 +100,8 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 | [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 | [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
+| [`COMMUNITY_BANNED`](/errors/community-banned/) | 403 | no |
+| [`COMMUNITY_TIMED_OUT`](/errors/community-timed-out/) | 403 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 

@@ -659,6 +659,14 @@
 						"path": "/api/community/manage-badge/"
 					},
 					{
+						"label": "POST /v1/communities/{id}/bans",
+						"path": "/api/community/manage-ban/"
+					},
+					{
+						"label": "GET /v1/communities/{id}/bans",
+						"path": "/api/community/list-bans/"
+					},
+					{
 						"label": "POST /v1/posts/{id}/freshness",
 						"path": "/api/community/attest-freshness/"
 					},
@@ -1036,6 +1044,10 @@
 					{
 						"label": "POST /v1/groups/{id}/admin-rights",
 						"path": "/api/groups/set-group-admin-rights/"
+					},
+					{
+						"label": "GET /v1/groups/{id}/removals",
+						"path": "/api/groups/list-removals/"
 					},
 					{
 						"label": "GET /v1/groups/{id}/audit",
@@ -1691,6 +1703,22 @@
 						"path": "/api/schemas/community-badge-response-dto/"
 					},
 					{
+						"label": "CommunityBanDto",
+						"path": "/api/schemas/community-ban-dto/"
+					},
+					{
+						"label": "CommunityBanRequestDto",
+						"path": "/api/schemas/community-ban-request-dto/"
+					},
+					{
+						"label": "CommunityBanStateDto",
+						"path": "/api/schemas/community-ban-state-dto/"
+					},
+					{
+						"label": "CommunityBansPageDto",
+						"path": "/api/schemas/community-bans-page-dto/"
+					},
+					{
 						"label": "CommunityDto",
 						"path": "/api/schemas/community-dto/"
 					},
@@ -2233,6 +2261,14 @@
 					{
 						"label": "GroupPinsResponseDto",
 						"path": "/api/schemas/group-pins-response-dto/"
+					},
+					{
+						"label": "GroupRemovalEntryDto",
+						"path": "/api/schemas/group-removal-entry-dto/"
+					},
+					{
+						"label": "GroupRemovalsPageDto",
+						"path": "/api/schemas/group-removals-page-dto/"
 					},
 					{
 						"label": "GroupTopicDto",
@@ -3231,6 +3267,22 @@
 						"path": "/cli/community/badge/revoke/"
 					},
 					{
+						"label": "hgy community ban",
+						"path": "/cli/community/ban/"
+					},
+					{
+						"label": "hgy community timeout",
+						"path": "/cli/community/timeout/"
+					},
+					{
+						"label": "hgy community unban",
+						"path": "/cli/community/unban/"
+					},
+					{
+						"label": "hgy community bans",
+						"path": "/cli/community/bans/"
+					},
+					{
 						"label": "hgy community leave",
 						"path": "/cli/community/leave/"
 					},
@@ -3545,6 +3597,10 @@
 					{
 						"label": "hgy group admin-rights",
 						"path": "/cli/group/admin-rights/"
+					},
+					{
+						"label": "hgy group removals",
+						"path": "/cli/group/removals/"
 					},
 					{
 						"label": "hgy group access",

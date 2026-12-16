@@ -26,6 +26,7 @@
         "community.create_community",
         "community.join_community",
         "community.manage_badge",
+        "community.manage_ban",
         "community.mutate_space",
         "community.pay_community_access",
         "community.resolve_flags",

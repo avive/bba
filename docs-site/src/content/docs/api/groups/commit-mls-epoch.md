@@ -14,7 +14,7 @@ source: generated
 
 Advance the channel's MLS epoch.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group add-member`](/cli/group/add-member/) (hgy 0.1.5 or later), [`hgy group remove-member`](/cli/group/remove-member/) (hgy 0.1.5 or later), [`hgy social stream evict-pending`](/cli/social/stream/evict-pending/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community ban`](/cli/community/ban/) (hgy 0.1.5 or later), [`hgy group add-member`](/cli/group/add-member/) (hgy 0.1.5 or later), [`hgy group remove-member`](/cli/group/remove-member/) (hgy 0.1.5 or later), [`hgy social stream evict-pending`](/cli/social/stream/evict-pending/) (hgy 0.1.5 or later)
 
 ## Request
 

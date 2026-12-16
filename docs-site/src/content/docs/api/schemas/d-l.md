@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **D–L** (125 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **D–L** (127 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -103,6 +103,8 @@ Hyperground REST API JSON types **D–L** (125 schemas), generated from the `bba
 | [`GroupPayMode`](/api/schemas/group-pay-mode/) | Payment admission mode for a private channel… |
 | [`GroupPinItemDto`](/api/schemas/group-pin-item-dto/) | One pinned message pointer returned by… |
 | [`GroupPinsResponseDto`](/api/schemas/group-pins-response-dto/) | Response from `GET /v1/groups/{id}/pins` and… |
+| [`GroupRemovalEntryDto`](/api/schemas/group-removal-entry-dto/) | One pending MLS removal entry in `GET /v1/groups/{id}/removals`. |
+| [`GroupRemovalsPageDto`](/api/schemas/group-removals-page-dto/) | `GET /v1/groups/{id}/removals` paginated response. |
 | [`GroupTopicDto`](/api/schemas/group-topic-dto/) | Public wire representation of a server-side private-room topic… |
 | [`GroupsHintEventDto`](/api/schemas/groups-hint-event-dto/) | Payload for an SSE `event: groups` or WebSocket… |
 | [`HealthResponseDto`](/api/schemas/health-response-dto/) | `GET /health`: the process is up and its actor handles are… |

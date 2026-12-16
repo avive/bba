@@ -54,8 +54,8 @@ Sent as a JSON string, one of:
 - `STALE_VERSION`
 - `NONCE_REPLAYED`
 - `OPERATION_PENDING`
-- `COMMUNITY_BANNED` *(planned · communities)*
-- `COMMUNITY_TIMED_OUT` *(planned · communities)*
+- `COMMUNITY_BANNED`
+- `COMMUNITY_TIMED_OUT`
 - `BLOCKED`
 - `LIMIT_REACHED`
 - `NAME_UNAVAILABLE`

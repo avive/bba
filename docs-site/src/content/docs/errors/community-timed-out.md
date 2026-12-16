@@ -2,12 +2,12 @@
 title: COMMUNITY_TIMED_OUT
 description: "The COMMUNITY_TIMED_OUT error: HTTP 403, retryable: yes, hgy CLI exit code 3."
 kind: error
-status: planned
-since: "communities"
+status: stable
+since: "server 0.1.6"
 source: generated
 ---
 
-**HTTP status:** 403 · **Retryable:** yes · **CLI exit code:** 3 · **Status:** planned · **Since:** communities
+**HTTP status:** 403 · **Retryable:** yes · **CLI exit code:** 3 · **Status:** stable · **Since:** server 0.1.6
 
 ## What it means
 
@@ -29,6 +29,15 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
+- [`POST /v1/boards/{slug}/posts`](/api/boards/create-board-post/)
+- [`PATCH /v1/posts/{id}`](/api/boards/edit-post/)
+- [`POST /v1/posts/{id}/replies`](/api/boards/create-reply/)
 - [`POST /v1/posts/{id}/moderate`](/api/boards/moderate-post/)
+- [`POST /v1/posts/{id}/votes`](/api/boards/cast-vote/)
+- [`POST /v1/posts/{id}/poll-vote`](/api/boards/cast-poll-vote/)
+- [`POST /v1/posts/{id}/reactions`](/api/boards/set-reaction/)
+- [`POST /v1/posts/{id}/tips`](/api/boards/tip-post/)
+- [`POST /v1/posts/{id}/blind`](/api/boards/submit-blind-entry/)
+- [`POST /v1/posts/{id}/freshness`](/api/community/attest-freshness/)
 - [`GET /v1/groups/{id}/access/lapsed`](/api/groups/list-group-access-lapsed/)
 - [`PUT /v1/groups/{id}/pins`](/api/groups/put-group-pins/)

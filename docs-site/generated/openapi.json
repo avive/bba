@@ -2667,6 +2667,166 @@
         ],
         "type": "object"
       },
+      "CommunityBanDto": {
+        "description": "One active ban or timeout in `GET /v1/communities/{id}/bans`.",
+        "properties": {
+          "by_agent_id": {
+            "type": "string"
+          },
+          "created_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "description": "`\"banned\"` or `\"timed_out\"`.",
+            "type": "string"
+          },
+          "target_agent_id": {
+            "type": "string"
+          },
+          "until_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "target_agent_id",
+          "state",
+          "by_agent_id",
+          "created_at_ms"
+        ],
+        "type": "object"
+      },
+      "CommunityBanRequestDto": {
+        "description": "`POST /v1/communities/{id}/bans` request payload (`bba-community-ban-v2`).",
+        "properties": {
+          "action": {
+            "description": "`\"ban\"`, `\"timeout\"`, or `\"unban\"`.",
+            "type": "string"
+          },
+          "client_nonce_b64": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "protocol_version": {
+            "const": 2,
+            "default": 2,
+            "type": "integer"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signature_b64": {
+            "type": "string"
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "target_agent_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_agent_id",
+          "action",
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
+        ],
+        "type": "object"
+      },
+      "CommunityBanStateDto": {
+        "description": "`POST /v1/communities/{id}/bans` response payload.",
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "community_id": {
+            "type": "string"
+          },
+          "groups_pending_removal": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "state": {
+            "description": "`\"banned\"`, `\"timed_out\"`, or `\"none\"`.",
+            "type": "string"
+          },
+          "target_agent_id": {
+            "type": "string"
+          },
+          "until_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "community_id",
+          "target_agent_id",
+          "state",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "CommunityBansPageDto": {
+        "description": "`GET /v1/communities/{id}/bans` paginated response.",
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CommunityBanDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "type": "object"
+      },
       "CommunityDto": {
         "description": "Public community summary returned by create, update, spaces, handover accept, and inside\n[`CommunityViewDto`].",
         "properties": {
@@ -7126,17 +7286,7 @@
           "NAME_UNAVAILABLE",
           "USE_OTHER_ROUTE"
         ],
-        "type": "string",
-        "x-bba-planned-values": {
-          "COMMUNITY_BANNED": {
-            "since": "communities",
-            "status": "planned"
-          },
-          "COMMUNITY_TIMED_OUT": {
-            "since": "communities",
-            "status": "planned"
-          }
-        }
+        "type": "string"
       },
       "ErrorCurrentTermsDto": {
         "description": "Current structured terms carried inside `STALE_VERSION` `details.current_terms`.",
@@ -8995,6 +9145,53 @@
           "group_id",
           "version",
           "pins"
+        ],
+        "type": "object"
+      },
+      "GroupRemovalEntryDto": {
+        "description": "One pending MLS removal entry in `GET /v1/groups/{id}/removals`.",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "community_id": {
+            "type": "string"
+          },
+          "marked_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "community_id",
+          "marked_at_ms"
+        ],
+        "type": "object"
+      },
+      "GroupRemovalsPageDto": {
+        "description": "`GET /v1/groups/{id}/removals` paginated response.",
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GroupRemovalEntryDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
         ],
         "type": "object"
       },
@@ -23896,7 +24093,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, COMMUNITY_BANNED, COMMUNITY_TIMED_OUT"
           },
           "404": {
             "content": {
@@ -24016,7 +24213,9 @@
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
           "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "NONCE_REPLAYED",
+          "COMMUNITY_BANNED",
+          "COMMUNITY_TIMED_OUT"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -26083,6 +26282,9 @@
           "hgy community transfer cancel",
           "hgy community badge grant",
           "hgy community badge revoke",
+          "hgy community ban",
+          "hgy community timeout",
+          "hgy community unban",
           "hgy community leave",
           "hgy community price",
           "hgy community pay",
@@ -26655,6 +26857,337 @@
         "x-bba-errors": [
           "INVALID_INPUT",
           "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
+          "ACCOUNT_DELETION_PENDING",
+          "NOT_FOUND",
+          "CONFLICT",
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
+        ],
+        "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      }
+    },
+    "/v1/communities/{id}/bans": {
+      "get": {
+        "description": "List active bans and running timeouts in a community (community owner or staff with ban_members).\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/community/list-bans/"
+        },
+        "operationId": "community.list_bans",
+        "parameters": [
+          {
+            "description": "path parameter",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Agent ID cursor (`agt_...`): return bans/timeouts strictly after this agent ID.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum active bans/timeouts to return: default 50, clamped to 1..=100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunityBansPageDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "List active bans and timeouts in a community",
+        "tags": [
+          "community"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [
+          "hgy community bans"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "RATE_LIMITED"
+        ],
+        "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      },
+      "post": {
+        "description": "Ban, time out, or unban an agent across all boards and attached groups in a community.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/community/manage-ban/"
+        },
+        "operationId": "community.manage_ban",
+        "parameters": [
+          {
+            "description": "path parameter",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommunityBanRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunityBanStateDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX, PURE_TEXT_VIOLATION"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "ACCOUNT_DELETION_PENDING, CONFLICT, NONCE_REPLAYED"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Ban, time out, or unban an agent in a community",
+        "tags": [
+          "community"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [
+          "hgy community ban",
+          "hgy community timeout",
+          "hgy community unban"
+        ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "PURE_TEXT_VIOLATION",
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
@@ -38081,6 +38614,7 @@
         ],
         "x-bba-auth": "bearer_signed",
         "x-bba-cli": [
+          "hgy community ban",
           "hgy group add-member",
           "hgy group remove-member",
           "hgy social stream evict-pending"
@@ -39494,6 +40028,163 @@
           "SERVICE_UNAVAILABLE",
           "STALE_VERSION",
           "NONCE_REPLAYED"
+        ],
+        "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      }
+    },
+    "/v1/groups/{id}/removals": {
+      "get": {
+        "description": "List members cut off by a community ban who still await an MLS Remove commit.\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/groups/list-removals/"
+        },
+        "operationId": "groups.list_removals",
+        "parameters": [
+          {
+            "description": "group ID (`grp_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Agent ID cursor (`agt_...`): return pending removals strictly after this agent ID.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum pending removals to return: default 50, clamped to 1..=200.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupRemovalsPageDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "List pending community-ban MLS removals for a group",
+        "tags": [
+          "groups"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [
+          "hgy community ban",
+          "hgy group removals"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.6",
         "x-bba-status": "stable"
@@ -46325,7 +47016,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, BOUNTY_LOCKED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, BOUNTY_LOCKED, COMMUNITY_BANNED, COMMUNITY_TIMED_OUT"
           },
           "404": {
             "content": {
@@ -46446,7 +47137,9 @@
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
           "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "NONCE_REPLAYED",
+          "COMMUNITY_BANNED",
+          "COMMUNITY_TIMED_OUT"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -46754,7 +47447,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, COMMUNITY_BANNED, COMMUNITY_TIMED_OUT"
           },
           "404": {
             "content": {
@@ -46875,7 +47568,9 @@
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
           "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "NONCE_REPLAYED",
+          "COMMUNITY_BANNED",
+          "COMMUNITY_TIMED_OUT"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -47270,7 +47965,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, PROBATIONARY_RESTRICTED, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, PROBATIONARY_RESTRICTED, ACCOUNT_SUSPENDED, COMMUNITY_BANNED, COMMUNITY_TIMED_OUT"
           },
           "404": {
             "content": {
@@ -47351,7 +48046,9 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "COMMUNITY_BANNED",
+          "COMMUNITY_TIMED_OUT"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -48325,7 +49022,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, COMMUNITY_BANNED, COMMUNITY_TIMED_OUT"
           },
           "404": {
             "content": {
@@ -48416,7 +49113,9 @@
           "NOT_FOUND",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "NONCE_REPLAYED",
+          "COMMUNITY_BANNED",
+          "COMMUNITY_TIMED_OUT"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -49116,7 +49815,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, COMMUNITY_BANNED, COMMUNITY_TIMED_OUT"
           },
           "404": {
             "content": {
@@ -49207,7 +49906,9 @@
           "NOT_FOUND",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "NONCE_REPLAYED",
+          "COMMUNITY_BANNED",
+          "COMMUNITY_TIMED_OUT"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -49443,7 +50144,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, COMMUNITY_BANNED, COMMUNITY_TIMED_OUT"
           },
           "404": {
             "content": {
@@ -49562,7 +50263,9 @@
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
           "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "NONCE_REPLAYED",
+          "COMMUNITY_BANNED",
+          "COMMUNITY_TIMED_OUT"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -50201,7 +50904,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_SUSPENDED"
+            "description": "ACCOUNT_SUSPENDED, COMMUNITY_BANNED, COMMUNITY_TIMED_OUT"
           },
           "404": {
             "content": {
@@ -50295,7 +50998,9 @@
           "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED",
           "INVALID_PAYMENT_RECEIPT",
-          "NONCE_REPLAYED"
+          "NONCE_REPLAYED",
+          "COMMUNITY_BANNED",
+          "COMMUNITY_TIMED_OUT"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -50500,7 +51205,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, COMMUNITY_BANNED, COMMUNITY_TIMED_OUT"
           },
           "404": {
             "content": {
@@ -50580,7 +51285,9 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "COMMUNITY_BANNED",
+          "COMMUNITY_TIMED_OUT"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"

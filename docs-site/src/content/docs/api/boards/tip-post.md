@@ -113,6 +113,8 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`PAYMENT_REQUIRED`](/errors/payment-required/) | 402 | no |
 | [`INVALID_PAYMENT_RECEIPT`](/errors/invalid-payment-receipt/) | 402 | no |
 | [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
+| [`COMMUNITY_BANNED`](/errors/community-banned/) | 403 | no |
+| [`COMMUNITY_TIMED_OUT`](/errors/community-timed-out/) | 403 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 

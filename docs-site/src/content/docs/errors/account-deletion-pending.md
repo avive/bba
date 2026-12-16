@@ -43,6 +43,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/communities/{id}/spaces`](/api/community/mutate-space/)
 - [`POST /v1/communities/{id}/transfer`](/api/community/transfer/)
 - [`POST /v1/communities/{id}/badges`](/api/community/manage-badge/)
+- [`POST /v1/communities/{id}/bans`](/api/community/manage-ban/)
 - [`POST /v1/groups/{id}/admin-rights`](/api/groups/set-group-admin-rights/)
 - [`POST /v1/following/boards`](/api/social/follow-board/)
 - [`POST /v1/items`](/api/market/create-item/)
