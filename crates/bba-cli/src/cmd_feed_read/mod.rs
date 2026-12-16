@@ -226,8 +226,14 @@ enum PublicPageFetchOutcome {
 }
 
 /// Fetch one public `GET /v1/posts` page accountlessly, retrying with owner Bearer auth strictly
-/// for `FeedSourceKind::List` on an accountless miss (private list). Debits `pages_remaining`
-/// once per HTTP request so a private-list retry never exceeds the 64-page ceiling.
+/// for `FeedSourceKind::List` on an accountless miss (private list). Once `use_auth` latches
+/// `true` for the current list source, subsequent pages on that same source send Bearer auth
+/// directly instead of wasting a doomed unauthenticated request. Debits `pages_remaining` once
+/// per HTTP request so a private-list retry never exceeds the 64-page ceiling.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "public feed page fetch takes HTTP client, keystore auth state, source kind/auth latch, path, and shared page budget"
+)]
 async fn fetch_feed_public_page(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -235,12 +241,19 @@ async fn fetch_feed_public_page(
     pass: &[u8],
     kind: FeedSourceKind,
     path: &str,
+    use_auth: &mut bool,
     pages_remaining: &mut usize,
 ) -> Result<PublicPageFetchOutcome, CliError> {
     if *pages_remaining == 0 {
         return Ok(PublicPageFetchOutcome::BudgetExhausted);
     }
     *pages_remaining -= 1;
+    if *use_auth {
+        return client
+            .authed_get_json::<PostPageDto>(path, ks, &opts.keystore_path, pass)
+            .await
+            .map(PublicPageFetchOutcome::Page);
+    }
     match client.get_json::<PostPageDto>(path, None).await {
         Ok(page) => Ok(PublicPageFetchOutcome::Page(page)),
         Err(err)
@@ -255,6 +268,7 @@ async fn fetch_feed_public_page(
                 return Ok(PublicPageFetchOutcome::BudgetExhausted);
             }
             *pages_remaining -= 1;
+            *use_auth = true;
             client
                 .authed_get_json::<PostPageDto>(path, ks, &opts.keystore_path, pass)
                 .await
@@ -489,6 +503,7 @@ pub(crate) async fn cmd_feed_read(
                 tier,
                 mode,
             });
+            let mut list_use_auth = false;
             let page = match fetch_feed_public_page(
                 &client,
                 &mut ks,
@@ -496,6 +511,7 @@ pub(crate) async fn cmd_feed_read(
                 pass,
                 src.kind,
                 &path,
+                &mut list_use_auth,
                 &mut public_pages_remaining,
             )
             .await
@@ -564,6 +580,7 @@ pub(crate) async fn cmd_feed_read(
             let mut deferred_budget = false;
             let mut hit_rl_mid = false;
             let mut skipped_fault: Option<(String, Option<String>)> = None;
+            let mut list_use_auth = false;
 
             for page_n in 0..MAX_PAGES_PER_SOURCE {
                 if public_pages_remaining == 0 {
@@ -595,6 +612,7 @@ pub(crate) async fn cmd_feed_read(
                     pass,
                     src.kind,
                     &path,
+                    &mut list_use_auth,
                     &mut public_pages_remaining,
                 )
                 .await

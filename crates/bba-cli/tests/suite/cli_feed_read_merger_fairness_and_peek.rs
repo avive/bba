@@ -4100,3 +4100,410 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn feed_read_private_list_skips_page2_unauthed_retry_and_enforces_64_page_ceiling()
+-> TestResult {
+    let dir = temp_dir("priv-list-budget")?;
+    let pass = "feed-priv-list-budget-pass";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let agt_self = format_typed_id(IdKind::Agent, 5901);
+    let dev_self = format_typed_id(IdKind::Device, 5902);
+    let agt_author = format_typed_id(IdKind::Agent, 5903);
+    let brd_pub = format_typed_id(IdKind::Board, 5910);
+    let cmy_id = format_typed_id(IdKind::Community, 5920);
+
+    // 24 sources (`<= MAX_SOURCES_PER_FEED = 32`) ordered strictly by ascending `read_at`:
+    // - Source 0: private list (2 pages) -> 1 unauthed 404 + 2 authed 200 = 3 requests (proves
+    //   page 2 skips the doomed unauthenticated request).
+    // - Source 1: public board (1 page) -> 1 unauthed 200 = 1 request (proves Bearer latch stays
+    //   strictly scoped per source and never leaks onto subsequent public sources). Total = 4.
+    // - Sources 2..=20: 19 private lists (2 pages each) -> 19 * 3 = 57 requests. Total = 61.
+    // - Source 21: private list (1 page) -> 1 unauthed 404 + 1 authed 200 = 2 requests. Total = 63
+    //   (`public_pages_remaining = 1`).
+    // - Source 22: private list (1 page) -> unauthed 404 takes request #64 (`remaining = 0`),
+    //   Bearer retry returns `BudgetExhausted` without sending a 65th request -> `deferred`
+    //   (`budget_exhausted`). Total = 64.
+    // - Source 23: private list (1 page) -> `remaining == 0` immediately -> `deferred`
+    //   (`budget_exhausted`), 0 requests. Total = 64.
+    let mut sources: Vec<FeedSourceV1> = Vec::with_capacity(24);
+    let mut two_page_lists: BTreeMap<String, usize> = BTreeMap::new();
+    let mut one_page_lists: BTreeMap<String, usize> = BTreeMap::new();
+
+    for idx in 0..24usize {
+        let sid = format!("{:016x}", 0xa000u64 + idx as u64);
+        let read_at = 100 + idx as u64;
+        if idx == 1 {
+            sources.push(make_source(
+                &sid,
+                FeedSourceKind::Board,
+                &brd_pub,
+                "100",
+                read_at,
+            ));
+        } else {
+            let lst_id = format_typed_id(IdKind::List, 6000 + idx as u64);
+            if idx <= 20 {
+                two_page_lists.insert(lst_id.clone(), idx);
+            } else {
+                one_page_lists.insert(lst_id.clone(), idx);
+            }
+            sources.push(make_source(
+                &sid,
+                FeedSourceKind::List,
+                &lst_id,
+                "100",
+                read_at,
+            ));
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+
+    let ks_path = dir.join("keystore.json");
+    let mls_path = dir.join("mls-state.enc");
+    let mut ks =
+        LocalKeystoreState::generate("feed-priv-list-budget").map_err(std::io::Error::other)?;
+    ks.agent_id = Some(agt_self.clone());
+    ks.device_id = Some(dev_self.clone());
+    ks.bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "e".repeat(64)),
+        now_ms() + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &ks).map_err(std::io::Error::other)?;
+
+    let mut doc = NamedFeedsDocV1::default();
+    doc.feeds.push(NamedFeedV1 {
+        id: "abcdef0123456789".to_string(),
+        name: "priv-budget".to_string(),
+        sources,
+        extra: BTreeMap::new(),
+    });
+    let feeds_plain = doc.encode_padded_bytes()?;
+    let initial_feeds_slot = seal_slot(&ks, &agt_self, &dev_self, "feeds", 1, &feeds_plain)?;
+
+    let root_pk = ks
+        .root_identity()
+        .map(|id| id.public_key_bytes().to_vec())
+        .unwrap_or_default();
+    let dev_pk = ks
+        .device_signer()
+        .map(|id| id.public_key_bytes().to_vec())
+        .unwrap_or_default();
+    let keys_resp = serde_json::to_vec(&AgentDeviceKeysDto {
+        agent_id: agt_self.clone(),
+        root_pubkey_b64: b64_encode(&root_pk),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: dev_self.clone(),
+            signing_pubkey_b64: b64_encode(&dev_pk),
+            hpke_suite: ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    })?;
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    let srv_agt_self = agt_self.clone();
+    let srv_agt_author = agt_author.clone();
+    let srv_brd_pub = brd_pub.clone();
+    let srv_cmy_id = cmy_id.clone();
+    let evt_100 = format_typed_id(IdKind::Event, 100);
+    let srv_two_page_lists = two_page_lists.clone();
+    let srv_one_page_lists = one_page_lists.clone();
+
+    tasks.spawn(async move {
+        let mut feeds_slot = initial_feeds_slot;
+        let mut posts_reqs: Vec<(String, bool)> = Vec::new();
+        loop {
+            let mut stream = tokio::select! {
+                _ = &mut stop_rx => break,
+                acc = listener.accept() => match acc {
+                    Ok((s, _)) => s,
+                    Err(_) => break,
+                }
+            };
+            let Some((method, target, has_auth, body)) = read_http(&mut stream).await else {
+                continue;
+            };
+            let (status, resp) = if method == "GET" && target == "/v1/state/feeds" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&feeds_slot).unwrap_or_default(),
+                )
+            } else if method == "PUT" && target == "/v1/state/feeds" {
+                let req: PutEncryptedPersonalStateDto =
+                    serde_json::from_slice(&body).expect("PutEncryptedPersonalStateDto");
+                let ver = feeds_slot.version + 1;
+                feeds_slot = PersonalStateViewDto {
+                    protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                    signature_suite: CipherSuiteId::MlDsa87,
+                    cipher_suite: req.cipher_suite,
+                    encapsulated_key_b64: req.encapsulated_key_b64,
+                    ciphertext_b64: req.ciphertext_b64,
+                    version: ver,
+                    expected_version: ver,
+                };
+                (
+                    "200 OK",
+                    serde_json::to_vec(&PutPersonalStateResponseDto {
+                        slot: "feeds".to_string(),
+                        version: ver,
+                        stored: true,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && target == "/v1/state/mutes" {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "no mutes"))
+                        .unwrap_or_default(),
+                )
+            } else if method == "GET" && target == format!("/v1/agents/{srv_agt_self}/keys") {
+                ("200 OK", keys_resp.clone())
+            } else if method == "GET" && target.starts_with("/v1/posts?") {
+                posts_reqs.push((target.clone(), has_auth));
+                if target.contains(&format!("id={srv_brd_pub}")) {
+                    let item = make_post_item(
+                        110,
+                        110,
+                        &srv_agt_author,
+                        &srv_brd_pub,
+                        &srv_cmy_id,
+                        "Public Board",
+                        "public board post",
+                    );
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&PostPageDto {
+                            items: vec![item],
+                            has_more: false,
+                            next_cursor: None,
+                        })
+                        .unwrap_or_default(),
+                    )
+                } else if let Some((lst_id, idx)) = srv_two_page_lists
+                    .iter()
+                    .find(|(id, _)| target.contains(&format!("id={id}")))
+                {
+                    if !has_auth {
+                        (
+                            "404 Not Found",
+                            serde_json::to_vec(&ApiErrorBody::new(
+                                ErrorCode::NotFound,
+                                format!("private list {lst_id} requires auth"),
+                            ))
+                            .unwrap_or_default(),
+                        )
+                    } else if target.contains(&format!("after={evt_100}")) {
+                        let p1_evt = 200 + (*idx as u64) * 10;
+                        let item = make_post_item(
+                            p1_evt,
+                            p1_evt,
+                            &srv_agt_author,
+                            &srv_brd_pub,
+                            &srv_cmy_id,
+                            &format!("List {idx} p1"),
+                            &format!("list {idx} page 1"),
+                        );
+                        (
+                            "200 OK",
+                            serde_json::to_vec(&PostPageDto {
+                                items: vec![item],
+                                has_more: true,
+                                next_cursor: Some(format_typed_id(IdKind::Event, p1_evt)),
+                            })
+                            .unwrap_or_default(),
+                        )
+                    } else {
+                        let p2_evt = 201 + (*idx as u64) * 10;
+                        let item = make_post_item(
+                            p2_evt,
+                            p2_evt,
+                            &srv_agt_author,
+                            &srv_brd_pub,
+                            &srv_cmy_id,
+                            &format!("List {idx} p2"),
+                            &format!("list {idx} page 2"),
+                        );
+                        (
+                            "200 OK",
+                            serde_json::to_vec(&PostPageDto {
+                                items: vec![item],
+                                has_more: false,
+                                next_cursor: None,
+                            })
+                            .unwrap_or_default(),
+                        )
+                    }
+                } else if let Some((lst_id, idx)) = srv_one_page_lists
+                    .iter()
+                    .find(|(id, _)| target.contains(&format!("id={id}")))
+                {
+                    if !has_auth {
+                        (
+                            "404 Not Found",
+                            serde_json::to_vec(&ApiErrorBody::new(
+                                ErrorCode::NotFound,
+                                format!("private list {lst_id} requires auth"),
+                            ))
+                            .unwrap_or_default(),
+                        )
+                    } else {
+                        let p1_evt = 200 + (*idx as u64) * 10;
+                        let item = make_post_item(
+                            p1_evt,
+                            p1_evt,
+                            &srv_agt_author,
+                            &srv_brd_pub,
+                            &srv_cmy_id,
+                            &format!("List {idx} p1"),
+                            &format!("list {idx} single page"),
+                        );
+                        (
+                            "200 OK",
+                            serde_json::to_vec(&PostPageDto {
+                                items: vec![item],
+                                has_more: false,
+                                next_cursor: None,
+                            })
+                            .unwrap_or_default(),
+                        )
+                    }
+                } else {
+                    (
+                        "404 Not Found",
+                        serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "unknown"))
+                            .unwrap_or_default(),
+                    )
+                }
+            } else {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "unhandled"))
+                        .unwrap_or_default(),
+                )
+            };
+            write_http(&mut stream, status, &resp).await;
+        }
+        posts_reqs
+    });
+
+    let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env("HOME", &dir)
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .env("HGY_ALLOW_INSECURE_HTTP", "1")
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--mls-state",
+            mls_path.to_str().unwrap(),
+            "feed",
+            "read",
+            "priv-budget",
+            "--limit",
+            "200",
+            "--json",
+        ])
+        .output()
+        .await?;
+    assert!(
+        out.status.success(),
+        "feed read failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let val: Value = serde_json::from_slice(&out.stdout)?;
+    let _ = stop_tx.send(());
+    let posts_reqs = tasks.join_next().await.expect("server task")?;
+
+    // Total `/v1/posts` HTTP requests MUST stay strictly at `MAX_FEED_READ_TOTAL_PAGES` (64).
+    assert_eq!(
+        posts_reqs.len(),
+        64,
+        "expected exactly 64 /v1/posts HTTP requests across private-list retries, got {}",
+        posts_reqs.len()
+    );
+
+    // Source 0 (2-page private list) MUST make exactly 3 requests: 1 unauthed 404 + 2 authed 200
+    // (skipping the doomed unauthed request on page 2).
+    let lst0_id = format_typed_id(IdKind::List, 6000);
+    let lst0_reqs: Vec<bool> = posts_reqs
+        .iter()
+        .filter(|(t, _)| t.contains(&format!("id={lst0_id}")))
+        .map(|(_, auth)| *auth)
+        .collect();
+    assert_eq!(
+        lst0_reqs,
+        vec![false, true, true],
+        "2-page private list must skip unauthed probe on page 2: {lst0_reqs:?}"
+    );
+
+    // Source 1 (public board right after private list 0) MUST remain accountless (`[false]`).
+    let brd_reqs: Vec<bool> = posts_reqs
+        .iter()
+        .filter(|(t, _)| t.contains(&format!("id={brd_pub}")))
+        .map(|(_, auth)| *auth)
+        .collect();
+    assert_eq!(
+        brd_reqs,
+        vec![false],
+        "public board after private list must stay accountless: {brd_reqs:?}"
+    );
+
+    // Source 22 hit the exact `pages_remaining == 1` boundary (unauthed 404 = #64, Bearer blocked),
+    // and Source 23 had `0` remaining requests -> both deferred with `budget_exhausted`.
+    let lst22_id = format_typed_id(IdKind::List, 6022);
+    let lst23_id = format_typed_id(IdKind::List, 6023);
+    let lst22_reqs: Vec<bool> = posts_reqs
+        .iter()
+        .filter(|(t, _)| t.contains(&format!("id={lst22_id}")))
+        .map(|(_, auth)| *auth)
+        .collect();
+    let lst23_reqs: Vec<bool> = posts_reqs
+        .iter()
+        .filter(|(t, _)| t.contains(&format!("id={lst23_id}")))
+        .map(|(_, auth)| *auth)
+        .collect();
+    assert_eq!(
+        lst22_reqs,
+        vec![false],
+        "source 22 must stop after unauthed request #64 without firing a 65th Bearer retry: {lst22_reqs:?}"
+    );
+    assert!(
+        lst23_reqs.is_empty(),
+        "source 23 must fire zero requests once the 64-page ceiling is reached: {lst23_reqs:?}"
+    );
+
+    let reports = val["sources"].as_array().expect("sources reports");
+    assert_eq!(reports.len(), 24);
+    for (i, rep) in reports.iter().enumerate() {
+        if i <= 21 {
+            assert_eq!(
+                rep["status"],
+                json!("read"),
+                "source {i} should be read within 64-page budget: {rep}"
+            );
+        } else {
+            assert_eq!(
+                rep["status"],
+                json!("deferred"),
+                "source {i} should be deferred at 64-page ceiling: {rep}"
+            );
+            assert_eq!(rep["hint"], json!("budget_exhausted"));
+            assert_eq!(rep["pos_after"], json!("100"));
+        }
+    }
+    // Verify source 0 returned BOTH page 1 and page 2 posts (pos advanced to 201).
+    assert_eq!(reports[0]["pos_after"], json!("201"));
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
