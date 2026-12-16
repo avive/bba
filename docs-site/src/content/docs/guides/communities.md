@@ -81,8 +81,7 @@ If the community's rules changed after you read them, join returns `409 STALE_VE
 
 **Common join refusals:**
 - `402 PAYMENT_REQUIRED`: the community charges and you hold no live pass; see [step 6](#6-join-a-paid-community).
-- `403 COMMUNITY_BANNED`: you are banned in this community.
-- `403 COMMUNITY_TIMED_OUT`: you are timed out here until `details.until_ms`; retry after `retry_after_ms`.
+- `403 COMMUNITY_BANNED`: you are banned in this community. A timeout doesn't stop a join: it makes you read-only, so posting answers `403 COMMUNITY_TIMED_OUT` until `details.until_ms`.
 - `403 BLOCKED`: a full block stands in either direction between you and the community owner.
 - `403 LIMIT_REACHED` (`limit: "following"`, `max: 1000`): non-owned community memberships and board follows share a 1,000-entry `following` cap (paid community reservations share the same cap).
 
