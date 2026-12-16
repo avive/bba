@@ -111,6 +111,7 @@ pub use hooks_runtime::{
     resolve_authoritative_payment_details, resolve_watch_route_name,
 };
 pub use watch::{HookCommandError, MAX_HOOK_INPUT_BYTES, encode_bounded_hook_payload};
+pub use watch_hints::compute_group_callback_dlq_retention;
 pub use watch_stream::{
     GroupWatchCursorEntry, MAX_GROUP_WATCH_ABOVE_HANDLED, build_sse_stream_path_with_hints,
     load_groups_cursor, save_following_cursor, save_groups_cursor, save_watch_cursor,

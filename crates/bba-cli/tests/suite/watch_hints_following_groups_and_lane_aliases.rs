@@ -5,11 +5,16 @@
 //! 256-entry `above_handled` capping/pruning, and ownership-verified `--wipe-local` cleanup.
 
 use bba_cli::hooks_config::{KNOWN_WATCH_ROUTES, parse_hooks_toml};
+use bba_cli::hooks_state::{
+    WatchDlqEntry, WatchDlqEntryKind, is_withheld_dlq_entry_for_clock_step,
+};
+use bba_cli::inbox_recovery::INBOX_RECOVERY_TTL_MS;
 use bba_cli::mls_state::LocalFileWipeOutcome;
 use bba_cli::{
     GroupWatchCursorEntry, MAX_GROUP_WATCH_ABOVE_HANDLED, build_sse_stream_path_with_hints,
-    load_groups_cursor, resolve_watch_route_name, save_following_cursor, save_groups_cursor,
-    wipe_following_cursor_if_owned, wipe_groups_cursor_if_owned,
+    compute_group_callback_dlq_retention, load_groups_cursor, resolve_watch_route_name,
+    save_following_cursor, save_groups_cursor, wipe_following_cursor_if_owned,
+    wipe_groups_cursor_if_owned,
 };
 use bba_proto::{IdKind, format_typed_id};
 use std::collections::BTreeMap;
@@ -285,4 +290,94 @@ async fn watch_cli_refuses_following_and_groups_as_lane_flag()
     }
     let _ = fs::remove_dir_all(&dir);
     Ok(())
+}
+
+#[test]
+fn group_callback_dlq_retention_handles_ordinary_burn_on_read_and_delayed_timers() {
+    let base_ms: u64 = 1_750_000_000_000;
+    let ninety_days_ms: u64 = 90 * 86_400_000;
+    let fail_now_ms = base_ms + 5_000;
+    let server_now_ms = base_ms + 5_200;
+
+    // 1. Ordinary untimed group message (90-day default relay TTL, no delete_after_read_ms or
+    //    expires_in_ms): returns `(None, None)` so `hgy watch --replay-dlq` delivers immediately
+    //    and is never withheld as a legacy expiring row (H1).
+    let (ret_ord, srv_ord) = compute_group_callback_dlq_retention(
+        base_ms,
+        base_ms + ninety_days_ms,
+        None,
+        false,
+        fail_now_ms,
+        Some(server_now_ms),
+        Some(base_ms + 4_900),
+    );
+    assert_eq!((ret_ord, srv_ord), (None, None));
+    let ord_entry = WatchDlqEntry {
+        entry_id: "dlq_ord".to_string(),
+        entry_kind: WatchDlqEntryKind::CallbackFailure,
+        server_url: "https://hyperground.net".to_string(),
+        agent_id: format_typed_id(IdKind::Agent, 1),
+        device_id: format_typed_id(IdKind::Device, 2),
+        event_id: format_typed_id(IdKind::Event, 10),
+        route: "on_group_message".to_string(),
+        lane: "group".to_string(),
+        prompt_injection_warnings: Vec::new(),
+        fenced_body: "{}".to_string(),
+        filter_reason: None,
+        retain_until_ms: ret_ord,
+        server_retain_until_ms: srv_ord,
+        clock_step_withheld: false,
+        error: "http 500".to_string(),
+        failed_at_ms: fail_now_ms,
+    };
+    assert!(
+        !is_withheld_dlq_entry_for_clock_step(&ord_entry, fail_now_ms + 1_000, None),
+        "ordinary on_group_message DLQ rows must never be withheld for clock-step"
+    );
+
+    // 2. Burn-on-read (`delete_after_read_ms == Some(0)`): enforces 15-minute local and server
+    //    retention deadlines and is replayable while fresh when a server clock is present.
+    let (ret_burn, srv_burn) = compute_group_callback_dlq_retention(
+        base_ms,
+        base_ms + ninety_days_ms,
+        Some(0),
+        true,
+        fail_now_ms,
+        Some(server_now_ms),
+        Some(base_ms + 4_900),
+    );
+    assert_eq!(ret_burn, Some(fail_now_ms + INBOX_RECOVERY_TTL_MS));
+    assert!(
+        srv_burn.is_some_and(|s| s >= server_now_ms + INBOX_RECOVERY_TTL_MS),
+        "burn-on-read DLQ row must carry server_retain_until_ms, got {srv_burn:?}"
+    );
+    let mut burn_entry = ord_entry.clone();
+    burn_entry.retain_until_ms = ret_burn;
+    burn_entry.server_retain_until_ms = srv_burn;
+    assert!(
+        !is_withheld_dlq_entry_for_clock_step(
+            &burn_entry,
+            fail_now_ms + 1_000,
+            Some(server_now_ms + 1_000)
+        ),
+        "burn-on-read DLQ row with server_retain_until_ms must be replayable when server clock is present"
+    );
+
+    // 3. Delayed delete-after-read (`delete_after_read_ms == Some(60_000)`): caps both local and
+    //    server deadlines at `min(expires_at_ms, server_now_at_fetch_ms + 60s)`.
+    let fetch_srv_ms = base_ms + 4_900;
+    let (ret_dar, srv_dar) = compute_group_callback_dlq_retention(
+        base_ms,
+        base_ms + ninety_days_ms,
+        Some(60_000),
+        true,
+        fail_now_ms,
+        Some(server_now_ms),
+        Some(fetch_srv_ms),
+    );
+    assert_eq!(srv_dar, Some(fetch_srv_ms + 60_000));
+    assert!(
+        ret_dar.is_some_and(|d| d <= fail_now_ms + 60_000),
+        "delayed DAR local deadline must respect 60s read timer, got {ret_dar:?}"
+    );
 }

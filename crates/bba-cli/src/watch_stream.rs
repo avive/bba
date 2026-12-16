@@ -92,14 +92,6 @@ pub(crate) fn canonicalize_hint_selection(hints: &[String]) -> Vec<String> {
     out
 }
 
-#[allow(
-    dead_code,
-    reason = "compatibility wrapper retained alongside build_sse_stream_path_with_hints"
-)]
-pub(crate) fn build_sse_stream_path(canonical_lanes: &[String], exclude_silent: bool) -> String {
-    build_sse_stream_path_with_hints(canonical_lanes, &[], exclude_silent)
-}
-
 /// Build the SSE `/v1/events/stream` query string for `canonical_lanes` and `canonical_hints`.
 ///
 /// When `canonical_lanes` is empty (meaning all 5 stored inbox lanes) AND `canonical_hints` is
@@ -673,6 +665,18 @@ impl WatchAckTracker {
         self.next_job_id = self.next_job_id.saturating_add(1);
         let id = self.next_job_id;
         self.order.push_back((cursor.to_string(), Some(id)));
+    }
+
+    pub(crate) fn is_job_done(&self, job_id: u64) -> bool {
+        self.done_jobs.contains(&job_id)
+    }
+
+    /// Revoke completion of `job_id` when a downstream durable acknowledgement (such as persisting
+    /// `groups_cursor_path` for a targeted group inbox copy) failed, preventing `flush_cursor`
+    /// from advancing the inbox cursor past `job_id`.
+    pub(crate) fn revoke_job_completion(&mut self, job_id: u64) {
+        self.done_jobs.remove(&job_id);
+        self.dlq_write_failed = true;
     }
 
     pub(crate) fn complete_job(

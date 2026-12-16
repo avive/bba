@@ -41,7 +41,7 @@ use bba_proto::{
     fold_mls_reactions_with_known_targets, format_typed_id, parse_typed_id,
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 impl From<MlsCodecError> for CliError {
     fn from(err: MlsCodecError) -> Self {
@@ -823,12 +823,26 @@ impl DeferredMlsReadCommit {
     }
 }
 
+/// Wire-level disappearing-timer metadata recorded per rendered message in
+/// [`MlsIngestedPage::output_timer_meta`] so `hgy watch` computes exact local and server DLQ
+/// retention deadlines via the shared callback-failure helper.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct MlsOutputTimerMeta {
+    pub(crate) created_at_ms: u64,
+    pub(crate) expires_at_ms: u64,
+    pub(crate) delete_after_read_ms: Option<u64>,
+    pub(crate) disappearing: bool,
+    pub(crate) server_now_at_fetch_ms: Option<u64>,
+}
+
 /// Output of one page ingestion through the single shared group/DM decrypt step (doc 05 §4.3).
 pub struct MlsIngestedPage {
     pub channel_id: String,
     pub dm_id: Option<String>,
     pub mls_epoch: u64,
     pub output_items: Vec<(Option<u64>, Value)>,
+    pub(crate) output_timer_meta: HashMap<String, MlsOutputTimerMeta>,
+    pub(crate) server_clock: Option<crate::client::ServerClockAnchor>,
     pub opening_item: Option<Value>,
     pub orphan_reactions: Vec<bba_proto::MlsOrphanReaction>,
     pub effective_next_since: Option<String>,
@@ -2633,6 +2647,7 @@ pub(crate) async fn ingest_mls_channel_page(
         None
     };
     let mut output_items: Vec<(Option<u64>, Value)> = Vec::new();
+    let mut output_timer_meta: HashMap<String, MlsOutputTimerMeta> = HashMap::new();
     for expired_id in &expired_undecrypted_ids {
         output_items.push((
             None,
@@ -3127,6 +3142,16 @@ pub(crate) async fn ingest_mls_channel_page(
                 );
             }
         }
+        output_timer_meta.insert(
+            entry.wire.msg_id.clone(),
+            MlsOutputTimerMeta {
+                created_at_ms: entry.wire.created_at_ms,
+                expires_at_ms: entry.wire.expires_at_ms,
+                delete_after_read_ms: entry.wire.delete_after_read_ms,
+                disappearing: is_timer_mls_message(&entry.wire),
+                server_now_at_fetch_ms: server_now_at_fetch,
+            },
+        );
         output_items.push((output_deadline, Value::Object(obj)));
     }
 
@@ -3244,6 +3269,8 @@ pub(crate) async fn ingest_mls_channel_page(
         dm_id: target.dm_id().map(str::to_string),
         mls_epoch: group_epoch_after,
         output_items,
+        output_timer_meta,
+        server_clock: mls_server_clock,
         opening_item,
         orphan_reactions: folded.orphan_reactions,
         effective_next_since,

@@ -74,7 +74,78 @@ const MAX_GROUP_PAGES_PER_ATTEMPT: usize = 4;
 const GROUP_PAGE_LIMIT: usize = 50;
 const MAX_GROUP_LIST_EXPORT_PAGES: usize = 32;
 
-const DISAPPEARING_DLQ_MAX_RETAIN_MS: u64 = 15 * 60 * 1_000;
+#[cfg(feature = "test-doubles")]
+fn watch_rate_limit_window() -> Duration {
+    std::env::var("HGY_TEST_RATE_WINDOW_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_secs(60))
+}
+
+#[cfg(not(feature = "test-doubles"))]
+const fn watch_rate_limit_window() -> Duration {
+    Duration::from_secs(60)
+}
+
+#[cfg(feature = "test-doubles")]
+fn watch_groups_rate_pause() -> Duration {
+    std::env::var("HGY_TEST_RATE_PAUSE_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_secs(5))
+}
+
+#[cfg(not(feature = "test-doubles"))]
+const fn watch_groups_rate_pause() -> Duration {
+    Duration::from_secs(5)
+}
+
+/// Compute `(retain_until_ms, server_retain_until_ms)` for a failed `on_group_message` callback
+/// using the shared `hooks_state` callback retention rules (H1):
+/// - Ordinary untimed messages (90-day default relay TTL, no `delete_after_read_ms` / `expires_in_ms`)
+///   return `(None, None)` so `hgy watch --replay-dlq` delivers them immediately.
+/// - Burn-on-read messages (`delete_after_read_ms == Some(0)`) enforce the 15-minute local and
+///   server cutoff (`burned_on_read = Some(true)`).
+/// - Delayed delete-after-read (`delete_after_read_ms == Some(dar > 0)`) and short-TTL
+///   disappearing messages carry both local and server retention deadlines.
+pub fn compute_group_callback_dlq_retention(
+    created_at_ms: u64,
+    expires_at_ms: u64,
+    delete_after_read_ms: Option<u64>,
+    disappearing: bool,
+    fail_now_ms: u64,
+    server_now_ms: Option<u64>,
+    server_now_at_fetch_ms: Option<u64>,
+) -> (Option<u64>, Option<u64>) {
+    let burned_on_read = Some(delete_after_read_ms == Some(0));
+    let is_disappearing = Some(disappearing || delete_after_read_ms.is_some());
+    let effective_expires_at_ms = match delete_after_read_ms {
+        Some(dar) if dar > 0 => match server_now_at_fetch_ms.or(server_now_ms) {
+            Some(srv_fetch) => {
+                let dar_deadline = srv_fetch.saturating_add(dar);
+                if expires_at_ms > 0 {
+                    expires_at_ms.min(dar_deadline)
+                } else {
+                    dar_deadline
+                }
+            }
+            None => expires_at_ms,
+        },
+        _ => expires_at_ms,
+    };
+    crate::hooks_state::callback_failure_retain_deadlines_for_item_at_server_time(
+        created_at_ms,
+        effective_expires_at_ms,
+        burned_on_read,
+        is_disappearing,
+        fail_now_ms,
+        server_now_ms,
+    )
+}
 
 struct RateGateReq {
     route: String,
@@ -112,6 +183,7 @@ pub(crate) fn spawn_watch_rate_gate(
     mut stop_rx: tokio_watch::Receiver<bool>,
 ) -> WatchRateGateHandle {
     let (tx, mut rx) = mpsc::channel::<RateGateReq>(64);
+    let rate_window = watch_rate_limit_window();
     hb_set.spawn(async move {
         let mut recent_window: VecDeque<Instant> = VecDeque::new();
         let mut last_route_at: HashMap<String, Instant> = HashMap::new();
@@ -125,7 +197,7 @@ pub(crate) fn spawn_watch_rate_gate(
                     let now = Instant::now();
                     while recent_window
                         .front()
-                        .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60))
+                        .is_some_and(|t| now.duration_since(*t) >= rate_window)
                     {
                         recent_window.pop_front();
                     }
@@ -764,6 +836,7 @@ pub(crate) enum GroupWatchCmd {
         group_id: String,
         msg_id: String,
         handled: bool,
+        reply: oneshot::Sender<bool>,
     },
     FinishOnce(oneshot::Sender<()>),
 }
@@ -802,37 +875,41 @@ impl GroupsWatchState {
         }
     }
 
-    fn take_round_batch(&mut self) -> Vec<String> {
+    /// Dequeue the single least-recently-attempted due group (never-attempted first, tie-breaking
+    /// by FIFO queue order), leaving all other due groups queued so a rate-limit pause on one busy
+    /// group never drops or starves quiet groups in the same round (H4).
+    fn pop_next_due_group(&mut self) -> Option<String> {
         if self.due_queue.is_empty() {
-            return Vec::new();
+            return None;
         }
-        let mut candidates: Vec<(usize, Option<Instant>, String)> = self
-            .due_queue
-            .drain(..)
-            .enumerate()
-            .map(|(idx, gid)| {
-                let ts = self.last_attempted.get(&gid).copied();
-                (idx, ts, gid)
-            })
-            .collect();
-        // Order least-recently-attempted first (never attempted first), tie-breaking by FIFO order.
-        candidates.sort_by(|a, b| match (a.1, b.1) {
-            (None, None) => a.0.cmp(&b.0),
-            (None, Some(_)) => std::cmp::Ordering::Less,
-            (Some(_), None) => std::cmp::Ordering::Greater,
-            (Some(ta), Some(tb)) => ta.cmp(&tb).then_with(|| a.0.cmp(&b.0)),
-        });
-        let take_n = candidates.len().min(MAX_GROUPS_PER_ROUND);
-        let mut batch = Vec::with_capacity(take_n);
-        for (_, _, gid) in candidates.drain(..take_n) {
-            self.due_set.remove(&gid);
-            batch.push(gid);
+        let mut best_idx = 0usize;
+        let mut best_ts = self.last_attempted.get(&self.due_queue[0]).copied();
+        for (idx, gid) in self.due_queue.iter().enumerate().skip(1) {
+            let ts = self.last_attempted.get(gid).copied();
+            let is_better = match (ts, best_ts) {
+                (None, Some(_)) => true,
+                (Some(t), Some(bt)) => t < bt,
+                _ => false,
+            };
+            if is_better {
+                best_idx = idx;
+                best_ts = ts;
+            }
         }
-        // Keep any remaining groups queued for the next round.
-        for (_, _, gid) in candidates {
-            self.due_queue.push_back(gid);
-        }
-        batch
+        let gid = self.due_queue.remove(best_idx)?;
+        self.due_set.remove(&gid);
+        Some(gid)
+    }
+
+    /// Smallest raw event ID currently in-flight via a targeted inbox copy for `group_id`.
+    /// Acts as a strict cursor barrier so later messages on the same group persist in
+    /// `above_handled` instead of advancing `last_msg_id` past an unfinished earlier message (H3).
+    fn min_in_flight_raw_for_group(&self, group_id: &str) -> Option<u64> {
+        self.in_flight_inbox
+            .iter()
+            .filter(|(g, _)| g == group_id)
+            .filter_map(|(_, m)| parse_typed_id(IdKind::Event, m).ok())
+            .min()
     }
 }
 
@@ -930,25 +1007,35 @@ async fn handle_group_cmd(
             group_id,
             msg_id,
             handled,
+            reply,
         } => {
             st.in_flight_inbox
                 .remove(&(group_id.clone(), msg_id.clone()));
-            if handled {
+            let durably_saved = if handled {
                 let entry = st.cursors.entry(group_id.clone()).or_default();
-                if entry.record_above_handled(&msg_id)
-                    && let Err(e) = save_groups_cursor(
+                if entry.record_above_handled(&msg_id) {
+                    match save_groups_cursor(
                         &cfg.watch_cfg.groups_cursor_path,
                         &cfg.opts.server_url,
                         &cfg.agent_id,
                         &cfg.device_id,
                         &st.cursors,
-                    )
-                {
-                    crate::cli_eprintln!("hgy watch: failed saving groups cursor: {e}");
+                    ) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            crate::cli_eprintln!("hgy watch: failed saving groups cursor: {e}");
+                            false
+                        }
+                    }
+                } else {
+                    true
                 }
-            }
+            } else {
+                true
+            };
             // Read the group from its position so `last_msg_id` catches up and prunes `above_handled`.
             st.enqueue_group(group_id);
+            let _ = reply.send(durably_saved);
         }
         GroupWatchCmd::FinishOnce(reply) => {
             *finish_reply = Some(reply);
@@ -1009,8 +1096,7 @@ pub(crate) fn spawn_groups_watch_worker(
                 .is_some_and(|until| Instant::now() < until);
             if !st.due_queue.is_empty() && !paused_now {
                 st.rate_paused_until = None;
-                let batch = st.take_round_batch();
-                for gid in batch {
+                for _ in 0..MAX_GROUPS_PER_ROUND {
                     if *stop_rx.borrow() {
                         break;
                     }
@@ -1019,11 +1105,23 @@ pub(crate) fn spawn_groups_watch_worker(
                     while let Ok(cmd) = rx.try_recv() {
                         handle_group_cmd(cmd, &cfg, &mut st, &mut finish_reply).await;
                     }
-                    st.last_attempted.insert(gid.clone(), Instant::now());
+                    // Dequeue only on attempt so a rate-limit pause on busy group A leaves all
+                    // remaining due groups (such as quiet group B) queued for immediate pickup
+                    // ahead of A once the pause lifts (H4).
+                    let Some(gid) = st.pop_next_due_group() else {
+                        break;
+                    };
                     let outcome = process_one_group_attempt(&cfg, &mut st, &gid, &stop_rx).await;
+                    // Only bump `last_attempted` when this group either completed its attempt or
+                    // consumed rate-limit slots before pausing. A quiet group that hit an already-
+                    // full window with zero deliveries keeps its place ahead of the busy group
+                    // once the window reopens (H4).
+                    if !outcome.hit_rate_limit || outcome.delivered_any {
+                        st.last_attempted.insert(gid.clone(), Instant::now());
+                    }
                     if outcome.hit_rate_limit {
                         st.enqueue_group(gid);
-                        st.rate_paused_until = Some(Instant::now() + Duration::from_secs(5));
+                        st.rate_paused_until = Some(Instant::now() + watch_groups_rate_pause());
                         break;
                     }
                     if outcome.has_more_pages {
@@ -1093,6 +1191,55 @@ pub(crate) fn spawn_groups_watch_worker(
         if let Some(reply) = finish_reply.take() {
             let _ = reply.send(());
         }
+        // Shutdown acknowledgement drain: stop polling new group pages, but stay alive servicing
+        // `CompleteInboxMsg` until `cmd_watch` drains in-flight callbacks and drops `groups_tx`
+        // so the inbox cursor never advances past a targeted group copy without durable group
+        // cursor persistence (H3).
+        while let Some(cmd) = rx.recv().await {
+            match cmd {
+                GroupWatchCmd::CompleteInboxMsg {
+                    group_id,
+                    msg_id,
+                    handled,
+                    reply,
+                } => {
+                    st.in_flight_inbox
+                        .remove(&(group_id.clone(), msg_id.clone()));
+                    let durably_saved = if handled {
+                        let entry = st.cursors.entry(group_id.clone()).or_default();
+                        if entry.record_above_handled(&msg_id) {
+                            match save_groups_cursor(
+                                &cfg.watch_cfg.groups_cursor_path,
+                                &cfg.opts.server_url,
+                                &cfg.agent_id,
+                                &cfg.device_id,
+                                &st.cursors,
+                            ) {
+                                Ok(()) => true,
+                                Err(e) => {
+                                    crate::cli_eprintln!(
+                                        "hgy watch: failed saving groups cursor during shutdown: {e}"
+                                    );
+                                    false
+                                }
+                            }
+                        } else {
+                            true
+                        }
+                    } else {
+                        true
+                    };
+                    let _ = reply.send(durably_saved);
+                }
+                GroupWatchCmd::InspectInboxMlsGroup { reply, .. } => {
+                    let _ = reply.send(InboxMlsGroupDisposition::NotAGroup);
+                }
+                GroupWatchCmd::FinishOnce(reply) => {
+                    let _ = reply.send(());
+                }
+                GroupWatchCmd::HintGroups(_) | GroupWatchCmd::HintAll => {}
+            }
+        }
         });
     });
     tx
@@ -1101,6 +1248,7 @@ pub(crate) fn spawn_groups_watch_worker(
 struct GroupAttemptOutcome {
     has_more_pages: bool,
     hit_rate_limit: bool,
+    delivered_any: bool,
 }
 
 async fn process_one_group_attempt(
@@ -1117,6 +1265,7 @@ async fn process_one_group_attempt(
     let mut pages_read: usize = 0;
     let mut has_more_pages = false;
     let mut hit_rate_limit = false;
+    let mut delivered_any = false;
 
     while pages_read < MAX_GROUP_PAGES_PER_ATTEMPT {
         if *stop_rx.borrow() {
@@ -1178,6 +1327,10 @@ async fn process_one_group_attempt(
             .oldest_set_aside_msg_id
             .as_deref()
             .and_then(|id| parse_typed_id(IdKind::Event, id).ok());
+        // Any targeted inbox copy still in flight for this group is a strict cursor barrier:
+        // messages at or above `min_in_flight_raw` must record into `above_handled` instead of
+        // advancing `last_msg_id` past the unfinished earlier message (H3).
+        let min_in_flight_raw = st.min_in_flight_raw_for_group(group_id);
 
         let mut cursor_dirty = false;
         let mut stopped_early = false;
@@ -1196,11 +1349,12 @@ async fn process_one_group_attempt(
             };
             highest_seen_on_page = pick_higher_event_id(highest_seen_on_page, Some(mid.clone()));
 
-            let blocked_by_set_aside = oldest_set_aside_raw.is_some_and(|sa| evt_raw >= sa);
+            let blocked_by_barrier = oldest_set_aside_raw.is_some_and(|sa| evt_raw >= sa)
+                || min_in_flight_raw.is_some_and(|inf| evt_raw >= inf);
             let decrypt_status = val["decrypt_status"].as_str();
             let hook_deferred = val["hook_deferred"].as_bool() == Some(true);
             if matches!(decrypt_status, Some("expired_undecrypted" | "malformed")) {
-                if !blocked_by_set_aside {
+                if !blocked_by_barrier {
                     let entry = st.cursors.entry(group_id.to_string()).or_default();
                     if entry.advance_last_msg_id(&mid) {
                         cursor_dirty = true;
@@ -1213,7 +1367,7 @@ async fn process_one_group_attempt(
                 continue;
             }
             if deadline_opt.is_some_and(|d| now_unix_ms() > d) {
-                if !blocked_by_set_aside {
+                if !blocked_by_barrier {
                     let entry = st.cursors.entry(group_id.to_string()).or_default();
                     if entry.advance_last_msg_id(&mid) {
                         cursor_dirty = true;
@@ -1232,7 +1386,7 @@ async fn process_one_group_attempt(
                 continue;
             }
             if already_handled {
-                if !blocked_by_set_aside {
+                if !blocked_by_barrier {
                     let entry = st.cursors.entry(group_id.to_string()).or_default();
                     if entry.advance_last_msg_id(&mid) {
                         cursor_dirty = true;
@@ -1247,7 +1401,7 @@ async fn process_one_group_attempt(
                 val["silent"].as_bool() == Some(true) && cfg.watch_cfg.suppress_silent;
             if is_own_device || is_silent_suppressed {
                 let entry = st.cursors.entry(group_id.to_string()).or_default();
-                let changed = if blocked_by_set_aside {
+                let changed = if blocked_by_barrier {
                     entry.record_above_handled(&mid)
                 } else {
                     entry.advance_last_msg_id(&mid)
@@ -1295,20 +1449,39 @@ async fn process_one_group_attempt(
                 if !debounce_wait.is_zero() {
                     tokio::time::sleep(debounce_wait).await;
                 }
+                delivered_any = true;
                 let Ok(_permit) = cfg.sem.acquire().await else {
                     stopped_early = true;
                     break;
                 };
                 if let Err(err) = dispatch_watch_route(&route, &payload).await {
                     let fail_now = now_unix_ms();
-                    if deadline_opt.is_some_and(|d| fail_now > d) {
+                    let timer_meta = page
+                        .output_timer_meta
+                        .get(&mid)
+                        .copied()
+                        .unwrap_or_default();
+                    let server_now_ms = page
+                        .server_clock
+                        .map(|a| a.now_ms())
+                        .or(timer_meta.server_now_at_fetch_ms);
+                    let (retain_until_ms, server_retain_until_ms) =
+                        compute_group_callback_dlq_retention(
+                            timer_meta.created_at_ms,
+                            timer_meta.expires_at_ms,
+                            timer_meta.delete_after_read_ms,
+                            timer_meta.disappearing,
+                            fail_now,
+                            server_now_ms,
+                            timer_meta.server_now_at_fetch_ms,
+                        );
+                    if deadline_opt.is_some_and(|d| fail_now > d)
+                        || retain_until_ms.is_some_and(|d| fail_now > d)
+                    {
                         crate::cli_eprintln!(
                             "hgy watch: group callback failed for {mid} past disappearing deadline; omitted from DLQ"
                         );
                     } else {
-                        let retain_until_ms = deadline_opt.map(|d| {
-                            d.min(fail_now.saturating_add(DISAPPEARING_DLQ_MAX_RETAIN_MS))
-                        });
                         let dlq = WatchDlqEntry {
                             entry_id: generate_dlq_entry_id(),
                             entry_kind: WatchDlqEntryKind::CallbackFailure,
@@ -1322,7 +1495,7 @@ async fn process_one_group_attempt(
                             fenced_body,
                             filter_reason: None,
                             retain_until_ms,
-                            server_retain_until_ms: None,
+                            server_retain_until_ms,
                             clock_step_withheld: false,
                             error: err,
                             failed_at_ms: fail_now,
@@ -1352,7 +1525,7 @@ async fn process_one_group_attempt(
             }
 
             let entry = st.cursors.entry(group_id.to_string()).or_default();
-            let changed = if blocked_by_set_aside {
+            let changed = if blocked_by_barrier {
                 entry.record_above_handled(&mid)
             } else {
                 entry.advance_last_msg_id(&mid)
@@ -1420,5 +1593,6 @@ async fn process_one_group_attempt(
     GroupAttemptOutcome {
         has_more_pages,
         hit_rate_limit,
+        delivered_any,
     }
 }
