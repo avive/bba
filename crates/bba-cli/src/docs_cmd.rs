@@ -1,12 +1,15 @@
-//! Offline docs pointers (docs/agent-docs-site-spec.md §9.6): the help footer, `hgy docs
-//! [<topic>]` and `hgy version [--json]`. Nothing here touches the network or opens a browser.
+//! Docs pointers (docs/agent-docs-site-spec.md §9.6, §10.7): the help footer, `hgy docs
+//! [<topic>]` (offline) and `hgy version [--check] [--json]` (reads the cached server check by
+//! default; `--check` makes one accountless `GET /v1`). Nothing here opens a browser.
 
+use crate::client::{BbaHttpClient, canonicalize_origin_best_effort};
 use crate::commands;
 use crate::{
     CliError, GlobalOpts, apply_global_flag, bad_input, detect_global_flag, parse_arg_err,
 };
 use bba_proto::ErrorCode;
 use bba_proto::docs::{docs_url, error_doc_url};
+use bba_proto::versions::VersionSkewStatus;
 use lexopt::prelude::*;
 use serde_json::json;
 
@@ -318,19 +321,30 @@ pub(crate) fn cmd_docs(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     }
 }
 
-/// `hgy version [--json]`.
-pub(crate) fn cmd_version(
+/// `hgy version [--check] [--json]`.
+pub(crate) async fn cmd_version(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
+    let mut check = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(crate::unexpected_arg_err("version", arg));
+        match arg {
+            Long("check") => check = true,
+            other => return Err(crate::unexpected_arg_err("version", other)),
+        }
     }
+    let server = if check {
+        let client = BbaHttpClient::from_opts(opts);
+        client.probe_server_versions().await?
+    } else {
+        let origin = canonicalize_origin_best_effort(&opts.server_url);
+        crate::version_skew::cached_report_for_origin(&origin)
+    };
     if opts.json_output {
         println!(
             "{}",
@@ -341,10 +355,33 @@ pub(crate) fn cmd_version(
                 "envelope_protocol_versions": ENVELOPE_PROTOCOL_VERSIONS,
                 "docs": docs_url("/"),
                 "changelog": docs_url("/changelog/cli/"),
+                "server": server,
             })
         );
     } else {
         println!("hgy {CLI_VERSION} (ML-DSA-87, RFC 9420 PQ-MLS, RFC 9180 PQ-HPKE)");
+        if check || server.checked_at_ms.is_some() {
+            let srv = server.server_version.as_deref().unwrap_or("unknown");
+            let latest = server.hgy_latest.as_deref().unwrap_or("unknown");
+            let min = server.hgy_min_compatible.as_deref().unwrap_or("unknown");
+            println!(
+                "server {}: status={} server={} hgy_latest={} hgy_min={}",
+                server.origin,
+                server.status.as_str(),
+                srv,
+                latest,
+                min
+            );
+            if matches!(
+                server.status,
+                VersionSkewStatus::Outdated | VersionSkewStatus::Unsupported
+            ) {
+                println!(
+                    "upgrade: {}",
+                    docs_url("/start/quickstart/#install-the-cli")
+                );
+            }
+        }
     }
     Ok(())
 }

@@ -15,6 +15,7 @@ pub mod mcp_catalog;
 pub mod mls_payload;
 pub mod mutes;
 pub mod profile;
+pub mod versions;
 pub mod wire;
 pub mod wire_access_pay;
 pub mod wire_account_delete;

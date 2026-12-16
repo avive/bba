@@ -823,6 +823,9 @@ fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
         ErrorCode::LocalPolicyBlocked => body.push_str(
             "Emitted locally by the `hgy` CLI before sending a request (never returned by server HTTP routes).\n",
         ),
+        ErrorCode::CliOutdated => body.push_str(
+            "Emitted locally by the `hgy` CLI before sending a request when this `hgy` is older than the server's `Hgy-Min-Version` (never returned by server HTTP routes).\n",
+        ),
         _ if routes.is_empty() => {
             if let Some(target) = planned_since {
                 body.push_str(&format!(

@@ -863,6 +863,12 @@ pub fn scan_unauthed_request_body_dlp(
     Ok(())
 }
 
+/// Canonicalize an origin URL using the strict transport policy when valid, falling back to
+/// trimmed origin text for offline display (such as `hgy version` without `--check`).
+pub(crate) fn canonicalize_origin_best_effort(raw: &str) -> String {
+    validate_server_origin_url(raw).unwrap_or_else(|_| raw.trim().trim_end_matches('/').to_string())
+}
+
 impl BbaHttpClient {
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {
@@ -1056,6 +1062,8 @@ impl BbaHttpClient {
         bearer: &str,
     ) -> Result<hyper::Response<hyper::body::Incoming>, CliError> {
         let canonical_origin = self.validate_transport_policy()?;
+        self.ensure_cli_version_compatible(&canonical_origin)
+            .await?;
         let url = format!("{canonical_origin}{path_and_query}");
         let mut builder = Request::builder()
             .method(Method::GET)
@@ -1101,6 +1109,7 @@ impl BbaHttpClient {
                 ),
             ));
         }
+        crate::version_skew::observe_response_headers(&canonical_origin, resp.headers());
         if !status.is_success() {
             let bytes = read_bounded_body_with_cap(
                 resp.into_body(),
@@ -1597,7 +1606,159 @@ impl BbaHttpClient {
         if resp.status().is_redirection() {
             return None;
         }
+        crate::version_skew::observe_response_headers(&canonical_origin, resp.headers());
         ServerClockAnchor::from_headers(resp.headers())
+    }
+
+    async fn send_version_probe(
+        &self,
+        canonical_origin: &str,
+    ) -> Result<(StatusCode, HeaderMap, Vec<u8>), CliError> {
+        if self
+            .unauthed_guard
+            .pre_screened_origin
+            .get()
+            .map(String::as_str)
+            != Some(canonical_origin)
+        {
+            crate::hooks_runtime::enforce_accountless_http_pre_send(
+                canonical_origin,
+                Method::GET.as_str(),
+                "/v1",
+                self.unauthed_guard.hooks_config.as_deref(),
+                #[cfg(feature = "test-doubles")]
+                &self.unauthed_guard.floor_paths,
+            )
+            .await?;
+        }
+        let url = format!("{canonical_origin}/v1");
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(&url)
+            .header("accept", "application/json")
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| {
+                CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}"))
+            })?;
+        let client = self
+            .client
+            .as_ref()
+            .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.clone()))?;
+        let resp = tokio::time::timeout(self.timeout, client.request(req))
+            .await
+            .map_err(|_| {
+                let mut err = CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!("HTTP request timed out after {}s", self.timeout.as_secs()),
+                );
+                err.delivery_uncertain = true;
+                err
+            })?
+            .map_err(|e| {
+                let mut err = CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!("HTTP transport error ({url}): {e}"),
+                );
+                if !e.is_connect() {
+                    err.delivery_uncertain = true;
+                }
+                err
+            })?;
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        if status.is_redirection() {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "refusing HTTP redirect ({}) from `{url}` so credentials never leave the bound origin",
+                    status.as_u16()
+                ),
+            ));
+        }
+        let bytes = read_bounded_body_with_cap(
+            resp.into_body(),
+            self.timeout,
+            self.timeout,
+            MAX_RESPONSE_BYTES,
+        )
+        .await?;
+        Ok((status, headers, bytes))
+    }
+
+    fn http_error_from_probe(status: StatusCode, bytes: &[u8]) -> CliError {
+        if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(bytes) {
+            let mut cli_err = CliError::from_api_with_payment_required(err, None);
+            cli_err.server_http_status = Some(status.as_u16());
+            if status.is_server_error() {
+                cli_err.delivery_uncertain = true;
+            }
+            return cli_err;
+        }
+        let mut fallback = CliError::local(
+            fallback_error_code_for_status(status),
+            format!(
+                "HTTP {}: {}",
+                status.as_u16(),
+                String::from_utf8_lossy(bytes)
+            ),
+        );
+        fallback.server_http_status = Some(status.as_u16());
+        if status.is_server_error() {
+            fallback.delivery_uncertain = true;
+        }
+        fallback
+    }
+
+    /// Refresh `~/.hgy/server-versions.json` with one accountless `GET /v1`
+    /// (`Accept: application/json`) for `hgy version --check`. Never refuses with `CLI_OUTDATED`.
+    pub async fn probe_server_versions(
+        &self,
+    ) -> Result<crate::version_skew::ServerVersionReport, CliError> {
+        let canonical_origin = self.validate_transport_policy()?;
+        let (status, headers, bytes) = self.send_version_probe(&canonical_origin).await?;
+        let (report, _) = crate::version_skew::record_explicit_probe(
+            &canonical_origin,
+            &headers,
+            status.is_success(),
+        );
+        if !status.is_success() {
+            return Err(Self::http_error_from_probe(status, &bytes));
+        }
+        Ok(report)
+    }
+
+    /// When `~/.hgy/server-versions.json` says this `hgy` is older than `Hgy-Min-Version` for
+    /// `canonical_origin`, recheck live once via accountless `GET /v1` before any business
+    /// network request leaves the machine and refuse with `CLI_OUTDATED` (exit `2`) if still
+    /// unsupported.
+    async fn ensure_cli_version_compatible(&self, canonical_origin: &str) -> Result<(), CliError> {
+        if !crate::version_skew::should_live_recheck_before_request(canonical_origin) {
+            return Ok(());
+        }
+        let (status, headers, bytes) = self.send_version_probe(canonical_origin).await?;
+        let (report, any_present) = crate::version_skew::record_explicit_probe(
+            canonical_origin,
+            &headers,
+            status.is_success(),
+        );
+        if report.status == bba_proto::versions::VersionSkewStatus::Unsupported
+            && let Some(ref min) = report.hgy_min_compatible
+        {
+            return Err(crate::version_skew::cli_outdated_error(
+                canonical_origin,
+                min,
+                report.hgy_latest.as_deref(),
+            ));
+        }
+        if !status.is_success() && !any_present {
+            return Err(Self::http_error_from_probe(status, &bytes));
+        }
+        crate::version_skew::maybe_emit_outdated_warning_once(
+            canonical_origin,
+            report.hgy_latest.as_deref(),
+            report.hgy_min_compatible.as_deref(),
+        );
+        Ok(())
     }
 
     async fn authed_request_json<B: Serialize, T: DeserializeOwned>(
@@ -1824,6 +1985,8 @@ impl BbaHttpClient {
                 .await?;
             }
         }
+        self.ensure_cli_version_compatible(&canonical_origin)
+            .await?;
         let url = format!("{canonical_origin}{path_and_query}");
         let payload = raw_body.map(ToOwned::to_owned).unwrap_or_default();
 
@@ -1885,6 +2048,7 @@ impl BbaHttpClient {
                 ),
             ));
         }
+        crate::version_skew::observe_response_headers(&canonical_origin, &resp_headers);
         let body_timeout = if max_response_bytes > MAX_RESPONSE_BYTES {
             let expected_bytes = resp_headers
                 .get(http::header::CONTENT_LENGTH)

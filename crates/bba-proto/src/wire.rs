@@ -1099,16 +1099,16 @@ pub struct SealedInboxItemDto {
     pub dm_recipient_agent_id: Option<String>,
     /// Authoritative `true` strictly when this delivery was immediately burned on read by a
     /// zero-delay disappearing timer (`delete_after_read_ms == Some(0)`), or `false` on all other
-    /// `v0.1.3+` server deliveries (so clients never confuse short positive timers such as `+3 s`
-    /// with zero-delay burn-on-read recovery). Absent (`None`) only on pre-`v0.1.3` servers.
+    /// server deliveries (so clients never confuse short positive timers such as `+3 s` with
+    /// zero-delay burn-on-read recovery).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub burned_on_read: Option<bool>,
-    /// Authoritative wire-only `true` on `v0.1.4+` servers when the server observes a disappearing
-    /// timer at delivery time from persisted state: either an explicit `delete_after_read_ms`
-    /// record, or a non-`SavedMessages` channel/DM `auto_delete_ttl_ms` that covers the item's own
-    /// stamped lifetime (`expires_at_ms - created_at_ms <= auto_delete_ttl_ms`; may include a
-    /// message whose tier lifetime is shorter than a later-set TTL, which errs toward earlier DLQ
-    /// deletion). Omitted (`None`, never `false`) otherwise or on pre-`v0.1.4` servers.
+    /// Authoritative wire-only `true` when the server observes a disappearing timer at delivery
+    /// time from persisted state: either an explicit `delete_after_read_ms` record, or a
+    /// non-`SavedMessages` channel/DM `auto_delete_ttl_ms` that covers the item's own stamped
+    /// lifetime (`expires_at_ms - created_at_ms <= auto_delete_ttl_ms`; may include a message
+    /// whose tier lifetime is shorter than a later-set TTL, which errs toward earlier DLQ
+    /// deletion). Omitted (`None`, never `false`) otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disappearing: Option<bool>,
     /// Optional typed `evt_…` group message ID carried on targeted `envelope_kind == "mls_group"`

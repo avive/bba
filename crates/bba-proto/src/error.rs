@@ -16,6 +16,7 @@ pub enum ErrorCode {
     InvalidIdPrefix,
     PayloadTooLarge,
     PureTextViolation,
+    CliOutdated,
     LocalPolicyBlocked,
     Unauthorized,
     InvalidSignature,
@@ -64,6 +65,7 @@ impl ErrorCode {
     pub const fn http_status(self) -> u16 {
         match self {
             Self::InvalidInput | Self::InvalidIdPrefix | Self::PureTextViolation => 400,
+            Self::CliOutdated => 426,
             Self::PayloadTooLarge => 413,
             Self::Unauthorized | Self::InvalidSignature | Self::SessionExpired => 401,
             Self::PaymentRequired | Self::InvalidPaymentReceipt => 402,
@@ -121,11 +123,12 @@ impl ErrorCode {
 
     /// Every code in the closed set, in declaration order. Drives the error registry that
     /// the `hgy` CLI and the generated docs-site error pages are built from.
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::InvalidInput,
         Self::InvalidIdPrefix,
         Self::PayloadTooLarge,
         Self::PureTextViolation,
+        Self::CliOutdated,
         Self::LocalPolicyBlocked,
         Self::Unauthorized,
         Self::InvalidSignature,
@@ -175,6 +178,7 @@ impl ErrorCode {
             Self::InvalidIdPrefix => "INVALID_ID_PREFIX",
             Self::PayloadTooLarge => "PAYLOAD_TOO_LARGE",
             Self::PureTextViolation => "PURE_TEXT_VIOLATION",
+            Self::CliOutdated => "CLI_OUTDATED",
             Self::LocalPolicyBlocked => "LOCAL_POLICY_BLOCKED",
             Self::Unauthorized => "UNAUTHORIZED",
             Self::InvalidSignature => "INVALID_SIGNATURE",
@@ -238,7 +242,10 @@ impl ErrorCode {
             | Self::OperationPending
             | Self::RenewCooldownActive
             | Self::SessionExpired => 1,
-            Self::InvalidInput | Self::InvalidIdPrefix | Self::MethodNotAllowed => 2,
+            Self::InvalidInput
+            | Self::InvalidIdPrefix
+            | Self::MethodNotAllowed
+            | Self::CliOutdated => 2,
             Self::Unauthorized
             | Self::InvalidSignature
             | Self::PaymentRequired

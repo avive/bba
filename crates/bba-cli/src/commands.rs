@@ -299,10 +299,13 @@ const ID_ARG_TARGET: ArgSpec = ArgSpec {
 pub const COMMANDS: &[CommandSpec] = &[
     cmd(
         &["version"],
-        "Print the CLI version.",
+        "Print the CLI version and cached server compatibility status (pass --check to refresh via GET /v1).",
         AccountNeed::None,
         &[],
-        &[],
+        &[switch(
+            "--check",
+            "Refresh the cached server compatibility check with one accountless GET /v1.",
+        )],
         &[],
     ),
     cmd(

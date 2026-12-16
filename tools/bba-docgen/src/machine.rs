@@ -12,11 +12,6 @@ use serde_json::{Value, json};
 
 use crate::catalog::{ROUTES, Status};
 
-/// The `open/` workspace (`hgy` CLI) release version.
-const CLI_RELEASE_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Minimum `hgy` CLI release compatible with API v1.
-const MIN_COMPATIBLE_CLI_VERSION: &str = "0.1.4";
-
 /// `mcp-tools.json`: server identity, protocol revisions and the five tool descriptors.
 pub fn mcp_tools(tools: &Value) -> Value {
     json!({
@@ -55,13 +50,11 @@ pub fn errors() -> Value {
 }
 
 /// `versions.json` without its build-time fields. Envelope versions and `v2_accepted_on` are
-/// derived from the route catalog, never typed by hand (spec §10.4). `server_version` tracks
-/// `bba-server` separately from the `hgy` CLI version.
-pub fn versions(cli: &Value, server_version: &str) -> Value {
-    let cli_latest = cli["cli_version"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(CLI_RELEASE_VERSION);
+/// derived from the route catalog, never typed by hand (spec §10.4). `cli.latest` and
+/// `cli.min_compatible_with_api_v1` come from `bba_proto::versions::{HGY_LATEST,
+/// HGY_MIN_COMPATIBLE}`, the exact same constants `bba-server` sends in HTTP headers (§10.7).
+/// `server_version` tracks `bba-server` separately from the `hgy` CLI version.
+pub fn versions(_cli: &Value, server_version: &str) -> Value {
     let live = ROUTES
         .iter()
         .filter(|r| !matches!(r.status, Status::Planned));
@@ -86,8 +79,8 @@ pub fn versions(cli: &Value, server_version: &str) -> Value {
             "openapi": "%API_ORIGIN%/v1/openapi.json",
         },
         "cli": {
-            "latest": cli_latest,
-            "min_compatible_with_api_v1": MIN_COMPATIBLE_CLI_VERSION,
+            "latest": bba_proto::versions::HGY_LATEST,
+            "min_compatible_with_api_v1": bba_proto::versions::HGY_MIN_COMPATIBLE,
             "changelog": "%DOCS_ORIGIN%/changelog/cli/",
         },
         "mcp": {

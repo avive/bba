@@ -6,11 +6,12 @@
 use bba_proto::ErrorCode;
 use std::collections::HashSet;
 
-/// Wire spellings copied from `docs/api-spec.md` §2 and `docs/design/00-conventions.md` (44 codes).
-const DOCUMENTED_WIRE_SPELLINGS: [&str; 44] = [
+/// Wire spellings copied from `docs/api-spec.md` §2 and `docs/design/00-conventions.md` (45 codes).
+const DOCUMENTED_WIRE_SPELLINGS: [&str; 45] = [
     "INVALID_INPUT",
     "INVALID_ID_PREFIX",
     "PURE_TEXT_VIOLATION",
+    "CLI_OUTDATED",
     "LOCAL_POLICY_BLOCKED",
     "PAYLOAD_TOO_LARGE",
     "UNAUTHORIZED",
@@ -57,7 +58,7 @@ const DOCUMENTED_WIRE_SPELLINGS: [&str; 44] = [
 #[test]
 fn error_codes_serialize_to_their_documented_wire_spelling() {
     let documented: HashSet<&str> = DOCUMENTED_WIRE_SPELLINGS.into_iter().collect();
-    assert_eq!(documented.len(), 44, "documented spellings must be unique");
+    assert_eq!(documented.len(), 45, "documented spellings must be unique");
 
     let mut seen_wire = HashSet::new();
     let mut seen_slugs = HashSet::new();
@@ -117,4 +118,10 @@ fn error_codes_serialize_to_their_documented_wire_spelling() {
     assert_eq!(pending_val["details"]["pending"], "hold_reconciliation");
     assert_eq!(pending_val["retry_after_ms"], 1_000);
     assert!(pending_val["details"].as_object().unwrap().len() == 1);
+
+    // Client-local CLI_OUTDATED wire properties (api-spec §2 & §9).
+    assert_eq!(ErrorCode::CliOutdated.http_status(), 426);
+    assert!(!ErrorCode::CliOutdated.default_retryable());
+    assert_eq!(ErrorCode::CliOutdated.cli_exit_code(), 2);
+    assert_eq!(ErrorCode::CliOutdated.doc_slug(), "cli-outdated");
 }

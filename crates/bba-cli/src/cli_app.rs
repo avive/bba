@@ -409,6 +409,7 @@ pub async fn run_with_args_and_floor_paths(
     };
     let raw_args: Vec<std::ffi::OsString> = args.iter().map(std::ffi::OsString::from).collect();
     crate::stderr_out::set_json_mode(false);
+    crate::version_skew::reset_process_state();
     let matched_spec = commands::resolve_from_raw_args(&raw_args);
     match run_parsed(&mut opts, raw_args).await {
         Ok(true) => Ok(()),
@@ -830,6 +831,7 @@ async fn run() -> Result<(), CliError> {
     let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let early_json = crate::stderr_out::raw_args_request_json(&raw_args);
     crate::stderr_out::set_json_mode(false);
+    crate::version_skew::reset_process_state();
     if let Some(raw_os) = std::env::var_os("HGY_DOCS_URL")
         && !raw_os.is_empty()
     {
@@ -983,7 +985,7 @@ async fn run_parsed(
     };
 
     let res = match cmd.as_str() {
-        "version" => docs_cmd::cmd_version(opts, parser),
+        "version" => docs_cmd::cmd_version(opts, parser).await,
         "verify-release" => cmd_verify_release::cmd_verify_release(opts, parser),
         "docs" => docs_cmd::cmd_docs(opts, parser),
         "guide" => {
