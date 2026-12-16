@@ -24,16 +24,16 @@ use bba_crypto::{
     CreateInviteLinkSignInput, DmRequestV3SignInput, DmScheduleCancelV2SignInput,
     DmScheduleV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
     FolderCreateV2SignInput, FolderUpdateV2SignInput, GroupAccessV2SignInput,
-    GroupAdminRightsV2SignInput, GroupUpdateV3SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
-    ListCreateV2SignInput, ListUpdateV2SignInput, LivingDocAccessV2SignInput,
-    LivingDocDeleteV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
-    MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
-    ProfileUpdateV2SignInput, QuotePostV2SignInput, ReplyPriceV2SignInput, ReplyV2SignInput,
-    RfqCreateV2SignInput, RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem,
-    SavedSearchCreateV2SignInput, SocialPostV2SignInput, ToFollowersConfigV2SignInput,
-    WebhookPutV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
-    canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
-    canonical_board_create_v3_bytes, canonical_board_pin_v2_bytes,
+    GroupAdminRightsV2SignInput, GroupPinsV2SignInput, GroupUpdateV3SignInput,
+    InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, ListCreateV2SignInput,
+    ListUpdateV2SignInput, LivingDocAccessV2SignInput, LivingDocDeleteV2SignInput,
+    MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
+    PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
+    QuotePostV2SignInput, ReplyPriceV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput,
+    RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput,
+    SocialPostV2SignInput, ToFollowersConfigV2SignInput, WebhookPutV2SignInput, WelcomeSignItem,
+    canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
+    canonical_auth_challenge_bytes, canonical_board_create_v3_bytes, canonical_board_pin_v2_bytes,
     canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
     canonical_board_update_v3_bytes, canonical_bounty_action_bytes,
     canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
@@ -53,7 +53,8 @@ use bba_crypto::{
     canonical_dm_schedule_v2_bytes, canonical_dm_settle_v2_bytes, canonical_flag_bytes,
     canonical_folder_create_v2_bytes, canonical_folder_delete_v2_bytes,
     canonical_folder_update_v2_bytes, canonical_freshness_bytes, canonical_group_access_v2_bytes,
-    canonical_group_admin_rights_v2_bytes, canonical_group_update_v3_bytes, canonical_inbox_retention_v2_bytes,
+    canonical_group_admin_rights_v2_bytes, canonical_group_pins_v2_bytes,
+    canonical_group_update_v3_bytes, canonical_inbox_retention_v2_bytes,
     canonical_inbox_saved_v2_bytes, canonical_inner_market_payload_bytes,
     canonical_list_create_v2_bytes, canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
     canonical_living_doc_access_v2_bytes, canonical_living_doc_delete_v2_bytes,
@@ -1431,6 +1432,49 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                         "expected_version": 4,
                         "clear_key": true,
                         "admins_only_send": true,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-group-pins-v2",
+            key: KeyRole::Device,
+            routes: &["PUT /v1/groups/{id}/pins"],
+            cases: vec![
+                (
+                    "clear_all_pins",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 0,
+                        "msg_ids": [],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "single_pin",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 1,
+                        "msg_ids": [tid(IdKind::Event, 0x0193_a1b2_c3d4_0b01)],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "two_pins_non_sorted_order",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 2,
+                        "msg_ids": [
+                            tid(IdKind::Event, 0x0193_a1b2_c3d4_0b02),
+                            tid(IdKind::Event, 0x0193_a1b2_c3d4_0b01),
+                        ],
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
@@ -3841,6 +3885,20 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 key,
                 clear_key,
                 admins_only_send: f.b("admins_only_send")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-group-pins-v2" => {
+            let suite = f.require_v2()?;
+            let msg_ids = f.ids("msg_ids", IdKind::Event)?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_group_pins_v2_bytes(&GroupPinsV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                group_id: f.id("group_id", IdKind::Channel)?,
+                expected_version: f.u("expected_version")?,
+                msg_ids: &msg_ids,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })

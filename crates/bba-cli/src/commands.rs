@@ -3441,6 +3441,88 @@ pub const COMMANDS: &[CommandSpec] = &[
         ),
         "0.1.5",
     ),
+    with_since(
+        cmd(
+            &["group", "pins"],
+            "List a group's pinned messages (up to 3; read-only, never marks anything read).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<grp_id>",
+                required: false,
+                example: "grp_01hq3k5m7n9p4",
+                description: "Group ID (or pass --group).",
+            }],
+            &[flag(
+                "--group",
+                Some("<grp_id>"),
+                false,
+                Some("grp_01hq3k5m7n9p4"),
+                "Group ID.",
+            )],
+            &["GET /v1/groups/{id}/pins"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["group", "pin"],
+            "Pin a message in a group (group owner or admin with post_announcements; up to 3 pins, signed bba-group-pins-v2).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<grp_id>",
+                    required: false,
+                    example: "grp_01hq3k5m7n9p4",
+                    description: "Group ID (or pass --group).",
+                },
+                ArgSpec {
+                    name: "<evt_id>",
+                    required: true,
+                    example: "evt_01hq3k5m7n9pa",
+                    description: "Message ID to pin.",
+                },
+            ],
+            &[flag(
+                "--group",
+                Some("<grp_id>"),
+                false,
+                Some("grp_01hq3k5m7n9p4"),
+                "Group ID.",
+            )],
+            &["GET /v1/groups/{id}/pins", "PUT /v1/groups/{id}/pins"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["group", "unpin"],
+            "Unpin a message from a group (group owner or admin with post_announcements; signed bba-group-pins-v2).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<grp_id>",
+                    required: false,
+                    example: "grp_01hq3k5m7n9p4",
+                    description: "Group ID (or pass --group).",
+                },
+                ArgSpec {
+                    name: "<evt_id>",
+                    required: true,
+                    example: "evt_01hq3k5m7n9pa",
+                    description: "Message ID to unpin.",
+                },
+            ],
+            &[flag(
+                "--group",
+                Some("<grp_id>"),
+                false,
+                Some("grp_01hq3k5m7n9p4"),
+                "Group ID.",
+            )],
+            &["GET /v1/groups/{id}/pins", "PUT /v1/groups/{id}/pins"],
+        ),
+        "0.1.5",
+    ),
     cmd(
         &["group", "pay"],
         "Purchase or renew a non-custodial x402 paid group access pass (signed, protocol version 2).",

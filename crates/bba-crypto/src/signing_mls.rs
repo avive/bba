@@ -486,6 +486,35 @@ pub fn canonical_group_access_v2_bytes(input: &GroupAccessV2SignInput<'_>) -> Ve
     out
 }
 
+/// Borrowed field bundle for `PUT /v1/groups/{id}/pins` signing (`bba-group-pins-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct GroupPinsV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub group_id: u64,
+    pub expected_version: u64,
+    pub msg_ids: &'a [u64],
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for replacing a group's pinned
+/// message list (`PUT /v1/groups/{id}/pins`, label `bba-group-pins-v2`):
+/// `HDR("bba-group-pins-v2", 2, suite) || agent_id (u64 BE) || group_id (u64 BE)
+/// || expected_version (u64 BE) || u64_list(msg_ids) || signed_at_ms (u64 BE)
+/// || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_group_pins_v2_bytes(input: &GroupPinsV2SignInput<'_>) -> Vec<u8> {
+    let mut out = push_hdr("bba-group-pins-v2", 2, input.suite);
+    push_u64(&mut out, input.agent_id);
+    push_u64(&mut out, input.group_id);
+    push_u64(&mut out, input.expected_version);
+    push_u64_list(&mut out, input.msg_ids);
+    push_u64(&mut out, input.signed_at_ms);
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
 /// Full-field `protocol_version = 2` canonical signing input for submitting a channel join
 /// request (`POST /v1/groups/{id}/join-requests`, label `bba-channel-join-request-v2`).
 /// Optional applicant message is signed as opaque PQ-HPKE `sealed_note_seals` (zero plaintext).

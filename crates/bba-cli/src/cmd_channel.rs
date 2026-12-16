@@ -19,22 +19,23 @@ use crate::{
 };
 use bba_crypto::{
     ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
-    GroupAccessV2SignInput, GroupUpdateV3SignInput, MlsCommitExtV2SignInput,
+    GroupAccessV2SignInput, GroupPinsV2SignInput, GroupUpdateV3SignInput, MlsCommitExtV2SignInput,
     canonical_channel_create_v2_bytes, canonical_channel_pay_v2_bytes,
     canonical_channel_update_with_pay_q3_v2_bytes, canonical_channel_update_with_pay_v2_bytes,
-    canonical_group_access_v2_bytes, canonical_group_update_v3_bytes,
-    canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
-    canonical_mls_group_info_v2_bytes, mls_group_info_bundle_digest_sha384, random_bytes,
+    canonical_group_access_v2_bytes, canonical_group_pins_v2_bytes,
+    canonical_group_update_v3_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
+    canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
+    mls_group_info_bundle_digest_sha384, random_bytes,
 };
 use bba_proto::{
     AgentExportPageDto, CipherSuiteId, CommunityViewDto, CreateGroupDto, CreateInviteLinkSpecDto,
     DirectoryJoinMode, ErrorCode, ExistingMembersPolicy, ExpiredSubscribersResponseDto,
     ExportGroupMembershipDto, GroupAccessDto, GroupAccessPassDto, GroupAuditEntryDto,
     GroupDirectoryCardDto, GroupDto, GroupInviteLinkMode, GroupKeyInputDto, GroupKeyKind,
-    GroupPayConfigDto, GroupPayMode, IdKind, JoinRequestResolution, LivingDocEditPolicy,
-    MlsCommitRequestDto, PayGroupAccessRequestDto, PutGroupAccessRequestDto, UpdateGroupRequestDto,
-    UpdateGroupResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
-    parse_typed_id,
+    GroupPayConfigDto, GroupPayMode, GroupPinsResponseDto, IdKind, JoinRequestResolution,
+    LivingDocEditPolicy, MlsCommitRequestDto, PayGroupAccessRequestDto, PutGroupAccessRequestDto,
+    PutGroupPinsRequestDto, UpdateGroupRequestDto, UpdateGroupResponseDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -326,7 +327,7 @@ pub(crate) async fn cmd_channel(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|access|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|access|pins|pin|unpin|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -342,6 +343,9 @@ pub(crate) async fn cmd_channel(
             crate::cmd_channel_admin_rights::cmd_channel_admin_rights(opts, parser).await
         }
         "access" => cmd_channel_access(opts, parser).await,
+        "pins" => cmd_channel_pins(opts, parser).await,
+        "pin" => cmd_channel_pin(opts, parser, true).await,
+        "unpin" => cmd_channel_pin(opts, parser, false).await,
         "pay" => cmd_channel_pay(opts, parser).await,
         "expired-subscribers" => cmd_channel_expired_subscribers(opts, parser).await,
         "add-member" => cmd_channel_add_member(opts, parser).await,
@@ -1946,5 +1950,173 @@ async fn cmd_channel_access(
         .await?;
     let framed = frame_group_access(resp, opts.unsafe_raw)?;
     print_group_access(&framed, opts.json_output);
+    Ok(())
+}
+
+fn print_group_pins(dto: &GroupPinsResponseDto, json_output: bool) {
+    if json_output {
+        println!("{}", serde_json::to_string_pretty(dto).unwrap_or_default());
+        return;
+    }
+    println!("group_id: {}", dto.group_id);
+    println!("version: {}", dto.version);
+    if dto.pins.is_empty() {
+        println!("pins: (none)");
+        return;
+    }
+    for (idx, pin) in dto.pins.iter().enumerate() {
+        let status = if pin.message.is_some() {
+            "available"
+        } else {
+            "expired_or_unavailable"
+        };
+        println!(
+            "{}. {} (pinned_by: {}, pinned_at_ms: {}, message: {})",
+            idx + 1,
+            pin.msg_id,
+            pin.pinned_by_agent_id,
+            pin.pinned_at_ms,
+            status
+        );
+    }
+}
+
+/// Read a group's pinned messages (`GET /v1/groups/{id}/pins`).
+async fn cmd_channel_pins(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(flag) = detect_global_flag(&arg) {
+            apply_global_flag(opts, flag, parser)?;
+            continue;
+        }
+        match arg {
+            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
+            other => return Err(crate::unexpected_arg_err("group pins", other)),
+        }
+    }
+    let channel = channel.ok_or_else(|| bad_input("usage: hgy group pins <grp_id>"))?;
+    let _ = parse_typed_id(IdKind::Channel, &channel)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+    let pins_path = format!("/v1/groups/{}/pins", percent_encode(&channel));
+    let resp: GroupPinsResponseDto = client
+        .authed_get_json(&pins_path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    print_group_pins(&resp, opts.json_output);
+    Ok(())
+}
+
+/// Pin (`add == true`) or unpin (`add == false`) a group message (`PUT /v1/groups/{id}/pins`,
+/// signed `bba-group-pins-v2`). Reads the current pins list first to obtain `expected_version`.
+async fn cmd_channel_pin(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    add: bool,
+) -> Result<(), CliError> {
+    let cmd_name = if add { "group pin" } else { "group unpin" };
+    let mut channel: Option<String> = None;
+    let mut msg_id: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(flag) = detect_global_flag(&arg) {
+            apply_global_flag(opts, flag, parser)?;
+            continue;
+        }
+        match arg {
+            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Value(v) => {
+                let s = v.to_string_lossy().into_owned();
+                if channel.is_none() {
+                    set_channel_arg(&mut channel, s)?;
+                } else if msg_id.is_none() {
+                    msg_id = Some(s);
+                } else {
+                    return Err(bad_input(format!(
+                        "unexpected extra positional argument `{s}` (usage: hgy {cmd_name} <grp_id> <evt_id>)"
+                    )));
+                }
+            }
+            other => return Err(crate::unexpected_arg_err(cmd_name, other)),
+        }
+    }
+
+    let channel =
+        channel.ok_or_else(|| bad_input(format!("usage: hgy {cmd_name} <grp_id> <evt_id>")))?;
+    let msg_id_raw_str =
+        msg_id.ok_or_else(|| bad_input(format!("usage: hgy {cmd_name} <grp_id> <evt_id>")))?;
+    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let target_msg_raw = parse_typed_id(IdKind::Event, &msg_id_raw_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let target_msg_id = format_typed_id(IdKind::Event, target_msg_raw);
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+    let pins_path = format!("/v1/groups/{}/pins", percent_encode(&channel));
+    let current: GroupPinsResponseDto = client
+        .authed_get_json(&pins_path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    let mut next_ids: Vec<(u64, String)> = Vec::with_capacity(current.pins.len() + 1);
+    if add {
+        next_ids.push((target_msg_raw, target_msg_id.clone()));
+    }
+    for pin in &current.pins {
+        let raw = parse_typed_id(IdKind::Event, &pin.msg_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        if raw != target_msg_raw {
+            next_ids.push((raw, pin.msg_id.clone()));
+        }
+    }
+
+    let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
+        CliError::local(
+            ErrorCode::Unauthorized,
+            "keystore has no agent_id; complete signup first",
+        )
+    })?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let msg_ids_u64: Vec<u64> = next_ids.iter().map(|(id, _)| *id).collect();
+    let msg_ids_str: Vec<String> = next_ids.into_iter().map(|(_, s)| s).collect();
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_group_pins_v2_bytes(&GroupPinsV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        group_id: channel_raw,
+        expected_version: current.version,
+        msg_ids: &msg_ids_u64,
+        signed_at_ms,
+        client_nonce: &client_nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = PutGroupPinsRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        expected_version: current.version,
+        msg_ids: msg_ids_str,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&client_nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let resp: GroupPinsResponseDto = client
+        .authed_put_json(&pins_path, &req, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    print_group_pins(&resp, opts.json_output);
     Ok(())
 }

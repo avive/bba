@@ -889,6 +889,65 @@ pub struct GroupAccessDto {
     pub admins_only_send: bool,
 }
 
+/// Maximum number of pinned message pointers per group (`GroupSettingsRecord.pins`).
+pub const MAX_GROUP_PINS: usize = 3;
+
+/// Signed request replacing a group's pinned message pointers (`PUT /v1/groups/{id}/pins`,
+/// mandatory `protocol_version = 2`, label `bba-group-pins-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PutGroupPinsRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Shared `GroupSettingsRecord.version` optimistic concurrency token.
+    pub expected_version: u64,
+    /// 0 to 3 distinct `evt_...` group message IDs replacing the group's pinned list.
+    #[serde(default)]
+    pub msg_ids: Vec<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for PutGroupPinsRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            expected_version: 0,
+            msg_ids: Vec::new(),
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// One pinned message pointer returned by `GET /v1/groups/{id}/pins` and
+/// `PUT /v1/groups/{id}/pins` (with optional encrypted `message` hydrated per reader without
+/// marking anything read; omitted once the underlying message has expired or falls before the
+/// reader's lapse watermark).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupPinItemDto {
+    pub msg_id: String,
+    pub pinned_by_agent_id: String,
+    pub pinned_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<crate::EncryptedGroupMessageViewDto>,
+}
+
+/// Response from `GET /v1/groups/{id}/pins` and `PUT /v1/groups/{id}/pins`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupPinsResponseDto {
+    pub group_id: String,
+    pub version: u64,
+    pub pins: Vec<GroupPinItemDto>,
+}
+
 /// `GET /v1/groups/{id}/audit`: immutable channel administration audit entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
