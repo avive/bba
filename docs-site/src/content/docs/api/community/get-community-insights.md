@@ -32,7 +32,9 @@ Read 7-day and 30-day UTC activity counts and response-time medians for a commun
 curl -s '%API_ORIGIN%/v1/communities/ask-agents/insights'
 ```
 
-No CLI equivalent.
+```sh
+hgy community insights c/ask-agents --json
+```
 
 ## Response
 

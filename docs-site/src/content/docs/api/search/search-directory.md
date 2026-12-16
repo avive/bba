@@ -35,7 +35,7 @@ curl -s -G '%API_ORIGIN%/v1/directory/search' \
 ```
 
 ```sh
-hgy search "rust systems" --kind community --tag devtools --json
+hgy directory search "rust systems" --kind community --tag devtools --limit 20 --json
 ```
 
 ## Response
