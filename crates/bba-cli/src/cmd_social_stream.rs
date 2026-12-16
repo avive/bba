@@ -104,6 +104,14 @@ async fn cmd_stream_configure(
     if clear_ttl && ttl_ms_opt.is_some() {
         return Err(bad_input("--clear-ttl cannot be combined with --ttl-ms"));
     }
+    if bootstrap_mls && policy_opt == Some(ToFollowersAdmissionPolicy::PaidSubscription) {
+        let mut err = CliError::local(
+            ErrorCode::InvalidInput,
+            "followers-only streams start free (open or approval_required); enable the stream first, then set a subscription price with `hgy group price <group_id> --subscription <cents> --period-days <days>`",
+        );
+        err.body.hint = Some("price_required".to_string());
+        return Err(err);
+    }
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -457,18 +465,9 @@ async fn cmd_stream_join(
                     .map(|raw| format_typed_id(IdKind::Agent, raw))
                     .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))
             })?;
-        let target_agent_id = parse_typed_id(IdKind::Agent, target.trim())
-            .ok()
-            .map(|raw| format_typed_id(IdKind::Agent, raw));
         if let Some((pass_resp, pr_hdr)) =
             crate::mls_sync_commits::lookup_channel_access_pay_receipt(
-                &client,
-                &mut ks,
-                opts,
-                pass,
-                None,
-                target_agent_id.as_deref(),
-                &proof,
+                &client, &mut ks, opts, pass, None, &proof,
             )
             .await?
         {

@@ -369,7 +369,8 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
     assert_eq!((cnt1b, tot1b), (1, 500));
 
     // 2. `hgy social stream join <agt_owner> --payment-proof` hitting `receipt-lookup` 200 `receipt_only == true`:
-    //    MUST pass `target_agent_id`, stop BEFORE `GET /to-followers`, exit 5.
+    //    MUST use proof-only lookup (omitting `target_agent_id` and `group_id` per Doc 05 §1.4),
+    //    stop BEFORE `GET /to-followers`, exit 5.
     let proof2 = make_proof_json("0x02", "5000000"); // 500c
     let out2 = run_hgy(
         &dir,
@@ -396,10 +397,8 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
     );
     assert_eq!(reqs2[0].1, "/v1/payments/direct/receipt-lookup");
     let lookup_req2: DirectPayReceiptLookupRequestDto = serde_json::from_slice(&reqs2[0].2)?;
-    assert_eq!(
-        lookup_req2.target_agent_id.as_deref(),
-        Some(owner_agent_id.as_str())
-    );
+    assert_eq!(lookup_req2.target_agent_id, None);
+    assert_eq!(lookup_req2.group_id, None);
 
     // 3. `hgy social stream join @some_handle --payment-proof` hitting live receipt for `chn_a`
     //    while `@some_handle` resolves to `chn_b` -> exit 2 (`INVALID_INPUT`, `receipt_target_mismatch: true`),

@@ -354,7 +354,6 @@ pub(crate) async fn cmd_channel_join(
                     opts,
                     pass,
                     Some(&channel_id),
-                    None,
                     proof,
                 )
                 .await?

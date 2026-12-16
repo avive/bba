@@ -790,3 +790,328 @@ async fn hgy_group_price_pay_quote_lifecycle_and_membership_warning_e2e()
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn hgy_social_stream_join_agt_id_with_payment_proof_uses_proof_only_receipt_lookup()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("stream-join-agt-proof")?;
+    let pass = b"pq-test-pass-1234";
+    let pass_file = dir.join("pass");
+    write_mode(&pass_file, pass, 0o600)?;
+
+    let payer_id = format_typed_id(IdKind::Agent, 910);
+    let device_id = format_typed_id(IdKind::Device, 9101);
+    let owner_id = format_typed_id(IdKind::Agent, 911);
+    let stream_grp_id = format_typed_id(IdKind::Channel, 912);
+    let other_grp_id = format_typed_id(IdKind::Channel, 913);
+    let pay_to = "0x4444444444444444444444444444444444444444";
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server_url = format!("http://{addr}");
+
+    let mut ks = LocalKeystoreState::generate("pq-dev").map_err(|e| e.to_string())?;
+    ks.agent_id = Some(payer_id.clone());
+    ks.device_id = Some(device_id);
+    ks.username = Some("pq_stream_payer".to_string());
+    let _ = ks.bind_trusted_origin(&server_url, true);
+    ks.set_session(&server_url, "live-bearer".to_string(), u64::MAX / 2);
+    let ks_path = dir.join("keystore.json");
+    save_keystore(&ks_path, pass, &ks).map_err(|e| e.to_string())?;
+
+    let (req_tx, mut req_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String, Vec<u8>)>();
+    let payer_c = payer_id.clone();
+    let owner_c = owner_id.clone();
+    let stream_grp_c = stream_grp_id.clone();
+    let other_grp_c = other_grp_id.clone();
+    let mut srv_tasks = JoinSet::new();
+    srv_tasks.spawn(async move {
+        let mut conns = JoinSet::new();
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let req_tx = req_tx.clone();
+            let payer = payer_c.clone();
+            let owner = owner_c.clone();
+            let stream_grp = stream_grp_c.clone();
+            let other_grp = other_grp_c.clone();
+            conns.spawn(async move {
+                let Some((method, path, body)) = read_http_req(&mut stream).await else {
+                    return;
+                };
+                let _ = req_tx.send((method.clone(), path.clone(), body.clone()));
+                let (status_line, resp_body) = match (method.as_str(), path.as_str()) {
+                    ("POST", "/v1/payments/direct/receipt-lookup") => {
+                        let req_val: serde_json::Value =
+                            serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+                        // Server rejects `target_agent_id` for `group_paid_access` per Doc 05.
+                        if req_val.get("target_agent_id").is_some()
+                            || req_val.get("group_id").is_some()
+                            || req_val.get("community_id").is_some()
+                        {
+                            let err = ApiErrorBody::new(
+                                ErrorCode::InvalidInput,
+                                "group_paid_access receipt-lookup does not accept target_agent_id",
+                            );
+                            (
+                                "HTTP/1.1 400 Bad Request",
+                                serde_json::to_string(&err).unwrap_or_default(),
+                            )
+                        } else {
+                            let dto = AccessPassDto {
+                                kind: AccessPlaceKind::Group,
+                                target_id: other_grp.clone(),
+                                agent_id: payer.clone(),
+                                recipient_agent_id: owner.clone(),
+                                pay_to: pay_to.to_string(),
+                                mode: GroupPayMode::PaidSubscription,
+                                amount_cents: 500,
+                                asset: "USDC".to_string(),
+                                tx_hash: "0xdeadbeef1234".to_string(),
+                                paid_at_ms: 1_800_000_000_000,
+                                expires_at_ms: Some(1_802_592_000_000),
+                                receipt_only: false,
+                                terminal_receipt_reason: None,
+                                receipt_sha384_hex: None,
+                            };
+                            (
+                                "HTTP/1.1 200 OK",
+                                serde_json::to_string(&dto).unwrap_or_default(),
+                            )
+                        }
+                    }
+                    ("GET", p) if p == format!("/v1/agents/{owner}/to-followers") => {
+                        let view = serde_json::json!({
+                            "owner_agent_id": owner,
+                            "group_id": stream_grp,
+                            "admission_policy": "paid_subscription",
+                            "members_can_reply": true,
+                            "pay_config": {
+                                "mode": "paid_subscription",
+                                "price_cents": 500,
+                                "asset": "USDC",
+                                "period_days": 30
+                            },
+                            "version": 1u64,
+                            "active_device_leaves": 1u32,
+                            "mls_epoch": 0u64,
+                            "is_member": false,
+                            "pending_eviction": false
+                        });
+                        ("HTTP/1.1 200 OK", view.to_string())
+                    }
+                    _ => (
+                        "HTTP/1.1 404 Not Found",
+                        serde_json::to_string(&ApiErrorBody::new(
+                            ErrorCode::NotFound,
+                            "unexpected mock path",
+                        ))
+                        .unwrap_or_default(),
+                    ),
+                };
+                let resp = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    // Pass an explicit `agt_...` target with `--payment-proof`: must issue a proof-only
+    // `POST /v1/payments/direct/receipt-lookup` (no `target_agent_id`), resolve the stream
+    // view, and catch the group-ID mismatch cleanly without duplicating payment.
+    let proof = make_eip3009_proof("0xaa11", pay_to, "5000000");
+    let out = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "social",
+            "stream",
+            "join",
+            &owner_id,
+            "--payment-proof",
+            &proof,
+        ],
+    )
+    .await?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(
+        out.status.code(),
+        Some(0),
+        "mismatched stream group receipt must refuse MLS join: stderr={stderr}"
+    );
+    assert!(
+        stderr.contains("does not match requested stream"),
+        "expected resolved stream group-ID mismatch error (not 400 target_agent_id rejection): {stderr}"
+    );
+
+    let mut reqs = Vec::new();
+    while let Ok(r) = req_rx.try_recv() {
+        reqs.push(r);
+    }
+    assert_eq!(
+        reqs.len(),
+        2,
+        "expected receipt-lookup then GET to-followers-stream, got {:?}",
+        reqs.iter().map(|(m, p, _)| (m, p)).collect::<Vec<_>>()
+    );
+    assert_eq!(reqs[0].0, "POST");
+    assert_eq!(reqs[0].1, "/v1/payments/direct/receipt-lookup");
+    let lookup_body: serde_json::Value = serde_json::from_slice(&reqs[0].2)?;
+    assert_eq!(lookup_body["kind"], "group_paid_access");
+    assert!(
+        lookup_body.get("target_agent_id").is_none(),
+        "group_paid_access lookup must omit target_agent_id: {lookup_body}"
+    );
+    assert!(
+        lookup_body.get("group_id").is_none(),
+        "stream join receipt-lookup must be proof-only: {lookup_body}"
+    );
+    assert_eq!(reqs[1].0, "GET");
+    assert_eq!(reqs[1].1, format!("/v1/agents/{owner_id}/to-followers"));
+
+    // 2. `hgy social stream enable --policy paid_subscription` refuses locally BEFORE keystore/HTTP
+    //    with exit 2, `INVALID_INPUT`, hint `price_required`, and names `hgy group price`.
+    let out_enable = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "social",
+            "stream",
+            "enable",
+            "--policy",
+            "paid_subscription",
+        ],
+    )
+    .await?;
+    assert_eq!(out_enable.status.code(), Some(2));
+    let enable_err: ApiErrorBody = serde_json::from_slice(&out_enable.stderr)?;
+    assert_eq!(enable_err.code, ErrorCode::InvalidInput);
+    assert_eq!(enable_err.hint.as_deref(), Some("price_required"));
+    assert!(
+        enable_err.message.contains("hgy group price"),
+        "expected hgy group price guidance: {}",
+        enable_err.message
+    );
+    assert!(
+        req_rx.try_recv().is_err(),
+        "stream enable --policy paid_subscription must refuse with zero HTTP calls"
+    );
+
+    srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn hgy_group_price_refuses_pay_to_join_on_followers_stream_before_signing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("stream-pay-to-join-refusal")?;
+    let pass = b"pq-test-pass-1234";
+    let pass_file = dir.join("pass");
+    write_mode(&pass_file, pass, 0o600)?;
+
+    let owner_id = format_typed_id(IdKind::Agent, 920);
+    let device_id = format_typed_id(IdKind::Device, 9201);
+    let stream_grp_id = format_typed_id(IdKind::Channel, 922);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server_url = format!("http://{addr}");
+
+    let mut ks = LocalKeystoreState::generate("pq-dev").map_err(|e| e.to_string())?;
+    ks.agent_id = Some(owner_id.clone());
+    ks.device_id = Some(device_id);
+    ks.username = Some("pq_stream_owner".to_string());
+    let _ = ks.bind_trusted_origin(&server_url, true);
+    ks.set_session(&server_url, "live-bearer".to_string(), u64::MAX / 2);
+    let ks_path = dir.join("keystore.json");
+    save_keystore(&ks_path, pass, &ks).map_err(|e| e.to_string())?;
+
+    let (req_tx, mut req_rx) = mpsc::unbounded_channel::<(String, String, Vec<u8>)>();
+    let owner_c = owner_id.clone();
+    let grp_c = stream_grp_id.clone();
+    let mut srv_tasks = JoinSet::new();
+    srv_tasks.spawn(async move {
+        let mut conns = JoinSet::new();
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let req_tx = req_tx.clone();
+            let owner = owner_c.clone();
+            let grp = grp_c.clone();
+            conns.spawn(async move {
+                let Some((method, path, body)) = read_http_req(&mut stream).await else {
+                    return;
+                };
+                let _ = req_tx.send((method.clone(), path.clone(), body));
+                let (status_line, resp_body) = match (method.as_str(), path.as_str()) {
+                    ("GET", p) if p == format!("/v1/agents/{owner}/to-followers") => {
+                        let view = json!({
+                            "owner_agent_id": owner,
+                            "group_id": grp,
+                            "admission_policy": "open",
+                            "members_can_reply": true,
+                            "created_at_ms": 1_799_000_000_000u64,
+                            "updated_at_ms": 1_799_000_000_000u64,
+                            "version": 1u64,
+                            "is_member": true,
+                            "pending_eviction": false,
+                            "active_device_leaves": 1u32,
+                            "mls_epoch": 0u64
+                        });
+                        ("HTTP/1.1 200 OK", view.to_string())
+                    }
+                    _ => (
+                        "HTTP/1.1 500 Internal Server Error",
+                        serde_json::to_string(&ApiErrorBody::new(
+                            ErrorCode::InternalError,
+                            "must not sign or PUT /price",
+                        ))
+                        .unwrap_or_default(),
+                    ),
+                };
+                let resp = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let out = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "price", &stream_grp_id, "--pay-to-join", "500"],
+    )
+    .await?;
+    assert_eq!(out.status.code(), Some(2));
+    let err: ApiErrorBody = serde_json::from_slice(&out.stderr)?;
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.hint.as_deref(), Some("stream_subscription_only"));
+    assert!(
+        err.message.contains("subscription only"),
+        "expected subscription-only message: {}",
+        err.message
+    );
+
+    let mut reqs = Vec::new();
+    while let Ok(r) = req_rx.try_recv() {
+        reqs.push(r);
+    }
+    assert_eq!(
+        reqs.len(),
+        1,
+        "must stop after GET /to-followers without signing/sending PUT /price: {reqs:?}"
+    );
+    assert_eq!(reqs[0].0, "GET");
+    assert_eq!(reqs[0].1, format!("/v1/agents/{owner_id}/to-followers"));
+
+    srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

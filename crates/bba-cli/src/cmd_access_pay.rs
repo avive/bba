@@ -30,8 +30,8 @@ use bba_crypto::{
 use bba_proto::{
     AccessExistingMembersPolicy, AccessPassDto, AccessPlaceKind, AccessPriceDto, CipherSuiteId,
     CommunityViewDto, ErrorCode, GroupMembershipDto, GroupPayMode, IdKind, PayAccessRequestDto,
-    SetAccessPriceRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
-    parse_typed_id,
+    SetAccessPriceRequestDto, ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
+    b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::sanitize_pure_text;
 use lexopt::prelude::*;
@@ -225,6 +225,18 @@ pub(crate) async fn cmd_access_price(
     };
     let effective_asset = asset.unwrap_or_else(|| "USDC".to_string());
 
+    // Validate the target identifier BEFORE loading the keystore so invalid arguments exit `2`
+    // (`INVALID_ID_PREFIX` / `INVALID_INPUT`) even without a local keystore.
+    match place_kind {
+        AccessPlaceKind::Group => {
+            let _ = parse_typed_id(IdKind::Channel, &raw_target)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        }
+        AccessPlaceKind::Community => {
+            let _ = normalize_community_target(&raw_target)?;
+        }
+    }
+
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let agent_id_str = ks
@@ -237,6 +249,27 @@ pub(crate) async fn cmd_access_price(
     let client = BbaHttpClient::from_opts(opts);
     let (target_id, target_raw, _) =
         resolve_place_target_online(place_kind, &raw_target, &client).await?;
+    // A followers-only stream charges by subscription only (`free` or `paid_subscription`);
+    // check the caller's stream BEFORE signing so `--pay-to-join` fails fast with no signature.
+    if place_kind == AccessPlaceKind::Group
+        && mode == GroupPayMode::PayToJoin
+        && let Ok(stream) = client
+            .authed_get_json::<ToFollowersStreamDto>(
+                &format!("/v1/agents/{}/to-followers", percent_encode(&agent_id_str)),
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await
+        && parse_typed_id(IdKind::Channel, &stream.group_id).ok() == Some(target_raw)
+    {
+        let mut err = CliError::local(
+            ErrorCode::InvalidInput,
+            "a followers-only stream charges by subscription only; use --subscription <cents> --period-days <days> or --free",
+        );
+        err.body.hint = Some("stream_subscription_only".to_string());
+        return Err(err);
+    }
     let path = format!(
         "/v1/{}/{}/price",
         route_collection(place_kind),
@@ -433,6 +466,16 @@ pub(crate) async fn cmd_access_pay(
             place_usage_target(place_kind)
         ))
     })?;
+    // Validate the target identifier BEFORE loading the keystore or running guardrails so invalid
+    // arguments always exit `2` (`INVALID_ID_PREFIX` / `INVALID_INPUT`).
+    let target_lookup = match place_kind {
+        AccessPlaceKind::Group => {
+            let raw = parse_typed_id(IdKind::Channel, &raw_target)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            format_typed_id(IdKind::Channel, raw)
+        }
+        AccessPlaceKind::Community => normalize_community_target(&raw_target)?,
+    };
     let effective_proof = proof.as_deref().map(str::trim).unwrap_or("");
     let mut extra_headers: Vec<(&str, &str)> = Vec::new();
     if let Some(ref tok) = invite_token {
@@ -539,15 +582,6 @@ pub(crate) async fn cmd_access_pay(
 
     // Settlement mode (`--proof`): enforce `[pre_pay]` spending guardrails and monthly
     // spend-ledger reservation BEFORE any keystore decryption, quote load, or HTTP traffic.
-    let target_lookup = match place_kind {
-        AccessPlaceKind::Group => {
-            let raw = parse_typed_id(IdKind::Channel, &raw_target)
-                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-            format_typed_id(IdKind::Channel, raw)
-        }
-        AccessPlaceKind::Community => normalize_community_target(&raw_target)?,
-    };
-
     let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
         &opts.server_url,
         effective_proof,

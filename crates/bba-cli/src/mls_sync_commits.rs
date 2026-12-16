@@ -466,14 +466,14 @@ pub(crate) async fn lookup_channel_access_pay_receipt(
     opts: &GlobalOpts,
     passphrase: &[u8],
     channel_id: Option<&str>,
-    target_agent_id: Option<&str>,
     payment_proof: &str,
 ) -> Result<Option<(AccessPassDto, Option<String>)>, CliError> {
     let req = DirectPayReceiptLookupRequestDto {
         kind: DirectPayKind::ChannelPaidAccess,
         group_id: channel_id.map(str::to_string),
         community_id: None,
-        target_agent_id: target_agent_id.map(str::to_string),
+        item_id: None,
+        target_agent_id: None,
         payment_proof: payment_proof.to_string(),
     };
     match client
