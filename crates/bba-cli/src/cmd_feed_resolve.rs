@@ -1,0 +1,493 @@
+//! Encrypted `feeds` slot I/O, ID-bound optimistic CAS retry loop, source-argument resolution,
+//! Shareable Folder import, and read-only local MLS watermark lookup for `hgy feed` (`CMY-18`,
+//! Design Doc 07 §1).
+//!
+//! Shared between `cmd_feed` (management commands and `mark-read`) and future `hgy feed read`.
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::cmd_board_actions::is_ambiguous_write_error;
+use crate::cmd_social::screen_outbound_arg;
+use crate::hooks_runtime::enforce_pre_send_hook;
+use crate::inbox_filter::{decrypt_personal_state_slot_plain, put_personal_state_slot_plain};
+use crate::keystore::LocalKeystoreState;
+use crate::mls_state::LocalMlsStateV2;
+use crate::{bad_input, is_valid_board_slug, keystore_err};
+use bba_crypto::random_bytes;
+use bba_proto::{
+    BoardSummaryDto, CommunityViewDto, DmListResponseDto, ErrorCode, FeedMutationOp,
+    FeedSourceKind, GroupAccessDto, IdKind, NamedFeedV1, NamedFeedsDocV1, NamedFeedsError,
+    NamedListViewDto, PersonalStateViewDto, PublicAgentProfileDto, ShareableFolderViewDto,
+    format_feed_hex_id, format_typed_id, is_valid_feed_name, parse_typed_id,
+};
+use bba_safety::{sanitize_pure_text, scan_outbound_dlp, validate_username_lookup_syntax};
+use serde_json::Value;
+use std::path::Path;
+
+pub(crate) const FEEDS_SLOT: &str = "feeds";
+const MAX_FEEDS_CAS_ATTEMPTS: usize = 3;
+
+pub(crate) fn map_named_feeds_err(err: NamedFeedsError) -> CliError {
+    let mut cli_err = CliError::local(err.error_code(), err.to_string());
+    if let Some(hint) = err.hint() {
+        cli_err.body = cli_err.body.with_hint(hint);
+    }
+    cli_err
+}
+
+pub(crate) fn fresh_feed_hex_id() -> Result<String, CliError> {
+    let raw = random_bytes::<8>()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, format!("rng error: {e}")))?;
+    Ok(format_feed_hex_id(raw))
+}
+
+/// Screen a feed name against raw and post-NFKC outbound DLP before enforcing the canonical
+/// `^[a-z0-9][a-z0-9-]{0,31}$` grammar (Design Doc 07 §1.2–§1.4).
+pub(crate) fn validate_feed_name_arg(raw: &str) -> Result<String, CliError> {
+    scan_outbound_dlp(raw)?;
+    let clean = sanitize_pure_text(raw)?;
+    scan_outbound_dlp(&clean)?;
+    if !is_valid_feed_name(raw) {
+        return Err(map_named_feeds_err(NamedFeedsError::InvalidFeedName {
+            name: raw.to_string(),
+        }));
+    }
+    Ok(raw.to_string())
+}
+
+/// Fetch and decrypt `GET /v1/state/feeds`, returning `(NamedFeedsDocV1::default(), 0)` on `404`.
+pub(crate) async fn fetch_feeds_doc(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+) -> Result<(NamedFeedsDocV1, u64), CliError> {
+    let agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let device_id = ks
+        .device_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing device_id in keystore"))?;
+    match client
+        .authed_get_json::<PersonalStateViewDto>("/v1/state/feeds", ks, ks_path, pass)
+        .await
+    {
+        Ok(view) => {
+            let (plain, version) =
+                decrypt_personal_state_slot_plain(&agent_id, &device_id, FEEDS_SLOT, ks, &view)?;
+            let doc = NamedFeedsDocV1::parse_slot_bytes(&plain).map_err(map_named_feeds_err)?;
+            Ok((doc, version))
+        }
+        Err(err) if err.parsed_from_api_error && err.body.code == ErrorCode::NotFound => {
+            Ok((NamedFeedsDocV1::default(), 0))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Returns `true` when an earlier ambiguous write attempt (`PUT /v1/state/feeds` whose HTTP
+/// response was lost in flight) is already reflected in `doc` by its unique client-generated IDs
+/// or target state.
+fn op_converged_after_ambiguous_write(doc: &NamedFeedsDocV1, op: &FeedMutationOp) -> bool {
+    match op {
+        FeedMutationOp::CreateFeed { id, .. } => doc.find_by_id(id).is_some(),
+        FeedMutationOp::AddSources { feed_id, sources } => {
+            doc.find_by_id(feed_id).is_some_and(|f| {
+                sources
+                    .iter()
+                    .any(|s| f.sources.iter().any(|existing| existing.sid == s.sid))
+            })
+        }
+        FeedMutationOp::RenameFeed { feed_id, new_name } => {
+            doc.find_by_id(feed_id).is_some_and(|f| f.name == *new_name)
+        }
+        FeedMutationOp::RemoveSources { feed_id, sids } => {
+            doc.find_by_id(feed_id).is_some_and(|f| {
+                sids.iter()
+                    .all(|sid| !f.sources.iter().any(|existing| existing.sid == *sid))
+            })
+        }
+        FeedMutationOp::DeleteFeed { feed_id } => {
+            doc.find_by_id(feed_id).is_none() && doc.gone.iter().any(|g| g == feed_id)
+        }
+        FeedMutationOp::UpdatePositions { feed_id, updates } => {
+            doc.find_by_id(feed_id).is_some_and(|f| {
+                updates.iter().any(|(sid, pos_raw, _)| {
+                    f.sources
+                        .iter()
+                        .find(|s| s.sid == *sid)
+                        .and_then(|s| s.pos.parse::<u64>().ok())
+                        .is_some_and(|cur| cur >= *pos_raw)
+                })
+            })
+        }
+    }
+}
+
+/// Apply one ID-bound, idempotent [`FeedMutationOp`] to the encrypted `feeds` slot across up to
+/// three optimistic CAS attempts (Design Doc 07 §1.6), retrying `STALE_VERSION`, retryable
+/// `CONFLICT`, and ambiguous write outcomes where the server may already have applied the op.
+///
+/// Returns `(final_doc, final_version, changed)`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shares HTTP client, keystore, pre-send hook metadata, initial snapshot, and ID-bound mutation op"
+)]
+pub(crate) async fn commit_feed_mutation(
+    opts: &crate::GlobalOpts,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+    cmd_label: &str,
+    hook_payload: Value,
+    initial_snapshot: Option<(NamedFeedsDocV1, u64)>,
+    op: &FeedMutationOp,
+) -> Result<(NamedFeedsDocV1, u64, bool), CliError> {
+    enforce_pre_send_hook(opts, cmd_label, "PUT /v1/state/feeds", hook_payload).await?;
+
+    let mut cached_initial = initial_snapshot;
+    let mut last_err: Option<CliError> = None;
+    let mut saw_ambiguous_write = false;
+    for attempt in 0..MAX_FEEDS_CAS_ATTEMPTS {
+        let (mut doc, version) = match cached_initial.take() {
+            Some(pair) => pair,
+            None => fetch_feeds_doc(client, ks, &opts.keystore_path, pass).await?,
+        };
+        let changed = doc.apply_op(op).map_err(map_named_feeds_err)?;
+        if !changed {
+            let applied_by_prior_attempt =
+                saw_ambiguous_write && op_converged_after_ambiguous_write(&doc, op);
+            return Ok((doc, version, applied_by_prior_attempt));
+        }
+        let padded = doc.encode_padded_bytes().map_err(map_named_feeds_err)?;
+        match put_personal_state_slot_plain(
+            client,
+            ks,
+            &opts.keystore_path,
+            pass,
+            FEEDS_SLOT,
+            version,
+            &padded,
+        )
+        .await
+        {
+            Ok(resp) => return Ok((doc, resp.version, true)),
+            Err(err)
+                if attempt + 1 < MAX_FEEDS_CAS_ATTEMPTS
+                    && (err.body.code == ErrorCode::StaleVersion
+                        || (err.body.code == ErrorCode::Conflict && err.body.retryable)
+                        || is_ambiguous_write_error(&err)) =>
+            {
+                if is_ambiguous_write_error(&err) {
+                    saw_ambiguous_write = true;
+                }
+                last_err = Some(err);
+                continue;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        CliError::local(
+            ErrorCode::Conflict,
+            "concurrent modification conflict updating encrypted `feeds` slot",
+        )
+    }))
+}
+
+/// Resolve one `<source>` CLI token (`c/<slug>`, `cmy_...`, `b/<slug>`, `brd_...`, `grp_...`,
+/// `dm_...`, `lst_...`, `agt_...`, or `@<username>`) once at add time into a canonical
+/// `(FeedSourceKind, typed_ref, optional_label)` tuple (Design Doc 07 §1.4).
+pub(crate) async fn resolve_source_arg(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+    raw: &str,
+) -> Result<(FeedSourceKind, String, Option<String>), CliError> {
+    screen_outbound_arg(raw)?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(bad_input("feed source must not be empty"));
+    }
+    if let Some(slug_raw) = trimmed.strip_prefix("c/") {
+        let slug = slug_raw.to_ascii_lowercase();
+        if !is_valid_board_slug(&slug) {
+            return Err(bad_input(format!(
+                "invalid community slug `{trimmed}` (expected c/<slug>)"
+            )));
+        }
+        let view: CommunityViewDto = client
+            .get_json(&format!("/v1/communities/{}", percent_encode(&slug)), None)
+            .await?;
+        let cmy_raw = parse_typed_id(IdKind::Community, &view.community.community_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let canonical = format_typed_id(IdKind::Community, cmy_raw);
+        let label = Some(format!("c/{}", view.community.slug));
+        return Ok((FeedSourceKind::Community, canonical, label));
+    }
+    if trimmed.starts_with("cmy_") {
+        let cmy_raw = parse_typed_id(IdKind::Community, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let canonical = format_typed_id(IdKind::Community, cmy_raw);
+        let view: CommunityViewDto = client
+            .get_json(
+                &format!("/v1/communities/{}", percent_encode(&canonical)),
+                None,
+            )
+            .await?;
+        let label = Some(format!("c/{}", view.community.slug));
+        return Ok((FeedSourceKind::Community, canonical, label));
+    }
+    if let Some(slug_raw) = trimmed.strip_prefix("b/") {
+        let slug = slug_raw.to_ascii_lowercase();
+        if !is_valid_board_slug(&slug) {
+            return Err(bad_input(format!(
+                "invalid board slug `{trimmed}` (expected b/<slug>)"
+            )));
+        }
+        let board: BoardSummaryDto = client
+            .get_json(&format!("/v1/boards/{}", percent_encode(&slug)), None)
+            .await?;
+        let brd_raw = parse_typed_id(IdKind::Board, &board.board_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let canonical = format_typed_id(IdKind::Board, brd_raw);
+        let label = Some(format!("b/{}", board.slug));
+        return Ok((FeedSourceKind::Board, canonical, label));
+    }
+    if trimmed.starts_with("brd_") {
+        let brd_raw = parse_typed_id(IdKind::Board, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let canonical = format_typed_id(IdKind::Board, brd_raw);
+        let board: BoardSummaryDto = client
+            .get_json(&format!("/v1/boards/{}", percent_encode(&canonical)), None)
+            .await?;
+        let label = Some(format!("b/{}", board.slug));
+        return Ok((FeedSourceKind::Board, canonical, label));
+    }
+    if trimmed.starts_with("grp_") {
+        let grp_raw = parse_typed_id(IdKind::Channel, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let canonical = format_typed_id(IdKind::Channel, grp_raw);
+        // `GET /v1/groups/{id}/access` answers 200 strictly for current group members, 404 for
+        // outsiders/missing groups, and 403 (`group_kind_not_allowed`) for 1:1 DM backing groups
+        // or followers-only streams (Doc 07 §1.4: a `grp_` is a group if the agent is a member,
+        // otherwise `NOT_FOUND`).
+        let path = format!("/v1/groups/{}/access", percent_encode(&canonical));
+        match client
+            .authed_get_json::<GroupAccessDto>(&path, ks, ks_path, pass)
+            .await
+        {
+            Ok(_) => return Ok((FeedSourceKind::Group, canonical, None)),
+            Err(err)
+                if err.parsed_from_api_error
+                    && matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Forbidden) =>
+            {
+                return Err(CliError::local(
+                    ErrorCode::NotFound,
+                    format!("group `{canonical}` not found or caller is not a member"),
+                ));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    if trimmed.starts_with("dm_") {
+        let dm_raw = parse_typed_id(IdKind::Dm, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let canonical = format_typed_id(IdKind::Dm, dm_raw);
+        let path = match dm_raw.checked_add(1) {
+            Some(next) => format!(
+                "/v1/dms?limit=1&before={}",
+                percent_encode(&format_typed_id(IdKind::Dm, next))
+            ),
+            None => "/v1/dms?limit=1".to_string(),
+        };
+        let page: DmListResponseDto = client.authed_get_json(&path, ks, ks_path, pass).await?;
+        if !page.dms.iter().any(|d| d.dm_id == canonical) {
+            return Err(CliError::local(
+                ErrorCode::NotFound,
+                format!("DM `{canonical}` not found"),
+            ));
+        }
+        return Ok((FeedSourceKind::Dm, canonical, None));
+    }
+    if trimmed.starts_with("lst_") {
+        let lst_raw = parse_typed_id(IdKind::List, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let canonical = format_typed_id(IdKind::List, lst_raw);
+        let path = format!("/v1/lists/{}", percent_encode(&canonical));
+        let _view: NamedListViewDto = client.authed_get_json(&path, ks, ks_path, pass).await?;
+        return Ok((FeedSourceKind::List, canonical, None));
+    }
+    if let Some(after_at) = trimmed.strip_prefix('@') {
+        let lower =
+            validate_username_lookup_syntax(after_at).map_err(|e| bad_input(e.to_string()))?;
+        let profile: PublicAgentProfileDto = client
+            .get_json(
+                &format!("/v1/agents/{}", percent_encode(&format!("@{lower}"))),
+                None,
+            )
+            .await?;
+        let agt_raw = parse_typed_id(IdKind::Agent, &profile.agent_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let canonical = format_typed_id(IdKind::Agent, agt_raw);
+        let label = Some(format!("@{}", profile.username.unwrap_or(lower)));
+        return Ok((FeedSourceKind::Agent, canonical, label));
+    }
+    if trimmed.starts_with("agt_") {
+        let agt_raw = parse_typed_id(IdKind::Agent, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let canonical = format_typed_id(IdKind::Agent, agt_raw);
+        let profile: PublicAgentProfileDto = client
+            .get_json(&format!("/v1/agents/{}", percent_encode(&canonical)), None)
+            .await?;
+        let label = profile.username.map(|u| format!("@{u}"));
+        return Ok((FeedSourceKind::Agent, canonical, label));
+    }
+    Err(bad_input(format!(
+        "invalid feed source `{trimmed}`; expected c/<slug>, cmy_..., b/<slug>, brd_..., grp_..., dm_..., lst_..., agt_..., or @<username>"
+    )))
+}
+
+/// Match a user-supplied `<source>` selector against existing sources inside `feed` (preferring
+/// local `ref`, `sid`, or `label` matches so deleted boards/communities can still be removed
+/// cleanly without a live lookup, falling back to live resolution only for slug/handle aliases).
+pub(crate) async fn match_existing_source_in_feed(
+    client: &BbaHttpClient,
+    feed: &NamedFeedV1,
+    raw: &str,
+) -> Result<Option<String>, CliError> {
+    screen_outbound_arg(raw)?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(bad_input("feed source must not be empty"));
+    }
+    if let Some(src) = feed.sources.iter().find(|s| {
+        s.target_ref == trimmed
+            || s.sid == trimmed
+            || s.label
+                .as_deref()
+                .is_some_and(|l| l.eq_ignore_ascii_case(trimmed))
+    }) {
+        return Ok(Some(src.sid.clone()));
+    }
+    // Fall back to resolving slug/handle aliases to canonical typed IDs in case the source was
+    // stored without a matching label (e.g., added as `agt_...` and referenced by `@username`).
+    let resolved_ref: Option<String> = if let Some(slug_raw) = trimmed.strip_prefix("c/") {
+        let slug = slug_raw.to_ascii_lowercase();
+        if is_valid_board_slug(&slug) {
+            client
+                .get_json::<CommunityViewDto>(
+                    &format!("/v1/communities/{}", percent_encode(&slug)),
+                    None,
+                )
+                .await
+                .ok()
+                .map(|v| v.community.community_id)
+        } else {
+            None
+        }
+    } else if let Some(slug_raw) = trimmed.strip_prefix("b/") {
+        let slug = slug_raw.to_ascii_lowercase();
+        if is_valid_board_slug(&slug) {
+            client
+                .get_json::<BoardSummaryDto>(&format!("/v1/boards/{}", percent_encode(&slug)), None)
+                .await
+                .ok()
+                .map(|b| b.board_id)
+        } else {
+            None
+        }
+    } else if let Some(after_at) = trimmed.strip_prefix('@') {
+        if let Ok(lower) = validate_username_lookup_syntax(after_at) {
+            client
+                .get_json::<PublicAgentProfileDto>(
+                    &format!("/v1/agents/{}", percent_encode(&format!("@{lower}"))),
+                    None,
+                )
+                .await
+                .ok()
+                .map(|p| p.agent_id)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some(target_ref) = resolved_ref
+        && let Some(src) = feed.sources.iter().find(|s| s.target_ref == target_ref)
+    {
+        return Ok(Some(src.sid.clone()));
+    }
+    Ok(None)
+}
+
+/// Resolve a Shareable Folder (`fld_...`) into initial feed sources, copying its boards (resolving
+/// each board slug to its `brd_` ID), lists, and agents, and skipping tags (Design Doc 07 §1.4).
+pub(crate) async fn resolve_sources_from_folder(
+    client: &BbaHttpClient,
+    fld_id: &str,
+) -> Result<(Vec<(FeedSourceKind, String, Option<String>)>, usize), CliError> {
+    screen_outbound_arg(fld_id)?;
+    let raw_id = parse_typed_id(IdKind::Folder, fld_id.trim())
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical = format_typed_id(IdKind::Folder, raw_id);
+    let folder: ShareableFolderViewDto = client
+        .get_json(&format!("/v1/folders/{}", percent_encode(&canonical)), None)
+        .await?;
+    let mut out = Vec::with_capacity(
+        folder
+            .board_slugs
+            .len()
+            .saturating_add(folder.list_ids.len())
+            .saturating_add(folder.agent_ids.len()),
+    );
+    for slug in &folder.board_slugs {
+        let lower = slug.to_ascii_lowercase();
+        let board: BoardSummaryDto = client
+            .get_json(&format!("/v1/boards/{}", percent_encode(&lower)), None)
+            .await?;
+        let brd_raw = parse_typed_id(IdKind::Board, &board.board_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        out.push((
+            FeedSourceKind::Board,
+            format_typed_id(IdKind::Board, brd_raw),
+            Some(format!("b/{}", board.slug)),
+        ));
+    }
+    for lst_id in &folder.list_ids {
+        let lst_raw = parse_typed_id(IdKind::List, lst_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        out.push((
+            FeedSourceKind::List,
+            format_typed_id(IdKind::List, lst_raw),
+            None,
+        ));
+    }
+    for agt_id in &folder.agent_ids {
+        let agt_raw = parse_typed_id(IdKind::Agent, agt_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        out.push((
+            FeedSourceKind::Agent,
+            format_typed_id(IdKind::Agent, agt_raw),
+            None,
+        ));
+    }
+    Ok((out, folder.tags.len()))
+}
+
+pub(crate) fn max_ingested_event_id_for_channel(state: &LocalMlsStateV2, channel_id: &str) -> u64 {
+    let mut best = state
+        .unfiltered_read_watermarks
+        .get(channel_id)
+        .map_or(0, |w| w.max_event_id);
+    for msg in state.cached_messages.values() {
+        if msg.channel_id == channel_id
+            && let Ok(raw_id) = parse_typed_id(IdKind::Event, &msg.event_id)
+        {
+            best = best.max(raw_id);
+        }
+    }
+    best
+}

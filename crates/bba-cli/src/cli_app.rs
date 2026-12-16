@@ -27,10 +27,10 @@ use crate::keystore::{
 };
 use crate::{
     cmd_account, cmd_board_actions, cmd_boards, cmd_channel, cmd_community_actions, cmd_device,
-    cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_inbox_retention, cmd_lists, cmd_market,
-    cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch, cmd_social, cmd_standing,
-    cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook, commands, docs_cmd, help,
-    hooks_runtime, inbox_filter, inbox_recovery, mls_sync,
+    cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_feed, cmd_inbox_retention, cmd_lists,
+    cmd_market, cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch, cmd_social,
+    cmd_standing, cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook, commands,
+    docs_cmd, help, hooks_runtime, inbox_filter, inbox_recovery, mls_sync,
 };
 use bba_crypto::{
     BoardPostGeoV2SignInput, BoardPostV2SignInput, PROTOCOL_VERSION, ReplyV2SignInput,
@@ -959,6 +959,7 @@ async fn run_parsed(
         "account" => cmd_account::cmd_account(opts, parser).await,
         "social" => cmd_social::cmd_social(opts, parser).await,
         "folder" => cmd_lists::cmd_folder(opts, parser).await,
+        "feed" => cmd_feed::cmd_feed(opts, parser).await,
         "post" => cmd_post(opts, parser).await,
         "reply" => cmd_reply(opts, parser).await,
         "edit" => cmd_board_actions::cmd_edit(opts, parser).await,

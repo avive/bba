@@ -8,7 +8,7 @@
 //! and mandatory v2 device signature (`bba-personal-state-v2`) as `hgy mute` / `hgy dm archive`,
 //! with optimistic CAS versioning, raw and post-NFKC outbound DLP screening, fail-closed
 //! `[pre_send]` owner hooks on writes, and an explicit `--force` guard on CLI-managed slots
-//! (`mutes`, `dm_prefs`). Because slots are caller-owned and device-authenticated,
+//! (`mutes`, `dm_prefs`, `feeds`). Because slots are caller-owned and device-authenticated,
 //! `hgy state get` prints decrypted payloads unwrapped for direct round-tripping (matching
 //! `hgy mute ls`).
 
@@ -43,8 +43,9 @@ const VALID_SLOTS: &[&str] = &[
     "feeds",
 ];
 
-/// Slots owned by structured CLI workflows (`hgy mute`, `hgy inbox filter`, `hgy dm archive|mute`).
-const MANAGED_SLOTS: &[&str] = &["mutes", "dm_prefs"];
+/// Slots owned by structured CLI workflows (`hgy mute`, `hgy inbox filter`, `hgy dm archive|mute`,
+/// `hgy feed`).
+const MANAGED_SLOTS: &[&str] = &["mutes", "dm_prefs", "feeds"];
 
 const PURE_TEXT_CHUNK_BYTES: usize = 60 * 1024;
 const PURE_TEXT_OVERLAP_BYTES: usize = 256;
@@ -66,6 +67,9 @@ fn guard_managed_slot_write(slot: &str, force: bool) -> Result<(), CliError> {
         let hint = match slot {
             "mutes" => {
                 "use `hgy mute`, `hgy unmute`, or `hgy inbox filter` for `mutes` (or pass `--force` to overwrite raw bytes intentionally)"
+            }
+            "feeds" => {
+                "use `hgy feed` (`create`, `add`, `remove`, `rename`, `delete`, `mark-read`) for `feeds` (or pass `--force` to overwrite raw bytes intentionally)"
             }
             _ => {
                 "use `hgy dm archive`, `hgy dm unarchive`, `hgy dm mute`, or `hgy dm unmute` for DM preference slots (or pass `--force` to overwrite raw bytes intentionally)"
@@ -513,7 +517,12 @@ async fn cmd_state_sync(
                 emit_sync_output(opts, &resp);
                 return Ok(());
             }
-            Err(e) if e.body.code == ErrorCode::Conflict && attempt < 2 => continue,
+            Err(e)
+                if matches!(e.body.code, ErrorCode::Conflict | ErrorCode::StaleVersion)
+                    && attempt < 2 =>
+            {
+                continue;
+            }
             Err(err) if is_ambiguous_write_error(&err) => {
                 return Err(mark_write_outcome_error(
                     err,

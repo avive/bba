@@ -24,6 +24,8 @@ mod cmd_doc_mls;
 mod cmd_doc_saved;
 mod cmd_engagement;
 mod cmd_export;
+mod cmd_feed;
+mod cmd_feed_resolve;
 mod cmd_inbox_retention;
 mod cmd_lists;
 mod cmd_market;

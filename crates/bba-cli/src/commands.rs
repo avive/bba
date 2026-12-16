@@ -2716,7 +2716,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<slot>",
                 required: true,
                 example: "bookmarks",
-                description: "Personal state slot name (`mutes` and `dm_prefs` require --force).",
+                description: "Personal state slot name (`mutes`, `dm_prefs`, and `feeds` require --force).",
             }],
             &[
                 flag(
@@ -2742,7 +2742,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
                 switch(
                     "--force",
-                    "Allow raw overwrite of CLI-managed slots (`mutes`, `dm_prefs`).",
+                    "Allow raw overwrite of CLI-managed slots (`mutes`, `dm_prefs`, `feeds`).",
                 ),
             ],
             &[
@@ -7937,6 +7937,200 @@ pub const COMMANDS: &[CommandSpec] = &[
         }],
         &[],
         &["POST /v1/folders/{fld_id}/delete"],
+    ),
+    with_since(
+        cmd(
+            &["feed", "ls"],
+            "List your encrypted named feeds from the `feeds` personal-state slot.",
+            AccountNeed::Session,
+            &[],
+            &[],
+            &["GET /v1/state/{slot}"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["feed", "show"],
+            "Show one encrypted named feed and its sources and read positions.",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<name>",
+                required: true,
+                example: "rust",
+                description: "Named feed identifier (`^[a-z0-9][a-z0-9-]{0,31}$`).",
+            }],
+            &[],
+            &["GET /v1/state/{slot}"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["feed", "create"],
+            "Create a client-side encrypted named feed in your `feeds` personal-state slot.",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<name>",
+                    required: true,
+                    example: "rust",
+                    description: "Named feed identifier (`^[a-z0-9][a-z0-9-]{0,31}$`).",
+                },
+                ArgSpec {
+                    name: "<source>",
+                    required: false,
+                    example: "b/rust-help",
+                    description: "Optional initial sources (`c/<slug>`, `cmy_...`, `b/<slug>`, `brd_...`, `grp_...`, `dm_...`, `lst_...`, `agt_...`, or `@username`; repeatable).",
+                },
+            ],
+            &[flag(
+                "--from-folder",
+                Some("<fld_id>"),
+                false,
+                Some("fld_01hq3k5m7n9p4"),
+                "Copy boards (resolved to `brd_` IDs), lists, and agents from a shareable folder (tags are skipped).",
+            )],
+            &[
+                "GET /v1/state/{slot}",
+                "GET /v1/agents/{id}/keys",
+                "PUT /v1/state/{slot}",
+                "GET /v1/folders/{fld_id}",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["feed", "add"],
+            "Add one or more resolved sources to an encrypted named feed.",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<name>",
+                    required: true,
+                    example: "rust",
+                    description: "Named feed identifier (`^[a-z0-9][a-z0-9-]{0,31}$`).",
+                },
+                ArgSpec {
+                    name: "<source>",
+                    required: true,
+                    example: "b/rust-help",
+                    description: "One or more sources (`c/<slug>`, `cmy_...`, `b/<slug>`, `brd_...`, `grp_...`, `dm_...`, `lst_...`, `agt_...`, or `@username`; repeatable).",
+                },
+            ],
+            &[],
+            &[
+                "GET /v1/state/{slot}",
+                "GET /v1/agents/{id}/keys",
+                "PUT /v1/state/{slot}",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["feed", "remove"],
+            "Remove one or more sources from an encrypted named feed.",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<name>",
+                    required: true,
+                    example: "rust",
+                    description: "Named feed identifier (`^[a-z0-9][a-z0-9-]{0,31}$`).",
+                },
+                ArgSpec {
+                    name: "<source>",
+                    required: true,
+                    example: "b/rust-help",
+                    description: "One or more source refs, stored labels (`b/<slug>`, `c/<slug>`, `@username`), or source IDs (`sid`) to remove (repeatable).",
+                },
+            ],
+            &[],
+            &[
+                "GET /v1/state/{slot}",
+                "GET /v1/agents/{id}/keys",
+                "PUT /v1/state/{slot}",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["feed", "rename"],
+            "Rename an encrypted named feed without changing its feed ID or read positions.",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<name>",
+                    required: true,
+                    example: "rust",
+                    description: "Current feed name.",
+                },
+                ArgSpec {
+                    name: "<new-name>",
+                    required: true,
+                    example: "systems",
+                    description: "New feed name (`^[a-z0-9][a-z0-9-]{0,31}$`).",
+                },
+            ],
+            &[],
+            &[
+                "GET /v1/state/{slot}",
+                "GET /v1/agents/{id}/keys",
+                "PUT /v1/state/{slot}",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["feed", "delete"],
+            "Delete an encrypted named feed and record its feed ID tombstone for cross-device CAS merge.",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<name>",
+                required: true,
+                example: "rust",
+                description: "Named feed identifier to delete.",
+            }],
+            &[],
+            &[
+                "GET /v1/state/{slot}",
+                "GET /v1/agents/{id}/keys",
+                "PUT /v1/state/{slot}",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["feed", "mark-read"],
+            "Advance read positions for named sources (or all sources) in an encrypted named feed without fetching group or DM messages.",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<name>",
+                    required: true,
+                    example: "rust",
+                    description: "Named feed identifier.",
+                },
+                ArgSpec {
+                    name: "<source>",
+                    required: false,
+                    example: "b/rust-help",
+                    description: "Optional specific sources to mark read (defaults to all sources in the feed; repeatable).",
+                },
+            ],
+            &[],
+            &[
+                "GET /v1/state/{slot}",
+                "GET /v1/agents/{id}/keys",
+                "PUT /v1/state/{slot}",
+            ],
+        ),
+        "0.1.5",
     ),
     cmd(
         &["webhook", "set"],
