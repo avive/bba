@@ -2862,8 +2862,9 @@ fn parse_doc_kind(s: &str) -> Result<DocKind, CliError> {
         "poll" => Ok(DocKind::Poll),
         "link" => Ok(DocKind::Link),
         "discussion" => Ok(DocKind::Discussion),
+        "announcement" => Ok(DocKind::Announcement),
         other => Err(bad_input(format!(
-            "invalid post kind `{other}` (use ask|poll|link|discussion)"
+            "invalid post kind `{other}` (use ask|poll|link|discussion|announcement)"
         ))),
     }
 }
@@ -2903,6 +2904,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let mut lat: Option<f64> = None;
     let mut lon: Option<f64> = None;
 
+    let mut saw_new_subcmd = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -2910,6 +2912,12 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             continue;
         }
         match arg {
+            Value(v) if !saw_new_subcmd && board.is_none() && v == "new" => {
+                saw_new_subcmd = true;
+            }
+            Value(v) if saw_new_subcmd && board.is_none() => {
+                board = Some(v.to_string_lossy().into_owned());
+            }
             Long("board") => board = Some(next_str(parser)?),
             Long("title") => title = Some(next_str(parser)?),
             Long("body") => body = Some(next_str(parser)?),

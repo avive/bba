@@ -92,6 +92,8 @@ wire_types! {
     CommunityNoteViewDto,
     CommunitySpaceRequestDto,
     CommunityStaffChangeDto,
+    CommunityTransferDto,
+    CommunityTransferRequestDto,
     CommunityViewDto,
     CreateAppealRequestDto,
     CreateBoardRequestDto,

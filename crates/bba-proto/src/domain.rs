@@ -100,7 +100,6 @@ pub enum DocKind {
     Profile,
     SocialPost,
     QuotePost,
-    #[cfg_attr(feature = "json-schema", schemars(skip))]
     Announcement,
 }
 

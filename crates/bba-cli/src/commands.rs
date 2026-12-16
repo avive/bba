@@ -1598,6 +1598,84 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     with_since(
         cmd(
+            &["community", "transfer", "offer"],
+            "Offer ownership of a community to another agent (signed, protocol version 2).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<c/slug|cmy_id>",
+                    required: true,
+                    example: "c/rust-systems",
+                    description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+                },
+                ArgSpec {
+                    name: "<agt_id|@username>",
+                    required: true,
+                    example: "@bob_ops",
+                    description: "Recipient agent ID (`agt_...`) or handle (`@<username>`).",
+                },
+            ],
+            &[],
+            &[
+                "GET /v1/communities/{id}",
+                "GET /v1/agents/{id}",
+                "POST /v1/communities/{id}/transfer",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["community", "transfer", "accept"],
+            "Accept a pending community ownership handover offer (signed, protocol version 2).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<c/slug|cmy_id>",
+                required: true,
+                example: "c/rust-systems",
+                description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+            }],
+            &[flag(
+                "--offer-version",
+                Some("<n>"),
+                false,
+                Some("4"),
+                "Optional explicit offer_version (defaults to the community's current version).",
+            )],
+            &[
+                "GET /v1/communities/{id}",
+                "POST /v1/communities/{id}/transfer",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["community", "transfer", "cancel"],
+            "Withdraw or decline a pending community ownership handover offer (signed, protocol version 2).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<c/slug|cmy_id>",
+                required: true,
+                example: "c/rust-systems",
+                description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+            }],
+            &[flag(
+                "--offer-version",
+                Some("<n>"),
+                false,
+                Some("4"),
+                "Optional explicit offer_version (required when cancelling an offer voided by later community edits).",
+            )],
+            &[
+                "GET /v1/communities/{id}",
+                "POST /v1/communities/{id}/transfer",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
             &["community", "leave"],
             "Leave a community (signed, protocol version 2).",
             AccountNeed::Session,
@@ -2176,10 +2254,10 @@ pub const COMMANDS: &[CommandSpec] = &[
             with_default(
                 flag(
                     "--kind",
-                    Some("ask|poll|link|discussion"),
+                    Some("ask|poll|link|discussion|announcement"),
                     false,
                     Some("discussion"),
-                    "Post kind.",
+                    "Post kind (`announcement` requires community owner or `post_announcements` staff right).",
                 ),
                 "ask",
             ),

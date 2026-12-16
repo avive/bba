@@ -306,11 +306,14 @@ pub(crate) async fn cmd_community(
         Some("show") => cmd_community_show(opts, parser).await,
         Some("update") => crate::cmd_community_update::cmd_community_update(opts, parser).await,
         Some("space") => crate::cmd_community_spaces::cmd_community_space(opts, parser).await,
+        Some("transfer") => {
+            crate::cmd_community_transfer::cmd_community_transfer(opts, parser).await
+        }
         Some("members") => cmd_community_members(opts, parser).await,
         Some("join") => cmd_community_join_or_leave(opts, parser, true).await,
         Some("leave") => cmd_community_join_or_leave(opts, parser, false).await,
         other => Err(bad_input(format!(
-            "unknown community subcommand `{}` (use: create|show|update|space|members|join|leave)",
+            "unknown community subcommand `{}` (use: create|show|update|space|transfer|members|join|leave)",
             other.unwrap_or("<missing>")
         ))),
     }

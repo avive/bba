@@ -97,6 +97,7 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_group_owner_promoted_confirm_pay",
     "on_community_welcome",
     "on_community_member_joined",
+    "on_community_transfer_offer",
     "default",
 ];
 
