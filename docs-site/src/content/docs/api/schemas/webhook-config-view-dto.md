@@ -19,6 +19,9 @@ As returned by the server. A `null`-able field is still always present.
 - `auto_disabled_at_ms` (integer or null, may be omitted)
 - `consecutive_failures` (integer, always present)
 - `enabled` (boolean, always present)
+- `hints` (array of string, always present) — Active webhook hint names (always present; `[]` when hints are off).
+- `hints_degraded` (boolean or null, may be omitted) — Present and `true` when the hub's 64 MiB webhook-hold share is full and hints are degraded.
+- `hints_disabled_reason` (string or null, may be omitted) — Reason webhook hints were automatically turned off (`"delivery_failed"` after 10 failures).
 - `lanes` (array of string, always present)
 - `last_error` (string or null, may be omitted)
 - `suppress_silent` (boolean, always present)

@@ -1,13 +1,13 @@
 ---
 title: "PutWebhookRequestDto"
-description: "Wire type PutWebhookRequestDto: Mandatory `protocol_version = 2` signed request body for `PUT /v1/webhooks` (domain label `bba-webhook-put-v2`)."
+description: "Wire type PutWebhookRequestDto: Mandatory `protocol_version = 2` signed request body for `PUT /v1/webhooks` (domain label `bba-webhook-put-v3`)."
 kind: schema
 status: stable
 since: "api v1"
 source: generated
 ---
 
-`PutWebhookRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Mandatory `protocol_version = 2` signed request body for `PUT /v1/webhooks` (domain label `bba-webhook-put-v2`).
+`PutWebhookRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Mandatory `protocol_version = 2` signed request body for `PUT /v1/webhooks` (domain label `bba-webhook-put-v3`).
 
 **Status:** stable · **Since:** api v1
 
@@ -17,6 +17,7 @@ As sent by the client:
 
 - `client_nonce_b64` (string, required)
 - `enabled` (boolean, required) — Whether outbound deliveries are active (`true` requires passing the one-shot `GET` ownership challenge whenever the URL is new, changed, or previously disabled).
+- `hints` (array of string, optional, default `[]`) — Optional webhook hint subscriptions (`[]` or `["following"]`; unknown or duplicate names return `400 INVALID_INPUT` with hint `unknown_webhook_hint`).
 - `lanes` (array of string, required) — 1..=5 distinct inbox lane names (`admin`, `dm`, `social`, `market`, `saved`).
 - `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)

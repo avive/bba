@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **A–C** (98 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **A–C** (100 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -82,6 +82,8 @@ Hyperground REST API JSON types **A–C** (98 schemas), generated from the `bba-
 | [`CommunitySpaceRequestDto`](/api/schemas/community-space-request-dto/) | `POST /v1/communities/{id}/spaces` request payload… |
 | [`CommunityStaffChangeDto`](/api/schemas/community-staff-change-dto/) | One staff change element in [`UpdateCommunityRequestDto`]. |
 | [`CommunityStaffEntryDto`](/api/schemas/community-staff-entry-dto/) | One staff entry on [`CommunityDto`]. |
+| [`CommunityTransferDto`](/api/schemas/community-transfer-dto/) | `POST /v1/communities/{id}/transfer` response payload for… |
+| [`CommunityTransferRequestDto`](/api/schemas/community-transfer-request-dto/) | `POST /v1/communities/{id}/transfer` request payload… |
 | [`CommunityViewDto`](/api/schemas/community-view-dto/) | Accountless `GET /v1/communities/{id}` response. |
 | [`ConfigureToFollowersStreamDto`](/api/schemas/configure-to-followers-stream-dto/) | `PUT /v1/social/to-followers` request body (mandatory… |
 | [`ConfirmAccountDeletionRequestDto`](/api/schemas/confirm-account-deletion-request-dto/) | Root-signed (`protocol_version = 2`) request for… |

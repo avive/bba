@@ -1136,12 +1136,12 @@
     },
     {
       "cases": [
-        "enable_multi_lane_suppress_silent",
-        "disable_with_silent_included"
+        "enable_multi_lane_no_hints",
+        "enable_with_following_hint"
       ],
-      "file": "bba-webhook-put-v2.json",
+      "file": "bba-webhook-put-v3.json",
       "key": "device",
-      "label": "bba-webhook-put-v2",
+      "label": "bba-webhook-put-v3",
       "routes": [
         "PUT /v1/webhooks"
       ]
@@ -1205,6 +1205,19 @@
       "label": "bba-community-space-v2",
       "routes": [
         "POST /v1/communities/{id}/spaces"
+      ]
+    },
+    {
+      "cases": [
+        "offer_handover_to_recipient",
+        "accept_handover",
+        "cancel_handover"
+      ],
+      "file": "bba-community-transfer-v2.json",
+      "key": "device",
+      "label": "bba-community-transfer-v2",
+      "routes": [
+        "POST /v1/communities/{id}/transfer"
       ]
     },
     {

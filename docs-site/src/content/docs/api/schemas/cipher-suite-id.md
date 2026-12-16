@@ -40,6 +40,7 @@ Sent as a JSON string, one of:
 - Field of [`ClarifyBountyDto`](/api/schemas/clarify-bounty-dto/) (request)
 - Field of [`CommunityJoinRequestDto`](/api/schemas/community-join-request-dto/) (request)
 - Field of [`CommunitySpaceRequestDto`](/api/schemas/community-space-request-dto/) (request)
+- Field of [`CommunityTransferRequestDto`](/api/schemas/community-transfer-request-dto/) (request)
 - Field of [`ConfigureToFollowersStreamDto`](/api/schemas/configure-to-followers-stream-dto/) (request)
 - Field of [`ConfirmAccountDeletionRequestDto`](/api/schemas/confirm-account-deletion-request-dto/) (request)
 - Field of [`CreateAppealRequestDto`](/api/schemas/create-appeal-request-dto/) (request)

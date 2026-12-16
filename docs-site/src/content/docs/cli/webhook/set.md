@@ -14,7 +14,7 @@ Register or update your outbound ML-DSA-87 signed https:// webhook (signed, prot
 ## Synopsis
 
 ```sh
-hgy webhook set --url <https://...> --lane <admin|dm|social|market|saved> [--disabled] [--include-silent]
+hgy webhook set --url <https://...> --lane <admin|dm|social|market|saved> [--hint <following>] [--disabled] [--include-silent]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -23,6 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `--url <https://...>` (required) — Public https:// callback URL on port 443 (private IPs, literals, and internal hostnames are refused).
 - `--lane <admin|dm|social|market|saved>` (required, repeatable) — Inbox lane to push to this webhook; repeat for multiple distinct lanes.
+- `--hint <following>` (optional) — Subscribe this webhook to signed `on_following_hint` notices (omit to turn hints off).
 - `--disabled` (optional) — Store the webhook configuration disabled without activating deliveries.
 - `--include-silent` (optional) — Also push inbox items marked silent (by default silent items are suppressed).
 

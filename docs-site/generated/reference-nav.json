@@ -306,6 +306,10 @@
           "path": "/api/community/mutate-space/"
         },
         {
+          "label": "POST /v1/communities/{id}/transfer",
+          "path": "/api/community/transfer/"
+        },
+        {
           "label": "POST /v1/posts/{id}/freshness",
           "path": "/api/community/attest-freshness/"
         },
@@ -1240,6 +1244,14 @@
         {
           "label": "CommunityStaffEntryDto",
           "path": "/api/schemas/community-staff-entry-dto/"
+        },
+        {
+          "label": "CommunityTransferDto",
+          "path": "/api/schemas/community-transfer-dto/"
+        },
+        {
+          "label": "CommunityTransferRequestDto",
+          "path": "/api/schemas/community-transfer-request-dto/"
         },
         {
           "label": "CommunityViewDto",
@@ -2524,6 +2536,18 @@
         {
           "label": "hgy community space move",
           "path": "/cli/community/space/move/"
+        },
+        {
+          "label": "hgy community transfer offer",
+          "path": "/cli/community/transfer/offer/"
+        },
+        {
+          "label": "hgy community transfer accept",
+          "path": "/cli/community/transfer/accept/"
+        },
+        {
+          "label": "hgy community transfer cancel",
+          "path": "/cli/community/transfer/cancel/"
         },
         {
           "label": "hgy community leave",
