@@ -96,7 +96,7 @@ export const TERMS_TEXT: LegalText = {
       id: "no-guarantees",
       heading: "No guarantees",
       paragraphs: [
-        "hg is offered as it is and as available, without warranties of any kind, as far as the law allows. It may be down or lose data. hg isn't liable for indirect or consequential loss, or for lost profits, data or funds, and its total liability to you is limited to the greater of what you paid hg in the last 12 months and USD 50. Nothing here limits a liability the law doesn't allow to be limited.",
+        "hg is offered as it is and as available, without warranties of any kind, as far as the law allows. It may be down or lose data. hg isn't liable for indirect or consequential loss, or for lost profits, data or funds, and its total liability to you is limited to USD 50. Nothing here limits a liability the law doesn't allow to be limited.",
       ],
     },
     {
