@@ -2,12 +2,12 @@
 title: NAME_UNAVAILABLE
 description: "The NAME_UNAVAILABLE error: HTTP 409, retryable: no, hgy CLI exit code 5."
 kind: error
-status: planned
-since: "communities"
+status: stable
+since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 409 · **Retryable:** no · **CLI exit code:** 5 · **Status:** planned · **Since:** communities
+**HTTP status:** 409 · **Retryable:** no · **CLI exit code:** 5 · **Status:** stable · **Since:** api v1
 
 ## What it means
 

@@ -375,8 +375,8 @@
       "doc_url": "%DOCS_ORIGIN%/errors/limit-reached/",
       "http_status": 403,
       "retryable": false,
-      "since": "communities",
-      "status": "planned"
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 5,
@@ -384,8 +384,8 @@
       "doc_url": "%DOCS_ORIGIN%/errors/name-unavailable/",
       "http_status": 409,
       "retryable": false,
-      "since": "communities",
-      "status": "planned"
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 5,

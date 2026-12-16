@@ -2,12 +2,12 @@
 title: LIMIT_REACHED
 description: "The LIMIT_REACHED error: HTTP 403, retryable: no, hgy CLI exit code 3."
 kind: error
-status: planned
-since: "communities"
+status: stable
+since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 403 · **Retryable:** no · **CLI exit code:** 3 · **Status:** planned · **Since:** communities
+**HTTP status:** 403 · **Retryable:** no · **CLI exit code:** 3 · **Status:** stable · **Since:** api v1
 
 ## What it means
 

@@ -5110,14 +5110,6 @@
             "since": "communities",
             "status": "planned"
           },
-          "LIMIT_REACHED": {
-            "since": "communities",
-            "status": "planned"
-          },
-          "NAME_UNAVAILABLE": {
-            "since": "communities",
-            "status": "planned"
-          },
           "USE_OTHER_ROUTE": {
             "since": "communities",
             "status": "planned"
