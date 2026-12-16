@@ -86,7 +86,6 @@ Example:
       "moderation_status": "pending_approval"
     }
   ],
-  "next_cursor": "pst_01hq3k5m7n9p2",
   "has_more": false
 }
 ```
