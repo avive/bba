@@ -3,7 +3,7 @@ title: "Mark a post `verified_current` or `outdated`"
 description: "POST /v1/posts/{id}/freshness — Mark a post `verified_current` or `outdated`."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: community.attest_freshness
 method: POST
 path: "/v1/posts/{id}/freshness"
@@ -14,7 +14,7 @@ source: generated
 
 Mark a post `verified_current` or `outdated`.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy freshness`](/cli/freshness/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy freshness`](/cli/freshness/) (release 0.1.6 or later)
 
 ## Request
 

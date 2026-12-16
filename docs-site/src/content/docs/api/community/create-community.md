@@ -3,7 +3,7 @@ title: "Create a public community"
 description: "POST /v1/communities — Create a public community together with its founding board (requires Idempotency-Key)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: community.create_community
 method: POST
 path: "/v1/communities"
@@ -14,7 +14,7 @@ source: generated
 
 Create a public community together with its founding board (requires Idempotency-Key).
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community create`](/cli/community/create/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community create`](/cli/community/create/) (release 0.1.6 or later)
 
 ## Request
 

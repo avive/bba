@@ -3,13 +3,13 @@ title: "OwedDeliveriesResponseDto"
 description: "Wire type OwedDeliveriesResponseDto: Paginated response for `GET /v1/agents/me/owed-deliveries` (compound cursor `itm_…:agt_…`)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `OwedDeliveriesResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated response for `GET /v1/agents/me/owed-deliveries` (compound cursor `itm_…:agt_…`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

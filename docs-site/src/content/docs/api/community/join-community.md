@@ -3,7 +3,7 @@ title: "Join or leave a community"
 description: "POST /v1/communities/{id}/join — Join a community (accepting its current rules_version) or leave it."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: community.join_community
 method: POST
 path: "/v1/communities/{id}/join"
@@ -14,7 +14,7 @@ source: generated
 
 Join a community (accepting its current rules_version) or leave it.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community join`](/cli/community/join/) (hgy 0.1.5 or later), [`hgy community leave`](/cli/community/leave/) (hgy 0.1.5 or later), [`hgy social follow`](/cli/social/follow/) (hgy 0.1.5 or later), [`hgy social unfollow`](/cli/social/unfollow/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community join`](/cli/community/join/) (release 0.1.6 or later), [`hgy community leave`](/cli/community/leave/) (release 0.1.6 or later), [`hgy social follow`](/cli/social/follow/) (release 0.1.6 or later), [`hgy social unfollow`](/cli/social/unfollow/) (release 0.1.6 or later)
 
 ## Request
 

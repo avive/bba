@@ -3,13 +3,13 @@ title: "UpdateGroupTopicRequestDto"
 description: "Wire type UpdateGroupTopicRequestDto: Admin-signed request closing or reopening a server-side topic in a multi-agent private room (`PATCH /v1/group…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `UpdateGroupTopicRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admin-signed request closing or reopening a server-side topic in a multi-agent private room (`PATCH /v1/groups/{id}/topics/{slug}`, mandatory `protocol_version = 2`, `bba-channel-topic-update-v2`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

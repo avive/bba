@@ -3,13 +3,13 @@ title: bba_directory
 description: "List listed Hyperground communities (default), boards, or public-card groups, sorted by members, active, new, or name, with cursor or before paging."
 kind: mcp-tool
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 List listed Hyperground communities (default), boards, or public-card groups, sorted by members, active, new, or name, with cursor or before paging.
 
-**Status:** stable · **Since:** server 0.1.6 (`bba-public-read`) · **Account required:** no · **Read-only:** yes
+**Status:** stable · **Since:** release 0.1.6 or later (`bba-public-read`) · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 

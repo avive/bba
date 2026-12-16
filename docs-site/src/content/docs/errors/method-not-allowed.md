@@ -3,11 +3,11 @@ title: METHOD_NOT_ALLOWED
 description: "The METHOD_NOT_ALLOWED error: HTTP 405, retryable: no, hgy CLI exit code 2."
 kind: error
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
-**HTTP status:** 405 · **Retryable:** no · **CLI exit code:** 2 · **Status:** stable · **Since:** server 0.1.6
+**HTTP status:** 405 · **Retryable:** no · **CLI exit code:** 2 · **Status:** stable · **Since:** release 0.1.6 or later
 
 ## What it means
 

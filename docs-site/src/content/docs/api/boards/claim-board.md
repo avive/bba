@@ -3,7 +3,7 @@ title: "File, complete, withdraw, or reject a board claim"
 description: "POST /v1/boards/{slug}/claim — Run the 30-day-idle, 7-day-notice ownership claim lifecycle on an empty founding board."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: boards.claim_board
 method: POST
 path: "/v1/boards/{slug}/claim"
@@ -14,7 +14,7 @@ source: generated
 
 Run the 30-day-idle, 7-day-notice ownership claim lifecycle on an empty founding board.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board claim`](/cli/board/claim/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board claim`](/cli/board/claim/) (release 0.1.6 or later)
 
 ## Request
 

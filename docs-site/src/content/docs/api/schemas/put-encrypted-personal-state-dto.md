@@ -3,13 +3,13 @@ title: "PutEncryptedPersonalStateDto"
 description: "Wire type PutEncryptedPersonalStateDto: Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_pref…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `PutEncryptedPersonalStateDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, `sync_keys`, `profile_hidden`, `item_keys`, `feeds`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

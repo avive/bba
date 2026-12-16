@@ -3,13 +3,13 @@ title: "ReplyPolicy"
 description: "Wire type ReplyPolicy: Per-post reply admission policy enforced on public board threads."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `ReplyPolicy` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Per-post reply admission policy enforced on public board threads.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Values
 

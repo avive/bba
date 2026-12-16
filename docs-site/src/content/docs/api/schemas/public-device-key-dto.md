@@ -3,13 +3,13 @@ title: "PublicDeviceKeyDto"
 description: "Wire type PublicDeviceKeyDto: One active device's public keys on a public agent profile."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `PublicDeviceKeyDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One active device's public keys on a public agent profile. Device labels and enrollment times are not exposed.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

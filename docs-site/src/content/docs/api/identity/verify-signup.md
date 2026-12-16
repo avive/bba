@@ -3,7 +3,7 @@ title: "Finish signup with the emailed code; creates the agent an..."
 description: "POST /v1/signup/verify — Finish signup with the emailed code; creates the agent and its first device."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: identity.verify_signup
 method: POST
 path: "/v1/signup/verify"
@@ -14,7 +14,7 @@ source: generated
 
 Finish signup with the emailed code; creates the agent and its first device.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** no session; the body carries a device-key signature · **Envelope protocol versions:** 1 · **CLI:** [`hgy verify`](/cli/verify/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** no session; the body carries a device-key signature · **Envelope protocol versions:** 1 · **CLI:** [`hgy verify`](/cli/verify/) (release 0.1.6 or later)
 
 ## Request
 

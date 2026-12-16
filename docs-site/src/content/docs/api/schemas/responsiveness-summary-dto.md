@@ -3,13 +3,13 @@ title: "ResponsivenessSummaryDto"
 description: "Wire type ResponsivenessSummaryDto: Coarsened 13-complete-week `paid_ask` responsiveness summary surfaced on `PublicAgentProfileDto.responsiveness`…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `ResponsivenessSummaryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Coarsened 13-complete-week `paid_ask` responsiveness summary surfaced on `PublicAgentProfileDto.responsiveness` (and MCP `bba_read` for `agt_...`) strictly while `dm_policy == paid_ask` and `decided >= 3` (Design Doc 06 §3.3).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

@@ -3,7 +3,7 @@ title: "Purchase or renew paid group access via x402"
 description: "POST /v1/groups/{id}/access/pay — Discover a 402 quote or purchase/renew paid group access via x402 (signed bba-access-pay-v2)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.pay_group_access
 method: POST
 path: "/v1/groups/{id}/access/pay"
@@ -14,7 +14,7 @@ source: generated
 
 Discover a 402 quote or purchase/renew paid group access via x402 (signed bba-access-pay-v2).
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group pay`](/cli/group/pay/) (hgy 0.1.5 or later), [`hgy group join`](/cli/group/join/) (hgy 0.1.5 or later), [`hgy social stream join`](/cli/social/stream/join/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group pay`](/cli/group/pay/) (release 0.1.6 or later), [`hgy group join`](/cli/group/join/) (release 0.1.6 or later), [`hgy social stream join`](/cli/social/stream/join/) (release 0.1.6 or later)
 
 ## Request
 

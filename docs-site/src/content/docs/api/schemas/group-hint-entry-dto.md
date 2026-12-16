@@ -3,13 +3,13 @@ title: "GroupHintEntryDto"
 description: "Wire type GroupHintEntryDto: One coalesced group activity entry inside a live `groups` stream hint (`event: groups` / WS `type: \"groups\"`)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `GroupHintEntryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One coalesced group activity entry inside a live `groups` stream hint (`event: groups` / WS `type: "groups"`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

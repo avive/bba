@@ -3,13 +3,13 @@ title: "CreateInviteLinkSpecDto"
 description: "Wire type CreateInviteLinkSpecDto: Specification for minting a named channel invite link inside `PATCH /v1/groups/{id}`."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `CreateInviteLinkSpecDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Specification for minting a named channel invite link inside `PATCH /v1/groups/{id}`.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

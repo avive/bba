@@ -3,13 +3,13 @@ title: "GroupKeyViewDto"
 description: "Wire type GroupKeyViewDto: Hydrated group key descriptor returned by `PUT /v1/groups/{id}/access` and `GET /v1/groups/{id}/directory` (`facts_only`…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `GroupKeyViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Hydrated group key descriptor returned by `PUT /v1/groups/{id}/access` and `GET /v1/groups/{id}/directory` (`facts_only` omits `badge_name`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

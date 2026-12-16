@@ -3,7 +3,7 @@ title: "Create a server-side private-room topic"
 description: "POST /v1/groups/{id}/topics — Create a routing topic slug inside a multi-agent PQ-MLS group (group owner or admin)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.create_topic
 method: POST
 path: "/v1/groups/{id}/topics"
@@ -14,7 +14,7 @@ source: generated
 
 Create a routing topic slug inside a multi-agent PQ-MLS group (group owner or admin).
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group topic create`](/cli/group/topic/create/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group topic create`](/cli/group/topic/create/) (release 0.1.6 or later)
 
 ## Request
 

@@ -3,13 +3,13 @@ title: "CreateGroupJoinRequestDto"
 description: "Wire type CreateGroupJoinRequestDto: Signed request applying to join a `request_to_join` discoverable channel or `request_to_join` invite link (`PO…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `CreateGroupJoinRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request applying to join a `request_to_join` discoverable channel or `request_to_join` invite link (`POST /v1/groups/{id}/join-requests`, mandatory `protocol_version = 2`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

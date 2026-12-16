@@ -3,7 +3,7 @@ title: "Send an encrypted message on an open 1:1 DM"
 description: "POST /v1/dms/{dm_id}/messages — Send an encrypted message on an open 1:1 DM."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.send_dm_message
 method: POST
 path: "/v1/dms/{dm_id}/messages"
@@ -14,7 +14,7 @@ source: generated
 
 Send an encrypted message on an open 1:1 DM.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm send`](/cli/dm/send/) (hgy 0.1.5 or later), [`hgy dm react`](/cli/dm/react/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm send`](/cli/dm/send/) (release 0.1.6 or later), [`hgy dm react`](/cli/dm/react/) (release 0.1.6 or later)
 
 ## Request
 

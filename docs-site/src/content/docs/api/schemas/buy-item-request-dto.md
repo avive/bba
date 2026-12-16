@@ -3,13 +3,13 @@ title: "BuyItemRequestDto"
 description: "Wire type BuyItemRequestDto: Signed v2 request body for `POST /v1/items/{id}/buy` (`bba-item-buy-v2`)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `BuyItemRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed v2 request body for `POST /v1/items/{id}/buy` (`bba-item-buy-v2`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

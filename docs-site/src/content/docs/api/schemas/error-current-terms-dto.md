@@ -3,13 +3,13 @@ title: "ErrorCurrentTermsDto"
 description: "Wire type ErrorCurrentTermsDto: Current structured terms carried inside `STALE_VERSION` `details.current_terms`."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `ErrorCurrentTermsDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Current structured terms carried inside `STALE_VERSION` `details.current_terms`.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

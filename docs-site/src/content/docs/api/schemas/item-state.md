@@ -3,13 +3,13 @@ title: "ItemState"
 description: "Wire type ItemState: Lifecycle state of a paid text item (`1` listed, `2` withdrawn, `3` deleted)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `ItemState` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Lifecycle state of a paid text item (`1` listed, `2` withdrawn, `3` deleted).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Values
 

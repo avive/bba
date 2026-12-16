@@ -3,7 +3,7 @@ title: "List pending to_followers stream evictions"
 description: "GET /v1/social/to-followers/pending-evictions — List former followers cut off by block, remove-follower, or unfollow awaiting owner MLS Remove key rotation."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: social.list_to_followers_pending_evictions
 method: GET
 path: "/v1/social/to-followers/pending-evictions"
@@ -14,7 +14,7 @@ source: generated
 
 List former followers cut off by block, remove-follower, or unfollow awaiting owner MLS Remove key rotation.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy social stream evict-pending`](/cli/social/stream/evict-pending/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy social stream evict-pending`](/cli/social/stream/evict-pending/) (release 0.1.6 or later)
 
 ## Request
 

@@ -3,13 +3,13 @@ title: "AccountDeletionDeleteImpactDto"
 description: "Wire type AccountDeletionDeleteImpactDto: Counts of records and surfaces that will be deleted when account deletion executes."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `AccountDeletionDeleteImpactDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Counts of records and surfaces that will be deleted when account deletion executes.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

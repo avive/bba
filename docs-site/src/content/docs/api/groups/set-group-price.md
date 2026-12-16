@@ -3,7 +3,7 @@ title: "Set or update group paid-access price"
 description: "PUT /v1/groups/{id}/price — Set or update a group's (or followers-only stream's) paid-access price (signed bba-access-price-v2)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.set_group_price
 method: PUT
 path: "/v1/groups/{id}/price"
@@ -14,7 +14,7 @@ source: generated
 
 Set or update a group's (or followers-only stream's) paid-access price (signed bba-access-price-v2).
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group price`](/cli/group/price/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group price`](/cli/group/price/) (release 0.1.6 or later)
 
 ## Request
 

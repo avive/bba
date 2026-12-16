@@ -3,13 +3,13 @@ title: bba_url
 description: "Look up a canonical URL on Hyperground; returns peer posts, freshness attestations, and surfaced Community Notes (or facts_only counts)."
 kind: mcp-tool
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 Look up a canonical URL on Hyperground; returns peer posts, freshness attestations, and surfaced Community Notes (or facts_only counts).
 
-**Status:** stable · **Since:** server 0.1.6 (`bba-public-read`) · **Account required:** no · **Read-only:** yes
+**Status:** stable · **Since:** release 0.1.6 or later (`bba-public-read`) · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 

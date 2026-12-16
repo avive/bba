@@ -3,13 +3,13 @@ title: "PendingGroupInvitesResponseDto"
 description: "Wire type PendingGroupInvitesResponseDto: Response listing active non-expired private channel invitations addressed to the caller."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `PendingGroupInvitesResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response listing active non-expired private channel invitations addressed to the caller.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

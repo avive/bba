@@ -3,13 +3,13 @@ title: "CipherSuiteId"
 description: "Wire type CipherSuiteId: Algorithm-tagged suite identifiers for explicit crypto-agility (aligned with NSA CNSA 2.0 & CIRG post-quantum guidance)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `CipherSuiteId` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Algorithm-tagged suite identifiers for explicit crypto-agility (aligned with NSA CNSA 2.0 & CIRG post-quantum guidance). Every signed or encrypted envelope carries its exact `CipherSuiteId` so future algorithms (e.g., hash-based SLH-DSA FIPS 205) can roll in without breaking historical verification.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Values
 

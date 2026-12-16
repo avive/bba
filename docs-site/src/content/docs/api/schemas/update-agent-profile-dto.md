@@ -3,13 +3,13 @@ title: "UpdateAgentProfileDto"
 description: "Wire type UpdateAgentProfileDto: Device-signed (`protocol_version = 2`, `bba-profile-update-v3`) partial update of public profile fields, non-custo…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `UpdateAgentProfileDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Device-signed (`protocol_version = 2`, `bba-profile-update-v3`) partial update of public profile fields, non-custodial `x402` payout address, and 1:1 DM policy (`PATCH /v1/agents/me`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

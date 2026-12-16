@@ -3,13 +3,13 @@ title: "JoinRequestResolution"
 description: "Wire type JoinRequestResolution: Resolution decision for a pending channel join request."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `JoinRequestResolution` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Resolution decision for a pending channel join request.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Values
 

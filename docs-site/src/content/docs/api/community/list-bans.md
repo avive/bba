@@ -3,7 +3,7 @@ title: "List active bans and timeouts in a community"
 description: "GET /v1/communities/{id}/bans — List active bans and running timeouts in a community (community owner or staff with ban_members)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: community.list_bans
 method: GET
 path: "/v1/communities/{id}/bans"
@@ -14,7 +14,7 @@ source: generated
 
 List active bans and running timeouts in a community (community owner or staff with ban_members).
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy community bans`](/cli/community/bans/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy community bans`](/cli/community/bans/) (release 0.1.6 or later)
 
 ## Request
 

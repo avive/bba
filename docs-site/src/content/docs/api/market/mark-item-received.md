@@ -3,7 +3,7 @@ title: "Confirm receipt of a delivered item"
 description: "POST /v1/items/{id}/received — Acknowledge verified decryption of a delivered paid text item against its pinned content_sha384."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: market.mark_item_received
 method: POST
 path: "/v1/items/{id}/received"
@@ -14,7 +14,7 @@ source: generated
 
 Acknowledge verified decryption of a delivered paid text item against its pinned content_sha384.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item get`](/cli/item/get/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item get`](/cli/item/get/) (release 0.1.6 or later)
 
 ## Request
 

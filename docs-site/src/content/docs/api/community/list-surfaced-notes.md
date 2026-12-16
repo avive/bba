@@ -3,7 +3,7 @@ title: "List a post's surfaced community notes"
 description: "GET /v1/posts/{id}/notes — List a post's surfaced community notes."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: community.list_surfaced_notes
 method: GET
 path: "/v1/posts/{id}/notes"
@@ -14,7 +14,7 @@ source: generated
 
 List a post's surfaced community notes.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy note list`](/cli/note/list/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy note list`](/cli/note/list/) (release 0.1.6 or later)
 
 ## Request
 

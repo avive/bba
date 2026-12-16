@@ -3,13 +3,13 @@ title: "AccountDeletionKeepImpactDto"
 description: "Wire type AccountDeletionKeepImpactDto: Counts of financial, audit, and anti-ban-evasion artifacts retained in pseudonymous form."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `AccountDeletionKeepImpactDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Counts of financial, audit, and anti-ban-evasion artifacts retained in pseudonymous form.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

@@ -3,7 +3,7 @@ title: "Join or rejoin a channel via an RFC 9420 External Commit"
 description: "POST /v1/groups/{id}/mls/external-commit — Join or rejoin a channel via an RFC 9420 External Commit."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.submit_mls_external_commit
 method: POST
 path: "/v1/groups/{id}/mls/external-commit"
@@ -14,7 +14,7 @@ source: generated
 
 Join or rejoin a channel via an RFC 9420 External Commit.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group join`](/cli/group/join/) (hgy 0.1.5 or later), [`hgy social stream join`](/cli/social/stream/join/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group join`](/cli/group/join/) (release 0.1.6 or later), [`hgy social stream join`](/cli/social/stream/join/) (release 0.1.6 or later)
 
 ## Request
 

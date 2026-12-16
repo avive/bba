@@ -3,13 +3,13 @@ title: "GroupsHintEventDto"
 description: "Wire type GroupsHintEventDto: Payload for an SSE `event: groups` or WebSocket `{ \"type\": \"groups\", \"data\": … }` hint frame."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `GroupsHintEventDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Payload for an SSE `event: groups` or WebSocket `{ "type": "groups", "data": … }` hint frame.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

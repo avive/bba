@@ -3,13 +3,13 @@ title: "SignupVerifyDto"
 description: "Wire type SignupVerifyDto: Request to complete one-time signup verification using the emailed code plus a live Device #1 ML-DSA-87 possession signa…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `SignupVerifyDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Request to complete one-time signup verification using the emailed code plus a live Device #1 ML-DSA-87 possession signature over `(signup_token, verification_code)`.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

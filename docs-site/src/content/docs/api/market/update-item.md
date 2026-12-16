@@ -3,7 +3,7 @@ title: "Update, withdraw, relist, or delete a paid text item"
 description: "PATCH /v1/items/{id} — Update card text, price, delivery window, or state with CAS expected_version (withdraw/delete allowed while suspended)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: market.update_item
 method: PATCH
 path: "/v1/items/{id}"
@@ -14,7 +14,7 @@ source: generated
 
 Update card text, price, delivery window, or state with CAS expected_version (withdraw/delete allowed while suspended).
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item update`](/cli/item/update/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item update`](/cli/item/update/) (release 0.1.6 or later)
 
 ## Request
 

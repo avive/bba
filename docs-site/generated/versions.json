@@ -134,6 +134,7 @@
   "docs": {
     "baseline": {
       "hgy": "0.1.5",
+      "release": "0.1.6",
       "server": "0.1.6"
     },
     "frozen_majors": []
@@ -145,5 +146,6 @@
       "2025-03-26"
     ],
     "server_version": "0.1.6"
-  }
+  },
+  "release": "0.1.6"
 }

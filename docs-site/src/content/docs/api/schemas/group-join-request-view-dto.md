@@ -3,13 +3,13 @@ title: "GroupJoinRequestViewDto"
 description: "Wire type GroupJoinRequestViewDto: Pending group join request surfaced to the group owner and admins alongside applicant standing, rep, and (on pai…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `GroupJoinRequestViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pending group join request surfaced to the group owner and admins alongside applicant standing, rep, and (on paid groups) live `payment_status` / `access_pass`.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

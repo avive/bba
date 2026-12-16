@@ -3,13 +3,13 @@ title: "FactsOnlyProjectionDto"
 description: "Wire type FactsOnlyProjectionDto: Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `FactsOnlyProjectionDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested. Contains zero untrusted peer prose, author-chosen tags, or URL path/query text.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

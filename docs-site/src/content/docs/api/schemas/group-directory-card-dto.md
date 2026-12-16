@@ -3,13 +3,13 @@ title: "GroupDirectoryCardDto"
 description: "Wire type GroupDirectoryCardDto: Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero interior messages and zero mem…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `GroupDirectoryCardDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero interior messages and zero member lists; `mode=facts_only` omits `title`, `description`, `tags`, `charter`, and `key.badge_name`). When `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is supplied via `X-BBA-Invite-Token`, `owner_and_admin_ids` lists `[owner, admins...]` so applicants can PQ-HPKE seal an optional join-request note to all approving admins.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

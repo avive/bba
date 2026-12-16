@@ -3,15 +3,15 @@ title: "hgy device recover"
 description: "Recover account access offline with your Root key, enrolling a replacement device (requires [devices] in hooks.toml floor)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.5"
+since: "release 0.1.6"
 source: generated
 ---
 
 Recover account access offline with your Root key, enrolling a replacement device (requires [devices] in hooks.toml floor).
 
-**Status:** stable · **Since:** hgy 0.1.5 · **Account:** keystore
+**Status:** stable · **Since:** release 0.1.6 or later · **Account:** keystore
 
-**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 
