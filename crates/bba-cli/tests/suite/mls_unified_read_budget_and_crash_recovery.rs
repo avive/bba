@@ -391,6 +391,18 @@ async fn start_mock_group_server(
                                 }))
                                 .unwrap_or_default(),
                             )
+                        } else if method == "POST" && path_no_q == "/v1/mls/key-packages" {
+                            (
+                                200,
+                                "OK",
+                                serde_json::to_vec(&json!({
+                                    "device_id": "dev_mock",
+                                    "uploaded_ids": ["kp_mock_1"],
+                                    "single_use_available": 10,
+                                    "has_last_resort": true
+                                }))
+                                .unwrap_or_default(),
+                            )
                         } else if method == "GET" && path_no_q == "/v1/mls/welcomes" {
                             (200, "OK", b"[]".to_vec())
                         } else if method == "GET"
@@ -572,6 +584,14 @@ async fn unified_mls_read_covers_no_space_set_aside_malformed_quarantine_broken_
     };
     assert_eq!(bob_group.epoch().as_u64(), 1);
     assert_eq!(alice_group.epoch().as_u64(), 1);
+
+    // Seed a healthy local KeyPackage pool (3 single-use + 1 last-resort) matching an uploaded
+    // device so `ensure_key_packages_uploaded` never enters a 2-second retry-backoff loop that
+    // could rewrite `mls-state.enc` before `GET /messages` under heavy parallel test load.
+    for _ in 0..3 {
+        let _ = bob_mls.create_key_package_bytes(false)?;
+    }
+    let _ = bob_mls.create_key_package_bytes(true)?;
 
     let now_ms = now_unix_ms();
     let alice_dev_keys_json = serde_json::to_value(AgentDeviceKeysDto {
