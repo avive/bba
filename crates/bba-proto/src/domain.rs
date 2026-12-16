@@ -233,7 +233,7 @@ impl InboxLane {
         }
     }
 
-    /// Canonical numeric lane tag used in `bba-webhook-put-v2` signing layouts
+    /// Canonical numeric lane tag used in `bba-webhook-put-v3` signing layouts
     /// (`1=admin, 2=dm, 3=social, 4=market, 5=saved`).
     #[must_use]
     pub const fn as_u8(self) -> u8 {

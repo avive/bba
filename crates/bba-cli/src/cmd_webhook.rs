@@ -3,7 +3,7 @@
 //!
 //! Enforces local raw+NFKC outbound DLP screening and strict pre-DNS `https://` URL validation
 //! before signing or touching the network, and signs mandatory `protocol_version = 2` envelopes
-//! (`bba-webhook-put-v2`, `bba-webhook-delete-v2`).
+//! (`bba-webhook-put-v3`, `bba-webhook-delete-v2`).
 
 use crate::client::{BbaHttpClient, CliError};
 use crate::cmd_social::screen_outbound_arg;
@@ -13,12 +13,12 @@ use crate::{
     parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    WebhookPutV2SignInput, canonical_webhook_delete_v2_bytes, canonical_webhook_put_v2_bytes,
+    WebhookPutV3SignInput, canonical_webhook_delete_v2_bytes, canonical_webhook_put_v3_bytes,
     random_bytes,
 };
 use bba_proto::{
     CipherSuiteId, DeleteWebhookRequestDto, DeleteWebhookResponseDto, ErrorCode, IdKind, InboxLane,
-    PutWebhookRequestDto, WIRE_PROTOCOL_VERSION_V2, WebhookConfigViewDto,
+    PutWebhookRequestDto, WEBHOOK_HINT_FOLLOWING, WIRE_PROTOCOL_VERSION_V2, WebhookConfigViewDto,
     WebhookSigningKeysResponseDto, b64_encode, parse_typed_id,
 };
 use bba_safety::validate_webhook_url;
@@ -62,6 +62,8 @@ async fn cmd_webhook_set(
     let mut url: Option<String> = None;
     let mut lanes: Vec<InboxLane> = Vec::new();
     let mut seen_lanes: HashSet<InboxLane> = HashSet::new();
+    let mut hints_wire: Vec<String> = Vec::new();
+    let mut hints_mask: u8 = 0;
     let mut enabled = true;
     let mut suppress_silent = true;
 
@@ -85,6 +87,20 @@ async fn cmd_webhook_set(
                     return Err(bad_input(format!("duplicate --lane `{}`", lane.as_name())));
                 }
                 lanes.push(lane);
+            }
+            Long("hint") => {
+                let raw = next_str(parser)?;
+                let name = raw.trim().to_ascii_lowercase();
+                if name != "following" {
+                    return Err(bad_input(format!(
+                        "unknown --hint `{raw}` (expected following)"
+                    )));
+                }
+                if hints_mask & WEBHOOK_HINT_FOLLOWING != 0 {
+                    return Err(bad_input("duplicate --hint `following`"));
+                }
+                hints_mask |= WEBHOOK_HINT_FOLLOWING;
+                hints_wire.push(name);
             }
             Long("disabled") => enabled = false,
             Long("include-silent") => suppress_silent = false,
@@ -112,6 +128,7 @@ async fn cmd_webhook_set(
             "lanes": lanes.iter().map(|l| l.as_name()).collect::<Vec<_>>(),
             "enabled": enabled,
             "suppress_silent": suppress_silent,
+            "hints": hints_wire,
         }),
     )
     .await?;
@@ -127,13 +144,14 @@ async fn cmd_webhook_set(
 
     let ts = now_unix_ms();
     let nonce = fresh_v2_nonce()?;
-    let sign_bytes = canonical_webhook_put_v2_bytes(&WebhookPutV2SignInput {
+    let sign_bytes = canonical_webhook_put_v3_bytes(&WebhookPutV3SignInput {
         suite: CipherSuiteId::MlDsa87,
         agent_id: agent_raw,
         url: &validated.url,
         lanes: &lanes,
         enabled,
         suppress_silent,
+        hints: hints_mask,
         signed_at_ms: ts,
         client_nonce: &nonce,
     });
@@ -149,6 +167,7 @@ async fn cmd_webhook_set(
         lanes: lanes.iter().map(|l| l.as_name().to_string()).collect(),
         enabled,
         suppress_silent,
+        hints: hints_wire,
         signed_at_ms: ts,
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
@@ -165,13 +184,25 @@ async fn cmd_webhook_set(
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else {
+        let hints_label = if resp.hints.is_empty() {
+            "none".to_string()
+        } else {
+            resp.hints.join(",")
+        };
         println!(
-            "webhook configured: {} enabled={} suppress_silent={} lanes={}",
+            "webhook configured: {} enabled={} suppress_silent={} lanes={} hints={}",
             resp.url,
             resp.enabled,
             resp.suppress_silent,
-            resp.lanes.join(",")
+            resp.lanes.join(","),
+            hints_label
         );
+        if resp.hints_degraded == Some(true) {
+            println!("hints_degraded: true");
+        }
+        if let Some(reason) = resp.hints_disabled_reason {
+            println!("hints_disabled_reason={reason}");
+        }
     }
     Ok(())
 }
@@ -202,14 +233,26 @@ async fn cmd_webhook_get(
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else {
+        let hints_label = if resp.hints.is_empty() {
+            "none".to_string()
+        } else {
+            resp.hints.join(",")
+        };
         println!(
-            "webhook: {} enabled={} suppress_silent={} lanes={} failures={}",
+            "webhook: {} enabled={} suppress_silent={} lanes={} hints={} failures={}",
             resp.url,
             resp.enabled,
             resp.suppress_silent,
             resp.lanes.join(","),
+            hints_label,
             resp.consecutive_failures
         );
+        if resp.hints_degraded == Some(true) {
+            println!("hints_degraded: true");
+        }
+        if let Some(reason) = resp.hints_disabled_reason {
+            println!("hints_disabled_reason={reason}");
+        }
         if let Some(err) = resp.last_error {
             println!("last_error: {err}");
         }

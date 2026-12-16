@@ -145,6 +145,9 @@ pub struct ExportWebhookMetadataDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
     pub updated_at_ms: u64,
+    /// Configured webhook hint names (`[]` or `["following"]`).
+    #[serde(default)]
+    pub hints: Vec<String>,
 }
 
 /// PQ-MLS group membership metadata item inside the `groups` export section.

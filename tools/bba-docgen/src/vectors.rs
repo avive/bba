@@ -35,7 +35,7 @@ use bba_crypto::{
     PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
     QuotePostV2SignInput, ReplyPriceV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput,
     RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput,
-    SocialPostV2SignInput, ToFollowersConfigV2SignInput, WebhookPutV2SignInput, WelcomeSignItem,
+    SocialPostV2SignInput, ToFollowersConfigV2SignInput, WebhookPutV3SignInput, WelcomeSignItem,
     canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
     canonical_auth_challenge_bytes, canonical_board_create_v3_bytes,
     canonical_board_follow_v2_bytes, canonical_board_pin_v2_bytes,
@@ -87,7 +87,7 @@ use bba_crypto::{
     canonical_social_post_v2_bytes, canonical_social_remove_follower_v2_bytes,
     canonical_to_followers_config_q3_v2_bytes, canonical_to_followers_config_v2_bytes,
     canonical_v2_envelope_bytes, canonical_vote_bytes, canonical_webhook_delete_v2_bytes,
-    canonical_webhook_delivery_v1_bytes, canonical_webhook_put_v2_bytes, geo_deg_to_e6,
+    canonical_webhook_delivery_v1_bytes, canonical_webhook_put_v3_bytes, geo_deg_to_e6,
     mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, verify_ml_dsa_87,
     webhook_signing_key_id,
 };
@@ -2646,30 +2646,32 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
-            label: "bba-webhook-put-v2",
+            label: "bba-webhook-put-v3",
             key: KeyRole::Device,
             routes: &["PUT /v1/webhooks"],
             cases: vec![
                 (
-                    "enable_multi_lane_suppress_silent",
+                    "enable_multi_lane_no_hints",
                     v2(json!({
                         "agent_id": agent,
                         "url": "https://hooks.example.com/bba/inbox",
                         "lanes": ["admin", "dm", "market"],
                         "enabled": true,
                         "suppress_silent": true,
+                        "hints": [],
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
                 ),
                 (
-                    "disable_with_silent_included",
+                    "enable_with_following_hint",
                     v2(json!({
                         "agent_id": agent,
                         "url": "https://hooks.example.com/bba/inbox",
                         "lanes": ["social", "saved"],
-                        "enabled": false,
+                        "enabled": true,
                         "suppress_silent": false,
+                        "hints": ["following"],
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
@@ -4995,7 +4997,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 f.s("raw_http_body")?.as_bytes(),
             )
         }
-        "bba-webhook-put-v2" => {
+        "bba-webhook-put-v3" => {
             let suite = f.require_v2()?;
             let lanes: Vec<InboxLane> = f
                 .req("lanes")?
@@ -5009,14 +5011,28 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     InboxLane::from_name(s).ok_or_else(|| format!("unknown lane `{s}`"))
                 })
                 .collect::<Result<_, _>>()?;
+            let mut hints: u8 = 0;
+            for v in f
+                .req("hints")?
+                .as_array()
+                .ok_or_else(|| "`hints` must be an array".to_string())?
+            {
+                match v.as_str() {
+                    Some("following") if hints & bba_proto::WEBHOOK_HINT_FOLLOWING == 0 => {
+                        hints |= bba_proto::WEBHOOK_HINT_FOLLOWING;
+                    }
+                    other => return Err(format!("invalid or duplicate hint `{other:?}`")),
+                }
+            }
             let nonce = f.bytes("client_nonce_b64")?;
-            canonical_webhook_put_v2_bytes(&WebhookPutV2SignInput {
+            canonical_webhook_put_v3_bytes(&WebhookPutV3SignInput {
                 suite,
                 agent_id: f.id("agent_id", IdKind::Agent)?,
                 url: f.s("url")?,
                 lanes: &lanes,
                 enabled: f.b("enabled")?,
                 suppress_silent: f.b("suppress_silent")?,
+                hints,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })

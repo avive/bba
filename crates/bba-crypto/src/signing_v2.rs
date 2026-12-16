@@ -778,29 +778,31 @@ pub fn canonical_webhook_delivery_v1_bytes(
 }
 
 /// Borrowed field bundle for mandatory `protocol_version = 2` webhook configuration writes
-/// (`PUT /v1/webhooks`, domain label `bba-webhook-put-v2`).
+/// (`PUT /v1/webhooks`, domain label `bba-webhook-put-v3`).
 #[derive(Debug, Clone, Copy)]
-pub struct WebhookPutV2SignInput<'a> {
+pub struct WebhookPutV3SignInput<'a> {
     pub suite: CipherSuiteId,
     pub agent_id: u64,
     pub url: &'a str,
     pub lanes: &'a [InboxLane],
     pub enabled: bool,
     pub suppress_silent: bool,
+    /// Bitmask of subscribed webhook hints (`0x01` = `following`; `0` = none).
+    pub hints: u8,
     pub signed_at_ms: u64,
     pub client_nonce: &'a [u8],
 }
 
 /// Mandatory `protocol_version = 2` canonical signing input for configuring an agent's outbound
-/// webhook (`PUT /v1/webhooks`, domain label `bba-webhook-put-v2`).
+/// webhook (`PUT /v1/webhooks`, domain label `bba-webhook-put-v3`).
 ///
-/// Layout: `HDR("bba-webhook-put-v2", 2) || agent_id (u64 BE) || LP(url_utf8)
+/// Layout: `HDR("bba-webhook-put-v3", 2) || agent_id (u64 BE) || LP(url_utf8)
 /// || count(lanes) (u32 BE) || [lane_u8...] (wire order: 1=admin, 2=dm, 3=social, 4=market, 5=saved)
-/// || enabled (u8: 0|1) || suppress_silent (u8: 0|1) || signed_at_ms (u64 BE)
-/// || LP(client_nonce_16)`.
+/// || enabled (u8: 0|1) || suppress_silent (u8: 0|1) || hints (u8: bit 0x01 following; 0 none)
+/// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
 #[must_use]
-pub fn canonical_webhook_put_v2_bytes(input: &WebhookPutV2SignInput<'_>) -> Vec<u8> {
-    let mut out = begin_header("bba-webhook-put-v2", 2, input.suite);
+pub fn canonical_webhook_put_v3_bytes(input: &WebhookPutV3SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-webhook-put-v3", 2, input.suite);
     out.extend_from_slice(&input.agent_id.to_be_bytes());
     push_lp(&mut out, input.url.as_bytes());
     out.extend_from_slice(&(input.lanes.len() as u32).to_be_bytes());
@@ -809,6 +811,7 @@ pub fn canonical_webhook_put_v2_bytes(input: &WebhookPutV2SignInput<'_>) -> Vec<
     }
     out.push(u8::from(input.enabled));
     out.push(u8::from(input.suppress_silent));
+    out.push(input.hints);
     out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
     push_lp(&mut out, input.client_nonce);
     out

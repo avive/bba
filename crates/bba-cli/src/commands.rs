@@ -9166,6 +9166,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("dm"),
                 "Inbox lane to push to this webhook; repeat for multiple distinct lanes.",
             )),
+            flag(
+                "--hint",
+                Some("<following>"),
+                false,
+                Some("following"),
+                "Subscribe this webhook to signed `on_following_hint` notices (omit to turn hints off).",
+            ),
             switch(
                 "--disabled",
                 "Store the webhook configuration disabled without activating deliveries.",

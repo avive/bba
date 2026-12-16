@@ -71,6 +71,34 @@ pub struct WebhookSigningKeyState {
     pub previous_expires_at_ms: Option<u64>,
 }
 
+/// Bitmask flag for the `following` webhook hint (`WebhookConfigRecord.hints`, `bba-webhook-put-v3`).
+pub const WEBHOOK_HINT_FOLLOWING: u8 = 0x01;
+/// Mask of all recognized `WebhookConfigRecord.hints` bits (unknown bits are refused on decode and
+/// by `check-data`).
+pub const WEBHOOK_HINT_KNOWN_BITS: u8 = WEBHOOK_HINT_FOLLOWING;
+/// Stored code for `WebhookConfigRecord.hints_disabled_reason` after 10 consecutive failed hint
+/// deliveries (`"delivery_failed"` on the wire).
+pub const WEBHOOK_HINTS_DISABLED_DELIVERY_FAILED: u8 = 1;
+
+/// Convert a persisted `WebhookConfigRecord.hints` bitmask into canonical wire hint names.
+#[must_use]
+pub fn webhook_hints_to_wire_names(hints: u8) -> Vec<String> {
+    if hints & WEBHOOK_HINT_FOLLOWING != 0 {
+        vec!["following".to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Convert a persisted `WebhookConfigRecord.hints_disabled_reason` code into its wire string.
+#[must_use]
+pub fn webhook_hints_disabled_reason_str(reason: Option<u8>) -> Option<String> {
+    match reason {
+        Some(WEBHOOK_HINTS_DISABLED_DELIVERY_FAILED) => Some("delivery_failed".to_string()),
+        _ => None,
+    }
+}
+
 /// Operator-read service-plaintext record storing an agent's single configured outbound webhook
 /// (`identity/whk:<agent_id_be8>`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,10 +117,16 @@ pub struct WebhookConfigRecord {
     /// auto-disable transition so concurrent `PUT`/`DELETE` races and stale delivery outcomes
     /// from an older config generation (even for the same URL) can never corrupt newer state.
     pub config_generation: u64,
+    /// Bitmask of subscribed webhook hints (`0x01` = `following`; unknown bits are refused).
+    pub hints: u8,
+    /// Reason webhook hints were automatically disabled (`Some(1)` = `delivery_failed`).
+    pub hints_disabled_reason: Option<u8>,
+    /// Consecutive permanently-failed hint deliveries (isolated from sealed `consecutive_failures`).
+    pub consecutive_hint_failures: u32,
 }
 
 /// Mandatory `protocol_version = 2` signed request body for `PUT /v1/webhooks`
-/// (domain label `bba-webhook-put-v2`).
+/// (domain label `bba-webhook-put-v3`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PutWebhookRequestDto {
@@ -110,6 +144,10 @@ pub struct PutWebhookRequestDto {
     /// When `true` (default), inbox items with `silent: true` are not pushed over the webhook.
     #[serde(default = "default_true")]
     pub suppress_silent: bool,
+    /// Optional webhook hint subscriptions (`[]` or `["following"]`; unknown or duplicate names
+    /// return `400 INVALID_INPUT` with hint `unknown_webhook_hint`).
+    #[serde(default)]
+    pub hints: Vec<String>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,
     pub signature_b64: String,
@@ -154,6 +192,15 @@ pub struct WebhookConfigViewDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
     pub updated_at_ms: u64,
+    /// Active webhook hint names (always present; `[]` when hints are off).
+    #[serde(default)]
+    pub hints: Vec<String>,
+    /// Reason webhook hints were automatically turned off (`"delivery_failed"` after 10 failures).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hints_disabled_reason: Option<String>,
+    /// Present and `true` when the hub's 64 MiB webhook-hold share is full and hints are degraded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hints_degraded: Option<bool>,
 }
 
 /// Public ML-DSA-87 webhook signing key entry returned by `GET /v1/webhooks/signing-key`.
