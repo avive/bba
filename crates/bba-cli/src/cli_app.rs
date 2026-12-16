@@ -3853,9 +3853,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     }
 
     // Merge any locally retained burned-on-read MLS inbox items (e.g., after a failing
-    // `[post_decrypt]` hook or broken pipe on a prior `hgy inbox --json` call) so follow-up
-    // `hgy inbox --json` retries deliver their plaintext without requiring a server copy.
-    let mut kept_burned_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // `[post_decrypt]` hook, future-epoch deferral, or broken pipe on a prior `hgy inbox --json`
+    // call) so follow-up `hgy inbox --json` retries deliver their plaintext (or recheck current
+    // mutes) without requiring a server copy.
     if opts.json_output && target_lanes.iter().any(|l| l == "dm") {
         let kept_burned = crate::mls_chat::load_kept_burned_inbox_items(
             opts,
@@ -3870,7 +3870,6 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             let mut added_kept_burned = false;
             for (kept_item, retain_until) in kept_burned {
                 if seen_ids.insert(kept_item.event_id.clone()) {
-                    kept_burned_ids.insert(kept_item.event_id.clone());
                     recovered_deadlines
                         .entry(kept_item.event_id.clone())
                         .and_modify(|d| *d = (*d).min(retain_until))
@@ -3903,6 +3902,23 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         }
     }
 
+    // Step 1 (page-level): Stage EVERY newly fetched burned-on-read MLS item into `mls-state.enc`
+    // BEFORE running any per-item decryption or `[post_decrypt]` hook so an interruption during an
+    // earlier item's hook never loses later burned items from the same `GET /v1/inbox` page.
+    let staged_burned_page = if opts.json_output {
+        crate::mls_chat::stage_burned_inbox_page(
+            opts,
+            &ks,
+            pass,
+            &items,
+            &recovered_reasons,
+            eval_now_ms,
+            server_clock.map(|a| a.now_ms()),
+        )
+    } else {
+        crate::mls_chat::StagedBurnedInboxPage::default()
+    };
+
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
     let mut hook_eligible_items: Vec<(Option<u64>, crate::inbox_decrypt::DecryptedInboxItem)> =
         Vec::with_capacity(items.len());
@@ -3911,7 +3927,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut decoded_views: Vec<(Option<u64>, Value)> = Vec::with_capacity(items.len());
     let mut recovered_displayed_ids: Vec<(Option<u64>, String)> = Vec::new();
     let mut burned_printed_drops: Vec<(String, String)> = Vec::new();
-    let mut burned_save_err: Option<CliError> = None;
+    let mut burned_save_err: Option<CliError> = staged_burned_page.session_error.clone();
     let mut newly_suppressed: Vec<(SealedInboxItemDto, String)> = Vec::new();
     let mut newly_suppressed_mls_fps: Vec<(
         String,
@@ -4108,8 +4124,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         // zero-content ciphertext tombstones after ratchet/epoch advancement.
                         let is_mls_env = is_mls_item(item);
                         let mut mls_mute_reason: Option<&'static str> = None;
-                        if dec.is_opaque && is_mls_env && !kept_burned_ids.contains(&item.event_id)
-                        {
+                        if dec.is_opaque && is_mls_env {
                             match InboxDecryptContext::evaluate_mls_channel_mute_read_only(
                                 item,
                                 read_only_mls.as_ref(),
@@ -4280,6 +4295,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         .enrich_mls_inbox_json(item, view, &client, ks, &opts.keystore_path, pass)
                         .await;
                     if dec.is_opaque && is_mls_item(item) && item.burned_on_read == Some(true) {
+                        let pre_staged_err = staged_burned_page
+                            .per_item_errors
+                            .get(&item.event_id)
+                            .or(staged_burned_page.session_error.as_ref());
                         let res = crate::mls_chat::ingest_burned_inbox_mls_item(
                             opts,
                             ks,
@@ -4291,6 +4310,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             eval_now_ms,
                             server_clock.map(|a| a.now_ms()),
                             from_filtered_inspection,
+                            pre_staged_err,
                         )
                         .await?;
                         if burned_save_err.is_none()
@@ -4592,6 +4612,21 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             } else {
                 Vec::new()
             };
+        let mut burned_saved_to_recovery: Vec<(String, String)> = Vec::new();
+        let mut burned_failed_recovery: Vec<(String, String)> = Vec::new();
+        let suppressed_burned_pairs: Vec<(String, String)> = if save_envelopes && opts.json_output {
+            newly_suppressed
+                .iter()
+                .filter(|(item, _)| is_mls_item(item) && item.burned_on_read == Some(true))
+                .filter_map(|(item, _)| {
+                    item.context_id
+                        .as_deref()
+                        .map(|chn| (chn.to_string(), item.event_id.clone()))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         match inbox_recovery::save_suppressed_inbox_items_with_mls_fingerprints_cached(
             &rec_ctx,
             &suppressed_with_cursors,
@@ -4600,6 +4635,13 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             Some(&mut recovery_key_cache),
         ) {
             Ok(outcome) => {
+                for (chn_id, eid) in suppressed_burned_pairs {
+                    if outcome.capacity_dropped_ids.contains(&eid) {
+                        burned_failed_recovery.push((chn_id, eid));
+                    } else {
+                        burned_saved_to_recovery.push((chn_id, eid));
+                    }
+                }
                 if !outcome.capacity_dropped_ids.is_empty() {
                     eprintln!(
                         "{}",
@@ -4614,6 +4656,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 }
             }
             Err(mut err) => {
+                burned_failed_recovery.extend(suppressed_burned_pairs);
                 if any_irreplaceable {
                     err.body.retryable = false;
                     err.body.message = format!(
@@ -4638,6 +4681,15 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     );
                 }
             }
+        }
+        if !burned_saved_to_recovery.is_empty() || !burned_failed_recovery.is_empty() {
+            crate::mls_chat::reconcile_suppressed_burned_inbox_items(
+                opts,
+                &ks,
+                pass,
+                &burned_saved_to_recovery,
+                &burned_failed_recovery,
+            );
         }
     }
 

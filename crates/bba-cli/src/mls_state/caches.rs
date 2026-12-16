@@ -2310,9 +2310,69 @@ impl LocalMlsStateV2 {
         now_ms: u64,
         server_now_ms: Option<u64>,
     ) {
-        let mut stripped = dto.clone();
-        stripped.ciphertext_b64.clear();
-        let Ok(wire_dto_json) = serde_json::to_vec(&stripped) else {
+        self.store_decrypted_kept_message_inner(
+            channel_id,
+            dto,
+            plaintext,
+            sender_device_id,
+            hook_deferred,
+            true,
+            now_ms,
+            server_now_ms,
+        );
+    }
+
+    /// Variant of [`Self::store_decrypted_kept_message`] for burned-on-read `hgy inbox --json`
+    /// items that preserves the original `dto.ciphertext_b64` inside `wire_dto_json` (within the
+    /// same 15-minute non-sliding `retain_until_ms` deadline) so retries after `[post_decrypt]`
+    /// failures or pre-flush interruptions emit the exact lossless sealed inbox envelope alongside
+    /// `fenced` plaintext.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "stores kept decrypted burned-inbox entry while preserving lossless ciphertext_b64 for retries"
+    )]
+    pub fn store_decrypted_kept_message_preserving_ciphertext(
+        &mut self,
+        channel_id: &str,
+        dto: &EncryptedGroupMessageViewDto,
+        plaintext: Vec<u8>,
+        sender_device_id: Option<String>,
+        hook_deferred: bool,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+    ) {
+        self.store_decrypted_kept_message_inner(
+            channel_id,
+            dto,
+            plaintext,
+            sender_device_id,
+            hook_deferred,
+            false,
+            now_ms,
+            server_now_ms,
+        );
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "shared implementation for store_decrypted_kept_message with optional ciphertext preservation"
+    )]
+    fn store_decrypted_kept_message_inner(
+        &mut self,
+        channel_id: &str,
+        dto: &EncryptedGroupMessageViewDto,
+        plaintext: Vec<u8>,
+        sender_device_id: Option<String>,
+        hook_deferred: bool,
+        strip_ciphertext: bool,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+    ) {
+        let mut stored_dto = dto.clone();
+        if strip_ciphertext {
+            stored_dto.ciphertext_b64.clear();
+        }
+        let Ok(wire_dto_json) = serde_json::to_vec(&stored_dto) else {
             return;
         };
         let max_retain = now_ms.saturating_add(PENDING_SCHEDULED_DM_TTL_MS);

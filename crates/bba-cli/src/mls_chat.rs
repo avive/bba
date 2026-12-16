@@ -3532,25 +3532,293 @@ pub(crate) fn load_kept_burned_inbox_items(
     out
 }
 
+/// Outcome of Step 1 page-level staging of all newly fetched burned-on-read MLS inbox items
+/// BEFORE any per-item decryption or `[post_decrypt]` hook executes.
+#[derive(Default)]
+pub(crate) struct StagedBurnedInboxPage {
+    /// Newly staged `event_id -> channel_id` entries written to `pending_undecrypted_messages`
+    /// before per-item work began.
+    pub staged_ids: BTreeMap<String, String>,
+    /// Per-event Step 1 failure (e.g. kept-set capacity full without evicting existing entries, or
+    /// disk I/O error) so those items decrypt/emit in memory without advancing the persisted
+    /// ratchet and surface the error strictly AFTER stdout emission.
+    pub per_item_errors: BTreeMap<String, CliError>,
+    /// Local MLS open/write error to surface strictly AFTER emitting intact envelopes to stdout.
+    pub session_error: Option<CliError>,
+}
+
+/// Stage EVERY freshly fetched burned-on-read (`burned_on_read == Some(true)`) `mls_group` inbox
+/// item on the page into `LocalMlsStateV2::pending_undecrypted_messages` in ONE `save_core_only`
+/// write BEFORE any per-item decryption or `[post_decrypt]` hook runs (doc 05 §4.3 Step 1).
+///
+/// Guarantees:
+/// - If a later item's `[post_decrypt]` hook crashes or times out, all remaining burned items from
+///   the same `GET /v1/inbox` response are already durably retained for the next `hgy inbox --json`.
+/// - Existing kept entries are NEVER evicted when the kept set is near capacity: any item that
+///   would overflow the channel or global 24 MiB ceiling (including room for Step 2 plaintext
+///   alongside preserved ciphertext) is refused cleanly into `per_item_errors`.
+/// - Local MLS open/load/write failures NEVER abort before stdout: they are returned in
+///   `session_error` so callers emit intact lossless ciphertext JSON envelopes first.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "stages an entire burned inbox page with shared clock, keystore, and recovery metadata"
+)]
+pub(crate) fn stage_burned_inbox_page(
+    opts: &GlobalOpts,
+    ks: &crate::keystore::LocalKeystoreState,
+    pass: &[u8],
+    items: &[SealedInboxItemDto],
+    recovered_reasons: &std::collections::HashMap<String, String>,
+    now: u64,
+    server_now_at_fetch: Option<u64>,
+) -> StagedBurnedInboxPage {
+    let mut out = StagedBurnedInboxPage::default();
+    let is_mls_burned = |item: &SealedInboxItemDto| {
+        item.burned_on_read == Some(true)
+            && (item.envelope_kind.as_deref() == Some("mls_group")
+                || item.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5
+                || item
+                    .device_seals
+                    .iter()
+                    .any(|s| s.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5))
+    };
+    let candidates: Vec<&SealedInboxItemDto> =
+        items.iter().filter(|item| is_mls_burned(item)).collect();
+    if candidates.is_empty() {
+        return out;
+    }
+
+    let mut session = match MlsSession::open_if_exists(opts, ks, pass) {
+        Ok(Some(s)) => s,
+        Ok(None) => return out,
+        Err(err) => {
+            out.session_error = Some(err);
+            return out;
+        }
+    };
+
+    session
+        .state
+        .prune_expired_pending_undecrypted_messages(now);
+
+    let mut newly_staged: Vec<(String, String)> = Vec::new();
+    for item in candidates {
+        let Some(channel_id) = item.context_id.as_deref() else {
+            continue;
+        };
+        if parse_typed_id(IdKind::Channel, channel_id).is_err() {
+            continue;
+        }
+        if !session.channel_group_ids.contains_key(channel_id) {
+            continue;
+        }
+        let already_kept = session
+            .state
+            .pending_undecrypted_messages
+            .get(channel_id)
+            .is_some_and(|list| list.iter().any(|e| e.msg_id == item.event_id));
+        if already_kept {
+            continue;
+        }
+        let ct_bytes = b64_decode(&item.ciphertext_b64).unwrap_or_default();
+        if ct_bytes.is_empty() || is_scheduled_dm_exporter_wire(&ct_bytes) {
+            continue;
+        }
+        let msg_epoch = inspect_private_application_message_header(&ct_bytes)
+            .map(|(_, ep)| ep)
+            .unwrap_or(0);
+        let domain = if recovered_reasons.contains_key(&item.event_id) {
+            BURNED_INBOX_FILTERED_SIGNING_DOMAIN
+        } else {
+            BURNED_INBOX_SIGNING_DOMAIN
+        };
+        let wire = EncryptedGroupMessageViewDto {
+            msg_id: item.event_id.clone(),
+            mls_epoch: msg_epoch,
+            sender_agent_id: String::new(),
+            silent: item.silent,
+            cipher_suite: item.cipher_suite,
+            ciphertext_b64: item.ciphertext_b64.clone(),
+            author_signature_b64: String::new(),
+            created_at_ms: item.created_at_ms,
+            expires_at_ms: item.expires_at_ms,
+            expires_in_ms: None,
+            delete_after_read_ms: Some(0),
+            protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            topic: None,
+            signing_domain: Some(domain.to_string()),
+            scheduled_id: None,
+            deliver_at_ms: None,
+        };
+        let wire_len = serde_json::to_vec(&wire)
+            .map(|v| v.len())
+            .unwrap_or(usize::MAX);
+        // Reserve headroom for Step 2 plaintext alongside the preserved ciphertext so neither
+        // Step 1 nor Step 2 can ever evict an existing kept entry at capacity.
+        let needed_bytes = wire_len.saturating_add(bba_proto::MAX_MLS_APP_PLAINTEXT_BYTES);
+        let usage = session.state.irreplaceable_pending_usage(channel_id, now);
+        if usage.avail_channel_slots == 0
+            || needed_bytes > usage.avail_channel_bytes
+            || needed_bytes > usage.avail_global_bytes
+        {
+            out.per_item_errors.insert(
+                item.event_id.clone(),
+                CliError::local(
+                    ErrorCode::InternalError,
+                    "kept-set capacity full; emitted burned inbox message in memory without advancing persisted MLS ratchet",
+                ),
+            );
+            continue;
+        }
+        session
+            .state
+            .record_pending_undecrypted_message_with_headroom_at_server_time(
+                channel_id,
+                &wire,
+                now,
+                server_now_at_fetch,
+                0,
+                0,
+            );
+        let stored = session
+            .state
+            .pending_undecrypted_messages
+            .get(channel_id)
+            .is_some_and(|list| list.iter().any(|e| e.msg_id == item.event_id));
+        if stored {
+            newly_staged.push((item.event_id.clone(), channel_id.to_string()));
+        } else {
+            out.per_item_errors.insert(
+                item.event_id.clone(),
+                CliError::local(
+                    ErrorCode::InternalError,
+                    "kept-set capacity full; emitted burned inbox message in memory without advancing persisted MLS ratchet",
+                ),
+            );
+        }
+    }
+
+    if !newly_staged.is_empty() {
+        if let Err(err) = session.save_core_only(pass) {
+            for (eid, _) in &newly_staged {
+                out.per_item_errors.insert(eid.clone(), err.clone());
+            }
+            out.session_error = Some(err);
+        } else {
+            for (eid, chn_id) in newly_staged {
+                out.staged_ids.insert(eid, chn_id);
+            }
+        }
+    }
+    out
+}
+
+/// Reconcile kept-set entries for burned-on-read MLS items that were suppressed by current mute
+/// rules in default (non-`--include-filtered`) `hgy inbox --json`:
+/// - For items saved cleanly into `inbox-filtered-recovery.enc`: remove undecrypted staged
+///   ciphertext entries (since recovery now holds the sealed envelope), and retag already-decrypted
+///   kept entries to `BURNED_INBOX_FILTERED_SIGNING_DOMAIN` so default polls stay quiet while
+///   `--include-filtered` still decrypts them after the disk ratchet moved past.
+/// - For items whose recovery save failed or hit capacity: retag their kept entry to
+///   `BURNED_INBOX_FILTERED_SIGNING_DOMAIN` so they remain suppressed on default runs yet
+///   recoverable via `--include-filtered` without losing the burned delivery.
+pub(crate) fn reconcile_suppressed_burned_inbox_items(
+    opts: &GlobalOpts,
+    ks: &crate::keystore::LocalKeystoreState,
+    pass: &[u8],
+    saved_to_recovery: &[(String, String)],
+    failed_recovery: &[(String, String)],
+) {
+    if saved_to_recovery.is_empty() && failed_recovery.is_empty() {
+        return;
+    }
+    let Ok(Some(mut session)) = MlsSession::open_if_exists(opts, ks, pass) else {
+        return;
+    };
+    let mut mutated = false;
+    let retag_filtered =
+        |entry: &mut crate::mls_state::PersistedPendingUndecryptedMessage| -> bool {
+            let Ok(mut wire) =
+                serde_json::from_slice::<EncryptedGroupMessageViewDto>(&entry.wire_dto_json)
+            else {
+                return false;
+            };
+            if wire.signing_domain.as_deref() == Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN) {
+                return false;
+            }
+            wire.signing_domain = Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN.to_string());
+            if let Ok(encoded) = serde_json::to_vec(&wire) {
+                entry.wire_dto_json = encoded;
+                true
+            } else {
+                false
+            }
+        };
+    for (channel_id, msg_id) in saved_to_recovery {
+        let has_plaintext = session
+            .state
+            .pending_undecrypted_messages
+            .get(channel_id)
+            .and_then(|list| list.iter().find(|e| e.msg_id == *msg_id))
+            .is_some_and(|e| e.decrypted_plaintext.is_some());
+        if has_plaintext {
+            if let Some(list) = session
+                .state
+                .pending_undecrypted_messages
+                .get_mut(channel_id)
+                && let Some(entry) = list.iter_mut().find(|e| e.msg_id == *msg_id)
+                && retag_filtered(entry)
+            {
+                mutated = true;
+            }
+        } else if session
+            .state
+            .remove_pending_undecrypted_message(channel_id, msg_id)
+        {
+            mutated = true;
+        }
+    }
+    for (channel_id, msg_id) in failed_recovery {
+        if let Some(list) = session
+            .state
+            .pending_undecrypted_messages
+            .get_mut(channel_id)
+            && let Some(entry) = list.iter_mut().find(|e| e.msg_id == *msg_id)
+            && retag_filtered(entry)
+        {
+            mutated = true;
+        }
+    }
+    if mutated && let Err(err) = session.save_core_only(pass) {
+        eprintln!(
+            "warning: failed to reconcile suppressed burned inbox message(s) in kept set: {}",
+            err.body.message
+        );
+    }
+}
+
 /// Decrypt a burned-on-read (`burned_on_read == Some(true)`) `mls_group` inbox item for
 /// `hgy inbox --json` through the exact same crash-safe 5-step sequence as `ingest_mls_channel_page`
 /// (doc 05 §4.3):
-/// 1. Persist the received ciphertext into `pending_undecrypted_messages` (`save_core_only`)
-///    BEFORE advancing the group's OpenMLS ratchet.
+/// 1. Caller stages the whole burned page via [`stage_burned_inbox_page`] (`save_core_only`)
+///    BEFORE any per-item work or ratchet advance.
 /// 2. Decrypt (or reuse saved `decrypted_plaintext` on a `hook_deferred` / broken-pipe retry),
 ///    decode via `render_inbound_mls_payload`, check deadline, run `[post_decrypt]` hook across
 ///    all sanitized text fields, recheck deadline immediately after the hook, and persist the
-///    updated kept set (`save_core_only`) BEFORE Step 3.
+///    updated kept set (`save_core_only`, preserving `ciphertext_b64` for retries) BEFORE Step 3.
 /// 3. Persist the advanced group ratchet state LAST (`save`).
 /// 4. Caller flushes stdout, then invokes [`finish_burned_inbox_items`] strictly when stdout
-///    flushed cleanly (`stdout_ok == true`) to remove printed items from the kept set and settle
-///    `.budget`.
+///    flushed cleanly (`stdout_ok == true`) to remove printed items from the kept set.
 ///
 /// Leaves external clients without `mls-state.enc` (or without the group) untouched with
-/// `fenced: null`, lossless ciphertext, and no refetch `next_command`.
+/// `fenced: null`, lossless ciphertext, and no refetch `next_command`. Never propagates local
+/// MLS open/load/save errors before stdout; returns them in `save_error` so intact JSON envelopes
+/// are emitted first.
 #[allow(
     clippy::too_many_arguments,
-    reason = "shares exact clock, hook config, and recovery deadline context from cmd_inbox"
+    reason = "shares exact clock, hook config, page-staging error, and recovery deadline context from cmd_inbox"
 )]
 pub(crate) async fn ingest_burned_inbox_mls_item(
     opts: &GlobalOpts,
@@ -3563,13 +3831,14 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
     now: u64,
     server_now_at_fetch: Option<u64>,
     from_filtered_inspection: bool,
+    pre_staged_err: Option<&CliError>,
 ) -> Result<BurnedInboxIngestResult, CliError> {
     let default_untouched = || BurnedInboxIngestResult {
         output_deadline: rec_deadline,
         expired_dropped: false,
         decrypted_usable_plaintext: false,
         pending_flush_drop: None,
-        save_error: None,
+        save_error: pre_staged_err.cloned(),
     };
 
     let Some(channel_id) = item.context_id.as_deref() else {
@@ -3579,8 +3848,18 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
         return Ok(default_untouched());
     }
 
-    let Some(mut session) = MlsSession::open_if_exists(opts, ks, pass)? else {
-        return Ok(default_untouched());
+    let mut session = match MlsSession::open_if_exists(opts, ks, pass) {
+        Ok(Some(s)) => s,
+        Ok(None) => return Ok(default_untouched()),
+        Err(err) => {
+            return Ok(BurnedInboxIngestResult {
+                output_deadline: rec_deadline,
+                expired_dropped: false,
+                decrypted_usable_plaintext: false,
+                pending_flush_drop: None,
+                save_error: Some(pre_staged_err.cloned().unwrap_or(err)),
+            });
+        }
     };
 
     let existing_kept = session
@@ -3592,7 +3871,25 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
     let existing_kept_wire = existing_kept.as_ref().and_then(|e| {
         serde_json::from_slice::<EncryptedGroupMessageViewDto>(&e.wire_dto_json).ok()
     });
-    let mut group_opt = session.load_channel_group(channel_id)?;
+    let mut group_opt = match session.load_channel_group(channel_id) {
+        Ok(g) => g,
+        Err(err) => {
+            if existing_kept
+                .as_ref()
+                .and_then(|e| e.decrypted_plaintext.as_ref())
+                .is_none()
+            {
+                return Ok(BurnedInboxIngestResult {
+                    output_deadline: rec_deadline,
+                    expired_dropped: false,
+                    decrypted_usable_plaintext: false,
+                    pending_flush_drop: None,
+                    save_error: Some(pre_staged_err.cloned().unwrap_or(err)),
+                });
+            }
+            None
+        }
+    };
 
     if existing_kept
         .as_ref()
@@ -3651,34 +3948,49 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
         deliver_at_ms: None,
     };
 
-    // Step 1 (doc 05 §4.3): Persist fetched burned ciphertext into the kept set BEFORE advancing
-    // the group's OpenMLS ratchet. If Step 1 fails (disk full, I/O error, or 24 MiB kept-set cap),
-    // decrypt and emit in memory, save nothing else (leaving the on-disk ratchet untouched), and
-    // return the local error after stdout emission.
-    let mut step1_failed_write_err: Option<CliError> = None;
-    if existing_kept.is_none() {
-        session
-            .state
-            .record_pending_undecrypted_message_with_headroom_at_server_time(
-                channel_id,
-                &wire,
-                now,
-                server_now_at_fetch,
-                0,
-                0,
-            );
-        let stored_in_kept = session
-            .state
-            .pending_undecrypted_messages
-            .get(channel_id)
-            .is_some_and(|list| list.iter().any(|e| e.msg_id == item.event_id));
-        if !stored_in_kept {
+    // Step 1 (doc 05 §4.3): Page-level `stage_burned_inbox_page` already persisted newly fetched
+    // burned ciphertexts BEFORE per-item work. If page staging recorded a capacity/I/O error,
+    // honor it without touching the kept set or advancing the persisted ratchet; otherwise ensure
+    // any unstaged entry (e.g. direct test caller) is staged without evicting existing kept rows.
+    let mut step1_failed_write_err: Option<CliError> = pre_staged_err.cloned();
+    if step1_failed_write_err.is_none() && existing_kept.is_none() {
+        let wire_len = serde_json::to_vec(&wire)
+            .map(|v| v.len())
+            .unwrap_or(usize::MAX);
+        let needed_bytes = wire_len.saturating_add(bba_proto::MAX_MLS_APP_PLAINTEXT_BYTES);
+        let usage = session.state.irreplaceable_pending_usage(channel_id, now);
+        if usage.avail_channel_slots == 0
+            || needed_bytes > usage.avail_channel_bytes
+            || needed_bytes > usage.avail_global_bytes
+        {
             step1_failed_write_err = Some(CliError::local(
                 ErrorCode::InternalError,
                 "kept-set capacity full; emitted burned inbox message in memory without advancing persisted MLS ratchet",
             ));
-        } else if let Err(err) = session.save_core_only(pass) {
-            step1_failed_write_err = Some(err);
+        } else {
+            session
+                .state
+                .record_pending_undecrypted_message_with_headroom_at_server_time(
+                    channel_id,
+                    &wire,
+                    now,
+                    server_now_at_fetch,
+                    0,
+                    0,
+                );
+            let stored_in_kept = session
+                .state
+                .pending_undecrypted_messages
+                .get(channel_id)
+                .is_some_and(|list| list.iter().any(|e| e.msg_id == item.event_id));
+            if !stored_in_kept {
+                step1_failed_write_err = Some(CliError::local(
+                    ErrorCode::InternalError,
+                    "kept-set capacity full; emitted burned inbox message in memory without advancing persisted MLS ratchet",
+                ));
+            } else if let Err(err) = session.save_core_only(pass) {
+                step1_failed_write_err = Some(err);
+            }
         }
     }
 
@@ -3940,29 +4252,33 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
     let mut pending_flush_drop: Option<(String, String)> = None;
     if save_error.is_none() {
         if hook_failed || is_unsupported_version {
-            session.state.store_decrypted_kept_message(
-                channel_id,
-                &wire,
-                plain,
-                sender_device_id.clone(),
-                hook_failed,
-                now,
-                server_now_at_fetch,
-            );
+            session
+                .state
+                .store_decrypted_kept_message_preserving_ciphertext(
+                    channel_id,
+                    &wire,
+                    plain,
+                    sender_device_id.clone(),
+                    hook_failed,
+                    now,
+                    server_now_at_fetch,
+                );
         } else if quarantined {
             let _ = session
                 .state
                 .remove_pending_undecrypted_message(channel_id, &item.event_id);
         } else {
-            session.state.store_decrypted_kept_message(
-                channel_id,
-                &wire,
-                plain,
-                sender_device_id.clone(),
-                false,
-                now,
-                server_now_at_fetch,
-            );
+            session
+                .state
+                .store_decrypted_kept_message_preserving_ciphertext(
+                    channel_id,
+                    &wire,
+                    plain,
+                    sender_device_id.clone(),
+                    false,
+                    now,
+                    server_now_at_fetch,
+                );
             pending_flush_drop = Some((channel_id.to_string(), item.event_id.clone()));
         }
         if let Err(err) = session.save_core_only(pass) {
