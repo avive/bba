@@ -74,8 +74,14 @@ for (const pagePath of navPaths) {
 	else {
 		if (!twin.includes(indexDirective(pagePath))) fail(`${pagePath}: twin missing the index directive`);
 		if (!twin.includes(`endpoint: "${API_ORIGIN}/.well-known/search?q={query}"`)) fail(`${pagePath}: twin missing agent.endpoint=${API_ORIGIN}/.well-known/search?q={query}`);
-		// The budget counts the page's Markdown, not its YAML front matter (canonical, agent: block).
-		const size = twin.replace(/^---\n[\s\S]*?\n---\n/, '').length;
+		// The budget counts the page's Markdown, not its YAML front matter (canonical, agent: block);
+		// for a frozen release archive, also normalize the longer `/releases/<x>` base and exclude
+		// the injected `Older release:` banner so a release that fit when current still builds later.
+		let twinBody = twin.replace(/^---\n[\s\S]*?\n---\n/, '');
+		if (ARCHIVE_RELEASE) {
+			twinBody = twinBody.replace(/^> Older release:[^\n]*\n\n?/, '').split(DOCS_ORIGIN).join(CURRENT_DOCS_ORIGIN);
+		}
+		const size = twinBody.length;
 		if (size > MAX_PAGE_CHARS) fail(`${pagePath}: twin is ${size} chars (max ${MAX_PAGE_CHARS})`);
 		else if (size > NEAR_MAX_PAGE_CHARS)
 			warnings.push(`${pagePath}: twin is ${size} chars, close to the ${MAX_PAGE_CHARS} cap; split the page before it fails the build`);
@@ -364,7 +370,11 @@ else {
 			fail(`/all/: twin missing agent.endpoint=${API_ORIGIN}/.well-known/search?q={query}`);
 		}
 		if (allTwin.includes(PRIVATE_PREFIX)) fail('/all/: twin must never link a private page');
-		const allTwinSize = allTwin.replace(/^---\n[\s\S]*?\n---\n/, '').length;
+		let allTwinBody = allTwin.replace(/^---\n[\s\S]*?\n---\n/, '');
+		if (ARCHIVE_RELEASE) {
+			allTwinBody = allTwinBody.replace(/^> Older release:[^\n]*\n\n?/, '').split(DOCS_ORIGIN).join(CURRENT_DOCS_ORIGIN);
+		}
+		const allTwinSize = allTwinBody.length;
 		if (allTwinSize > MAX_PAGE_CHARS) fail(`/all/: twin is ${allTwinSize} chars (max ${MAX_PAGE_CHARS})`);
 		const allTwinNoFences = allTwin.replace(/```[\s\S]*?```/g, '');
 		for (const [, href] of allTwinNoFences.matchAll(/\]\((\/[^)\s]*)\)/g)) {
