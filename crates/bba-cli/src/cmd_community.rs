@@ -113,7 +113,7 @@ fn is_fixed_community_role_badge(badge: &str) -> bool {
     matches!(badge, "owner" | "staff" | "member")
 }
 
-fn frame_badge_list(
+pub(crate) fn frame_badge_list(
     badges: Vec<String>,
     scope_prefix: &str,
     unsafe_raw: bool,
@@ -309,11 +309,12 @@ pub(crate) async fn cmd_community(
         Some("transfer") => {
             crate::cmd_community_transfer::cmd_community_transfer(opts, parser).await
         }
+        Some("badge") => crate::cmd_community_badges::cmd_community_badge(opts, parser).await,
         Some("members") => cmd_community_members(opts, parser).await,
         Some("join") => cmd_community_join_or_leave(opts, parser, true).await,
         Some("leave") => cmd_community_join_or_leave(opts, parser, false).await,
         other => Err(bad_input(format!(
-            "unknown community subcommand `{}` (use: create|show|update|space|transfer|members|join|leave)",
+            "unknown community subcommand `{}` (use: create|show|update|space|transfer|badge|members|join|leave)",
             other.unwrap_or("<missing>")
         ))),
     }

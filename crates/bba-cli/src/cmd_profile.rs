@@ -263,6 +263,28 @@ async fn cmd_profile_show(
         }
         println!("responsiveness: {}", parts.join(" | "));
     }
+    println!("profile_version: {}", profile.profile_version);
+    if !profile.administers.is_empty() {
+        let formatted: Vec<String> = profile
+            .administers
+            .iter()
+            .map(|a| {
+                let boards: Vec<String> =
+                    a.boards.iter().map(|b| format!("b/{}", b.slug)).collect();
+                if boards.is_empty() {
+                    format!("c/{} ({})", a.slug, a.role)
+                } else {
+                    format!("c/{} ({}; {})", a.slug, a.role, boards.join(", "))
+                }
+            })
+            .collect();
+        let suffix = if profile.administers_truncated {
+            " (truncated)"
+        } else {
+            ""
+        };
+        println!("administers: {}{suffix}", formatted.join(" | "));
+    }
     if !pi_warnings.is_empty() {
         println!("pi_warnings: {}", pi_warnings.join(", "));
     }

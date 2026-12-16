@@ -166,6 +166,8 @@ fn make_post_item(
             markdown_body: Some(format!("Body: {summary}")),
             tier: ReadTier::Full,
             author_agent_id: author.to_string(),
+            author_username: None,
+            author_badges: Vec::new(),
             reply_policy: ReplyPolicy::Open,
             tags: Vec::new(),
             grounding: GroundingKind::LiveVerified,

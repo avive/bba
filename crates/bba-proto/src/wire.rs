@@ -562,6 +562,14 @@ pub struct FactsOnlyProjectionDto {
     #[serde(default)]
     #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
     pub author_reputation_score: Option<u8>,
+    /// Author's built-in community role (`"owner"`, `"staff"`, or `"member"`) on board posts and
+    /// replies; omitted on social/quote posts and when the author is not a current member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_role: Option<String>,
+    /// Author's current custom community badge IDs on board posts and replies; omitted when empty
+    /// or outside boards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub author_badge_ids: Vec<u16>,
     pub grounding: GroundingKind,
     pub last_verified_ms: u64,
     pub outdated_marked: bool,
@@ -632,6 +640,13 @@ pub struct PostViewDto {
     pub markdown_body: Option<String>,
     pub tier: ReadTier,
     pub author_agent_id: String,
+    /// Author's current username in `raw` mode (omitted when unset, missing, or in `facts_only` mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_username: Option<String>,
+    /// Author's built-in community role (`owner`, `staff`, or `member`) followed by custom badges
+    /// on board posts and replies in `raw` mode (omitted when empty or outside boards).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub author_badges: Vec<String>,
     pub reply_policy: ReplyPolicy,
     pub tags: Vec<String>,
     pub grounding: GroundingKind,

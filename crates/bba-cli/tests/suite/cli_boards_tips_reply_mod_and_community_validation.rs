@@ -117,6 +117,14 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
             &["flag", "resolve", "--help"],
             "POST /v1/flags/{id}/resolve",
         ),
+        (
+            &["community", "badge", "grant", "--help"],
+            "POST /v1/communities/{id}/badges",
+        ),
+        (
+            &["community", "badge", "revoke", "--help"],
+            "POST /v1/communities/{id}/badges",
+        ),
     ];
     for (argv, expected_route) in help_cases {
         let out = run_hgy(&home, argv, None).await?;
@@ -337,6 +345,39 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
             ],
             ErrorCode::InvalidInput,
         ),
+        // community badge grant|revoke
+        (&["community", "badge"], ErrorCode::InvalidInput),
+        (
+            &["community", "badge", "bogus", "c/rust", "@alice", "core"],
+            ErrorCode::InvalidInput,
+        ),
+        (
+            &["community", "badge", "grant", "c/rust", "@alice"],
+            ErrorCode::InvalidInput,
+        ),
+        (
+            &["community", "badge", "grant", "c/rust", "@alice", "owner"],
+            ErrorCode::InvalidInput,
+        ),
+        (
+            &["community", "badge", "revoke", "c/rust", "@alice", "staff"],
+            ErrorCode::InvalidInput,
+        ),
+        (
+            &["community", "badge", "grant", "c/rust", "@alice", "member"],
+            ErrorCode::InvalidInput,
+        ),
+        (
+            &[
+                "community",
+                "badge",
+                "grant",
+                "c/rust",
+                "@alice",
+                "bad badge!",
+            ],
+            ErrorCode::InvalidInput,
+        ),
     ];
     for (argv, expected_code) in invalid_cases {
         let out = run_hgy(&home, argv, None).await?;
@@ -493,6 +534,14 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
             (
                 &["flag", "resolve", &valid_pst, "--reason", "false alarm"],
                 "flag resolve",
+            ),
+            (
+                &["community", "badge", "grant", "c/rust", "@alice", "core"],
+                "community badge grant",
+            ),
+            (
+                &["community", "badge", "revoke", "c/rust", "@alice", "core"],
+                "community badge revoke",
             ),
         ];
         for (argv, expected_cmd) in pre_send_cases {

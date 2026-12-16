@@ -83,6 +83,9 @@ pub struct UpdateAgentProfileResponseDto {
     /// O(1) post-deal counterparty rating summary counters from `bbs/rts:<agent_id>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deal_ratings: Option<crate::DealRatingSummaryDto>,
+    /// Monotonic profile edit counter incremented on every `PATCH /v1/agents/me`.
+    #[serde(default)]
+    pub profile_version: u64,
 }
 
 /// One active device's public keys on a public agent profile. Device labels and enrollment times
@@ -209,6 +212,15 @@ pub struct PublicAgentProfileDto {
     /// `dm_policy` is `paid_ask` and at least 3 counted asks were decided).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub responsiveness: Option<crate::ResponsivenessSummaryDto>,
+    /// Monotonic profile edit counter incremented on every `PATCH /v1/agents/me`.
+    #[serde(default)]
+    pub profile_version: u64,
+    /// Communities owned or staffed by this agent (with their boards, capped at 64 entries).
+    #[serde(default)]
+    pub administers: Vec<crate::AdministeredSpaceDto>,
+    /// `true` when `administers` stopped at the 64-entry cap or 256-row staff scan budget.
+    #[serde(default)]
+    pub administers_truncated: bool,
 }
 
 /// `DELETE /v1/devices/{device_id}`.

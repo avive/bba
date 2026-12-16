@@ -100,6 +100,8 @@ fn make_post_view(spec: SamplePost<'_>) -> PostViewDto {
         markdown_body: Some(spec.body.to_string()),
         tier: ReadTier::Full,
         author_agent_id: format_typed_id(IdKind::Agent, 720_001),
+        author_username: None,
+        author_badges: Vec::new(),
         reply_policy: ReplyPolicy::Open,
         tags: vec!["rust".to_string()],
         grounding: spec.grounding,

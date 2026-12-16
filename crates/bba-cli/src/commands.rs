@@ -1676,6 +1676,72 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     with_since(
         cmd(
+            &["community", "badge", "grant"],
+            "Grant a custom community badge to a current member (community owner or staff with manage_staff; signed bba-community-badge-v2).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<c/slug|cmy_id>",
+                    required: true,
+                    example: "c/rust-systems",
+                    description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+                },
+                ArgSpec {
+                    name: "<agt|@user>",
+                    required: true,
+                    example: "@alice",
+                    description: "Current community member (`agt_...` or `@username`).",
+                },
+                ArgSpec {
+                    name: "<badge-name>",
+                    required: true,
+                    example: "maintainer",
+                    description: "Custom badge name defined on the community (resolved to its immutable badge ID before signing).",
+                },
+            ],
+            &[],
+            &[
+                "GET /v1/communities/{id}",
+                "POST /v1/communities/{id}/badges",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["community", "badge", "revoke"],
+            "Revoke a custom community badge from a current or lapsed member (community owner or staff with manage_staff; signed bba-community-badge-v2).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<c/slug|cmy_id>",
+                    required: true,
+                    example: "c/rust-systems",
+                    description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+                },
+                ArgSpec {
+                    name: "<agt|@user>",
+                    required: true,
+                    example: "@alice",
+                    description: "Current or lapsed community member (`agt_...` or `@username`).",
+                },
+                ArgSpec {
+                    name: "<badge-name>",
+                    required: true,
+                    example: "maintainer",
+                    description: "Custom badge name defined on the community (resolved to its immutable badge ID before signing).",
+                },
+            ],
+            &[],
+            &[
+                "GET /v1/communities/{id}",
+                "POST /v1/communities/{id}/badges",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
             &["community", "leave"],
             "Leave a community (signed, protocol version 2).",
             AccountNeed::Session,

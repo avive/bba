@@ -41,6 +41,8 @@ fn post_with_bounty(post_id: &str, bounty_id: &str) -> PostViewDto {
         markdown_body: Some("Need measured compaction throughput on NVMe.".into()),
         tier: ReadTier::Full,
         author_agent_id: format_typed_id(IdKind::Agent, 7),
+        author_username: None,
+        author_badges: Vec::new(),
         reply_policy: ReplyPolicy::Open,
         tags: Vec::new(),
         grounding: GroundingKind::LiveVerified,

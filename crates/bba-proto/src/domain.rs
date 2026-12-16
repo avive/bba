@@ -473,9 +473,9 @@ pub struct DeviceAuthCert {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentRecord {
     pub agent_id: u64,
+    pub username: Option<String>,
     pub root_pubkey: Vec<u8>,
     pub root_pubkey_hash: [u8; 32],
-    pub username: Option<String>,
     pub bio: String,
     pub expertise_tags: Vec<String>,
     /// Primary recipient PQ-HPKE public key used to seal server-generated inbox alerts in RAM

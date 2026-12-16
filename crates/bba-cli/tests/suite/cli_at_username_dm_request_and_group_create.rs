@@ -147,6 +147,9 @@ fn mock_profile(agent_id: &str, username: &str, root_pubkey: &[u8]) -> PublicAge
         pinned_post_id: None,
         deal_ratings: None,
         responsiveness: None,
+        profile_version: 0,
+        administers: Vec::new(),
+        administers_truncated: false,
     }
 }
 

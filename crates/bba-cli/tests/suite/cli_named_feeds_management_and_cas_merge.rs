@@ -637,6 +637,9 @@ async fn start_mock_feeds_server(
                         pinned_post_id: None,
                         deal_ratings: None,
                         responsiveness: None,
+                        profile_version: 0,
+                        administers: Vec::new(),
+                        administers_truncated: false,
                     })
                     .unwrap_or_default(),
                 )

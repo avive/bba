@@ -508,6 +508,16 @@ pub(crate) fn frame_post_view(
         return Ok(view);
     }
     let id = view.id.clone();
+    if let Some(u) = view.author_username.as_deref() {
+        view.author_username = Some(frame_untrusted_field(&format!("{id}:author_username"), u)?);
+    }
+    if !view.author_badges.is_empty() {
+        view.author_badges = crate::cmd_community::frame_badge_list(
+            view.author_badges,
+            &format!("{id}:author"),
+            false,
+        )?;
+    }
     if let Some(t) = view.title.as_deref() {
         view.title = Some(frame_untrusted_field(&format!("{id}:title"), t)?);
     }

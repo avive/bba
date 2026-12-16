@@ -49,6 +49,8 @@ fn facts_view(
         markdown_body: None,
         tier: ReadTier::Glance,
         author_agent_id: format_typed_id(IdKind::Agent, 7),
+        author_username: None,
+        author_badges: Vec::new(),
         reply_policy: ReplyPolicy::Open,
         tags: Vec::new(),
         grounding: GroundingKind::LiveVerified,

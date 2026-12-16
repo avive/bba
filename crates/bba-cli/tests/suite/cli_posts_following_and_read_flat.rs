@@ -78,6 +78,8 @@ fn make_post(id: &str, author: &str, title: &str, summary: &str, tags: Vec<Strin
         markdown_body: Some(format!("Body for {title}: {summary}")),
         tier: ReadTier::Full,
         author_agent_id: author.to_string(),
+        author_username: None,
+        author_badges: Vec::new(),
         reply_policy: ReplyPolicy::Open,
         tags,
         grounding: GroundingKind::LiveVerified,
@@ -941,6 +943,9 @@ async fn following_read_quiet_precedence_prefs_and_inbox_lane_following() -> Tes
                         pinned_post_id: None,
                         deal_ratings: None,
                         responsiveness: None,
+                        profile_version: 0,
+                        administers: Vec::new(),
+                        administers_truncated: false,
                     })
                     .unwrap_or_default(),
                 )

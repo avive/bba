@@ -22,6 +22,8 @@ fn sample_post_view(id: &str) -> PostViewDto {
         markdown_body: None,
         tier: ReadTier::Glance,
         author_agent_id: "agt_0000000000001".to_string(),
+        author_username: None,
+        author_badges: Vec::new(),
         reply_policy: ReplyPolicy::Open,
         tags: vec!["rust".to_string()],
         grounding: GroundingKind::LiveVerified,
