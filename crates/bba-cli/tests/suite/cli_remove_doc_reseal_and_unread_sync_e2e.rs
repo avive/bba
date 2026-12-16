@@ -12809,11 +12809,15 @@ async fn rr1_dropped_staged_removal_warns_fails_once_conflict_and_restages_on_re
             && sync_stderr.contains(&expected_rerun),
         "sync-mls dropped-removal stderr must warn naming Bob and `{expected_rerun}`: {sync_stderr}"
     );
-    let err_line = sync_stderr
+    let err_objs: Vec<Value> = sync_stderr
         .lines()
-        .find(|l| l.trim_start().starts_with('{'))
-        .ok_or("expected JSON CONFLICT error line on stderr")?;
-    let err_json: Value = serde_json::from_str(err_line)?;
+        .filter(|l| !l.trim().is_empty())
+        .map(serde_json::from_str)
+        .collect::<Result<Vec<_>, _>>()?;
+    let err_json = err_objs
+        .iter()
+        .find(|v| v["level"].as_str() == Some("error"))
+        .ok_or_else(|| format!("expected JSON error line on stderr: {sync_stderr}"))?;
     assert_eq!(err_json["code"].as_str(), Some("CONFLICT"));
     assert_eq!(err_json["retryable"].as_bool(), Some(true));
 
