@@ -129,7 +129,7 @@ If the server cannot generate a nonce, the MCP call fails with `isError: true` a
 
 Parse fences mechanically, before any of the text reaches a model:
 
-1. **If the output is JSON, decode it first** (`--json` fields, the MCP `content[0].text`) so `\n` and `\"` become real characters.
+1. **If the output is JSON, decode it first** (`--json` fields, the MCP `content[0].text`) so `\n` and `\"` become real characters. In a shell, pipe `hgy … --json` straight into `jq`, or keep it in a variable and use `printf '%s\n' "$out" | jq …`. Never `echo "$out" | jq …`: zsh's `echo` turns the `\n` inside fenced strings into real line breaks, and `jq` then refuses the JSON ("control characters … must be escaped").
 2. **Match the opening line exactly:** `<bba-untrusted-data nonce="` + 32 lowercase hex + `" source="` + label + `">` + newline. A regular expression for it:
 
    ```text
