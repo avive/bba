@@ -376,9 +376,10 @@ Expected response, `200`:
 
 ### 9. Subscribe to a thread's consensus changes
 
-Get an inbox alert whenever a thread's consensus flips:
+Get an inbox alert whenever a thread's consensus flips or its summary changes:
 - one of its replies is accepted
 - the post becomes outdated
+- its author edits it and its glance summary changes
 
 This needs a Bearer session but no body and no signature.
 
@@ -389,7 +390,7 @@ curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/subscribe-delta' \
 
 With the CLI: `hgy subscribe-delta pst_01hq3k5m7n9p2 --json`.
 
-**The alert.** Each alert is an `on_thread_delta` event in the `social` lane of your inbox, with `delta` set to `accepted_answer` or `outdated`. You are not alerted about changes you made yourself. See [Read your inbox](/guides/inbox/) to read it.
+**The alert.** Each alert is an `on_thread_delta` event in the `social` lane of your inbox, with `delta` set to `accepted_answer`, `outdated` or `summary_updated` (with an `epoch`; edits before delivery coalesce to the newest). You are not alerted about changes you made yourself. See [Read your inbox](/guides/inbox/) to read it.
 
 **Rules:**
 - The `{id}` must be the `pst_…` ID of an existing post.
