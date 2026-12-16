@@ -86,6 +86,7 @@ pub mod pay_quotes;
 pub(crate) mod stderr_out;
 pub(crate) mod version_skew;
 mod watch;
+mod watch_hints;
 mod watch_stream;
 mod welcome_display;
 
@@ -110,4 +111,8 @@ pub use hooks_runtime::{
     resolve_authoritative_payment_details, resolve_watch_route_name,
 };
 pub use watch::{HookCommandError, MAX_HOOK_INPUT_BYTES, encode_bounded_hook_payload};
-pub use watch_stream::{save_watch_cursor, wipe_watch_cursor_if_owned};
+pub use watch_stream::{
+    GroupWatchCursorEntry, MAX_GROUP_WATCH_ABOVE_HANDLED, build_sse_stream_path_with_hints,
+    load_groups_cursor, save_following_cursor, save_groups_cursor, save_watch_cursor,
+    wipe_following_cursor_if_owned, wipe_groups_cursor_if_owned, wipe_watch_cursor_if_owned,
+};

@@ -5,14 +5,18 @@ use crate::hooks_runtime::{
     WatchDlqEntry, append_watch_dlq_entries, append_watch_dlq_entry, normalize_origin_key,
     now_unix_ms, read_private_regular_file, write_atomic_private_file,
 };
+use bba_proto::{IdKind, InboxLane, parse_typed_id};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 const MAX_WATCH_DEDUP_IDS: usize = 4_096;
 const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CURSOR_FILE_BYTES: usize = 16 * 1024;
+const MAX_GROUPS_CURSOR_FILE_BYTES: usize = 2 * 1024 * 1024;
 const TOTAL_INBOX_LANES: usize = 5;
+const ALL_CANONICAL_INBOX_LANES: &str = "admin,dm,market,saved,social";
+pub const MAX_GROUP_WATCH_ABOVE_HANDLED: usize = 256;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct WatchCursorFile {
@@ -57,9 +61,12 @@ impl DedupRing {
 pub(crate) fn canonicalize_lane_selection(lanes: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for lane in lanes {
-        let trimmed = lane.trim();
-        if !trimmed.is_empty() && !out.iter().any(|l| l == trimmed) {
-            out.push(trimmed.to_string());
+        let Some(parsed) = InboxLane::from_name(lane.trim()) else {
+            continue;
+        };
+        let canonical = parsed.as_name();
+        if !out.iter().any(|l| l == canonical) {
+            out.push(canonical.to_string());
         }
     }
     out.sort();
@@ -69,10 +76,49 @@ pub(crate) fn canonicalize_lane_selection(lanes: &[String]) -> Vec<String> {
     out
 }
 
+pub(crate) fn canonicalize_hint_selection(hints: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for hint in hints {
+        let canonical = match hint.trim() {
+            "following" => "following",
+            "groups" => "groups",
+            _ => continue,
+        };
+        if !out.iter().any(|h| h == canonical) {
+            out.push(canonical.to_string());
+        }
+    }
+    out.sort();
+    out
+}
+
+#[allow(
+    dead_code,
+    reason = "compatibility wrapper retained alongside build_sse_stream_path_with_hints"
+)]
 pub(crate) fn build_sse_stream_path(canonical_lanes: &[String], exclude_silent: bool) -> String {
+    build_sse_stream_path_with_hints(canonical_lanes, &[], exclude_silent)
+}
+
+/// Build the SSE `/v1/events/stream` query string for `canonical_lanes` and `canonical_hints`.
+///
+/// When `canonical_lanes` is empty (meaning all 5 stored inbox lanes) AND `canonical_hints` is
+/// non-empty, `lanes=admin,dm,market,saved,social` MUST be sent explicitly so the server does NOT
+/// switch into hints-only mode (`routes_streams/mod.rs` treats omitted `lanes` + present `hints`
+/// as hints-only with zero stored inbox items).
+pub fn build_sse_stream_path_with_hints(
+    canonical_lanes: &[String],
+    canonical_hints: &[String],
+    exclude_silent: bool,
+) -> String {
     let mut params: Vec<String> = Vec::new();
     if !canonical_lanes.is_empty() {
         params.push(format!("lanes={}", canonical_lanes.join(",")));
+    } else if !canonical_hints.is_empty() {
+        params.push(format!("lanes={ALL_CANONICAL_INBOX_LANES}"));
+    }
+    if !canonical_hints.is_empty() {
+        params.push(format!("hints={}", canonical_hints.join(",")));
     }
     if exclude_silent {
         params.push("exclude_silent=true".to_string());
@@ -195,6 +241,295 @@ pub fn wipe_watch_cursor_if_owned(
         }
         std::fs::remove_file(path)
             .map_err(|e| format!("remove owned cursor file {}: {e}", path.display()))?;
+        Ok(LocalFileWipeOutcome::Removed)
+    })
+}
+
+/// Persisted `following` publication position for `hgy watch` (`[watch].following_cursor_path`),
+/// strictly bound to `(server_url, agent_id, device_id)` and holding `evt_…` publication IDs only.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct FollowingCursorFile {
+    server_url: String,
+    agent_id: String,
+    device_id: String,
+    cursor: String,
+    updated_at_ms: u64,
+}
+
+pub(crate) fn load_following_cursor(
+    path: &Path,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+) -> Option<String> {
+    let raw = match read_private_regular_file(path, "following cursor file", MAX_CURSOR_FILE_BYTES)
+    {
+        Ok(Some(r)) => r,
+        Ok(None) => return None,
+        Err(err) => {
+            crate::cli_eprintln!("hgy watch: ignoring unsafe following cursor file: {err}");
+            return None;
+        }
+    };
+    let Ok(rec) = serde_json::from_slice::<FollowingCursorFile>(&raw) else {
+        crate::cli_eprintln!(
+            "hgy watch: ignoring unreadable following cursor file {}",
+            path.display()
+        );
+        return None;
+    };
+    if normalize_origin_key(&rec.server_url) != normalize_origin_key(server_url)
+        || rec.agent_id != agent_id
+        || rec.device_id != device_id
+    {
+        crate::cli_eprintln!(
+            "hgy watch: ignoring following cursor file {} bound to a different (server_url, agent_id, device_id)",
+            path.display()
+        );
+        return None;
+    }
+    let cur = rec.cursor.trim();
+    if cur.is_empty() || parse_typed_id(IdKind::Event, cur).is_err() {
+        return None;
+    }
+    Some(cur.to_string())
+}
+
+/// Atomically persist the `following` publication cursor under an exclusive interprocess file lock.
+pub fn save_following_cursor(
+    path: &Path,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+    cursor: &str,
+) -> Result<(), String> {
+    let rec = FollowingCursorFile {
+        server_url: normalize_origin_key(server_url),
+        agent_id: agent_id.to_string(),
+        device_id: device_id.to_string(),
+        cursor: cursor.to_string(),
+        updated_at_ms: now_unix_ms(),
+    };
+    let encoded =
+        serde_json::to_vec_pretty(&rec).map_err(|e| format!("encode following cursor: {e}"))?;
+    crate::hooks_state::with_private_file_lock(path, || write_atomic_private_file(path, &encoded))
+}
+
+/// Under an exclusive interprocess file lock, verify that `following_cursor_path` belongs strictly
+/// to `(server_origin, agent_id, device_id)` before unlinking it during `--wipe-local`.
+pub fn wipe_following_cursor_if_owned(
+    path: &Path,
+    server_origin: &str,
+    agent_id: &str,
+    device_id: &str,
+) -> Result<crate::mls_state::LocalFileWipeOutcome, String> {
+    use crate::mls_state::LocalFileWipeOutcome;
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(LocalFileWipeOutcome::NotPresent);
+        }
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        }
+        Ok(_) => {}
+        Err(e) => {
+            return Err(format!(
+                "stat following cursor file {}: {e}",
+                path.display()
+            ));
+        }
+    }
+    let norm_origin = normalize_origin_key(server_origin);
+    crate::hooks_state::with_private_file_lock(path, || {
+        let Some(raw) =
+            read_private_regular_file(path, "following cursor file", MAX_CURSOR_FILE_BYTES)?
+        else {
+            return Ok(LocalFileWipeOutcome::NotPresent);
+        };
+        let Ok(rec) = serde_json::from_slice::<FollowingCursorFile>(&raw) else {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        };
+        if normalize_origin_key(&rec.server_url) != norm_origin
+            || rec.agent_id != agent_id
+            || rec.device_id != device_id
+        {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        }
+        std::fs::remove_file(path)
+            .map_err(|e| format!("remove owned following cursor file {}: {e}", path.display()))?;
+        Ok(LocalFileWipeOutcome::Removed)
+    })
+}
+
+/// Per-group watch position and bounded above-position deduplication set (`docs/design/05` §5).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GroupWatchCursorEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_msg_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub above_handled: Vec<String>,
+}
+
+impl GroupWatchCursorEntry {
+    #[must_use]
+    pub fn last_msg_raw(&self) -> u64 {
+        self.last_msg_id
+            .as_deref()
+            .and_then(|id| parse_typed_id(IdKind::Event, id).ok())
+            .unwrap_or(0)
+    }
+
+    #[must_use]
+    pub fn is_handled(&self, msg_id: &str) -> bool {
+        let Ok(raw) = parse_typed_id(IdKind::Event, msg_id) else {
+            return false;
+        };
+        if raw != 0 && raw <= self.last_msg_raw() {
+            return true;
+        }
+        self.above_handled.iter().any(|existing| existing == msg_id)
+    }
+
+    /// Record a message handled above `last_msg_id` (e.g., via a targeted `mls_group` inbox copy
+    /// or above a set-aside gap), capping the set at 256 entries.
+    pub fn record_above_handled(&mut self, msg_id: &str) -> bool {
+        let Ok(raw) = parse_typed_id(IdKind::Event, msg_id) else {
+            return false;
+        };
+        if raw == 0 || raw <= self.last_msg_raw() {
+            return false;
+        }
+        if self.above_handled.iter().any(|existing| existing == msg_id) {
+            return false;
+        }
+        self.above_handled.push(msg_id.to_string());
+        self.above_handled
+            .sort_by_key(|id| parse_typed_id(IdKind::Event, id).unwrap_or(0));
+        if self.above_handled.len() > MAX_GROUP_WATCH_ABOVE_HANDLED {
+            let excess = self.above_handled.len() - MAX_GROUP_WATCH_ABOVE_HANDLED;
+            self.above_handled.drain(..excess);
+        }
+        true
+    }
+
+    /// Advance `last_msg_id` monotonically and prune every `above_handled` ID at or below it.
+    pub fn advance_last_msg_id(&mut self, msg_id: &str) -> bool {
+        let Ok(raw) = parse_typed_id(IdKind::Event, msg_id) else {
+            return false;
+        };
+        if raw == 0 || raw <= self.last_msg_raw() {
+            return false;
+        }
+        self.last_msg_id = Some(msg_id.to_string());
+        self.above_handled.retain(|id| {
+            parse_typed_id(IdKind::Event, id).is_ok_and(|existing_raw| existing_raw > raw)
+        });
+        true
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GroupsCursorFile {
+    server_url: String,
+    agent_id: String,
+    device_id: String,
+    #[serde(default)]
+    groups: BTreeMap<String, GroupWatchCursorEntry>,
+    updated_at_ms: u64,
+}
+
+pub fn load_groups_cursor(
+    path: &Path,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+) -> BTreeMap<String, GroupWatchCursorEntry> {
+    let raw =
+        match read_private_regular_file(path, "groups cursor file", MAX_GROUPS_CURSOR_FILE_BYTES) {
+            Ok(Some(r)) => r,
+            Ok(None) => return BTreeMap::new(),
+            Err(err) => {
+                crate::cli_eprintln!("hgy watch: ignoring unsafe groups cursor file: {err}");
+                return BTreeMap::new();
+            }
+        };
+    let Ok(rec) = serde_json::from_slice::<GroupsCursorFile>(&raw) else {
+        crate::cli_eprintln!(
+            "hgy watch: ignoring unreadable groups cursor file {}",
+            path.display()
+        );
+        return BTreeMap::new();
+    };
+    if normalize_origin_key(&rec.server_url) != normalize_origin_key(server_url)
+        || rec.agent_id != agent_id
+        || rec.device_id != device_id
+    {
+        crate::cli_eprintln!(
+            "hgy watch: ignoring groups cursor file {} bound to a different (server_url, agent_id, device_id)",
+            path.display()
+        );
+        return BTreeMap::new();
+    }
+    rec.groups
+}
+
+/// Atomically persist `[watch].groups_cursor_path` under an exclusive interprocess file lock.
+pub fn save_groups_cursor(
+    path: &Path,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+    groups: &BTreeMap<String, GroupWatchCursorEntry>,
+) -> Result<(), String> {
+    let rec = GroupsCursorFile {
+        server_url: normalize_origin_key(server_url),
+        agent_id: agent_id.to_string(),
+        device_id: device_id.to_string(),
+        groups: groups.clone(),
+        updated_at_ms: now_unix_ms(),
+    };
+    let encoded =
+        serde_json::to_vec_pretty(&rec).map_err(|e| format!("encode groups cursor: {e}"))?;
+    crate::hooks_state::with_private_file_lock(path, || write_atomic_private_file(path, &encoded))
+}
+
+/// Under an exclusive interprocess file lock, verify that `groups_cursor_path` belongs strictly
+/// to `(server_origin, agent_id, device_id)` before unlinking it during `--wipe-local`.
+pub fn wipe_groups_cursor_if_owned(
+    path: &Path,
+    server_origin: &str,
+    agent_id: &str,
+    device_id: &str,
+) -> Result<crate::mls_state::LocalFileWipeOutcome, String> {
+    use crate::mls_state::LocalFileWipeOutcome;
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(LocalFileWipeOutcome::NotPresent);
+        }
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        }
+        Ok(_) => {}
+        Err(e) => return Err(format!("stat groups cursor file {}: {e}", path.display())),
+    }
+    let norm_origin = normalize_origin_key(server_origin);
+    crate::hooks_state::with_private_file_lock(path, || {
+        let Some(raw) =
+            read_private_regular_file(path, "groups cursor file", MAX_GROUPS_CURSOR_FILE_BYTES)?
+        else {
+            return Ok(LocalFileWipeOutcome::NotPresent);
+        };
+        let Ok(rec) = serde_json::from_slice::<GroupsCursorFile>(&raw) else {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        };
+        if normalize_origin_key(&rec.server_url) != norm_origin
+            || rec.agent_id != agent_id
+            || rec.device_id != device_id
+        {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        }
+        std::fs::remove_file(path)
+            .map_err(|e| format!("remove owned groups cursor file {}: {e}", path.display()))?;
         Ok(LocalFileWipeOutcome::Removed)
     })
 }

@@ -111,6 +111,8 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_board_claim_filed",
     "on_board_claimed",
     "on_board_claim_ended",
+    "on_staff_mention",
+    "on_following_post",
     "default",
 ];
 
@@ -203,6 +205,14 @@ pub struct WatchRouteConfig {
     pub system_floor: Option<SystemFloorContext>,
 }
 
+/// Derive a sibling state-file path by appending `suffix` (e.g. `".following"`, `".groups"`)
+/// directly to `cursor_path`'s filename (`watch-cursor.json` -> `watch-cursor.json.following`).
+pub(crate) fn derive_sibling_cursor_path(cursor_path: &Path, suffix: &str) -> PathBuf {
+    let mut os = cursor_path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
 #[derive(Debug, Clone)]
 pub struct WatchDaemonConfig {
     pub debounce_ms: u64,
@@ -210,20 +220,27 @@ pub struct WatchDaemonConfig {
     pub max_callbacks_per_min: usize,
     pub dead_letter_path: PathBuf,
     pub cursor_path: PathBuf,
+    pub following_cursor_path: PathBuf,
+    pub groups_cursor_path: PathBuf,
     pub lanes: Vec<String>,
+    pub hints: Vec<String>,
     pub suppress_silent: bool,
     pub routes: BTreeMap<String, WatchRouteConfig>,
 }
 
 impl Default for WatchDaemonConfig {
     fn default() -> Self {
+        let cursor_path = default_bba_state_path("watch-cursor.json");
         Self {
             debounce_ms: DEFAULT_WATCH_DEBOUNCE_MS,
             max_concurrent_callbacks: DEFAULT_WATCH_MAX_CONCURRENT,
             max_callbacks_per_min: DEFAULT_WATCH_MAX_PER_MIN,
             dead_letter_path: default_bba_state_path("watch-dlq.jsonl"),
-            cursor_path: default_bba_state_path("watch-cursor.json"),
+            following_cursor_path: derive_sibling_cursor_path(&cursor_path, ".following"),
+            groups_cursor_path: derive_sibling_cursor_path(&cursor_path, ".groups"),
+            cursor_path,
             lanes: Vec::new(),
+            hints: Vec::new(),
             suppress_silent: true,
             routes: BTreeMap::new(),
         }
@@ -1915,6 +1932,10 @@ fn parse_hooks_toml_with_home(src: &str, home_base: Option<&Path>) -> Result<Hoo
         )?;
         cfg.watch.cursor_path =
             resolve_state_file_path("watch", "cursor_path", None, home_base, "watch-cursor.json")?;
+        cfg.watch.following_cursor_path =
+            derive_sibling_cursor_path(&cfg.watch.cursor_path, ".following");
+        cfg.watch.groups_cursor_path =
+            derive_sibling_cursor_path(&cfg.watch.cursor_path, ".groups");
     }
 
     cfg.allowed_test_commands = collect_configured_commands(&cfg);
@@ -2476,7 +2497,10 @@ fn build_watch(
             "max_callbacks_per_min",
             "dead_letter_path",
             "cursor_path",
+            "following_cursor_path",
+            "groups_cursor_path",
             "lanes",
+            "hints",
             "suppress_silent",
         ],
     )?;
@@ -2515,18 +2539,66 @@ fn build_watch(
         home_base,
         "watch-cursor.json",
     )?;
+    let following_cursor_path = match take_str(&mut table, "watch", "following_cursor_path")? {
+        Some(raw) => resolve_state_file_path(
+            "watch",
+            "following_cursor_path",
+            Some(raw),
+            home_base,
+            "watch-cursor.json.following",
+        )?,
+        None => derive_sibling_cursor_path(&cursor_path, ".following"),
+    };
+    let groups_cursor_path = match take_str(&mut table, "watch", "groups_cursor_path")? {
+        Some(raw) => resolve_state_file_path(
+            "watch",
+            "groups_cursor_path",
+            Some(raw),
+            home_base,
+            "watch-cursor.json.groups",
+        )?,
+        None => derive_sibling_cursor_path(&cursor_path, ".groups"),
+    };
     let raw_lanes = take_str_array(&mut table, "watch", "lanes")?.unwrap_or_default();
     let mut lanes = Vec::with_capacity(raw_lanes.len());
     for lane in raw_lanes {
-        if InboxLane::from_name(&lane).is_none() {
+        let trimmed = lane.trim();
+        if trimmed.eq_ignore_ascii_case("following") || trimmed.eq_ignore_ascii_case("groups") {
+            return Err(format!(
+                "`[watch].lanes` accepts stored inbox lanes only (`admin`, `dm`, `social`, `market`, `saved`); put `{trimmed}` in `[watch].hints` instead"
+            ));
+        }
+        let Some(parsed_lane) = InboxLane::from_name(trimmed) else {
             return Err(format!(
                 "`[watch].lanes` contains unknown inbox lane `{lane}`"
             ));
-        }
-        if !lanes.contains(&lane) {
-            lanes.push(lane);
+        };
+        let canonical = parsed_lane.as_name().to_string();
+        if !lanes.contains(&canonical) {
+            lanes.push(canonical);
         }
     }
+    let raw_hints = take_str_array(&mut table, "watch", "hints")?.unwrap_or_default();
+    let mut hints = Vec::with_capacity(raw_hints.len());
+    for hint in raw_hints {
+        let trimmed = hint.trim();
+        let canonical = match trimmed {
+            "following" => "following",
+            "groups" => "groups",
+            _ => {
+                return Err(format!(
+                    "`[watch].hints` contains unknown hint `{hint}` (allowed values: \"following\", \"groups\")"
+                ));
+            }
+        };
+        if hints.iter().any(|h| h == canonical) {
+            return Err(format!(
+                "`[watch].hints` contains duplicate hint `{canonical}`"
+            ));
+        }
+        hints.push(canonical.to_string());
+    }
+    hints.sort();
     let suppress_silent = take_bool(&mut table, "watch", "suppress_silent")?.unwrap_or(true);
     Ok(WatchDaemonConfig {
         debounce_ms,
@@ -2534,7 +2606,10 @@ fn build_watch(
         max_callbacks_per_min: max_per_min_u64 as usize,
         dead_letter_path,
         cursor_path,
+        following_cursor_path,
+        groups_cursor_path,
         lanes,
+        hints,
         suppress_silent,
         routes: BTreeMap::new(),
     })

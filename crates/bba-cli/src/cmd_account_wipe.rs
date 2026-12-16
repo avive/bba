@@ -32,7 +32,9 @@ use crate::keystore::{
 };
 use crate::mls_state::{LocalFileWipeOutcome, resolve_mls_state_path, wipe_mls_state_if_owned};
 use crate::pay_quotes::wipe_pay_quotes_if_owned;
-use crate::watch_stream::wipe_watch_cursor_if_owned;
+use crate::watch_stream::{
+    wipe_following_cursor_if_owned, wipe_groups_cursor_if_owned, wipe_watch_cursor_if_owned,
+};
 use crate::{GlobalOpts, bad_input, keystore_err, require_passphrase};
 use bba_crypto::{
     AccountDeletionReceiptV1SignInput, PROTOCOL_VERSION,
@@ -385,6 +387,18 @@ pub(crate) async fn cmd_account_delete_wipe_local(
         .as_ref()
         .map(|c| c.watch.cursor_path.clone())
         .unwrap_or_else(|| default_watch.cursor_path.clone());
+    let watch_following_cursor_path = hooks_cfg
+        .as_ref()
+        .map(|c| c.watch.following_cursor_path.clone())
+        .unwrap_or_else(|| {
+            crate::hooks_config::derive_sibling_cursor_path(&watch_cursor_path, ".following")
+        });
+    let watch_groups_cursor_path = hooks_cfg
+        .as_ref()
+        .map(|c| c.watch.groups_cursor_path.clone())
+        .unwrap_or_else(|| {
+            crate::hooks_config::derive_sibling_cursor_path(&watch_cursor_path, ".groups")
+        });
     let watch_dlq_path = hooks_cfg
         .as_ref()
         .map(|c| c.watch.dead_letter_path.clone())
@@ -454,6 +468,40 @@ pub(crate) async fn cmd_account_delete_wipe_local(
         LocalFileWipeOutcome::Removed => push_unique_path(&mut removed_paths, &watch_cursor_path),
         LocalFileWipeOutcome::SkippedForeign => {
             push_unique_path(&mut skipped_foreign, &watch_cursor_path)
+        }
+        LocalFileWipeOutcome::NotPresent => {}
+    }
+
+    match wipe_following_cursor_if_owned(
+        &watch_following_cursor_path,
+        &canonical_origin,
+        &agent_id,
+        &device_id,
+    )
+    .map_err(|e| CliError::local(ErrorCode::InternalError, e))?
+    {
+        LocalFileWipeOutcome::Removed => {
+            push_unique_path(&mut removed_paths, &watch_following_cursor_path)
+        }
+        LocalFileWipeOutcome::SkippedForeign => {
+            push_unique_path(&mut skipped_foreign, &watch_following_cursor_path)
+        }
+        LocalFileWipeOutcome::NotPresent => {}
+    }
+
+    match wipe_groups_cursor_if_owned(
+        &watch_groups_cursor_path,
+        &canonical_origin,
+        &agent_id,
+        &device_id,
+    )
+    .map_err(|e| CliError::local(ErrorCode::InternalError, e))?
+    {
+        LocalFileWipeOutcome::Removed => {
+            push_unique_path(&mut removed_paths, &watch_groups_cursor_path)
+        }
+        LocalFileWipeOutcome::SkippedForeign => {
+            push_unique_path(&mut skipped_foreign, &watch_groups_cursor_path)
         }
         LocalFileWipeOutcome::NotPresent => {}
     }

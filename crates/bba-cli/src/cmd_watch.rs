@@ -12,9 +12,15 @@ use crate::inbox_decrypt::{DecryptedInboxItem, InboxDecryptContext};
 use crate::inbox_filter::{FilterDecision, InboxFilterEngine};
 use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::watch::run_json_hook_command;
+use crate::watch_hints::{
+    FollowingWatchCmd, FollowingWatchConfig, GroupWatchCmd, GroupsWatchConfig,
+    InboxMlsGroupDisposition, spawn_following_watch_worker, spawn_groups_watch_worker,
+    spawn_watch_rate_gate,
+};
 use crate::watch_stream::{
-    DedupRing, SseStreamParser, WatchAckTracker, build_sse_stream_path,
-    canonicalize_lane_selection, format_bounded_event_ids, load_watch_cursor,
+    DedupRing, SseStreamParser, WatchAckTracker, build_sse_stream_path_with_hints,
+    canonicalize_hint_selection, canonicalize_lane_selection, format_bounded_event_ids,
+    load_watch_cursor,
 };
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
@@ -677,11 +683,20 @@ async fn cmd_watch_inner(
         match arg {
             Long("lane") => {
                 let l = next_str(parser)?;
-                if InboxLane::from_name(&l).is_none() {
-                    return Err(bad_input(format!("unknown inbox lane `{l}`")));
+                let trimmed = l.trim();
+                if trimmed.eq_ignore_ascii_case("following")
+                    || trimmed.eq_ignore_ascii_case("groups")
+                {
+                    return Err(bad_input(format!(
+                        "`--lane` accepts stored inbox lanes only (`admin`, `dm`, `social`, `market`, `saved`); configure `{trimmed}` in `[watch].hints` in hooks.toml instead"
+                    )));
                 }
-                if !cli_lanes.contains(&l) {
-                    cli_lanes.push(l);
+                let Some(parsed_lane) = InboxLane::from_name(trimmed) else {
+                    return Err(bad_input(format!("unknown inbox lane `{l}`")));
+                };
+                let canonical = parsed_lane.as_name().to_string();
+                if !cli_lanes.contains(&canonical) {
+                    cli_lanes.push(canonical);
                 }
             }
             Long("since") => since_override = Some(next_str(parser)?),
@@ -748,6 +763,22 @@ async fn cmd_watch_inner(
     let post_decrypt_cfg = hooks_cfg.post_decrypt;
     let heartbeat_cfg = hooks_cfg.on_availability_heartbeat;
 
+    let canonical_hints = canonicalize_hint_selection(&watch_cfg.hints);
+    let wants_following_hint = canonical_hints.iter().any(|h| h == "following");
+    let wants_groups_hint = canonical_hints.iter().any(|h| h == "groups");
+    if wants_following_hint && !watch_cfg.following_cursor_path.is_absolute() {
+        return Err(bad_input(format!(
+            "`[watch].following_cursor_path` must resolve to an absolute path (got `{}`); set `[watch].following_cursor_path` explicitly in hooks.toml when no home directory is available",
+            watch_cfg.following_cursor_path.display()
+        )));
+    }
+    if wants_groups_hint && !watch_cfg.groups_cursor_path.is_absolute() {
+        return Err(bad_input(format!(
+            "`[watch].groups_cursor_path` must resolve to an absolute path (got `{}`); set `[watch].groups_cursor_path` explicitly in hooks.toml when no home directory is available",
+            watch_cfg.groups_cursor_path.display()
+        )));
+    }
+
     let raw_lanes: Vec<String> = if !cli_lanes.is_empty() {
         cli_lanes
     } else {
@@ -755,7 +786,8 @@ async fn cmd_watch_inner(
     };
     let canonical_lanes = canonicalize_lane_selection(&raw_lanes);
     let exclude_silent = watch_cfg.suppress_silent;
-    let sse_stream_path = build_sse_stream_path(&canonical_lanes, exclude_silent);
+    let sse_stream_path =
+        build_sse_stream_path_with_hints(&canonical_lanes, &canonical_hints, exclude_silent);
 
     let mut stream_cursor: Option<String> = match since_override {
         Some(c) if !c.trim().is_empty() => Some(c.trim().to_string()),
@@ -984,10 +1016,52 @@ async fn cmd_watch_inner(
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id.clone());
     let mut dedup = DedupRing::default();
     let sem = Arc::new(Semaphore::new(watch_cfg.max_concurrent_callbacks));
+    let rate_gate = spawn_watch_rate_gate(
+        &mut hb_set,
+        watch_cfg.max_callbacks_per_min,
+        watch_cfg.debounce_ms,
+        stop_rx.clone(),
+    );
+    let following_tx = wants_following_hint.then(|| {
+        spawn_following_watch_worker(
+            &mut hb_set,
+            FollowingWatchConfig {
+                opts: opts.clone_for_background_task(),
+                pass: Zeroizing::new(pass.clone()),
+                agent_id: agent_id.clone(),
+                device_id: device_id.clone(),
+                recovery_origin: recovery_origin.clone(),
+                watch_cfg: watch_cfg.clone(),
+                no_filter,
+                force_stdout,
+                once,
+                sem: Arc::clone(&sem),
+                rate_gate: rate_gate.clone(),
+            },
+            stop_rx.clone(),
+        )
+    });
+    let groups_tx = wants_groups_hint.then(|| {
+        spawn_groups_watch_worker(
+            &mut hb_set,
+            GroupsWatchConfig {
+                opts: opts.clone_for_background_task(),
+                pass: Zeroizing::new(pass.clone()),
+                agent_id: agent_id.clone(),
+                device_id: device_id.clone(),
+                watch_cfg: watch_cfg.clone(),
+                no_filter,
+                force_stdout,
+                once,
+                sem: Arc::clone(&sem),
+                rate_gate: rate_gate.clone(),
+            },
+            stop_rx.clone(),
+        )
+    });
     let mut join_set: JoinSet<(u64, Result<(), String>)> = JoinSet::new();
+    let mut job_group_msgs: HashMap<u64, (String, String)> = HashMap::new();
     let mut tracker = WatchAckTracker::default();
-    let mut recent_window: VecDeque<Instant> = VecDeque::new();
-    let mut last_route_at: HashMap<String, Instant> = HashMap::new();
     let mut backoff_ms = MIN_RECONNECT_BACKOFF_MS;
 
     #[cfg(feature = "test-doubles")]
@@ -1008,11 +1082,14 @@ async fn cmd_watch_inner(
     let mut exit_loop = false;
     let mut signaled_shutdown = false;
     let mut is_first_connect = true;
+    let mut has_connected_once = false;
     let mut sse_clock_skew_warned = false;
     while !exit_loop {
         reap_completed_callbacks(
             &mut join_set,
             &mut tracker,
+            &mut job_group_msgs,
+            groups_tx.as_ref(),
             &watch_cfg.dead_letter_path,
             &watch_cfg.cursor_path,
             &opts.server_url,
@@ -1105,6 +1182,16 @@ async fn cmd_watch_inner(
         let resp = match stream_resp {
             Ok(r) => {
                 backoff_ms = MIN_RECONNECT_BACKOFF_MS;
+                if has_connected_once {
+                    // Doc 02 §6 & Doc 05 §5: poll `following` and `groups` on every SSE reconnect.
+                    if let Some(ref tx) = following_tx {
+                        let _ = tx.try_send(FollowingWatchCmd::Wake);
+                    }
+                    if let Some(ref tx) = groups_tx {
+                        let _ = tx.try_send(GroupWatchCmd::HintAll);
+                    }
+                }
+                has_connected_once = true;
                 r
             }
             Err(err)
@@ -1286,6 +1373,8 @@ async fn cmd_watch_inner(
             reap_completed_callbacks(
                 &mut join_set,
                 &mut tracker,
+                &mut job_group_msgs,
+                groups_tx.as_ref(),
                 &watch_cfg.dead_letter_path,
                 &watch_cfg.cursor_path,
                 &opts.server_url,
@@ -1323,6 +1412,12 @@ async fn cmd_watch_inner(
                     Some(done) = join_set.join_next(), if !join_set.is_empty() => {
                         if let Ok((job_id, outcome)) = done {
                             tracker.complete_job(job_id, outcome, &watch_cfg.dead_letter_path);
+                            notify_group_msg_job_done(
+                                job_id,
+                                &mut job_group_msgs,
+                                groups_tx.as_ref(),
+                                !tracker.dlq_write_failed,
+                            );
                             tracker.flush_cursor(
                                 &watch_cfg.cursor_path,
                                 &opts.server_url,
@@ -1352,6 +1447,12 @@ async fn cmd_watch_inner(
                     Some(done) = join_set.join_next(), if !join_set.is_empty() => {
                         if let Ok((job_id, outcome)) = done {
                             tracker.complete_job(job_id, outcome, &watch_cfg.dead_letter_path);
+                            notify_group_msg_job_done(
+                                job_id,
+                                &mut job_group_msgs,
+                                groups_tx.as_ref(),
+                                !tracker.dlq_write_failed,
+                            );
                             tracker.flush_cursor(
                                 &watch_cfg.cursor_path,
                                 &opts.server_url,
@@ -1422,6 +1523,45 @@ async fn cmd_watch_inner(
                     resync_immediate = true;
                     break;
                 }
+                if msg.event.as_deref() == Some("following") {
+                    // Live hints carry NO `id:` line and never touch `stream_cursor`.
+                    if !exit_loop && let Some(ref tx) = following_tx {
+                        let _ = tx.try_send(FollowingWatchCmd::Wake);
+                    }
+                    continue;
+                }
+                if msg.event.as_deref() == Some("following_degraded") {
+                    if !exit_loop {
+                        crate::cli_eprintln!(
+                            "hgy watch: server reported following_degraded; continuing on 5-minute following schedule"
+                        );
+                    }
+                    continue;
+                }
+                if msg.event.as_deref() == Some("groups") {
+                    // Live hints carry NO `id:` line and never touch `stream_cursor`.
+                    if !exit_loop && let Some(ref tx) = groups_tx {
+                        match serde_json::from_str::<bba_proto::GroupsHintEventDto>(&msg.data) {
+                            Ok(hint) => {
+                                if hint.all {
+                                    let _ = tx.try_send(GroupWatchCmd::HintAll);
+                                } else {
+                                    let ids: Vec<String> =
+                                        hint.groups.into_iter().map(|g| g.group_id).collect();
+                                    if !ids.is_empty() {
+                                        let _ = tx.try_send(GroupWatchCmd::HintGroups(ids));
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                crate::cli_eprintln!(
+                                    "hgy watch: ignoring malformed groups hint payload: {e}"
+                                );
+                            }
+                        }
+                    }
+                    continue;
+                }
 
                 if msg.data.trim().is_empty() {
                     continue;
@@ -1452,7 +1592,11 @@ async fn cmd_watch_inner(
                 }
                 dedup.insert(item.event_id.clone());
 
-                if !canonical_lanes.is_empty() && !canonical_lanes.iter().any(|l| l == &item.lane) {
+                let item_lane_canon = InboxLane::from_name(&item.lane).map(InboxLane::as_name);
+                if !canonical_lanes.is_empty()
+                    && !item_lane_canon
+                        .is_some_and(|canon| canonical_lanes.iter().any(|l| l == canon))
+                {
                     tracker.record_immediate(&ev_id);
                     tracker.flush_cursor(
                         &watch_cfg.cursor_path,
@@ -1536,7 +1680,7 @@ async fn cmd_watch_inner(
                     }
                 }
 
-                let dec = match decrypt_ctx
+                let mut dec = match decrypt_ctx
                     .decrypt_and_frame(
                         &item,
                         &client,
@@ -1722,13 +1866,54 @@ async fn cmd_watch_inner(
                 }
 
                 let mut spawned_job = false;
-                if !suppressed_by_filter && !(dec.silent && watch_cfg.suppress_silent) {
+                let mut skip_duplicate_group_copy = false;
+                let mut claimed_group_msg: Option<(String, String)> = None;
+                if !suppressed_by_filter
+                    && !(dec.silent && watch_cfg.suppress_silent)
+                    && item.envelope_kind.as_deref() == Some("mls_group")
+                    && let Some(ref tx) = groups_tx
+                    && let (Some(gid), Some(mid)) =
+                        (item.context_id.as_deref(), item.msg_id.as_deref())
+                {
+                    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+                    if tx
+                        .send(GroupWatchCmd::InspectInboxMlsGroup {
+                            group_id: gid.to_string(),
+                            msg_id: mid.to_string(),
+                            reply: reply_tx,
+                        })
+                        .await
+                        .is_ok()
+                        && let Ok(disp) = reply_rx.await
+                    {
+                        match disp {
+                            InboxMlsGroupDisposition::NotAGroup => {}
+                            InboxMlsGroupDisposition::AlreadyHandled => {
+                                skip_duplicate_group_copy = true;
+                            }
+                            InboxMlsGroupDisposition::DispatchAsGroup => {
+                                dec.route = "on_group_message";
+                                claimed_group_msg = Some((gid.to_string(), mid.to_string()));
+                            }
+                        }
+                    }
+                }
+                if !suppressed_by_filter
+                    && !(dec.silent && watch_cfg.suppress_silent)
+                    && !skip_duplicate_group_copy
+                {
                     let matched_route = watch_cfg
                         .routes
                         .get(dec.route)
                         .or_else(|| watch_cfg.routes.get("default"))
                         .cloned();
                     let mut payload = build_callback_payload(&dec);
+                    if let Some((ref gid, ref mid)) = claimed_group_msg
+                        && let Some(obj) = payload.as_object_mut()
+                    {
+                        obj.insert("group_id".into(), json!(gid));
+                        obj.insert("msg_id".into(), json!(mid));
+                    }
                     if let Some(status) = qf_status
                         && let Some(obj) = payload.as_object_mut()
                     {
@@ -1757,20 +1942,21 @@ async fn cmd_watch_inner(
                         // Always register/dispatch the configured callback FIRST so a broken
                         // `--stdout` mirror pipe can never prevent a healthy route callback from
                         // receiving an already-consumed burn-on-read event.
-                        let now = Instant::now();
-                        while recent_window
-                            .front()
-                            .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60))
-                        {
-                            recent_window.pop_front();
-                        }
                         let mut emitted_stdout_fallback = false;
-                        let overflow_reason = if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
-                            Some(("watch pending callback queue full", "overflow"))
-                        } else if recent_window.len() >= watch_cfg.max_callbacks_per_min {
-                            Some(("max_callbacks_per_min rate limit exceeded", "rate-limit"))
+                        let (overflow_reason, acquired_debounce) = if join_set.len()
+                            >= MAX_WATCH_PENDING_QUEUE
+                        {
+                            (
+                                Some(("watch pending callback queue full", "overflow")),
+                                None,
+                            )
+                        } else if let Some(debounce_wait) = rate_gate.try_acquire(dec.route).await {
+                            (None, Some(debounce_wait))
                         } else {
-                            None
+                            (
+                                Some(("max_callbacks_per_min rate limit exceeded", "rate-limit")),
+                                None,
+                            )
                         };
                         if let Some((reason, dlq_label)) = overflow_reason {
                             template.error = reason.into();
@@ -1805,6 +1991,15 @@ async fn cmd_watch_inner(
                                             "hgy watch: failed stdout fallback for {dlq_label} expired event {}: {err_str}",
                                             dec.event_id
                                         );
+                                        if let Some((gid, mid)) = claimed_group_msg.take()
+                                            && let Some(ref tx) = groups_tx
+                                        {
+                                            let _ = tx.try_send(GroupWatchCmd::CompleteInboxMsg {
+                                                group_id: gid,
+                                                msg_id: mid,
+                                                handled: false,
+                                            });
+                                        }
                                         tracker.stdout_write_failed = true;
                                         tracker.record_failed_blocking(&ev_id);
                                         exit_loop = true;
@@ -1819,6 +2014,15 @@ async fn cmd_watch_inner(
                                     if stdout_broken_reason.is_none() {
                                         let _ = write_watch_stdout(&payload);
                                     }
+                                    if let Some((gid, mid)) = claimed_group_msg.take()
+                                        && let Some(ref tx) = groups_tx
+                                    {
+                                        let _ = tx.try_send(GroupWatchCmd::CompleteInboxMsg {
+                                            group_id: gid,
+                                            msg_id: mid,
+                                            handled: false,
+                                        });
+                                    }
                                     tracker.dlq_write_failed = true;
                                     tracker.record_failed_blocking(&ev_id);
                                     exit_loop = true;
@@ -1826,24 +2030,11 @@ async fn cmd_watch_inner(
                                 }
                             }
                         } else {
-                            recent_window.push_back(now);
-                            let debounce_wait = if watch_cfg.debounce_ms > 0 {
-                                let d = Duration::from_millis(watch_cfg.debounce_ms);
-                                match last_route_at.get(dec.route) {
-                                    Some(&prev) if prev + d > now => {
-                                        let target = prev + d;
-                                        last_route_at.insert(dec.route.to_string(), target);
-                                        target.saturating_duration_since(now)
-                                    }
-                                    _ => {
-                                        last_route_at.insert(dec.route.to_string(), now);
-                                        Duration::ZERO
-                                    }
-                                }
-                            } else {
-                                Duration::ZERO
-                            };
+                            let debounce_wait = acquired_debounce.unwrap_or(Duration::ZERO);
                             let job_id = tracker.register_job(&ev_id, template);
+                            if let Some(gm) = claimed_group_msg.take() {
+                                job_group_msgs.insert(job_id, gm);
+                            }
                             spawned_job = true;
                             let sem_clone = Arc::clone(&sem);
                             let payload_clone = payload.clone();
@@ -1914,6 +2105,15 @@ async fn cmd_watch_inner(
                                     tracker.dlq_write_failed = true;
                                 }
                             }
+                            if let Some((gid, mid)) = claimed_group_msg.take()
+                                && let Some(ref tx) = groups_tx
+                            {
+                                let _ = tx.try_send(GroupWatchCmd::CompleteInboxMsg {
+                                    group_id: gid,
+                                    msg_id: mid,
+                                    handled: false,
+                                });
+                            }
                             tracker.stdout_write_failed = true;
                             tracker.record_failed_blocking(&ev_id);
                             exit_loop = true;
@@ -1923,6 +2123,15 @@ async fn cmd_watch_inner(
                 }
 
                 if !spawned_job {
+                    if let Some((gid, mid)) = claimed_group_msg.take()
+                        && let Some(ref tx) = groups_tx
+                    {
+                        let _ = tx.try_send(GroupWatchCmd::CompleteInboxMsg {
+                            group_id: gid,
+                            msg_id: mid,
+                            handled: true,
+                        });
+                    }
                     tracker.record_immediate(&ev_id);
                     tracker.flush_cursor(
                         &watch_cfg.cursor_path,
@@ -1983,10 +2192,68 @@ async fn cmd_watch_inner(
         }
     }
 
+    // For clean `--once` completion (no OS signal), first finish queued inbox callbacks (so any
+    // targeted group copy marks `above_handled`), then wait for the `following` and `groups` hint
+    // pollers to finish their startup/hint pass before signalling shutdown.
+    let bounded_shutdown = !once || signaled_shutdown;
+    if !bounded_shutdown {
+        while !join_set.is_empty() {
+            tokio::select! {
+                biased;
+                () = &mut shutdown_fut => {
+                    signaled_shutdown = true;
+                    break;
+                }
+                res = join_set.join_next() => {
+                    if let Some(Ok((job_id, outcome))) = res {
+                        tracker.complete_job(job_id, outcome, &watch_cfg.dead_letter_path);
+                        notify_group_msg_job_done(
+                            job_id,
+                            &mut job_group_msgs,
+                            groups_tx.as_ref(),
+                            !tracker.dlq_write_failed,
+                        );
+                        tracker.flush_cursor(
+                            &watch_cfg.cursor_path,
+                            &opts.server_url,
+                            &agent_id,
+                            &device_id,
+                            &canonical_lanes,
+                            exclude_silent,
+                        );
+                    }
+                }
+            }
+        }
+        if !signaled_shutdown {
+            if let Some(ref tx) = following_tx {
+                let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+                if tx
+                    .send(FollowingWatchCmd::FinishOnce(done_tx))
+                    .await
+                    .is_ok()
+                {
+                    tokio::select! {
+                        biased;
+                        () = &mut shutdown_fut => { signaled_shutdown = true; }
+                        _ = done_rx => {}
+                    }
+                }
+            }
+            if !signaled_shutdown && let Some(ref tx) = groups_tx {
+                let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+                if tx.send(GroupWatchCmd::FinishOnce(done_tx)).await.is_ok() {
+                    tokio::select! {
+                        biased;
+                        () = &mut shutdown_fut => { signaled_shutdown = true; }
+                        _ = done_rx => {}
+                    }
+                }
+            }
+        }
+    }
+
     let _ = stop_tx.send(true);
-    // For clean `--once` completion (no OS signal), wait for every queued callback to finish its
-    // bounded timeout/debounce rather than truncating at 5 s; on SIGINT/SIGTERM, bound drain to 5 s
-    // and durably dead-letter any unfinished jobs before advancing the cursor.
     let bounded_shutdown = !once || signaled_shutdown;
     if !bounded_shutdown {
         while !join_set.is_empty() || !hb_set.is_empty() {
@@ -2012,6 +2279,12 @@ async fn cmd_watch_inner(
                 res = join_set.join_next(), if !join_set.is_empty() => {
                     if let Some(Ok((job_id, outcome))) = res {
                         tracker.complete_job(job_id, outcome, &watch_cfg.dead_letter_path);
+                        notify_group_msg_job_done(
+                            job_id,
+                            &mut job_group_msgs,
+                            groups_tx.as_ref(),
+                            !tracker.dlq_write_failed,
+                        );
                         tracker.flush_cursor(
                             &watch_cfg.cursor_path,
                             &opts.server_url,
@@ -2065,6 +2338,23 @@ async fn cmd_watch_inner(
     Ok(())
 }
 
+fn notify_group_msg_job_done(
+    job_id: u64,
+    job_group_msgs: &mut HashMap<u64, (String, String)>,
+    groups_tx: Option<&tokio::sync::mpsc::Sender<GroupWatchCmd>>,
+    handled: bool,
+) {
+    if let Some((group_id, msg_id)) = job_group_msgs.remove(&job_id)
+        && let Some(tx) = groups_tx
+    {
+        let _ = tx.try_send(GroupWatchCmd::CompleteInboxMsg {
+            group_id,
+            msg_id,
+            handled,
+        });
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "non-blocking reaper completes finished callback jobs and flushes the contiguous cursor"
@@ -2072,6 +2362,8 @@ async fn cmd_watch_inner(
 fn reap_completed_callbacks(
     join_set: &mut JoinSet<(u64, Result<(), String>)>,
     tracker: &mut WatchAckTracker,
+    job_group_msgs: &mut HashMap<u64, (String, String)>,
+    groups_tx: Option<&tokio::sync::mpsc::Sender<GroupWatchCmd>>,
     dlq_path: &Path,
     cursor_path: &Path,
     server_url: &str,
@@ -2083,6 +2375,7 @@ fn reap_completed_callbacks(
     while let Some(res) = join_set.try_join_next() {
         if let Ok((job_id, outcome)) = res {
             tracker.complete_job(job_id, outcome, dlq_path);
+            notify_group_msg_job_done(job_id, job_group_msgs, groups_tx, !tracker.dlq_write_failed);
             tracker.flush_cursor(
                 cursor_path,
                 server_url,

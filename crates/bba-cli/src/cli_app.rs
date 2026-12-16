@@ -130,6 +130,44 @@ impl GlobalOpts {
                 .is_some_and(|s| !s.trim().is_empty())
             || self.use_keychain
     }
+    /// Snapshot this [`GlobalOpts`] for a long-lived `hgy watch` background worker task (e.g.
+    /// `[watch].hints = ["following", "groups"]`), preserving the already-resolved passphrase,
+    /// loaded `hooks.toml`, and origin screening state without re-prompting or double-warning.
+    pub(crate) fn clone_for_background_task(&self) -> Self {
+        let resolved_passphrase = std::sync::OnceLock::new();
+        if let Some(p) = self.resolved_passphrase.get() {
+            let _ = resolved_passphrase.set(p.clone());
+        }
+        let cached_hooks_config = std::sync::OnceLock::new();
+        if let Some(h) = self.cached_hooks_config.get() {
+            let _ = cached_hooks_config.set(h.clone());
+        }
+        let no_owner_floor_warning = std::sync::OnceLock::new();
+        if let Some(w) = self.no_owner_floor_warning.get() {
+            let _ = no_owner_floor_warning.set(w.clone());
+        }
+        Self {
+            server_url: self.server_url.clone(),
+            keystore_path: self.keystore_path.clone(),
+            mls_state_path: self.mls_state_path.clone(),
+            cli_passphrase_file: self.cli_passphrase_file.clone(),
+            cli_passphrase_fd: self.cli_passphrase_fd.clone(),
+            env_passphrase_file_path: self.env_passphrase_file_path.clone(),
+            env_passphrase: self.env_passphrase.clone(),
+            use_keychain: self.use_keychain,
+            non_interactive: true,
+            resolved_passphrase,
+            cached_hooks_config,
+            pre_screened_unauthed_origin: std::sync::Arc::clone(&self.pre_screened_unauthed_origin),
+            no_owner_floor_warning,
+            no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(true),
+            hooks_config: self.hooks_config.clone(),
+            #[cfg(feature = "test-doubles")]
+            floor_paths: self.floor_paths.clone(),
+            json_output: self.json_output,
+            unsafe_raw: self.unsafe_raw,
+        }
+    }
     pub(crate) fn emit_no_owner_floor_warning_once(&self) {
         if let Some(warning) = self.no_owner_floor_warning.get()
             && !self

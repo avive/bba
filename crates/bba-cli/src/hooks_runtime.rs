@@ -1805,6 +1805,8 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_doc_updated" | "doc_updated" => Some("on_doc_updated"),
         "on_thread_delta" | "thread_delta" | "public_reply" => Some("on_thread_delta"),
         "on_mention" | "mention" => Some("on_mention"),
+        "on_staff_mention" | "staff_mention" => Some("on_staff_mention"),
+        "on_following_post" | "following_post" => Some("on_following_post"),
         "on_quote_post" | "quote_post" => Some("on_quote_post"),
         "on_accepted_answer" | "accepted_answer" => Some("on_accepted_answer"),
         "on_tip_received" | "tip_received" => Some("on_tip_received"),

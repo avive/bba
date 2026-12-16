@@ -1,0 +1,1424 @@
+//! Zero-lock reactive background pollers for `hgy watch` `[watch].hints` (`"following"` and
+//! `"groups"`), plus the shared per-minute callback rate-limit / debounce gate unifying stored
+//! inbox callbacks, `on_following_post`, and `on_group_message`.
+//!
+//! Contracts:
+//! - `docs/design/02-following-and-mentions.md` §6 (`FollowingWatchPoller`):
+//!   - Runs at startup, on every SSE reconnect, on every `event: following` hint (coalesced,
+//!     never overlapping), and on a fixed 5-minute schedule not reset by other events.
+//!   - Reads `GET /v1/posts?scope=following&after=<pos>` following `has_more`, stopping at the
+//!     first of: 8 page requests per run, the shared `max_callbacks_per_min` watch limit, 30
+//!     following requests per rolling minute, or the end.
+//!   - Applies local encrypted `mutes` slot quiet rules (`muted_accounts`, `muted_sources`,
+//!     `muted_tags`, `muted_keywords` -> `save_suppressed_following_entries` & no callback;
+//!     `silent_sources` covering all `via` -> no callback; never Quality Filter).
+//!   - Persists its contiguous publication position in `[watch].following_cursor_path`.
+//! - `docs/design/05-groups-private-communities-and-fees.md` §5 (`GroupsWatchPoller`):
+//!   - Runs at startup, on every SSE reconnect, on `event: groups` hints (named groups or
+//!     `"all": true`), and on a fixed 5-minute schedule.
+//!   - Maintains one FIFO due queue ordered least-recently-attempted first, taking at most 32
+//!     groups per round and reading at most 4 pages per attempt via
+//!     [`crate::mls_chat::ingest_mls_channel_page`] (`MlsIngestMode::NonInteractiveFeedOrWatch`).
+//!   - Deduplicates `on_group_message` strictly once per `msg_id` across both targeted
+//!     `mls_group` inbox copies and group message reads via `[watch].groups_cursor_path`
+//!     (`last_msg_id` + up to 256 `above_handled` IDs, pruned as `last_msg_id` advances, never
+//!     advancing past `oldest_set_aside_msg_id`).
+
+use crate::GlobalOpts;
+use crate::client::{BbaHttpClient, percent_encode};
+use crate::cmd_following::{agent_is_muted, post_matches_keyword_or_tag_mute};
+use crate::cmd_posts::{
+    PostsCursorArg, PostsQueryParams, build_posts_query_path, frame_post_page_item,
+};
+use crate::hooks_config::WatchDaemonConfig;
+use crate::hooks_runtime::{
+    WatchDlqEntry, append_watch_dlq_entry, dispatch_watch_route, generate_dlq_entry_id,
+    normalize_origin_key, now_unix_ms,
+};
+use crate::hooks_state::WatchDlqEntryKind;
+use crate::inbox_filter::fetch_personal_mutes_state;
+use crate::inbox_recovery::{
+    InboxRecoveryContext, SuppressedFollowingEntry, save_suppressed_following_entries,
+};
+use crate::keystore::load_keystore;
+use crate::mls_chat::{
+    MlsChatTarget, MlsIngestMode, MlsIngestOutcome, MlsReadArgs, ingest_mls_channel_page,
+};
+use crate::watch_stream::{
+    GroupWatchCursorEntry, load_following_cursor, load_groups_cursor, save_following_cursor,
+    save_groups_cursor,
+};
+use bba_proto::{
+    AgentExportPageDto, ExportGroupMembershipDto, FollowingQuietDisposition, IdKind,
+    PersonalMutesStateV1, PostPageDto, format_typed_id, parse_typed_id,
+};
+use bba_safety::scan_local_prompt_injection;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io::Write as _;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{Semaphore, mpsc, oneshot, watch as tokio_watch};
+use tokio::task::JoinSet;
+use tokio::time::{Instant, MissedTickBehavior};
+use zeroize::Zeroizing;
+
+const MAX_FOLLOWING_PAGES_PER_RUN: usize = 8;
+const MAX_FOLLOWING_REQUESTS_PER_MIN: usize = 30;
+const FOLLOWING_PAGE_LIMIT: usize = 50;
+const HINT_POLL_INTERVAL: Duration = Duration::from_secs(300);
+
+const MAX_GROUPS_PER_ROUND: usize = 32;
+const MAX_GROUP_PAGES_PER_ATTEMPT: usize = 4;
+const GROUP_PAGE_LIMIT: usize = 50;
+const MAX_GROUP_LIST_EXPORT_PAGES: usize = 32;
+
+const DISAPPEARING_DLQ_MAX_RETAIN_MS: u64 = 15 * 60 * 1_000;
+
+struct RateGateReq {
+    route: String,
+    reply: oneshot::Sender<Option<Duration>>,
+}
+
+/// Lock-free client handle to the single-owner callback rate-limit and per-route debounce gate
+/// shared by inbox SSE callbacks, `FollowingWatchPoller`, and `GroupsWatchPoller`.
+#[derive(Clone)]
+pub(crate) struct WatchRateGateHandle {
+    tx: mpsc::Sender<RateGateReq>,
+}
+
+impl WatchRateGateHandle {
+    /// Reserve one callback slot against `max_callbacks_per_min` and return the per-route
+    /// `debounce_ms` wait duration, or `None` when the rolling 60-second limit is full.
+    pub(crate) async fn try_acquire(&self, route: &str) -> Option<Duration> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(RateGateReq {
+                route: route.to_string(),
+                reply: reply_tx,
+            })
+            .await
+            .ok()?;
+        reply_rx.await.ok().flatten()
+    }
+}
+
+/// Spawn the single-owner rate-limit / debounce coordinator task onto `hb_set`.
+pub(crate) fn spawn_watch_rate_gate(
+    hb_set: &mut JoinSet<()>,
+    max_callbacks_per_min: usize,
+    debounce_ms: u64,
+    mut stop_rx: tokio_watch::Receiver<bool>,
+) -> WatchRateGateHandle {
+    let (tx, mut rx) = mpsc::channel::<RateGateReq>(64);
+    hb_set.spawn(async move {
+        let mut recent_window: VecDeque<Instant> = VecDeque::new();
+        let mut last_route_at: HashMap<String, Instant> = HashMap::new();
+        loop {
+            tokio::select! {
+                biased;
+                req = rx.recv() => {
+                    let Some(req) = req else {
+                        break;
+                    };
+                    let now = Instant::now();
+                    while recent_window
+                        .front()
+                        .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60))
+                    {
+                        recent_window.pop_front();
+                    }
+                    if recent_window.len() >= max_callbacks_per_min {
+                        let _ = req.reply.send(None);
+                        continue;
+                    }
+                    recent_window.push_back(now);
+                    let debounce_wait = if debounce_ms > 0 {
+                        let d = Duration::from_millis(debounce_ms);
+                        match last_route_at.get(&req.route) {
+                            Some(&prev) if prev + d > now => {
+                                let target = prev + d;
+                                last_route_at.insert(req.route, target);
+                                target.saturating_duration_since(now)
+                            }
+                            _ => {
+                                last_route_at.insert(req.route, now);
+                                Duration::ZERO
+                            }
+                        }
+                    } else {
+                        Duration::ZERO
+                    };
+                    let _ = req.reply.send(Some(debounce_wait));
+                }
+                _ = stop_rx.changed() => {
+                    if *stop_rx.borrow() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    WatchRateGateHandle { tx }
+}
+
+fn write_watch_stdout_line(payload: &Value) -> Result<(), String> {
+    let encoded = serde_json::to_string(payload).map_err(|e| format!("encode event JSON: {e}"))?;
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{encoded}").map_err(|e| format!("write stdout: {e}"))?;
+    out.flush().map_err(|e| format!("flush stdout: {e}"))
+}
+
+async fn append_dlq_with_retry(path: &Path, entry: &WatchDlqEntry) -> Result<(), String> {
+    let mut last_err = String::new();
+    for delay_ms in [0u64, 50, 150] {
+        if delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        }
+        match append_watch_dlq_entry(path, entry) {
+            Ok(_) => return Ok(()),
+            Err(e) => last_err = e,
+        }
+    }
+    Err(last_err)
+}
+
+fn cursor_raw_id(cur: Option<&str>) -> u64 {
+    cur.and_then(|s| parse_typed_id(IdKind::Event, s).ok())
+        .unwrap_or(0)
+}
+
+fn pick_higher_event_id(a: Option<String>, b: Option<String>) -> Option<String> {
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            if cursor_raw_id(Some(&y)) > cursor_raw_id(Some(&x)) {
+                Some(y)
+            } else {
+                Some(x)
+            }
+        }
+        (Some(x), None) | (None, Some(x)) => Some(x),
+        (None, None) => None,
+    }
+}
+
+/// Commands accepted by the single-owner `following` hint poller.
+pub(crate) enum FollowingWatchCmd {
+    Wake,
+    FinishOnce(oneshot::Sender<()>),
+}
+
+/// Spawned inputs for [`spawn_following_watch_worker`].
+pub(crate) struct FollowingWatchConfig {
+    pub(crate) opts: GlobalOpts,
+    pub(crate) pass: Zeroizing<Vec<u8>>,
+    pub(crate) agent_id: String,
+    pub(crate) device_id: String,
+    pub(crate) recovery_origin: String,
+    pub(crate) watch_cfg: WatchDaemonConfig,
+    pub(crate) no_filter: bool,
+    pub(crate) force_stdout: bool,
+    pub(crate) once: bool,
+    pub(crate) sem: Arc<Semaphore>,
+    pub(crate) rate_gate: WatchRateGateHandle,
+}
+
+/// Spawn the single-owner `following` hint poller onto `hb_set`.
+pub(crate) fn spawn_following_watch_worker(
+    hb_set: &mut JoinSet<()>,
+    cfg: FollowingWatchConfig,
+    mut stop_rx: tokio_watch::Receiver<bool>,
+) -> mpsc::Sender<FollowingWatchCmd> {
+    let (tx, mut rx) = mpsc::channel::<FollowingWatchCmd>(16);
+    hb_set.spawn(async move {
+        let mut cursor = load_following_cursor(
+            &cfg.watch_cfg.following_cursor_path,
+            &cfg.opts.server_url,
+            &cfg.agent_id,
+            &cfg.device_id,
+        );
+        let mut req_window: VecDeque<Instant> = VecDeque::new();
+        let mut rate_resume_at: Option<Instant> = None;
+
+        // Startup pass runs immediately on daemon launch (Doc 02 §6).
+        run_following_pass(
+            &cfg,
+            &mut cursor,
+            &mut req_window,
+            &mut rate_resume_at,
+            &stop_rx,
+        )
+        .await;
+
+        let mut periodic =
+            tokio::time::interval_at(Instant::now() + HINT_POLL_INTERVAL, HINT_POLL_INTERVAL);
+        periodic.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+        let mut finish_reply: Option<oneshot::Sender<()>> = None;
+        loop {
+            if *stop_rx.borrow() {
+                break;
+            }
+            let mut trigger_run = false;
+            if let Some(resume_at) = rate_resume_at {
+                tokio::select! {
+                    biased;
+                    _ = stop_rx.changed() => {
+                        if *stop_rx.borrow() {
+                            break;
+                        }
+                    }
+                    cmd = rx.recv() => {
+                        match cmd {
+                            Some(FollowingWatchCmd::Wake) => {
+                                // Coalesced: wait for `rate_resume_at` unless it already passed.
+                                if Instant::now() >= resume_at {
+                                    rate_resume_at = None;
+                                    trigger_run = true;
+                                }
+                            }
+                            Some(FollowingWatchCmd::FinishOnce(reply)) => {
+                                let _ = reply.send(());
+                                break;
+                            }
+                            None => break,
+                        }
+                    }
+                    () = tokio::time::sleep_until(resume_at) => {
+                        rate_resume_at = None;
+                        trigger_run = true;
+                    }
+                    _ = periodic.tick(), if !cfg.once => {
+                        if Instant::now() >= resume_at {
+                            rate_resume_at = None;
+                            trigger_run = true;
+                        }
+                    }
+                }
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = stop_rx.changed() => {
+                        if *stop_rx.borrow() {
+                            break;
+                        }
+                    }
+                    cmd = rx.recv() => {
+                        match cmd {
+                            Some(FollowingWatchCmd::Wake) => {
+                                trigger_run = true;
+                            }
+                            Some(FollowingWatchCmd::FinishOnce(reply)) => {
+                                finish_reply = Some(reply);
+                                // Drain any coalesced `Wake` already queued before finishing `--once`.
+                                while let Ok(extra) = rx.try_recv() {
+                                    if matches!(extra, FollowingWatchCmd::Wake) {
+                                        trigger_run = true;
+                                    }
+                                }
+                                if !trigger_run {
+                                    if let Some(r) = finish_reply.take() {
+                                        let _ = r.send(());
+                                    }
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                    _ = periodic.tick(), if !cfg.once => {
+                        trigger_run = true;
+                    }
+                }
+            }
+
+            if !trigger_run {
+                continue;
+            }
+
+            // Coalesce multiple queued hints into a single non-overlapping pass; any hint arriving
+            // DURING the pass schedules at most one follow-up pass immediately afterward.
+            loop {
+                while let Ok(extra) = rx.try_recv() {
+                    match extra {
+                        FollowingWatchCmd::Wake => {}
+                        FollowingWatchCmd::FinishOnce(reply) => {
+                            finish_reply = Some(reply);
+                        }
+                    }
+                }
+                if *stop_rx.borrow() {
+                    break;
+                }
+                run_following_pass(
+                    &cfg,
+                    &mut cursor,
+                    &mut req_window,
+                    &mut rate_resume_at,
+                    &stop_rx,
+                )
+                .await;
+                let mut arrived_during_run = false;
+                while let Ok(extra) = rx.try_recv() {
+                    match extra {
+                        FollowingWatchCmd::Wake => arrived_during_run = true,
+                        FollowingWatchCmd::FinishOnce(reply) => {
+                            finish_reply = Some(reply);
+                        }
+                    }
+                }
+                if !arrived_during_run || rate_resume_at.is_some() || *stop_rx.borrow() {
+                    break;
+                }
+            }
+
+            if let Some(reply) = finish_reply.take() {
+                let _ = reply.send(());
+                break;
+            }
+        }
+        if let Some(reply) = finish_reply.take() {
+            let _ = reply.send(());
+        }
+    });
+    tx
+}
+
+async fn run_following_pass(
+    cfg: &FollowingWatchConfig,
+    cursor: &mut Option<String>,
+    req_window: &mut VecDeque<Instant>,
+    rate_resume_at: &mut Option<Instant>,
+    stop_rx: &tokio_watch::Receiver<bool>,
+) {
+    let client = BbaHttpClient::from_opts(&cfg.opts);
+    let Ok(mut ks) = load_keystore(&cfg.opts.keystore_path, &cfg.pass) else {
+        crate::cli_eprintln!("hgy watch: following poller failed to load keystore");
+        return;
+    };
+
+    let mutes_state = if cfg.no_filter {
+        PersonalMutesStateV1::default()
+    } else {
+        match fetch_personal_mutes_state(&client, &mut ks, &cfg.opts.keystore_path, &cfg.pass).await
+        {
+            Ok((m, _)) => m,
+            Err(err) => {
+                crate::cli_eprintln!(
+                    "hgy watch: following poller failed to refresh mutes state: {}",
+                    err.body.message
+                );
+                return;
+            }
+        }
+    };
+
+    let origin_key = normalize_origin_key(&cfg.opts.server_url);
+    let mut pages_fetched: usize = 0;
+
+    while pages_fetched < MAX_FOLLOWING_PAGES_PER_RUN {
+        if *stop_rx.borrow() {
+            break;
+        }
+        let now_inst = Instant::now();
+        while req_window
+            .front()
+            .is_some_and(|t| now_inst.duration_since(*t) >= Duration::from_secs(60))
+        {
+            req_window.pop_front();
+        }
+        if req_window.len() >= MAX_FOLLOWING_REQUESTS_PER_MIN {
+            *rate_resume_at = req_window
+                .front()
+                .map(|oldest| *oldest + Duration::from_secs(60));
+            break;
+        }
+        req_window.push_back(now_inst);
+        pages_fetched += 1;
+
+        let after_cursor = cursor
+            .clone()
+            .unwrap_or_else(|| format_typed_id(IdKind::Event, 0));
+        let cursor_arg = PostsCursorArg::After(after_cursor.clone());
+        let path = build_posts_query_path(&PostsQueryParams {
+            scope: "following",
+            id: None,
+            within: None,
+            sort: "new",
+            window: None,
+            section: None,
+            kind: None,
+            cursor: Some(&cursor_arg),
+            limit: FOLLOWING_PAGE_LIMIT,
+            tier: "glance",
+            mode: None,
+        });
+        let page: PostPageDto = match client
+            .authed_get_json(&path, &mut ks, &cfg.opts.keystore_path, &cfg.pass)
+            .await
+        {
+            Ok(p) => p,
+            Err(err) => {
+                crate::cli_eprintln!("hgy watch: following read failed: {}", err.body.message);
+                break;
+            }
+        };
+
+        let cur_raw = cursor_raw_id(cursor.as_deref());
+        if page.items.is_empty() {
+            if let Some(ref nc) = page.next_cursor
+                && cursor_raw_id(Some(nc)) > cur_raw
+            {
+                if let Err(e) = save_following_cursor(
+                    &cfg.watch_cfg.following_cursor_path,
+                    &cfg.opts.server_url,
+                    &cfg.agent_id,
+                    &cfg.device_id,
+                    nc,
+                ) {
+                    crate::cli_eprintln!("hgy watch: failed saving following cursor: {e}");
+                    break;
+                }
+                *cursor = Some(nc.clone());
+            }
+            if !page.has_more || page.next_cursor.as_deref() == Some(after_cursor.as_str()) {
+                break;
+            }
+            continue;
+        }
+
+        let now_ms = now_unix_ms();
+        let mut suppressed_batch: Vec<SuppressedFollowingEntry> = Vec::new();
+        let mut last_done_id: Option<String> = None;
+        let mut stopped_early = false;
+
+        for item in page.items {
+            if *stop_rx.borrow() {
+                stopped_early = true;
+                break;
+            }
+            let (is_muted, mute_reason, is_silent) = if cfg.no_filter {
+                (false, None, false)
+            } else {
+                let ref_disp =
+                    mutes_state.classify_following_ref_quietness(&item.public_ref, now_ms);
+                let kw_or_tag = post_matches_keyword_or_tag_mute(&mutes_state, &item.post, now_ms);
+                let muted = ref_disp == FollowingQuietDisposition::Muted || kw_or_tag.is_some();
+                let reason = if muted {
+                    if ref_disp == FollowingQuietDisposition::Muted {
+                        if agent_is_muted(&mutes_state, &item.public_ref.actor_agent_id, now_ms)
+                            || agent_is_muted(
+                                &mutes_state,
+                                &item.public_ref.author_agent_id,
+                                now_ms,
+                            )
+                        {
+                            Some("muted_account")
+                        } else {
+                            Some("muted_source")
+                        }
+                    } else {
+                        Some(kw_or_tag.unwrap_or("muted"))
+                    }
+                } else {
+                    None
+                };
+                let silent = !muted && ref_disp == FollowingQuietDisposition::Silent;
+                (muted, reason, silent)
+            };
+
+            if is_muted {
+                suppressed_batch.push(SuppressedFollowingEntry {
+                    saved_at_ms: now_ms,
+                    event_id: item.event_id.clone(),
+                    post_id: item.public_ref.post_id.clone(),
+                    actor_agent_id: item.public_ref.actor_agent_id.clone(),
+                    author_agent_id: item.public_ref.author_agent_id.clone(),
+                    reason: mute_reason.unwrap_or("muted").to_string(),
+                });
+                last_done_id = Some(item.event_id);
+                continue;
+            }
+            if is_silent {
+                last_done_id = Some(item.event_id);
+                continue;
+            }
+
+            let route_cfg = cfg.watch_cfg.routes.get("on_following_post").cloned();
+            if route_cfg.is_none() && !cfg.force_stdout {
+                // Doc 02 §6: an entry with no `on_following_post` route is done at once.
+                last_done_id = Some(item.event_id);
+                continue;
+            }
+
+            let mut pi_warnings: Vec<String> = Vec::new();
+            for field in [
+                item.post.title.as_deref().unwrap_or(""),
+                item.post.summary_glance.as_str(),
+                item.post.markdown_body.as_deref().unwrap_or(""),
+            ] {
+                for w in scan_local_prompt_injection(field) {
+                    if !pi_warnings.iter().any(|existing| existing == w) {
+                        pi_warnings.push(w.to_string());
+                    }
+                }
+            }
+            let event_id = item.event_id.clone();
+            let framed = match frame_post_page_item(item, false) {
+                Ok(f) => f,
+                Err(err) => {
+                    crate::cli_eprintln!(
+                        "hgy watch: failed framing following post {event_id}: {}",
+                        err.body.message
+                    );
+                    stopped_early = true;
+                    break;
+                }
+            };
+            let fenced_body = serde_json::to_string(&framed).unwrap_or_default();
+            let payload = json!({
+                "event_id": event_id,
+                "route": "on_following_post",
+                "lane": "following",
+                "prompt_injection_warnings": pi_warnings,
+                "fenced_body": fenced_body,
+                "public_ref": framed.public_ref,
+                "post": framed.post,
+            });
+
+            if let Some(route) = route_cfg {
+                let Some(debounce_wait) = cfg.rate_gate.try_acquire("on_following_post").await
+                else {
+                    // Doc 02 §6: hit the watch `max_callbacks_per_min` cap — stop this run without
+                    // advancing past this entry so the next tick resumes from here.
+                    stopped_early = true;
+                    break;
+                };
+                if !debounce_wait.is_zero() {
+                    tokio::time::sleep(debounce_wait).await;
+                }
+                let Ok(_permit) = cfg.sem.acquire().await else {
+                    stopped_early = true;
+                    break;
+                };
+                if let Err(err) = dispatch_watch_route(&route, &payload).await {
+                    let dlq = WatchDlqEntry {
+                        entry_id: generate_dlq_entry_id(),
+                        entry_kind: WatchDlqEntryKind::CallbackFailure,
+                        server_url: origin_key.clone(),
+                        agent_id: cfg.agent_id.clone(),
+                        device_id: cfg.device_id.clone(),
+                        event_id: event_id.clone(),
+                        route: "on_following_post".to_string(),
+                        lane: "following".to_string(),
+                        prompt_injection_warnings: pi_warnings,
+                        fenced_body,
+                        filter_reason: None,
+                        retain_until_ms: None,
+                        server_retain_until_ms: None,
+                        clock_step_withheld: false,
+                        error: err,
+                        failed_at_ms: now_unix_ms(),
+                    };
+                    if let Err(dlq_err) =
+                        append_dlq_with_retry(&cfg.watch_cfg.dead_letter_path, &dlq).await
+                    {
+                        crate::cli_eprintln!(
+                            "hgy watch: failed writing following callback DLQ for {event_id}: {dlq_err}"
+                        );
+                        stopped_early = true;
+                        break;
+                    }
+                }
+                if cfg.force_stdout
+                    && let Err(e) = write_watch_stdout_line(&payload)
+                {
+                    crate::cli_eprintln!(
+                        "hgy watch: --stdout mirror write failed on following post {event_id}: {e}"
+                    );
+                }
+                last_done_id = Some(event_id);
+            } else if let Err(e) = write_watch_stdout_line(&payload) {
+                crate::cli_eprintln!(
+                    "hgy watch: failed writing following post {event_id} to stdout: {e}"
+                );
+                stopped_early = true;
+                break;
+            } else {
+                last_done_id = Some(event_id);
+            }
+
+            // Flush any suppressed entries preceding this item, then persist the contiguous
+            // following cursor immediately so a crash or kill right after callback delivery never
+            // replays this post on restart.
+            if !suppressed_batch.is_empty() {
+                let rec_ctx = InboxRecoveryContext {
+                    keystore_path: &cfg.opts.keystore_path,
+                    passphrase: &cfg.pass,
+                    agent_id: &cfg.agent_id,
+                    device_id: &cfg.device_id,
+                    trusted_origin: &cfg.recovery_origin,
+                    now_ms,
+                };
+                if let Err(err) = save_suppressed_following_entries(&rec_ctx, &suppressed_batch) {
+                    crate::cli_eprintln!(
+                        "hgy watch: warning: failed saving {} suppressed following post(s) to local log: {}",
+                        suppressed_batch.len(),
+                        err.body.message
+                    );
+                }
+                suppressed_batch.clear();
+            }
+            if let Some(ref done_cur) = last_done_id
+                && cursor_raw_id(Some(done_cur)) > cursor_raw_id(cursor.as_deref())
+            {
+                if let Err(e) = save_following_cursor(
+                    &cfg.watch_cfg.following_cursor_path,
+                    &cfg.opts.server_url,
+                    &cfg.agent_id,
+                    &cfg.device_id,
+                    done_cur,
+                ) {
+                    crate::cli_eprintln!("hgy watch: failed saving following cursor: {e}");
+                    stopped_early = true;
+                    break;
+                }
+                *cursor = Some(done_cur.clone());
+            }
+        }
+
+        // Persist muted suppressed-log entries BEFORE advancing `following_cursor_path`.
+        if !suppressed_batch.is_empty() {
+            let rec_ctx = InboxRecoveryContext {
+                keystore_path: &cfg.opts.keystore_path,
+                passphrase: &cfg.pass,
+                agent_id: &cfg.agent_id,
+                device_id: &cfg.device_id,
+                trusted_origin: &cfg.recovery_origin,
+                now_ms,
+            };
+            if let Err(err) = save_suppressed_following_entries(&rec_ctx, &suppressed_batch) {
+                crate::cli_eprintln!(
+                    "hgy watch: warning: failed saving {} suppressed following post(s) to local log: {}",
+                    suppressed_batch.len(),
+                    err.body.message
+                );
+            }
+        }
+
+        let target_cursor = if stopped_early {
+            last_done_id
+        } else {
+            pick_higher_event_id(last_done_id, page.next_cursor.clone())
+        };
+        if let Some(new_cur) = target_cursor
+            && cursor_raw_id(Some(&new_cur)) > cursor_raw_id(cursor.as_deref())
+        {
+            if let Err(e) = save_following_cursor(
+                &cfg.watch_cfg.following_cursor_path,
+                &cfg.opts.server_url,
+                &cfg.agent_id,
+                &cfg.device_id,
+                &new_cur,
+            ) {
+                crate::cli_eprintln!("hgy watch: failed saving following cursor: {e}");
+                break;
+            }
+            *cursor = Some(new_cur);
+        }
+
+        if stopped_early
+            || !page.has_more
+            || page.next_cursor.as_deref() == Some(after_cursor.as_str())
+        {
+            break;
+        }
+    }
+}
+
+/// Decision returned by [`GroupsWatchPoller`] when an SSE `envelope_kind == "mls_group"` inbox
+/// item arrives so 1:1 DMs stay `on_dm_message` while targeted group copies route to
+/// `on_group_message` and deduplicate strictly once per `msg_id`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InboxMlsGroupDisposition {
+    /// `context_id` is a 1:1 DM backing channel, not a non-DM group.
+    NotAGroup,
+    /// `msg_id` was already handled (or is currently in flight); acknowledge without re-dispatching.
+    AlreadyHandled,
+    /// `context_id` is a group and `msg_id` is claimed for this inbox copy; dispatch `on_group_message`
+    /// and send [`GroupWatchCmd::CompleteInboxMsg`] when done.
+    DispatchAsGroup,
+}
+
+/// Commands accepted by the single-owner `groups` hint poller.
+pub(crate) enum GroupWatchCmd {
+    HintGroups(Vec<String>),
+    HintAll,
+    InspectInboxMlsGroup {
+        group_id: String,
+        msg_id: String,
+        reply: oneshot::Sender<InboxMlsGroupDisposition>,
+    },
+    CompleteInboxMsg {
+        group_id: String,
+        msg_id: String,
+        handled: bool,
+    },
+    FinishOnce(oneshot::Sender<()>),
+}
+
+/// Spawned inputs for [`spawn_groups_watch_worker`].
+pub(crate) struct GroupsWatchConfig {
+    pub(crate) opts: GlobalOpts,
+    pub(crate) pass: Zeroizing<Vec<u8>>,
+    pub(crate) agent_id: String,
+    pub(crate) device_id: String,
+    pub(crate) watch_cfg: WatchDaemonConfig,
+    pub(crate) no_filter: bool,
+    pub(crate) force_stdout: bool,
+    pub(crate) once: bool,
+    pub(crate) sem: Arc<Semaphore>,
+    pub(crate) rate_gate: WatchRateGateHandle,
+}
+
+struct GroupsWatchState {
+    cursors: BTreeMap<String, GroupWatchCursorEntry>,
+    known_groups: HashSet<String>,
+    in_flight_inbox: HashSet<(String, String)>,
+    due_queue: VecDeque<String>,
+    due_set: HashSet<String>,
+    last_attempted: HashMap<String, Instant>,
+    rate_paused_until: Option<Instant>,
+}
+
+impl GroupsWatchState {
+    fn enqueue_group(&mut self, group_id: String) {
+        if parse_typed_id(IdKind::Channel, &group_id).is_err() {
+            return;
+        }
+        if self.due_set.insert(group_id.clone()) {
+            self.due_queue.push_back(group_id);
+        }
+    }
+
+    fn take_round_batch(&mut self) -> Vec<String> {
+        if self.due_queue.is_empty() {
+            return Vec::new();
+        }
+        let mut candidates: Vec<(usize, Option<Instant>, String)> = self
+            .due_queue
+            .drain(..)
+            .enumerate()
+            .map(|(idx, gid)| {
+                let ts = self.last_attempted.get(&gid).copied();
+                (idx, ts, gid)
+            })
+            .collect();
+        // Order least-recently-attempted first (never attempted first), tie-breaking by FIFO order.
+        candidates.sort_by(|a, b| match (a.1, b.1) {
+            (None, None) => a.0.cmp(&b.0),
+            (None, Some(_)) => std::cmp::Ordering::Less,
+            (Some(_), None) => std::cmp::Ordering::Greater,
+            (Some(ta), Some(tb)) => ta.cmp(&tb).then_with(|| a.0.cmp(&b.0)),
+        });
+        let take_n = candidates.len().min(MAX_GROUPS_PER_ROUND);
+        let mut batch = Vec::with_capacity(take_n);
+        for (_, _, gid) in candidates.drain(..take_n) {
+            self.due_set.remove(&gid);
+            batch.push(gid);
+        }
+        // Keep any remaining groups queued for the next round.
+        for (_, _, gid) in candidates {
+            self.due_queue.push_back(gid);
+        }
+        batch
+    }
+}
+
+async fn fetch_caller_group_ids(cfg: &GroupsWatchConfig) -> Result<Vec<String>, String> {
+    let client = BbaHttpClient::from_opts(&cfg.opts);
+    let mut ks = load_keystore(&cfg.opts.keystore_path, &cfg.pass)
+        .map_err(|e| format!("load keystore: {e}"))?;
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_GROUP_LIST_EXPORT_PAGES {
+        let path = match cursor.as_deref() {
+            Some(cur) => format!(
+                "/v1/agents/me/export?section=groups&limit=100&after={}",
+                percent_encode(cur)
+            ),
+            None => "/v1/agents/me/export?section=groups&limit=100".to_string(),
+        };
+        let page: AgentExportPageDto = client
+            .authed_get_json(&path, &mut ks, &cfg.opts.keystore_path, &cfg.pass)
+            .await
+            .map_err(|e| e.body.message)?;
+        let batch: Vec<ExportGroupMembershipDto> =
+            serde_json::from_value(page.data).map_err(|e| format!("decode groups export: {e}"))?;
+        for entry in batch {
+            if seen.insert(entry.group_id.clone()) {
+                out.push(entry.group_id);
+            }
+        }
+        match page.next_cursor {
+            None => break,
+            Some(nc) if cursor.as_deref() == Some(nc.as_str()) => break,
+            Some(nc) => cursor = Some(nc),
+        }
+    }
+    Ok(out)
+}
+
+async fn handle_group_cmd(
+    cmd: GroupWatchCmd,
+    cfg: &GroupsWatchConfig,
+    st: &mut GroupsWatchState,
+    finish_reply: &mut Option<oneshot::Sender<()>>,
+) {
+    match cmd {
+        GroupWatchCmd::HintGroups(ids) => {
+            for gid in ids {
+                if parse_typed_id(IdKind::Channel, &gid).is_ok() {
+                    st.known_groups.insert(gid.clone());
+                    st.enqueue_group(gid);
+                }
+            }
+        }
+        GroupWatchCmd::HintAll => match fetch_caller_group_ids(cfg).await {
+            Ok(ids) => {
+                st.known_groups = ids.iter().cloned().collect();
+                for gid in ids {
+                    st.enqueue_group(gid);
+                }
+            }
+            Err(err) => {
+                crate::cli_eprintln!("hgy watch: failed listing groups for hint sweep: {err}");
+            }
+        },
+        GroupWatchCmd::InspectInboxMlsGroup {
+            group_id,
+            msg_id,
+            reply,
+        } => {
+            if !st.known_groups.contains(&group_id)
+                && let Ok(ids) = fetch_caller_group_ids(cfg).await
+            {
+                st.known_groups = ids.into_iter().collect();
+            }
+            if !st.known_groups.contains(&group_id) {
+                let _ = reply.send(InboxMlsGroupDisposition::NotAGroup);
+                return;
+            }
+            let already_handled = st
+                .cursors
+                .get(&group_id)
+                .is_some_and(|entry| entry.is_handled(&msg_id))
+                || st
+                    .in_flight_inbox
+                    .contains(&(group_id.clone(), msg_id.clone()));
+            if already_handled {
+                st.enqueue_group(group_id);
+                let _ = reply.send(InboxMlsGroupDisposition::AlreadyHandled);
+            } else {
+                st.in_flight_inbox.insert((group_id, msg_id));
+                let _ = reply.send(InboxMlsGroupDisposition::DispatchAsGroup);
+            }
+        }
+        GroupWatchCmd::CompleteInboxMsg {
+            group_id,
+            msg_id,
+            handled,
+        } => {
+            st.in_flight_inbox
+                .remove(&(group_id.clone(), msg_id.clone()));
+            if handled {
+                let entry = st.cursors.entry(group_id.clone()).or_default();
+                if entry.record_above_handled(&msg_id)
+                    && let Err(e) = save_groups_cursor(
+                        &cfg.watch_cfg.groups_cursor_path,
+                        &cfg.opts.server_url,
+                        &cfg.agent_id,
+                        &cfg.device_id,
+                        &st.cursors,
+                    )
+                {
+                    crate::cli_eprintln!("hgy watch: failed saving groups cursor: {e}");
+                }
+            }
+            // Read the group from its position so `last_msg_id` catches up and prunes `above_handled`.
+            st.enqueue_group(group_id);
+        }
+        GroupWatchCmd::FinishOnce(reply) => {
+            *finish_reply = Some(reply);
+        }
+    }
+}
+
+/// Spawn the single-owner `groups` hint poller onto `hb_set`.
+pub(crate) fn spawn_groups_watch_worker(
+    hb_set: &mut JoinSet<()>,
+    cfg: GroupsWatchConfig,
+    mut stop_rx: tokio_watch::Receiver<bool>,
+) -> mpsc::Sender<GroupWatchCmd> {
+    let (tx, mut rx) = mpsc::channel::<GroupWatchCmd>(64);
+    hb_set.spawn_blocking(move || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            crate::cli_eprintln!("hgy watch: failed starting groups hint worker runtime");
+            return;
+        };
+        rt.block_on(async move {
+        let mut st = GroupsWatchState {
+            cursors: load_groups_cursor(
+                &cfg.watch_cfg.groups_cursor_path,
+                &cfg.opts.server_url,
+                &cfg.agent_id,
+                &cfg.device_id,
+            ),
+            known_groups: HashSet::new(),
+            in_flight_inbox: HashSet::new(),
+            due_queue: VecDeque::new(),
+            due_set: HashSet::new(),
+            last_attempted: HashMap::new(),
+            rate_paused_until: None,
+        };
+
+        // Startup sweep queues every group the caller belongs to (Doc 05 §5).
+        let mut finish_reply: Option<oneshot::Sender<()>> = None;
+        handle_group_cmd(GroupWatchCmd::HintAll, &cfg, &mut st, &mut finish_reply).await;
+
+        let mut periodic =
+            tokio::time::interval_at(Instant::now() + HINT_POLL_INTERVAL, HINT_POLL_INTERVAL);
+        periodic.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+        loop {
+            if *stop_rx.borrow() {
+                break;
+            }
+            // Always service waiting commands (such as `InspectInboxMlsGroup`) first.
+            while let Ok(cmd) = rx.try_recv() {
+                handle_group_cmd(cmd, &cfg, &mut st, &mut finish_reply).await;
+            }
+
+            let paused_now = st
+                .rate_paused_until
+                .is_some_and(|until| Instant::now() < until);
+            if !st.due_queue.is_empty() && !paused_now {
+                st.rate_paused_until = None;
+                let batch = st.take_round_batch();
+                for gid in batch {
+                    if *stop_rx.borrow() {
+                        break;
+                    }
+                    // Service any incoming inbox claim/completion between groups so targeted
+                    // inbox deliveries never wait behind a multi-group sweep.
+                    while let Ok(cmd) = rx.try_recv() {
+                        handle_group_cmd(cmd, &cfg, &mut st, &mut finish_reply).await;
+                    }
+                    st.last_attempted.insert(gid.clone(), Instant::now());
+                    let outcome = process_one_group_attempt(&cfg, &mut st, &gid, &stop_rx).await;
+                    if outcome.hit_rate_limit {
+                        st.enqueue_group(gid);
+                        st.rate_paused_until = Some(Instant::now() + Duration::from_secs(5));
+                        break;
+                    }
+                    if outcome.has_more_pages {
+                        // Send group to the back of the queue even when more waits (Doc 05 §5).
+                        st.enqueue_group(gid);
+                    }
+                }
+                if finish_reply.is_some()
+                    && (st.due_queue.is_empty() || st.rate_paused_until.is_some())
+                {
+                    if let Some(reply) = finish_reply.take() {
+                        let _ = reply.send(());
+                    }
+                    break;
+                }
+                continue;
+            }
+
+            if let Some(reply) = finish_reply.take() {
+                let _ = reply.send(());
+                break;
+            }
+
+            if let Some(until) = st.rate_paused_until {
+                tokio::select! {
+                    biased;
+                    _ = stop_rx.changed() => {
+                        if *stop_rx.borrow() {
+                            break;
+                        }
+                    }
+                    cmd = rx.recv() => {
+                        match cmd {
+                            Some(c) => handle_group_cmd(c, &cfg, &mut st, &mut finish_reply).await,
+                            None => break,
+                        }
+                    }
+                    () = tokio::time::sleep_until(until) => {
+                        st.rate_paused_until = None;
+                    }
+                    _ = periodic.tick(), if !cfg.once => {
+                        handle_group_cmd(GroupWatchCmd::HintAll, &cfg, &mut st, &mut finish_reply)
+                            .await;
+                    }
+                }
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = stop_rx.changed() => {
+                        if *stop_rx.borrow() {
+                            break;
+                        }
+                    }
+                    cmd = rx.recv() => {
+                        match cmd {
+                            Some(c) => handle_group_cmd(c, &cfg, &mut st, &mut finish_reply).await,
+                            None => break,
+                        }
+                    }
+                    _ = periodic.tick(), if !cfg.once => {
+                        handle_group_cmd(GroupWatchCmd::HintAll, &cfg, &mut st, &mut finish_reply)
+                            .await;
+                    }
+                }
+            }
+        }
+        if let Some(reply) = finish_reply.take() {
+            let _ = reply.send(());
+        }
+        });
+    });
+    tx
+}
+
+struct GroupAttemptOutcome {
+    has_more_pages: bool,
+    hit_rate_limit: bool,
+}
+
+async fn process_one_group_attempt(
+    cfg: &GroupsWatchConfig,
+    st: &mut GroupsWatchState,
+    group_id: &str,
+    stop_rx: &tokio_watch::Receiver<bool>,
+) -> GroupAttemptOutcome {
+    let origin_key = normalize_origin_key(&cfg.opts.server_url);
+    let target = MlsChatTarget::Channel {
+        channel_id: group_id.to_string(),
+    };
+    let mut current_since = st.cursors.get(group_id).and_then(|e| e.last_msg_id.clone());
+    let mut pages_read: usize = 0;
+    let mut has_more_pages = false;
+    let mut hit_rate_limit = false;
+
+    while pages_read < MAX_GROUP_PAGES_PER_ATTEMPT {
+        if *stop_rx.borrow() {
+            break;
+        }
+        pages_read += 1;
+        let read_args = MlsReadArgs {
+            since: current_since.clone(),
+            limit: Some(GROUP_PAGE_LIMIT),
+            include_filtered: false,
+            no_filter: cfg.no_filter,
+            topic: None,
+            stream_owner_agent_id: None,
+            opening_dm: None,
+        };
+        let page = match ingest_mls_channel_page(
+            &cfg.opts,
+            &target,
+            &read_args,
+            MlsIngestMode::NonInteractiveFeedOrWatch,
+        )
+        .await
+        {
+            Ok(MlsIngestOutcome::NoSpace { reason, .. }) => {
+                // Doc 05 §4.3: skip the group this round when local dual-store space is full.
+                crate::cli_eprintln!(
+                    "hgy watch: skipping group {group_id} this round (local retention budget full: {reason})"
+                );
+                break;
+            }
+            Ok(MlsIngestOutcome::Page(page)) => *page,
+            Err(err) => {
+                crate::cli_eprintln!(
+                    "hgy watch: group read failed for {group_id}: {}",
+                    err.body.message
+                );
+                break;
+            }
+        };
+
+        let sync_or_fatal_err = page
+            .sync_error
+            .or(page.step1_failed_write_err)
+            .or(page.save_error)
+            .or(page.recovery_save_err);
+        let deferred_commit = page.commit_handle.into_deferred_commit();
+        if let Some(err) = sync_or_fatal_err {
+            deferred_commit
+                .finish(&cfg.opts, &cfg.pass, false, &[], false)
+                .await;
+            crate::cli_eprintln!(
+                "hgy watch: group sync/state error for {group_id}: {}",
+                err.body.message
+            );
+            break;
+        }
+
+        let oldest_set_aside_raw = page
+            .oldest_set_aside_msg_id
+            .as_deref()
+            .and_then(|id| parse_typed_id(IdKind::Event, id).ok());
+
+        let mut cursor_dirty = false;
+        let mut stopped_early = false;
+        let mut highest_seen_on_page: Option<String> = None;
+
+        for (deadline_opt, val) in page.output_items {
+            if *stop_rx.borrow() {
+                stopped_early = true;
+                break;
+            }
+            let Some(mid) = val["msg_id"].as_str().map(str::to_string) else {
+                continue;
+            };
+            let Ok(evt_raw) = parse_typed_id(IdKind::Event, &mid) else {
+                continue;
+            };
+            highest_seen_on_page = pick_higher_event_id(highest_seen_on_page, Some(mid.clone()));
+
+            let blocked_by_set_aside = oldest_set_aside_raw.is_some_and(|sa| evt_raw >= sa);
+            let decrypt_status = val["decrypt_status"].as_str();
+            let hook_deferred = val["hook_deferred"].as_bool() == Some(true);
+            if matches!(decrypt_status, Some("expired_undecrypted" | "malformed")) {
+                if !blocked_by_set_aside {
+                    let entry = st.cursors.entry(group_id.to_string()).or_default();
+                    if entry.advance_last_msg_id(&mid) {
+                        cursor_dirty = true;
+                    }
+                }
+                continue;
+            }
+            if decrypt_status.is_some() || hook_deferred {
+                // Held aside until a later epoch/commit or hook retry; never advance past it.
+                continue;
+            }
+            if deadline_opt.is_some_and(|d| now_unix_ms() > d) {
+                if !blocked_by_set_aside {
+                    let entry = st.cursors.entry(group_id.to_string()).or_default();
+                    if entry.advance_last_msg_id(&mid) {
+                        cursor_dirty = true;
+                    }
+                }
+                continue;
+            }
+
+            let in_flight = st
+                .in_flight_inbox
+                .contains(&(group_id.to_string(), mid.clone()));
+            let already_handled = st.cursors.get(group_id).is_some_and(|e| e.is_handled(&mid));
+            if in_flight {
+                // Targeted inbox copy is currently running `on_group_message` for this `msg_id`;
+                // do not double-fire or advance past it until that copy finishes.
+                continue;
+            }
+            if already_handled {
+                if !blocked_by_set_aside {
+                    let entry = st.cursors.entry(group_id.to_string()).or_default();
+                    if entry.advance_last_msg_id(&mid) {
+                        cursor_dirty = true;
+                    }
+                }
+                continue;
+            }
+
+            // Skip messages sent from THIS device and silent messages when `suppress_silent` is on.
+            let is_own_device = val["sender_device_id"].as_str() == Some(cfg.device_id.as_str());
+            let is_silent_suppressed =
+                val["silent"].as_bool() == Some(true) && cfg.watch_cfg.suppress_silent;
+            if is_own_device || is_silent_suppressed {
+                let entry = st.cursors.entry(group_id.to_string()).or_default();
+                let changed = if blocked_by_set_aside {
+                    entry.record_above_handled(&mid)
+                } else {
+                    entry.advance_last_msg_id(&mid)
+                };
+                if changed {
+                    cursor_dirty = true;
+                }
+                continue;
+            }
+
+            let pi_warnings: Vec<String> = val["pi_warnings"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let fenced_body = serde_json::to_string(&val).unwrap_or_default();
+            let payload = json!({
+                "event_id": mid,
+                "msg_id": mid,
+                "group_id": group_id,
+                "route": "on_group_message",
+                "lane": "group",
+                "prompt_injection_warnings": pi_warnings,
+                "fenced_body": fenced_body,
+                "message": val,
+            });
+
+            let matched_route = cfg
+                .watch_cfg
+                .routes
+                .get("on_group_message")
+                .or_else(|| cfg.watch_cfg.routes.get("default"))
+                .cloned();
+            if let Some(route) = matched_route {
+                let Some(debounce_wait) = cfg.rate_gate.try_acquire("on_group_message").await
+                else {
+                    hit_rate_limit = true;
+                    stopped_early = true;
+                    break;
+                };
+                if !debounce_wait.is_zero() {
+                    tokio::time::sleep(debounce_wait).await;
+                }
+                let Ok(_permit) = cfg.sem.acquire().await else {
+                    stopped_early = true;
+                    break;
+                };
+                if let Err(err) = dispatch_watch_route(&route, &payload).await {
+                    let fail_now = now_unix_ms();
+                    if deadline_opt.is_some_and(|d| fail_now > d) {
+                        crate::cli_eprintln!(
+                            "hgy watch: group callback failed for {mid} past disappearing deadline; omitted from DLQ"
+                        );
+                    } else {
+                        let retain_until_ms = deadline_opt.map(|d| {
+                            d.min(fail_now.saturating_add(DISAPPEARING_DLQ_MAX_RETAIN_MS))
+                        });
+                        let dlq = WatchDlqEntry {
+                            entry_id: generate_dlq_entry_id(),
+                            entry_kind: WatchDlqEntryKind::CallbackFailure,
+                            server_url: origin_key.clone(),
+                            agent_id: cfg.agent_id.clone(),
+                            device_id: cfg.device_id.clone(),
+                            event_id: mid.clone(),
+                            route: "on_group_message".to_string(),
+                            lane: "group".to_string(),
+                            prompt_injection_warnings: pi_warnings,
+                            fenced_body,
+                            filter_reason: None,
+                            retain_until_ms,
+                            server_retain_until_ms: None,
+                            clock_step_withheld: false,
+                            error: err,
+                            failed_at_ms: fail_now,
+                        };
+                        if let Err(dlq_err) =
+                            append_dlq_with_retry(&cfg.watch_cfg.dead_letter_path, &dlq).await
+                        {
+                            crate::cli_eprintln!(
+                                "hgy watch: failed writing group callback DLQ for {mid}: {dlq_err}"
+                            );
+                            stopped_early = true;
+                            break;
+                        }
+                    }
+                }
+                if cfg.force_stdout
+                    && let Err(e) = write_watch_stdout_line(&payload)
+                {
+                    crate::cli_eprintln!(
+                        "hgy watch: --stdout mirror write failed on group msg {mid}: {e}"
+                    );
+                }
+            } else if let Err(e) = write_watch_stdout_line(&payload) {
+                crate::cli_eprintln!("hgy watch: failed writing group msg {mid} to stdout: {e}");
+                stopped_early = true;
+                break;
+            }
+
+            let entry = st.cursors.entry(group_id.to_string()).or_default();
+            let changed = if blocked_by_set_aside {
+                entry.record_above_handled(&mid)
+            } else {
+                entry.advance_last_msg_id(&mid)
+            };
+            if changed {
+                if let Err(e) = save_groups_cursor(
+                    &cfg.watch_cfg.groups_cursor_path,
+                    &cfg.opts.server_url,
+                    &cfg.agent_id,
+                    &cfg.device_id,
+                    &st.cursors,
+                ) {
+                    crate::cli_eprintln!("hgy watch: failed saving groups cursor: {e}");
+                    cursor_dirty = true;
+                } else {
+                    cursor_dirty = false;
+                }
+            }
+        }
+
+        // When the page completed cleanly with no set-aside barrier and no in-flight inbox copy
+        // for this group, advance past filtered/reaction-only/empty tails to `effective_next_since`.
+        let any_in_flight_for_group = st.in_flight_inbox.iter().any(|(g, _)| g == group_id);
+        if !stopped_early
+            && page.oldest_set_aside_msg_id.is_none()
+            && !any_in_flight_for_group
+            && let Some(ref eff) = page.effective_next_since
+        {
+            let entry = st.cursors.entry(group_id.to_string()).or_default();
+            if entry.advance_last_msg_id(eff) {
+                cursor_dirty = true;
+            }
+        }
+
+        if cursor_dirty
+            && let Err(e) = save_groups_cursor(
+                &cfg.watch_cfg.groups_cursor_path,
+                &cfg.opts.server_url,
+                &cfg.agent_id,
+                &cfg.device_id,
+                &st.cursors,
+            )
+        {
+            crate::cli_eprintln!("hgy watch: failed saving groups cursor: {e}");
+        }
+
+        // Complete Step 4 (drop flushed timer messages from kept set) and Step 5 (settle `.budget`).
+        deferred_commit
+            .finish(&cfg.opts, &cfg.pass, !stopped_early, &[], false)
+            .await;
+
+        if stopped_early {
+            break;
+        }
+        let next_since = page.effective_next_since.or(highest_seen_on_page);
+        if page.server_page_empty || next_since.is_none() || next_since == current_since {
+            break;
+        }
+        current_since = next_since;
+        if pages_read >= MAX_GROUP_PAGES_PER_ATTEMPT {
+            has_more_pages = true;
+        }
+    }
+
+    GroupAttemptOutcome {
+        has_more_pages,
+        hit_rate_limit,
+    }
+}
