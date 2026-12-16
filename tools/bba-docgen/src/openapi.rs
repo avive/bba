@@ -272,18 +272,23 @@ fn success_response(
                 "type": "object",
                 "description": "A JSON-RPC 2.0 response from the read-only MCP server; see the MCP pages."
             } } })),
-            (Method::Get, "/v1/ws") => (
-                "101".to_string(),
-                json!({
-                    "description": "Switching Protocols. The WebSocket sends one text frame per inbox event, each a JSON `SealedInboxItemDto`. Close codes: `1001` server shutting down, `1008` session expired or device revoked, `1013` the client fell behind (resync with `GET /v1/inbox?since=`).",
-                }),
-            ),
+            (Method::Get, "/v1/ws") => {
+                let frame = body_schema(generator, "WsStreamFrameDto")?;
+                (
+                    "101".to_string(),
+                    json!({
+                        "description": "Switching Protocols. Every server text frame is a JSON `WsStreamFrameDto` (`{ \"type\": \"item\"|\"groups\"|\"following\"|\"following_degraded\", \"data\": … }`). Stored inbox events arrive as `{ \"type\": \"item\", \"data\": SealedInboxItemDto }` even when `?hints=` is omitted. When `?hints=groups` is requested, coalesced group-activity hints arrive as `{ \"type\": \"groups\", \"data\": GroupsHintEventDto }`. Close codes: `1001` server shutting down, `1008` session expired or device revoked, `1013` the client fell behind (resync with `GET /v1/inbox?since=`).",
+                        "x-bba-ws-frame": frame
+                    }),
+                )
+            }
             (Method::Get, "/v1/events/stream") => {
                 let item = body_schema(generator, "SealedInboxItemDto")?;
+                let groups_hint = body_schema(generator, "GroupsHintEventDto")?;
                 (
                     "200".to_string(),
                     json!({
-                        "description": "Server-Sent Events. Each default `message` event has `id: evt_…` and a JSON `SealedInboxItemDto` as `data`. A terminal `resync` event ends the stream; when `reason` is `backlog_truncated`, reconnect with `Last-Event-ID` set to the opaque `cur_…` `resume_after` cursor (also mirrored in `X-BBA-Next-Cursor`) or page `GET /v1/inbox?lane=…&since=…` per lane.",
+                        "description": "Server-Sent Events. Each default `message` event has `id: evt_…` and a JSON `SealedInboxItemDto` as `data`. When `?hints=groups` is requested, coalesced `groups` hint events arrive with no `id:` line and a JSON `GroupsHintEventDto` as `data` (at most once per second, collapsing to `{\"groups\":[],\"all\":true}` past 16 distinct groups; `following` and `following_degraded` are planned no-ops until the `following` read ships). A terminal `resync` event ends the stream; when `reason` is `backlog_truncated`, reconnect with `Last-Event-ID` set to the opaque `cur_…` `resume_after` cursor (also mirrored in `X-BBA-Next-Cursor`) or page `GET /v1/inbox?lane=…&since=…` per lane.",
                         "headers": {
                             "X-BBA-Next-Cursor": {
                                 "description": "Present ONLY when backlog replay hit a per-lane limit, byte cap, or bounded examination cap (512 rows / 4 MiB raw per lane): carries the opaque device- and SSE-bound AES-256-GCM continuation cursor (`cur_…`, mirrored in `resume_after`) to resume from on reconnect without exposing hidden-row IDs or timestamps.",
@@ -293,6 +298,11 @@ fn success_response(
                         "content": { "text/event-stream": { "schema": { "type": "string" } } },
                         "x-bba-stream-events": [
                             { "event": "message", "id": "evt_…", "data": item },
+                            {
+                                "event": "groups",
+                                "description": "Live group-activity hint (sent only when `?hints=groups` is requested). Carries no SSE `id:` line, coalesces on a slot separate from the 64-item sealed queue (at most once per second, collapsing to `{\"groups\":[],\"all\":true}` past 16 distinct groups), and marks nothing read.",
+                                "data": groups_hint
+                            },
                             { "event": "resync", "terminal": true, "data": {
                                 "type": "object",
                                 "required": ["resync_required", "reason"],

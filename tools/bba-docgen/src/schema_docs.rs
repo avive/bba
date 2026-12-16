@@ -255,6 +255,13 @@ impl SchemaDocs {
             "Server text frame of `GET /v1/ws` ([WebSocket stream](/api/streams/websocket/))"
                 .into(),
         );
+        used_by
+            .entry("GroupsHintEventDto".into())
+            .or_default()
+            .push(
+            "Event `groups` of `GET /v1/events/stream` ([Server-Sent Events](/api/streams/sse/))"
+                .into(),
+        );
         for r in live_routes() {
             if let Some((name, f, _)) = r.request.and_then(lookup) {
                 f(&mut req);
