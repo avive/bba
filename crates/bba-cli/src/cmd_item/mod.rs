@@ -1564,7 +1564,39 @@ fn parse_item_deliver_args(
     })
 }
 
-/// Locate a buyer's sale record via `GET /v1/items/{id}/purchases?state=all`.
+/// Defensive pagination ceiling across unbounded item history scans (`10_000` pages × 100 rows =
+/// 1,000,000 rows) so large buyer/seller histories never hide older rows past 2,000 while a
+/// misbehaving server cannot loop forever.
+pub(super) const MAX_ITEM_SCAN_PAGES: usize = 10_000;
+
+/// Advance a cursor-paginated item scan, failing closed (`SERVICE_UNAVAILABLE`) when the server
+/// reports `has_more: true` without a new non-empty cursor or repeats a previously seen cursor.
+pub(super) fn advance_item_scan_cursor(
+    seen_cursors: &mut std::collections::HashSet<String>,
+    has_more: bool,
+    next_cursor: Option<String>,
+    endpoint: &str,
+) -> Result<Option<String>, CliError> {
+    if !has_more {
+        return Ok(None);
+    }
+    let Some(cur) = next_cursor.filter(|s| !s.is_empty()) else {
+        return Err(CliError::local(
+            ErrorCode::ServiceUnavailable,
+            format!("{endpoint} reported has_more without a pagination cursor"),
+        ));
+    };
+    if !seen_cursors.insert(cur.clone()) {
+        return Err(CliError::local(
+            ErrorCode::ServiceUnavailable,
+            format!("{endpoint} repeated pagination cursor `{cur}`; aborting scan"),
+        ));
+    }
+    Ok(Some(cur))
+}
+
+/// Locate a buyer's sale record via `GET /v1/items/{id}/purchases?state=all`, paging through all
+/// pages until the buyer is found or `has_more` is false.
 async fn find_sale_for_buyer(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -1574,7 +1606,8 @@ async fn find_sale_for_buyer(
     buyer_agent_id: &str,
 ) -> Result<Option<ItemSaleDto>, CliError> {
     let mut after: Option<String> = None;
-    for _ in 0..20 {
+    let mut seen_cursors = std::collections::HashSet::new();
+    for _ in 0..MAX_ITEM_SCAN_PAGES {
         let path = match after.as_deref() {
             Some(cur) => format!(
                 "/v1/items/{}/purchases?state=all&after={}&limit=100",
@@ -1594,15 +1627,22 @@ async fn find_sale_for_buyer(
         {
             return Ok(Some(sale));
         }
-        if !page.has_more {
-            break;
-        }
-        after = page.next_cursor;
+        after = advance_item_scan_cursor(
+            &mut seen_cursors,
+            page.has_more,
+            page.next_cursor,
+            "/v1/items/{id}/purchases",
+        )?;
         if after.is_none() {
-            break;
+            return Ok(None);
         }
     }
-    Ok(None)
+    Err(CliError::local(
+        ErrorCode::ServiceUnavailable,
+        format!(
+            "/v1/items/{item_id}/purchases exceeded {MAX_ITEM_SCAN_PAGES}-page scan ceiling while searching for {buyer_agent_id}"
+        ),
+    ))
 }
 
 /// Parse and locally validate `hgy item refund` flags (including trailing global flags) before

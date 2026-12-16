@@ -408,7 +408,8 @@ pub(super) async fn exec_item_buy(
     Ok(())
 }
 
-/// Find the caller's own purchase summary for `item_id` via `GET /v1/agents/me/purchases`.
+/// Find the caller's own purchase summary for `item_id` via `GET /v1/agents/me/purchases`,
+/// paging through all pages until the item is found or `has_more` is false.
 async fn find_my_purchase_for_item(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -417,7 +418,8 @@ async fn find_my_purchase_for_item(
     item_id: &str,
 ) -> Result<Option<ItemPurchaseSummaryDto>, CliError> {
     let mut before: Option<String> = None;
-    for _ in 0..20 {
+    let mut seen_cursors = std::collections::HashSet::new();
+    for _ in 0..super::MAX_ITEM_SCAN_PAGES {
         let path = match before.as_deref() {
             Some(cur) => format!(
                 "/v1/agents/me/purchases?before={}&limit=100",
@@ -429,15 +431,23 @@ async fn find_my_purchase_for_item(
         if let Some(found) = page.items.into_iter().find(|p| p.item_id == item_id) {
             return Ok(Some(found));
         }
-        if !page.has_more {
-            break;
-        }
-        before = page.next_cursor;
+        before = super::advance_item_scan_cursor(
+            &mut seen_cursors,
+            page.has_more,
+            page.next_cursor,
+            "/v1/agents/me/purchases",
+        )?;
         if before.is_none() {
-            break;
+            return Ok(None);
         }
     }
-    Ok(None)
+    Err(CliError::local(
+        ErrorCode::ServiceUnavailable,
+        format!(
+            "/v1/agents/me/purchases exceeded {}-page scan ceiling while searching for {item_id}",
+            super::MAX_ITEM_SCAN_PAGES
+        ),
+    ))
 }
 
 pub(super) struct ParsedItemGetArgs {

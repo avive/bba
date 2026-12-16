@@ -522,10 +522,13 @@ pub(crate) async fn run_cli_item_deliver(
         allowed_buyers = Some(set);
     }
 
-    // Collect all owed rows for this item (scanning `GET /v1/agents/me/owed-deliveries`).
+    // Collect all owed rows for this item (paging through `GET /v1/agents/me/owed-deliveries`
+    // until `has_more` is false).
     let mut matching_rows: Vec<OwedDeliveryDto> = Vec::new();
     let mut after: Option<String> = None;
-    for _ in 0..20 {
+    let mut seen_cursors = HashSet::new();
+    let mut finished_scan = false;
+    for _ in 0..super::MAX_ITEM_SCAN_PAGES {
         let path = match after.as_deref() {
             Some(cur) => format!(
                 "/v1/agents/me/owed-deliveries?after={}&limit=100",
@@ -547,13 +550,25 @@ pub(crate) async fn run_cli_item_deliver(
             }
             matching_rows.push(row);
         }
-        if !page.has_more {
-            break;
-        }
-        after = page.next_cursor;
+        after = super::advance_item_scan_cursor(
+            &mut seen_cursors,
+            page.has_more,
+            page.next_cursor,
+            "/v1/agents/me/owed-deliveries",
+        )?;
         if after.is_none() {
+            finished_scan = true;
             break;
         }
+    }
+    if !finished_scan {
+        return Err(CliError::local(
+            ErrorCode::ServiceUnavailable,
+            format!(
+                "/v1/agents/me/owed-deliveries exceeded {}-page scan ceiling while collecting owed buyers for {canonical_item}",
+                super::MAX_ITEM_SCAN_PAGES
+            ),
+        ));
     }
 
     let (item_keys, _) = fetch_item_keys_slot(client, ks, &opts.keystore_path, pass).await?;

@@ -271,7 +271,8 @@ pub(crate) async fn fetch_all_seller_own_items(
     Ok(items)
 }
 
-/// Fetch all item IDs currently owing a delivery to any buyer (bounded to 10 pages = 1,000 rows).
+/// Fetch all item IDs currently owing a delivery to any buyer, paging through all pages so slot
+/// pruning never drops the encryption key of an item with pending deliveries past row 1,000.
 async fn fetch_owed_item_ids(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -280,7 +281,8 @@ async fn fetch_owed_item_ids(
 ) -> Result<HashSet<String>, CliError> {
     let mut owed_items = HashSet::new();
     let mut after: Option<String> = None;
-    for _ in 0..10 {
+    let mut seen_cursors = HashSet::new();
+    for _ in 0..super::MAX_ITEM_SCAN_PAGES {
         let path = match after.as_deref() {
             Some(cur) => format!(
                 "/v1/agents/me/owed-deliveries?after={}&limit=100",
@@ -293,15 +295,23 @@ async fn fetch_owed_item_ids(
         for row in &page.items {
             owed_items.insert(row.item_id.clone());
         }
-        if !page.has_more {
-            break;
-        }
-        after = page.next_cursor;
+        after = super::advance_item_scan_cursor(
+            &mut seen_cursors,
+            page.has_more,
+            page.next_cursor,
+            "/v1/agents/me/owed-deliveries",
+        )?;
         if after.is_none() {
-            break;
+            return Ok(owed_items);
         }
     }
-    Ok(owed_items)
+    Err(CliError::local(
+        ErrorCode::ServiceUnavailable,
+        format!(
+            "/v1/agents/me/owed-deliveries exceeded {}-page scan ceiling while checking owed deliveries",
+            super::MAX_ITEM_SCAN_PAGES
+        ),
+    ))
 }
 
 /// Prune `item_keys` per Design Doc 06 §4 *Slot pruning*:
