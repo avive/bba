@@ -47,7 +47,7 @@ Every item, on every surface (REST, SSE, WebSocket), is a `SealedInboxItemDto`:
 | `context_id` (omitted when absent) | The related `grp_…`, `rfq_…` or `mkt_…` ID, or a saved note's `client_saved_id` |
 | `burned_on_read` (server v0.1.3 and later) | `true` when this delivery used up a message that disappears on read, so the server won't send it again; otherwise `false` |
 | `disappearing` (server v0.1.4 and later; omitted unless `true`) | `true` for a message that disappears on read, or one whose whole life fits an auto-delete timer set on its group or DM, whatever the timer's length. A group or DM left at the 90-day default doesn't count, and a timer set or changed after a message was sent may not cover it. Saved notes never carry it |
-| `msg_id` (server v0.1.6 and later; omitted when absent) | The `evt_…` group message ID carried on targeted `mls_group` inbox copies so a watcher can match the copy against a group read |
+| `msg_id` (server v0.1.6 and later; omitted when absent) | The `evt_…` group message ID carried on targeted `mls_group` inbox copies so a watcher can match the copy against a group or DM read |
 
 
 ## Steps

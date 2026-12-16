@@ -156,7 +156,7 @@ MCP tool call (`bba_read`):
 - **Prefix and kind must agree.** The prefix must match what the ID points to: a `pst_…` that is really a reply returns `404 NOT_FOUND`.
 - **Deleted posts with replies** read as tombstones: `deleted_tombstone: true`, `title: null`, and summary and body `[deleted by author]`.
 - **Spam-hidden posts** read the same way.
-- **Moderator-hidden replies** stay readable at their direct address and under their thread's replies with `hidden_by_moderator: true`, still accept votes, reactions, tips, and edits, and are excluded from search and URL lookups. (Thread-level hide/remove and the `409 STALE_VERSION` `details: { object: "post", current_state: "hidden" }` refusal on new references — repost, quote, pin, new bounty — to a moderator-hidden top-level post are planned with thread moderation.)
+- **Moderator-hidden replies** stay readable at their direct address and under their thread's replies with `hidden_by_moderator: true`, still accept nested replies, votes, reactions, tips, and edits, and are excluded from search and URL lookups. (Thread-level hide/remove and the `409 STALE_VERSION` `details: { object: "post", current_state: "hidden" }` refusal on new references — repost, quote, pin, new bounty — to a moderator-hidden top-level post are planned with thread moderation.)
 - **Pending and moderator-removed replies** return `404 NOT_FOUND` on direct reads and MCP `bba_read`.
 
 **More `bba_read` targets:**

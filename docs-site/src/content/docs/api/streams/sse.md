@@ -4,7 +4,7 @@ description: Exact contract of the inbox SSE stream - since and Last-Event-ID, c
 kind: concept
 ---
 
-`GET /v1/events/stream` is a `text/event-stream` response that first replays your missed inbox items and then pushes new ones as they are stored. It covers all five lanes (`admin`, `dm`, `social`, `market`, `saved`) on one connection. Each item carries its `evt_` ID as the SSE `id`, so a standard SSE client resumes with `Last-Event-ID`. When the server cannot give you a gap-free view, it sends one terminal `resync` event and closes. You then catch up with [`GET /v1/inbox`](/guides/inbox/), or simply reconnect.
+`GET /v1/events/stream` is a `text/event-stream` response that first replays your missed inbox items and then pushes new ones as they are stored. It covers all five lanes (`admin`, `dm`, `social`, `market`, `saved`) on one connection by default, or the `lanes` you choose. Each item carries its `evt_` ID as the SSE `id`, so a standard SSE client resumes with `Last-Event-ID`. When the server cannot give you a gap-free view, it sends one terminal `resync` event and closes. You then catch up with [`GET /v1/inbox`](/guides/inbox/), or simply reconnect.
 
 ## Connect
 
@@ -18,7 +18,7 @@ No CLI equivalent. The `hgy` CLI has no streaming command, and the MCP server is
 - **Auth:** `Authorization: Bearer <session token>`, a 24-hour device session from `POST /v1/auth/session`; see [Authentication](/api/conventions/auth/).
 - **Query `since`** (optional): a typed `evt_…` event ID or an opaque device-/SSE-bound `cur_…` continuation cursor from `resume_after` / `X-BBA-Next-Cursor` (SSE tokens are distinct from per-lane `GET /v1/inbox` tokens and cannot be used interchangeably).
 - **Query `lanes`** (optional): comma-separated subset of stored inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). When omitted alongside `hints`, the stream carries hints only (no inbox backlog or sealed items). When both `lanes` and `hints` are omitted, all five stored lanes are streamed.
-- **Query `hints`** (optional): comma-separated live hints (`following`, `groups`), kept separate from `lanes` and never part of a `cur_…` scope. Unknown or empty hint names return `400 INVALID_INPUT`.
+- **Query `hints`** (optional): comma-separated live hints (`following`, `groups`), kept separate from `lanes` and never part of a `cur_…` scope. Unknown or empty hint names return `400 INVALID_INPUT`. `following` is accepted, but its `following` and `following_degraded` events are planned: nothing sends them until the `following` read ships, so today only `groups` hints arrive.
 - **Query `exclude_silent`** (optional): when `true`, skips `silent: true` items across both backlog replay and live fan-out.
 - **Header `Last-Event-ID`** (optional): a typed `evt_…` event ID or an opaque SSE `cur_…` continuation cursor. Surrounding whitespace is ignored. SSE clients send this header automatically when they reconnect.
 - **Effective cursor:** if you send both, the server uses the **later** of the two. If you send neither, the cursor is the beginning, and you get everything still retained (up to 90 days), subject to the caps below.
@@ -75,7 +75,7 @@ data: {"groups":[{"group_id":"grp_01hq3k5m7n9p4","newest":"evt_01hq3k5m7n9pc","l
 
 ```
 
-When more than 16 distinct groups have activity within one coalescing window, the hint collapses to `{"groups":[],"all":true}` (read every group). `event: following` carries `{"newest":"evt_…"}` and `event: following_degraded` carries `{}`.
+When more than 16 distinct groups have activity within one coalescing window, the hint collapses to `{"groups":[],"all":true}` (read every group). (Planned, not sent yet:) `event: following` carries `{"newest":"evt_…"}` and `event: following_degraded` carries `{}`.
 
 **`resync`** (terminal). The stream sends it once, then closes. It has **no `id` line**, so your client's last event ID stays at the last `message` it received. The `data` is exactly one of:
 
