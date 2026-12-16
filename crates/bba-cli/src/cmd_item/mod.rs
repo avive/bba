@@ -30,7 +30,7 @@ use crate::cmd_item::keys_slot::{
     recover_pending_staging_with_match,
 };
 use crate::cmd_item::staging::{
-    ItemsStagingFileV1, StagedCreateFields, StagedItemCreate, build_signed_create_item_bytes,
+    ItemsStagingFileV1, StagedCreateFields, StagedItemCreate, build_signed_create_item_json,
     compute_create_input_fingerprint, fresh_item_idempotency_key, fresh_item_nonce,
     hex_encode_lower, load_items_staging, save_items_staging,
 };
@@ -690,7 +690,7 @@ async fn exec_item_create(
         key_commitment_hex: key_commitment_hex.clone(),
     };
     let created_at_ms = now_unix_ms();
-    let request_body = build_signed_create_item_bytes(ks, &create_fields, created_at_ms)?;
+    let request_body_json = build_signed_create_item_json(ks, &create_fields, created_at_ms)?;
     let idempotency_key = fresh_item_idempotency_key()?;
 
     // Design Doc 06 §4 *Staging*: write staging record to `items-staging.enc` BEFORE sending
@@ -711,8 +711,7 @@ async fn exec_item_create(
         key_commitment_hex: key_commitment_hex.clone(),
         item_key_b64: item_key_b64.to_string(),
         idempotency_key: idempotency_key.clone(),
-        request_body: request_body.clone(),
-        create_fields,
+        request_body_json: request_body_json.clone(),
         created_at_ms,
         last_signed_at_ms: created_at_ms,
         item_id: None,
@@ -748,7 +747,7 @@ async fn exec_item_create(
     let (created, _): (ItemDto, _) = match client
         .authed_post_raw_json_bytes_with_headers_and_response(
             "/v1/items",
-            &request_body,
+            request_body_json.as_bytes(),
             &headers,
             ks,
             &opts.keystore_path,

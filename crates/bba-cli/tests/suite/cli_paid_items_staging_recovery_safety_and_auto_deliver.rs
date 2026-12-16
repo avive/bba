@@ -774,53 +774,39 @@ async fn paid_item_staging_crash_recovery_commitment_idempotency_resign_and_fore
     mock.query(move |st| st.seller_keys = Some(seller_keys_dto))
         .await?;
 
-    let write_staging =
-        |origin: &str, idem: &str, req_bytes: &[u8], signed_at: u64| -> TestResult {
-            let doc = json!({
-                "schema_version": 1,
+    let write_staging = |origin: &str, idem: &str, req_json: &str, signed_at: u64| -> TestResult {
+        let doc = json!({
+            "schema_version": 1,
+            "agent_id": seller_id,
+            "device_id": seller_dev,
+            "trusted_origin": origin,
+            "pending_creates": [{
                 "agent_id": seller_id,
-                "device_id": seller_dev,
-                "trusted_origin": origin,
-                "pending_creates": [{
-                    "agent_id": seller_id,
-                    "origin": origin,
-                    "key_commitment_hex": commit_hex,
-                    "item_key_b64": b64_encode(&item_key),
-                    "idempotency_key": idem,
-                    "request_body": req_bytes,
-                    "create_fields": {
-                        "title": "Staged",
-                        "description": "Staged desc",
-                        "tags": [],
-                        "format": "plain",
-                        "price_cents": 500,
-                        "asset": "USDC-BASE",
-                        "deliver_within_hours": 72,
-                        "content_salt_b64": b64_encode(&salt),
-                        "content_b64": b64_encode(&blob),
-                        "content_sha384_hex": sha_hex,
-                        "key_commitment_hex": commit_hex,
-                    },
-                    "created_at_ms": now_ms(),
-                    "last_signed_at_ms": signed_at,
-                }],
-                "pending_received": [],
-            });
-            let sealed = seal_mls_state(pass.as_bytes(), &serde_json::to_vec(&doc)?)?;
-            write_mode(
-                &dir.join("items-staging.enc"),
-                &serde_json::to_vec(&sealed)?,
-                0o600,
-            )?;
-            Ok(())
-        };
+                "origin": origin,
+                "key_commitment_hex": commit_hex,
+                "item_key_b64": b64_encode(&item_key),
+                "idempotency_key": idem,
+                "request_body_json": req_json,
+                "created_at_ms": now_ms(),
+                "last_signed_at_ms": signed_at,
+            }],
+            "pending_received": [],
+        });
+        let sealed = seal_mls_state(pass.as_bytes(), &serde_json::to_vec(&doc)?)?;
+        write_mode(
+            &dir.join("items-staging.enc"),
+            &serde_json::to_vec(&sealed)?,
+            0o600,
+        )?;
+        Ok(())
+    };
 
     // Case A: item already exists on server as Withdrawn -> found via ?commitment=, zero POSTs.
     mock.query(|st| st.mode = 0).await?;
     write_staging(
         &server_url,
         "idem-existing-1",
-        b"{\"stored\":true}",
+        "{\"stored\":true}",
         now_ms(),
     )?;
     let out_a = run_hgy(
@@ -851,8 +837,8 @@ async fn paid_item_staging_crash_recovery_commitment_idempotency_resign_and_fore
 
     // Case B: 404 on ?commitment= -> re-sends exact stored bytes with exact same Idempotency-Key.
     mock.query(|st| st.mode = 1).await?;
-    let exact_bytes = b"{\"exact\":\"payload-bytes\"}";
-    write_staging(&server_url, "idem-replay-42", exact_bytes, now_ms())?;
+    let exact_json = "{\"exact\":\"payload-bytes\"}";
+    write_staging(&server_url, "idem-replay-42", exact_json, now_ms())?;
     let out_b = run_hgy(
         &dir,
         &server_url,
@@ -870,7 +856,7 @@ async fn paid_item_staging_crash_recovery_commitment_idempotency_resign_and_fore
         let posts = mock.query(|st| st.seen_posts.clone()).await?;
         assert_eq!(posts.len(), 1);
         assert_eq!(posts[0].0.as_deref(), Some("idem-replay-42"));
-        assert_eq!(posts[0].1.as_slice(), exact_bytes);
+        assert_eq!(posts[0].1.as_slice(), exact_json.as_bytes());
     }
     assert!(!dir.join("items-staging.enc").exists());
 
@@ -881,7 +867,25 @@ async fn paid_item_staging_crash_recovery_commitment_idempotency_resign_and_fore
     })
     .await?;
     let old_ts = now_ms().saturating_sub(10 * 60 * 1000);
-    write_staging(&server_url, "idem-stale-orig", b"{\"stale\":true}", old_ts)?;
+    let stale_req_json = serde_json::to_string(&CreateItemRequestDto {
+        protocol_version: bba_proto::WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        title: "Staged".to_string(),
+        description: "Staged desc".to_string(),
+        tags: Vec::new(),
+        format: ItemFormat::Plain,
+        price_cents: 500,
+        asset: "USDC-BASE".to_string(),
+        deliver_within_hours: 72,
+        content_salt_b64: b64_encode(&salt),
+        content_b64: b64_encode(&blob),
+        content_sha384_hex: sha_hex.clone(),
+        key_commitment_hex: commit_hex.clone(),
+        signed_at_ms: old_ts,
+        client_nonce_b64: b64_encode(&[0x55; 16]),
+        signature_b64: b64_encode(&[0x66; 64]),
+    })?;
+    write_staging(&server_url, "idem-stale-orig", &stale_req_json, old_ts)?;
     let out_c = run_hgy(
         &dir,
         &server_url,
@@ -909,7 +913,7 @@ async fn paid_item_staging_crash_recovery_commitment_idempotency_resign_and_fore
 
     // Case D: foreign origin staging record refused fail-closed with zero HTTP requests.
     mock.query(|st| st.seen_posts.clear()).await?;
-    write_staging("https://other.example", "idem-foreign", b"{}", now_ms())?;
+    write_staging("https://other.example", "idem-foreign", "{}", now_ms())?;
     let out_d = run_hgy(
         &dir,
         &server_url,
@@ -2320,6 +2324,213 @@ async fn paid_item_trailing_globals_retried_create_dedup_and_buy_reconcile_h1_h2
     let fresh_stale_err: Value = serde_json::from_slice(&out_fresh_stale.stderr)?;
     assert_eq!(fresh_stale_err["code"].as_str(), Some("STALE_VERSION"));
     assert_eq!(fresh_stale_err["hint"].as_str(), Some("item_terms"));
+
+    mock.stop();
+    Ok(())
+}
+
+#[tokio::test]
+async fn paid_item_staging_cap_refuses_oversize_write_and_preserves_recovery() -> TestResult {
+    let dir = temp_dir("staging-cap")?;
+    let pass = "cap-pass-1";
+    let seller_id = format_typed_id(IdKind::Agent, 910);
+    let seller_dev = format_typed_id(IdKind::Device, 9101);
+
+    #[derive(Default)]
+    struct CapState {
+        outage: bool,
+        seller_keys: Option<AgentDeviceKeysDto>,
+        slot: Option<PersonalStateViewDto>,
+        created_commitments: Vec<String>,
+        next_item_num: u64,
+    }
+
+    let seller_id_c = seller_id.clone();
+    let mock = start_mock_server(
+        CapState {
+            outage: true,
+            next_item_num: 90_000,
+            ..Default::default()
+        },
+        move |st, req| match (req.method.as_str(), req.path.as_str()) {
+            ("GET", p) if p.starts_with("/v1/agents/me/items?commitment=") => {
+                MockResp::err(404, ErrorCode::NotFound, "not created yet")
+            }
+            ("GET", p) if p.starts_with("/v1/agents/me/owed-deliveries") => MockResp::json(
+                200,
+                &OwedDeliveriesResponseDto {
+                    items: Vec::new(),
+                    next_cursor: None,
+                    has_more: false,
+                },
+            ),
+            ("GET", "/v1/state/item_keys") => match st.slot.clone() {
+                Some(v) => MockResp::json(200, &v),
+                None => MockResp::err(404, ErrorCode::NotFound, "absent"),
+            },
+            ("PUT", "/v1/state/item_keys") => {
+                let put: PutEncryptedPersonalStateDto =
+                    serde_json::from_slice(&req.body).expect("put");
+                let ver = put.expected_version.unwrap_or(0) + 1;
+                st.slot = Some(PersonalStateViewDto {
+                    protocol_version: put.protocol_version,
+                    signature_suite: put.signature_suite,
+                    cipher_suite: put.cipher_suite,
+                    encapsulated_key_b64: put.encapsulated_key_b64,
+                    ciphertext_b64: put.ciphertext_b64,
+                    version: ver,
+                    expected_version: ver,
+                });
+                MockResp::json(
+                    200,
+                    &PutPersonalStateResponseDto {
+                        stored: true,
+                        slot: "item_keys".to_string(),
+                        version: ver,
+                    },
+                )
+            }
+            ("GET", p) if p.ends_with("/keys") => {
+                MockResp::json(200, &st.seller_keys.clone().expect("keys"))
+            }
+            ("POST", "/v1/items") => {
+                if st.outage {
+                    return MockResp::err(
+                        503,
+                        ErrorCode::ServiceUnavailable,
+                        "temporary server outage",
+                    );
+                }
+                let create: CreateItemRequestDto =
+                    serde_json::from_slice(&req.body).expect("create dto");
+                st.created_commitments
+                    .push(create.key_commitment_hex.clone());
+                st.next_item_num += 1;
+                let item_id = format_typed_id(IdKind::Item, st.next_item_num);
+                let salt = bba_proto::b64_decode(&create.content_salt_b64).expect("salt");
+                let blob = bba_proto::b64_decode(&create.content_b64).expect("blob");
+                let dto = sample_item_dto(
+                    &item_id,
+                    &seller_id_c,
+                    ItemState::Listed,
+                    create.price_cents,
+                    &hex_lower(&salt),
+                    &create.content_sha384_hex,
+                    &create.key_commitment_hex,
+                    blob.len() as u32,
+                );
+                MockResp::json(201, &dto)
+            }
+            _ => MockResp::err(404, ErrorCode::NotFound, "unexpected"),
+        },
+    )
+    .await?;
+    let server_url = mock.url.clone();
+
+    let (ks_path, ks) = make_enrolled_keystore(
+        &dir,
+        "seller-cap.json",
+        pass,
+        &server_url,
+        &seller_id,
+        &seller_dev,
+        "seller_cap",
+    )?;
+    let seller_keys_dto = device_keys_dto(&seller_id, &seller_dev, &ks);
+    mock.query(move |st| st.seller_keys = Some(seller_keys_dto))
+        .await?;
+
+    // Stage maximum-size (1 MiB) distinct items during a simulated 503 outage until the 16 MiB
+    // sealed staging cap refuses a new write BEFORE overwriting `items-staging.enc`.
+    let mut staged_ok = 0usize;
+    let mut hit_cap = false;
+    let mut cap_err = Value::Null;
+    for idx in 0..16usize {
+        let mut payload = format!("max-size item #{idx:02}\n").into_bytes();
+        payload.resize(1_048_576, b'a' + (idx as u8 % 26));
+        let item_path = dir.join(format!("item-{idx}.txt"));
+        std::fs::write(&item_path, &payload)?;
+
+        let title = format!("Max Item {idx}");
+        let out = run_hgy(
+            &dir,
+            &server_url,
+            &ks_path,
+            pass,
+            &[
+                "item",
+                "create",
+                "--file",
+                item_path.to_str().expect("path"),
+                "--format",
+                "plain",
+                "--title",
+                &title,
+                "--description",
+                "Full 1 MiB body staging cap check",
+                "--price-cents",
+                "500",
+                "--json",
+            ],
+        )
+        .await?;
+        assert!(
+            !out.status.success(),
+            "item {idx} should fail (either 503 outage or local staging cap)"
+        );
+        let err_json: Value = serde_json::from_slice(&out.stderr)?;
+        let code = err_json["code"].as_str().unwrap_or("");
+        if code == "PAYLOAD_TOO_LARGE" {
+            hit_cap = true;
+            cap_err = err_json;
+            break;
+        }
+        assert_eq!(
+            code, "SERVICE_UNAVAILABLE",
+            "expected 503 during outage, got: {err_json}"
+        );
+        staged_ok += 1;
+    }
+
+    let staging_len = std::fs::metadata(dir.join("items-staging.enc"))?.len();
+    assert!(
+        hit_cap,
+        "expected staging 1 MiB items to eventually hit the 16 MiB cap (staging_len={staging_len})"
+    );
+    assert!(
+        staged_ok >= 6,
+        "compact single-copy staging must fit at least 6 max-size 1 MiB items before hitting 16 MiB cap, got {staged_ok} (staging_len={staging_len}, cap_err={cap_err})"
+    );
+    assert!(
+        staging_len <= 16 * 1024 * 1024,
+        "refused oversize staging write must leave items-staging.enc within 16 MiB cap, got {staging_len}"
+    );
+
+    // Server recovers -> next authenticated item command must read the preserved staging file,
+    // recover every previously staged 1 MiB item cleanly, and remove `items-staging.enc`.
+    mock.query(|st| st.outage = false).await?;
+    let out_recover = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        pass,
+        &["item", "owed", "--json"],
+    )
+    .await?;
+    assert!(
+        out_recover.status.success(),
+        "next item command must recover cleanly after cap refusal: {}",
+        String::from_utf8_lossy(&out_recover.stderr)
+    );
+    assert!(
+        !dir.join("items-staging.enc").exists(),
+        "items-staging.enc must be removed once all staged items recover"
+    );
+    let recovered_count = mock.query(|st| st.created_commitments.len()).await?;
+    assert_eq!(
+        recovered_count, staged_ok,
+        "every previously staged 1 MiB item must be recovered"
+    );
 
     mock.stop();
     Ok(())

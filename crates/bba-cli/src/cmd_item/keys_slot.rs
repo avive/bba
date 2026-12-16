@@ -4,7 +4,7 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_board_actions::is_ambiguous_write_error;
 use crate::cmd_item::staging::{
-    ItemsStagingFileV1, build_signed_create_item_bytes, fresh_item_idempotency_key,
+    ItemsStagingFileV1, build_signed_create_item_json, fresh_item_idempotency_key,
     fresh_item_nonce, hex_decode_exact, hex_encode_lower, load_items_staging, save_items_staging,
 };
 use crate::hooks_runtime::now_unix_ms;
@@ -589,7 +589,7 @@ pub(crate) async fn recover_pending_staging_with_match(
         match client
             .authed_post_raw_json_bytes_with_headers_and_response::<ItemDto>(
                 "/v1/items",
-                &rec.request_body,
+                rec.request_body_json.as_bytes(),
                 &headers,
                 ks,
                 &opts.keystore_path,
@@ -624,10 +624,10 @@ pub(crate) async fn recover_pending_staging_with_match(
                 // and submit.
                 let new_signed_at_ms = now_unix_ms();
                 let new_idem = fresh_item_idempotency_key()?;
-                let new_body =
-                    build_signed_create_item_bytes(ks, &rec.create_fields, new_signed_at_ms)?;
+                let fields = rec.extract_create_fields()?;
+                let new_body = build_signed_create_item_json(ks, &fields, new_signed_at_ms)?;
                 rec.idempotency_key = new_idem;
-                rec.request_body = new_body;
+                rec.request_body_json = new_body;
                 rec.last_signed_at_ms = new_signed_at_ms;
                 // Persist updated staging record (preserving any unprocessed siblings) BEFORE
                 // posting so a crash retains the new Idempotency-Key and every other record.
@@ -647,7 +647,7 @@ pub(crate) async fn recover_pending_staging_with_match(
                 match client
                     .authed_post_raw_json_bytes_with_headers_and_response::<ItemDto>(
                         "/v1/items",
-                        &rec.request_body,
+                        rec.request_body_json.as_bytes(),
                         &new_headers,
                         ks,
                         &opts.keystore_path,

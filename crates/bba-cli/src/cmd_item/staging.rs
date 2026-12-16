@@ -48,6 +48,10 @@ pub(crate) struct StagedCreateFields {
 
 /// One in-flight `hgy item create` staging record persisted to `items-staging.enc` BEFORE sending
 /// `POST /v1/items` (Design Doc 06 §4 *Staging* & *Recovery*).
+///
+/// The complete signed `CreateItemRequestDto` JSON string is stored ONCE (never duplicated beside
+/// `StagedCreateFields` and never encoded as a decimal JSON byte array) so maximum-size 1 MiB
+/// items stay compact on disk while keeping exact byte-for-byte idempotent retries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StagedItemCreate {
     pub agent_id: String,
@@ -56,11 +60,10 @@ pub(crate) struct StagedItemCreate {
     /// Base64-encoded 32-byte `K_item`.
     pub item_key_b64: String,
     pub idempotency_key: String,
-    /// Exact serialized JSON bytes of `CreateItemRequestDto` for bit-for-bit idempotent retry.
-    pub request_body: Vec<u8>,
-    /// Underlying create fields used strictly if re-signing under a new `Idempotency-Key` is needed
-    /// after the ±5-minute signature freshness window lapses.
-    pub create_fields: StagedCreateFields,
+    /// Exact serialized JSON string of `CreateItemRequestDto` for bit-for-bit idempotent retry
+    /// and (by deserializing the fields) re-signing under a new `Idempotency-Key` if the ±5-minute
+    /// signature freshness window lapses.
+    pub request_body_json: String,
     pub created_at_ms: u64,
     pub last_signed_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -71,6 +74,34 @@ pub(crate) struct StagedItemCreate {
     /// instead of generating a second key and publishing a duplicate listing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_fingerprint_hex: Option<String>,
+}
+
+impl StagedItemCreate {
+    /// Extract canonical create fields from [`Self::request_body_json`] so stale staged requests
+    /// can be re-signed with a fresh nonce and `Idempotency-Key` without storing a second copy of
+    /// `content_b64`.
+    pub(crate) fn extract_create_fields(&self) -> Result<StagedCreateFields, CliError> {
+        let dto: bba_proto::CreateItemRequestDto = serde_json::from_str(&self.request_body_json)
+            .map_err(|e| {
+                CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!("decode staged CreateItemRequestDto JSON: {e}"),
+                )
+            })?;
+        Ok(StagedCreateFields {
+            title: dto.title,
+            description: dto.description,
+            tags: dto.tags,
+            format: dto.format,
+            price_cents: dto.price_cents,
+            asset: dto.asset,
+            deliver_within_hours: dto.deliver_within_hours,
+            content_salt_b64: dto.content_salt_b64,
+            content_b64: dto.content_b64,
+            content_sha384_hex: dto.content_sha384_hex,
+            key_commitment_hex: dto.key_commitment_hex,
+        })
+    }
 }
 
 /// Compute a deterministic SHA-384 hex fingerprint over the canonical `hgy item create` inputs
@@ -416,6 +447,16 @@ pub(crate) fn save_items_staging(
             format!("encode sealed items-staging.enc: {e}"),
         )
     })?;
+    if json_bytes.len() as u64 > MAX_ITEMS_STAGING_FILE_BYTES {
+        return Err(CliError::local(
+            ErrorCode::PayloadTooLarge,
+            format!(
+                "refusing to write {}: sealed staging file would exceed safety cap ({} > {MAX_ITEMS_STAGING_FILE_BYTES} bytes); finish or recover pending item creates before staging another large item",
+                path.display(),
+                json_bytes.len()
+            ),
+        ));
+    }
     write_atomic_0600(&path, &json_bytes)
 }
 
@@ -654,13 +695,12 @@ const fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-/// Build a signed `CreateItemRequestDto` JSON byte buffer from [`StagedCreateFields`], returning
-/// `(serialized_json_bytes, signed_at_ms)`.
-pub(crate) fn build_signed_create_item_bytes(
+/// Build a signed `CreateItemRequestDto` JSON string from [`StagedCreateFields`].
+pub(crate) fn build_signed_create_item_json(
     ks: &crate::keystore::LocalKeystoreState,
     fields: &StagedCreateFields,
     signed_at_ms: u64,
-) -> Result<Vec<u8>, CliError> {
+) -> Result<String, CliError> {
     let agent_id = ks
         .agent_id
         .as_deref()
@@ -737,7 +777,7 @@ pub(crate) fn build_signed_create_item_bytes(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    serde_json::to_vec(&req).map_err(|e| {
+    serde_json::to_string(&req).map_err(|e| {
         CliError::local(
             ErrorCode::InternalError,
             format!("encode CreateItemRequestDto JSON: {e}"),
