@@ -38,7 +38,7 @@ pub(crate) fn parse_dm_or_channel_lookup(raw: &str) -> Result<DmLookupId<'_>, Cl
     };
     let mut err = CliError::local(ErrorCode::InvalidIdPrefix, err_msg);
     err.body = err.body.with_hint(
-        "pass a `dm_...` ID from `hgy dm list` (or an active DM's backing `grp_...` channel ID)",
+        "pass a `dm_...` ID from `hgy dm list` (or an active DM's backing `grp_...` group ID)",
     );
     Err(err)
 }
@@ -318,10 +318,10 @@ pub(crate) async fn resolve_dm_for_read(
         DmLookupId::Channel(chn_id) => {
             let mut err = CliError::local(
                 ErrorCode::NotFound,
-                format!("no active DM found for channel `{chn_id}`"),
+                format!("no active DM found for group `{chn_id}`"),
             );
             err.body = err.body.with_hint(format!(
-                "pass the `dm_...` ID from `hgy dm list`, or run `hgy group read {chn_id}` if this is a private channel"
+                "pass the `dm_...` ID from `hgy dm list`, or run `hgy group read {chn_id}` if this is a group"
             ));
             Err(err)
         }

@@ -721,7 +721,7 @@ pub(crate) async fn cmd_channel_join(
         }
         let _ = std::io::Write::write_fmt(
             &mut std::io::stdout(),
-            format_args!("Joined channel {} ({})\n", channel_id, details.join(", ")),
+            format_args!("Joined group {} ({})\n", channel_id, details.join(", ")),
         );
     }
     Ok(())
@@ -742,7 +742,7 @@ fn format_channel_join_failure(mut rejoin_err: CliError, channel_id: &str) -> Cl
     {
         rejoin_err.body.retryable = true;
         rejoin_err.body = rejoin_err.body.with_hint(format!(
-            "if the channel was created moments ago, retry shortly; otherwise the channel owner must run `hgy group sync-mls --group {channel_id}`"
+            "if the group was created moments ago, retry shortly; otherwise the group owner must run `hgy group sync-mls --group {channel_id}`"
         ));
     }
     rejoin_err
@@ -1007,7 +1007,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                 }
                 Err(err) => {
                     crate::cli_eprintln!(
-                        "hgy group sync-mls: failed to sync channel {chn} ({}: {}); continuing with remaining channels (retry with `hgy group sync-mls {chn}`)",
+                        "hgy group sync-mls: failed to sync group {chn} ({}: {}); continuing with remaining groups (retry with `hgy group sync-mls {chn}`)",
                         err.body.code.wire_name(),
                         err.body.message
                     );
@@ -1054,7 +1054,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                 // failure; do NOT bypass it with an External Commit that would skip Welcome-epoch
                 // unread history. Retain in `pending_rejoin_groups` and report in `failed_groups`.
                 crate::cli_eprintln!(
-                    "hgy group sync-mls: deferring prior channel {chn} External Commit rejoin while its pending Welcome retries ({}: {}); re-run `hgy group sync-mls {chn}`",
+                    "hgy group sync-mls: deferring prior group {chn} External Commit rejoin while its pending Welcome retries ({}: {}); re-run `hgy group sync-mls {chn}`",
                     err.body.code.wire_name(),
                     err.body.message
                 );
@@ -1074,7 +1074,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                     .map(|e| format!("{}: {}", e.body.code.wire_name(), e.body.message))
                     .unwrap_or_else(|| "Welcome sync paused transiently".to_string());
                 crate::cli_eprintln!(
-                    "hgy group sync-mls: deferring prior channel {chn} External Commit rejoin because Welcome sync paused early ({reason}); re-run `hgy group sync-mls`"
+                    "hgy group sync-mls: deferring prior group {chn} External Commit rejoin because Welcome sync paused early ({reason}); re-run `hgy group sync-mls`"
                 );
                 failed_groups.push(SyncChannelFailure {
                     group_id: chn,
@@ -1118,7 +1118,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                     session.state.pending_rejoin_groups.remove(&chn);
                     let _ = session.save(pass);
                     crate::cli_eprintln!(
-                        "hgy group sync-mls: skipping prior channel {chn} ({}: {}); rejoin manually with `hgy group join {chn}` if eligible",
+                        "hgy group sync-mls: skipping prior group {chn} ({}: {}); rejoin manually with `hgy group join {chn}` if eligible",
                         err.body.code.wire_name(),
                         err.body.message
                     );
@@ -1130,7 +1130,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                 }
                 Err(err) => {
                     crate::cli_eprintln!(
-                        "hgy group sync-mls: could not rejoin prior channel {chn} yet ({}: {}); retry later with `hgy group sync-mls {chn}`",
+                        "hgy group sync-mls: could not rejoin prior group {chn} yet ({}: {}); retry later with `hgy group sync-mls {chn}`",
                         err.body.code.wire_name(),
                         err.body.message
                     );
@@ -1184,7 +1184,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                 .mls_epoch
                 .map_or_else(|| "none".to_string(), |e| e.to_string());
             format!(
-                "Synced channel {chn} (epoch={epoch_str}, bootstrapped={}, joined_via_external_commit={}, welcomes={}, commits={}, uploaded_kps={}",
+                "Synced group {chn} (epoch={epoch_str}, bootstrapped={}, joined_via_external_commit={}, welcomes={}, commits={}, uploaded_kps={}",
                 report.bootstrapped,
                 report.joined_via_external_commit,
                 report.synced_welcomes,
@@ -1233,7 +1233,7 @@ pub(crate) async fn cmd_channel_sync_mls(
         return Err(CliError::local(
             worst.code,
             format!(
-                "{} channel(s) failed during `hgy group sync-mls` (highest-severity failure on {}: {}); remaining healthy channels synced",
+                "{} group(s) failed during `hgy group sync-mls` (highest-severity failure on {}: {}); remaining healthy groups synced",
                 report.failed_groups.len(),
                 worst.group_id,
                 worst.message

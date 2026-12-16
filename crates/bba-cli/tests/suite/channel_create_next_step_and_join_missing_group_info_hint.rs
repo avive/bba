@@ -490,7 +490,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     );
     let create_stderr = String::from_utf8_lossy(&create_plain.stderr);
     assert!(
-        !create_stderr.contains("next: run") && !create_stderr.contains("warning: channel"),
+        !create_stderr.contains("next: run") && !create_stderr.contains("warning: group"),
         "happy-path channel create must not emit a sync-mls warning/next note: {create_stderr}"
     );
     assert!(
@@ -512,8 +512,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     assert_eq!(dto_json.group_id, chn_auto_json);
     let create_json_stderr = String::from_utf8_lossy(&create_json.stderr);
     assert!(
-        !create_json_stderr.contains("next: run")
-            && !create_json_stderr.contains("warning: channel"),
+        !create_json_stderr.contains("next: run") && !create_json_stderr.contains("warning: group"),
         "happy-path channel create --json must not emit sync-mls warning: {create_json_stderr}"
     );
 
@@ -551,7 +550,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     assert_eq!(dto_fail_gi.group_id, chn_fail_gi);
     let fail_gi_stderr = String::from_utf8_lossy(&create_fail_gi.stderr);
     assert!(
-        fail_gi_stderr.contains(&format!("warning: channel {chn_fail_gi} created"))
+        fail_gi_stderr.contains(&format!("warning: group {chn_fail_gi} created"))
             && fail_gi_stderr.contains("SERVICE_UNAVAILABLE")
             && fail_gi_stderr.contains(&format!(
                 "next: run `hgy group sync-mls --group {chn_fail_gi}`"
@@ -607,7 +606,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         err_gi.hint.as_deref(),
         Some(
             format!(
-                "if the channel was created moments ago, retry shortly; otherwise the channel owner must run `hgy group sync-mls --group {chn_unbootstrapped_join}`"
+                "if the group was created moments ago, retry shortly; otherwise the group owner must run `hgy group sync-mls --group {chn_unbootstrapped_join}`"
             )
             .as_str()
         )

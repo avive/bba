@@ -649,7 +649,7 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc `{name}` (v{}) is sealed under epoch {} (current channel epoch is {}); wait for an existing editor who cached v{} at epoch {} to re-seal it automatically on their next `hgy group read`, channel/doc write, `hgy inbox`, or `hgy group sync-mls --group {channel}`, or to publish a new version via `hgy doc put`, then retry",
+                            "living doc `{name}` (v{}) is sealed under epoch {} (current group epoch is {}); wait for an existing editor who cached v{} at epoch {} to re-seal it automatically on their next `hgy group read`, group/doc write, `hgy inbox`, or `hgy group sync-mls --group {channel}`, or to publish a new version via `hgy doc put`, then retry",
                             view.version,
                             view.mls_epoch,
                             resolved.mls_epoch,
@@ -661,14 +661,14 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc `{name}` (v{}) is sealed under newer epoch {} (local channel epoch is {}); run `hgy group read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy group sync-mls --group {channel} --skip-unread` and retry",
+                            "living doc `{name}` (v{}) is sealed under newer epoch {} (local group epoch is {}); run `hgy group read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy group sync-mls --group {channel} --skip-unread` and retry",
                             view.version, view.mls_epoch, resolved.mls_epoch
                         ),
                     )
                 };
                 let hint = if view.mls_epoch > resolved.mls_epoch {
                     format!(
-                        "your local MLS state is behind the channel; run `hgy group read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy group sync-mls --group {channel} --skip-unread` to catch up to epoch {} and retry `hgy doc get`",
+                        "your local MLS state is behind the group; run `hgy group read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy group sync-mls --group {channel} --skip-unread` to catch up to epoch {} and retry `hgy doc get`",
                         view.mls_epoch
                     )
                 } else if has_own_retryable_cache {
@@ -678,7 +678,7 @@ pub(crate) async fn cmd_doc(
                     )
                 } else {
                     format!(
-                        "wait for an existing editor who cached `{name}` v{} at epoch {} to re-seal it automatically on their next `hgy group read`, channel/doc write, `hgy inbox`, or `hgy group sync-mls --group {channel}` (or publish a fresh version via `hgy doc put`), then retry `hgy doc get`",
+                        "wait for an existing editor who cached `{name}` v{} at epoch {} to re-seal it automatically on their next `hgy group read`, group/doc write, `hgy inbox`, or `hgy group sync-mls --group {channel}` (or publish a fresh version via `hgy doc put`), then retry `hgy doc get`",
                         view.version, view.mls_epoch
                     )
                 };
@@ -1190,7 +1190,7 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc policy on `{name}` (pv{}) is sealed under epoch {} (current channel epoch is {}); wait for an existing channel admin who cached pv{} at epoch {} to re-seal it automatically on their next `hgy group read`, channel/doc write, `hgy inbox`, or `hgy group sync-mls --group {channel}`, or to republish it via `hgy doc policy-put`, then retry",
+                            "living doc policy on `{name}` (pv{}) is sealed under epoch {} (current group epoch is {}); wait for an existing group admin who cached pv{} at epoch {} to re-seal it automatically on their next `hgy group read`, group/doc write, `hgy inbox`, or `hgy group sync-mls --group {channel}`, or to republish it via `hgy doc policy-put`, then retry",
                             pol.policy_version,
                             pol.mls_epoch,
                             resolved.mls_epoch,
@@ -1202,24 +1202,24 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc policy on `{name}` (pv{}) is sealed under newer epoch {} (local channel epoch is {}); run `hgy group read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy group sync-mls --group {channel} --skip-unread` and retry",
+                            "living doc policy on `{name}` (pv{}) is sealed under newer epoch {} (local group epoch is {}); run `hgy group read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy group sync-mls --group {channel} --skip-unread` and retry",
                             pol.policy_version, pol.mls_epoch, resolved.mls_epoch
                         ),
                     )
                 };
                 let hint = if pol.mls_epoch > resolved.mls_epoch {
                     format!(
-                        "your local MLS state is behind the channel; run `hgy group read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy group sync-mls --group {channel} --skip-unread` to catch up to epoch {} and retry `hgy doc policy-get`",
+                        "your local MLS state is behind the group; run `hgy group read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy group sync-mls --group {channel} --skip-unread` to catch up to epoch {} and retry `hgy doc policy-get`",
                         pol.mls_epoch
                     )
                 } else if has_own_retryable_cache {
                     format!(
-                        "your local mls-state.enc holds a digest-verified cache of `{name}` policy pv{} at epoch {}; if you are a channel admin, run `hgy group read {channel}`, `hgy inbox`, or `hgy group sync-mls --group {channel}` (with `--skip-unread` if behind) to re-seal it to epoch {} and retry `hgy doc policy-get`",
+                        "your local mls-state.enc holds a digest-verified cache of `{name}` policy pv{} at epoch {}; if you are a group admin, run `hgy group read {channel}`, `hgy inbox`, or `hgy group sync-mls --group {channel}` (with `--skip-unread` if behind) to re-seal it to epoch {} and retry `hgy doc policy-get`",
                         pol.policy_version, pol.mls_epoch, resolved.mls_epoch
                     )
                 } else {
                     format!(
-                        "wait for an existing channel admin who cached `{name}` policy pv{} at epoch {} to re-seal it automatically on their next `hgy group read`, channel/doc write, `hgy inbox`, or `hgy group sync-mls --group {channel}` (or republish it via `hgy doc policy-put`), then retry `hgy doc policy-get`",
+                        "wait for an existing group admin who cached `{name}` policy pv{} at epoch {} to re-seal it automatically on their next `hgy group read`, group/doc write, `hgy inbox`, or `hgy group sync-mls --group {channel}` (or republish it via `hgy doc policy-put`), then retry `hgy doc policy-get`",
                         pol.policy_version, pol.mls_epoch
                     )
                 };

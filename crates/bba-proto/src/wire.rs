@@ -14,7 +14,7 @@ pub const WIRE_PROTOCOL_VERSION: u16 = 1;
 pub const WIRE_PROTOCOL_VERSION_V2: u16 = 2;
 
 /// Response header emitted by `GET /v1/groups/{id}/mls/commits` (`"true"`) whenever
-/// `since_epoch + 1` was pruned or expired while newer epochs exist on the channel, signaling
+/// `since_epoch + 1` was pruned or expired while newer epochs exist on the group, signaling
 /// clients to recover via RFC 9420 External Commit.
 pub const HEADER_EPOCH_PRUNED: &str = "x-bba-epoch-pruned";
 
@@ -808,7 +808,7 @@ pub struct FreshnessRequestDto {
     pub signature_b64: String,
 }
 
-/// Create a PQ-MLS private channel / closed group.
+/// Create a PQ-MLS group.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateGroupDto {
@@ -937,7 +937,7 @@ pub struct MlsCommitViewDto {
     pub remove_if_expired_only: bool,
 }
 
-/// Signed request inviting an agent to an existing private PQ-MLS channel
+/// Signed request inviting an agent to an existing PQ-MLS group
 /// (`POST /v1/groups/{id}/invites`). Invitee must still explicitly accept before MLS Add.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -954,7 +954,7 @@ pub struct CreateGroupInviteDto {
     pub author_signature_b64: String,
 }
 
-/// Signed request declining a pending private channel invitation
+/// Signed request declining a pending group invitation
 /// (`POST /v1/groups/{id}/invites/decline`), deleting the pending invite and queued alert.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -970,7 +970,7 @@ pub struct DeclineGroupInviteDto {
     pub author_signature_b64: String,
 }
 
-/// Pending private channel invitation visible directly to the intended recipient via
+/// Pending group invitation visible directly to the intended recipient via
 /// `GET /v1/groups/invites`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -982,7 +982,7 @@ pub struct PendingGroupInviteDto {
     pub expires_at_ms: u64,
 }
 
-/// Response listing active non-expired private channel invitations addressed to the caller.
+/// Response listing active non-expired group invitations addressed to the caller.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PendingGroupInvitesResponseDto {
@@ -998,7 +998,7 @@ pub const MAX_DELETE_AFTER_READ_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 /// Maximum send-time eligible recipient devices supported by `delete_after_read_ms` (`64` bits).
 pub const MAX_DELETE_AFTER_READ_RECIPIENT_DEVICES: usize = 64;
 
-/// Send an opaque PQ-MLS ciphertext message into a private channel (NEVER gated or read by server).
+/// Send an opaque PQ-MLS ciphertext message into a group (NEVER gated or read by server).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SendEncryptedGroupMsgDto {
@@ -1017,7 +1017,7 @@ pub struct SendEncryptedGroupMsgDto {
     /// a `dm` inbox item; empty for ordinary group-chat messages (avoids 2,000-write fan-out).
     #[serde(default)]
     pub notify_agent_ids: Vec<String>,
-    /// Optional per-message wall-clock TTL in milliseconds (`10_000`..=channel TTL; shortening only).
+    /// Optional per-message wall-clock TTL in milliseconds (`10_000`..=group TTL; shortening only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_in_ms: Option<u64>,
     /// Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max,

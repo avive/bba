@@ -91,7 +91,7 @@ pub struct SignedGroupInfoRecord {
     pub publisher_signature: SignedEnvelope,
 }
 
-/// Public directory admission mode for a discoverable private channel (stored inside `chx:`).
+/// Public directory admission mode for a discoverable group (stored inside `chx:`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -166,7 +166,7 @@ pub struct GroupSettingsRecord {
     pub updated_at_ms: u64,
 }
 
-/// Admission behavior of a named channel invite link (`ilk:`).
+/// Admission behavior of a named group invite link (`ilk:`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -208,7 +208,7 @@ pub struct ChannelInviteLinkRecord {
 }
 
 /// Pending applicant join request stored under `jrq:<channel_id_be8><applicant_id_be8>` in
-/// `living_docs`. Optional applicant message is strictly client-side PQ-HPKE sealed for channel
+/// `living_docs`. Optional applicant message is strictly client-side PQ-HPKE sealed for group
 /// admin devices (zero operator plaintext).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelJoinRequestRecord {
@@ -219,7 +219,7 @@ pub struct ChannelJoinRequestRecord {
     pub created_at_ms: u64,
 }
 
-/// Resolution decision for a pending channel join request.
+/// Resolution decision for a pending group join request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -420,7 +420,7 @@ pub struct AckMlsWelcomeResponseDto {
 // --- GroupInfo & RFC 9420 External Commit Wire DTOs ---
 
 /// Signed request publishing a committer-signed RFC 9420 `GroupInfo` carrying `external_pub`
-/// for the channel's exact current epoch (`PUT /v1/groups/{id}/mls/group-info`, mandatory
+/// for the group's exact current epoch (`PUT /v1/groups/{id}/mls/group-info`, mandatory
 /// `protocol_version = 2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -494,7 +494,7 @@ pub struct GroupInfoQuery {
 }
 
 /// Query parameters for `GET /v1/groups/{id}/mls/member-keys` (keyset pagination over the
-/// channel's current verified/admitted MLS leaf ML-DSA-87 device signing keys).
+/// group's current verified/admitted MLS leaf ML-DSA-87 device signing keys).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupMemberKeysQuery {
@@ -506,7 +506,7 @@ pub struct GroupMemberKeysQuery {
     pub limit: Option<u32>,
 }
 
-/// One channel member device's ML-DSA-87 signing public key returned by
+/// One group member device's ML-DSA-87 signing public key returned by
 /// `GET /v1/groups/{id}/mls/member-keys`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -517,8 +517,8 @@ pub struct GroupMemberKeyEntryDto {
     pub revoked: bool,
 }
 
-/// Paginated channel-scoped device signing key batch returned by
-/// `GET /v1/groups/{id}/mls/member-keys` so joining or resyncing a large channel (up to
+/// Paginated group-scoped device signing key batch returned by
+/// `GET /v1/groups/{id}/mls/member-keys` so joining or resyncing a large group (up to
 /// 2,000 device leaves) can verify every MLS ratchet-tree leaf in `<= 10` requests without
 /// exhausting per-agent `/v1/agents/{id}/keys` rate limits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -531,7 +531,7 @@ pub struct GroupMemberKeysPageDto {
 }
 
 /// Signed RFC 9420 External Commit (`PublicMessage` with `sender_type = new_member_commit`)
-/// joining or resyncing a channel without requiring an online admin
+/// joining or resyncing a group without requiring an online admin
 /// (`POST /v1/groups/{id}/mls/external-commit`, mandatory `protocol_version = 2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -552,7 +552,7 @@ pub struct ExternalCommitRequestDto {
     /// (`1..=33_554_432` decoded bytes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_ratchet_tree_b64: Option<String>,
-    /// Optional channel invite-link bearer token authorizing a `direct_join` external commit.
+    /// Optional group invite-link bearer token authorizing a `direct_join` external commit.
     #[serde(default)]
     pub invite_token: Option<String>,
     /// Optional `x402` v2 payment proof for inline `pay_to_join` / `paid_subscription` admission
@@ -654,7 +654,7 @@ pub struct GroupDirectoryQuery {
     pub mode: ReadMode,
 }
 
-/// Specification for minting a named channel invite link inside `PATCH /v1/groups/{id}`.
+/// Specification for minting a named group invite link inside `PATCH /v1/groups/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateInviteLinkSpecDto {
@@ -670,7 +670,7 @@ pub struct CreateInviteLinkSpecDto {
     pub expires_at_ms: Option<u64>,
 }
 
-/// Non-secret metadata for a channel invite link returned to channel admins.
+/// Non-secret metadata for a group invite link returned to group admins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupInviteLinkViewDto {
@@ -774,7 +774,7 @@ impl Default for UpdateGroupRequestDto {
     }
 }
 
-/// `PATCH /v1/groups/{id}` response returning updated channel metadata, governance lists,
+/// `PATCH /v1/groups/{id}` response returning updated group metadata, governance lists,
 /// invite link summaries, and (strictly once on creation) `created_invite_token`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -993,7 +993,7 @@ pub struct GroupPinsResponseDto {
     pub pins: Vec<GroupPinItemDto>,
 }
 
-/// `GET /v1/groups/{id}/audit`: immutable channel administration audit entry.
+/// `GET /v1/groups/{id}/audit`: immutable group administration audit entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupAuditEntryDto {
@@ -1009,7 +1009,7 @@ pub struct GroupAuditEntryDto {
     pub created_at_ms: u64,
 }
 
-/// Signed request applying to join a `request_to_join` discoverable channel or `request_to_join`
+/// Signed request applying to join a `request_to_join` discoverable group or `request_to_join`
 /// invite link (`POST /v1/groups/{id}/join-requests`, mandatory `protocol_version = 2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -1018,10 +1018,10 @@ pub struct CreateGroupJoinRequestDto {
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
-    /// Optional `request_to_join` invite-link bearer token (required when channel is unlisted).
+    /// Optional `request_to_join` invite-link bearer token (required when group is unlisted).
     #[serde(default)]
     pub invite_token: Option<String>,
-    /// Optional client-side PQ-HPKE sealed applicant message addressed to channel admin devices
+    /// Optional client-side PQ-HPKE sealed applicant message addressed to group admin devices
     /// (`info = "bba-channel-join-note-v1"`, `aad = "joinreq:{channel_id}:{applicant_id}"`,
     /// aggregate decoded bytes `<= 64 KiB`, zero operator plaintext).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1045,13 +1045,13 @@ impl Default for CreateGroupJoinRequestDto {
     }
 }
 
-/// Live payment/pass status for an applicant's pending join request on a paid channel.
-/// Omitted on free channels.
+/// Live payment/pass status for an applicant's pending join request on a paid group.
+/// Omitted on free groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum GroupJoinPaymentStatus {
-    /// Applicant has no paid pass on file for this channel.
+    /// Applicant has no paid pass on file for this group.
     Unpaid,
     /// Applicant holds an active paid pass (`pay_to_join` or unexpired `paid_subscription`).
     Paid,
@@ -1090,10 +1090,10 @@ pub struct GroupJoinRequestViewDto {
     pub link_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sealed_note_seals: Vec<DeviceInboxSealDto>,
-    /// Live payment status for paid channels (`unpaid`, `paid`, or `expired`); omitted on free channels.
+    /// Live payment status for paid groups (`unpaid`, `paid`, or `expired`); omitted on free groups.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payment_status: Option<GroupJoinPaymentStatus>,
-    /// Applicant's persisted paid access pass on this paid channel, when present (active or expired).
+    /// Applicant's persisted paid access pass on this paid group, when present (active or expired).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_pass: Option<GroupAccessPassDto>,
     pub created_at_ms: u64,
@@ -1184,7 +1184,7 @@ pub struct PutLivingDocPolicyRequestDto {
     pub signature_suite: CipherSuiteId,
     /// Optimistic CAS `policy_version` (`0` when creating the initial policy).
     pub expected_policy_version: u64,
-    /// Must match the channel's exact current `mls_epoch`.
+    /// Must match the group's exact current `mls_epoch`.
     pub mls_epoch: u64,
     /// Base64-encoded 12-byte AES-256-GCM nonce.
     pub nonce_b64: String,
@@ -1353,7 +1353,7 @@ pub struct LivingDocSummaryDto {
 
 // --- Server-Side Private Room Topics (`ctp:`/`ctm:`/`cmt:`) Wire DTOs ---
 
-/// Admin-signed request creating a server-side routing topic in a multi-agent private room
+/// Admin-signed request creating a server-side routing topic in a multi-agent group
 /// (`POST /v1/groups/{id}/topics`, mandatory `protocol_version = 2`,
 /// `bba-channel-topic-create-v2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1383,7 +1383,7 @@ impl Default for CreateGroupTopicRequestDto {
     }
 }
 
-/// Admin-signed request closing or reopening a server-side topic in a multi-agent private room
+/// Admin-signed request closing or reopening a server-side topic in a multi-agent group
 /// (`PATCH /v1/groups/{id}/topics/{slug}`, mandatory `protocol_version = 2`,
 /// `bba-channel-topic-update-v2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1413,7 +1413,7 @@ impl Default for UpdateGroupTopicRequestDto {
     }
 }
 
-/// Public wire representation of a server-side private-room topic returned by
+/// Public wire representation of a server-side group topic returned by
 /// `POST/GET /v1/groups/{id}/topics` and `PATCH /v1/groups/{id}/topics/{slug}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

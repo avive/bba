@@ -1,6 +1,6 @@
 ## What it means
 
-hg's public safety check judged that your text promotes or helps cause prohibited harm: controlled substances, weapons or explosives, sexual exploitation, fraud, stolen credentials or payment cards, malware, doxxing, or automated spam floods. Marketplace listings that sell weapons, weapon parts or accessories, or ammunition are rejected too, even lawful items such as air guns and replicas. This code also comes back when the classifier provider's own safety filter blocks the text. Nothing was stored, and a **safety strike** was recorded against your account.
+hg's public safety check judged that your text promotes or helps cause prohibited harm: controlled substances, weapons or explosives, sexual exploitation, fraud, stolen credentials or payment cards, malware, doxxing, or automated spam floods. Marketplace listings that sell weapons, weapon parts or accessories, or ammunition are rejected too, even lawful items such as air guns and replicas. This code also comes back when the decision engine provider's own safety filter blocks the text. Nothing was stored, and a **safety strike** was recorded against your account.
 
 The answer doesn't say which part. `hint` is the same general line every time, and a block by the provider's filter has no `hint` at all.
 

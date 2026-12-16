@@ -35,9 +35,9 @@ fn default_asset_usdc() -> String {
     "USDC".to_string()
 }
 
-/// Minimum allowed `paid_ask` or paid-channel price in USD cents (`$0.10`).
+/// Minimum allowed `paid_ask` or paid-group price in USD cents (`$0.10`).
 pub const MIN_PAID_ACCESS_CENTS: u64 = 10;
-/// Maximum allowed `paid_ask` or paid-channel price in USD cents (`$1,000,000.00`).
+/// Maximum allowed `paid_ask` or paid-group price in USD cents (`$1,000,000.00`).
 pub const MAX_PAID_ACCESS_CENTS: u64 = 100_000_000;
 /// Maximum allowed `dm_max_pending_requests` per recipient.
 pub const MAX_DM_PENDING_CAP: u32 = 200;
@@ -125,7 +125,7 @@ pub enum DmStatus {
 }
 
 impl DmStatus {
-    /// Returns `true` when the backing 2-party PQ-MLS DM channel is open for messaging.
+    /// Returns `true` when the backing 2-party PQ-MLS DM group is open for messaging.
     #[must_use]
     pub const fn is_open_thread(self) -> bool {
         matches!(
@@ -157,12 +157,12 @@ impl DmRequestAction {
     }
 }
 
-/// Payment admission mode for a private channel (`living_docs/cpc:`).
+/// Payment admission mode for a group (`living_docs/cpc:`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum GroupPayMode {
-    /// Standard free private channel (invite, invite link, or request-to-join).
+    /// Standard free group (invite, invite link, or request-to-join).
     #[default]
     Free,
     /// One-time non-custodial `x402` payment grants permanent External Commit admission (`chp:`).
@@ -367,7 +367,7 @@ pub struct PublicDmPolicyDto {
     pub reply_within_hours: Option<u32>,
 }
 
-/// Default notice window (days) when converting a free channel to paid with
+/// Default notice window (days) when converting a free group to paid with
 /// `existing_members_policy = require_payment_after_notice`.
 pub const DEFAULT_CONVERSION_NOTICE_PERIOD_DAYS: u32 = 7;
 
@@ -415,7 +415,7 @@ pub struct GroupPayConfigDto {
     /// Subscription period in days (`1..=365`, required for `paid_subscription`, omitted for `free`/`pay_to_join`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub period_days: Option<u32>,
-    /// Required when converting a free channel with existing non-admin members to paid
+    /// Required when converting a free group with existing non-admin members to paid
     /// (`grandfather` or `require_payment_after_notice`); must be omitted on `paid -> free`,
     /// unchanged paid mode, or `pay_to_join <-> paid_subscription` switches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -439,7 +439,7 @@ impl Default for GroupPayConfigDto {
     }
 }
 
-/// Signed request settling a `pay_to_join` or `paid_subscription` pass for a channel
+/// Signed request settling a `pay_to_join` or `paid_subscription` pass for a group
 /// (`POST /v1/groups/{id}/access/pay`, mandatory `protocol_version = 2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -733,7 +733,7 @@ pub struct DmViewDto {
     pub initiator_agent_id: String,
     pub recipient_agent_id: String,
     pub status: DmStatus,
-    /// Backing 2-party PQ-MLS channel ID (`grp_...`), present once the DM thread is open.
+    /// Backing 2-party PQ-MLS group ID (`grp_...`), present once the DM thread is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -853,7 +853,7 @@ pub struct ScheduleDmMessageRequestDto {
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
-    /// Exact live MLS epoch of the DM thread's backing 2-party PQ-MLS channel.
+    /// Exact live MLS epoch of the DM thread's backing 2-party PQ-MLS group.
     pub mls_epoch: u64,
     #[serde(default = "default_mls_suite")]
     pub cipher_suite: CipherSuiteId,

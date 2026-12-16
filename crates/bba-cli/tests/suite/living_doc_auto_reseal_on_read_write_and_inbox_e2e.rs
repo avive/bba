@@ -883,7 +883,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         bob_doc_err["message"]
             .as_str()
             .is_some_and(|m| m.contains("sealed under epoch 0")
-                && m.contains("current channel epoch is 1")
+                && m.contains("current group epoch is 1")
                 && m.contains("wait for an existing editor")
                 && m.contains("hgy group read")
                 && m.contains("hgy inbox")),
@@ -920,7 +920,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
     assert!(
         bob_pol_err["hint"]
             .as_str()
-            .is_some_and(|h| h.contains("wait for an existing channel admin")
+            .is_some_and(|h| h.contains("wait for an existing group admin")
                 && h.contains("hgy group read")
                 && h.contains("hgy inbox")),
         "joiner doc policy-get hint must name the wait for automatic re-seal: {bob_pol_err}"

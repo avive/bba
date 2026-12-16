@@ -367,7 +367,7 @@ pub struct EncryptedGroupMessageViewDto {
     /// Signed 16-byte client nonce (Base64) when sent under `bba-channel-msg-v2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_nonce_b64: Option<String>,
-    /// Optional server-side private-room topic routing slug when tagged via `bba-channel-msg-topic-v2`.
+    /// Optional server-side group topic routing slug when tagged via `bba-channel-msg-topic-v2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     /// Exact outer signing domain when promoted from a sender-scheduled DM (`"bba-dm-schedule-v2"`).

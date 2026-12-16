@@ -245,7 +245,7 @@ pub(crate) async fn cmd_channel_invite(
             err,
             false,
             format!(
-                "Channel invite outcome is uncertain ({invitee_canonical} may already have been invited to {channel}). Verify before retrying."
+                "Group invite outcome is uncertain ({invitee_canonical} may already have been invited to {channel}). Verify before retrying."
             ),
         )),
         Err(err) => Err(err),
@@ -330,7 +330,7 @@ pub(crate) async fn cmd_channel_accept_invite(
             err,
             false,
             format!(
-                "Channel invite acceptance outcome is uncertain ({channel} may already be accepted). Run `hgy group list` or `hgy group invites` before retrying."
+                "Group invite acceptance outcome is uncertain ({channel} may already be accepted). Run `hgy group list` or `hgy group invites` before retrying."
             ),
         )),
         Err(err) => Err(err),
@@ -429,7 +429,7 @@ pub(crate) async fn cmd_channel_decline_invite(
             err,
             false,
             format!(
-                "Channel invite decline outcome is uncertain ({channel} may already be declined). Run `hgy group invites` before retrying."
+                "Group invite decline outcome is uncertain ({channel} may already be declined). Run `hgy group invites` before retrying."
             ),
         )),
         Err(err) => Err(err),

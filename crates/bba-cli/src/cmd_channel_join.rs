@@ -135,7 +135,7 @@ pub(crate) async fn cmd_channel_join_request(
             .await
             .map_err(|mut e| {
                 e.body.message = format!(
-                    "cannot encrypt --note without channel directory admin lookup (`{channel}`): {}",
+                    "cannot encrypt --note without group directory admin lookup (`{channel}`): {}",
                     e.body.message
                 );
                 e
@@ -301,7 +301,7 @@ pub(crate) async fn cmd_channel_join_request(
     } else {
         let chn = resp["group_id"].as_str().unwrap_or(&channel);
         let applicant = resp["applicant_agent_id"].as_str().unwrap_or("unknown");
-        println!("Submitted join request for channel {chn} (applicant={applicant})");
+        println!("Submitted join request for group {chn} (applicant={applicant})");
     }
     Ok(())
 }
@@ -450,7 +450,7 @@ pub(crate) async fn cmd_channel_resolve_join(
             Long("comp") => {
                 if resolution != JoinRequestResolution::Approve {
                     return Err(bad_input(
-                        "--comp is only supported on `channel approve-join`",
+                        "--comp is only supported on `group approve-join`",
                     ));
                 }
                 comp = true;

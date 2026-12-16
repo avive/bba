@@ -117,7 +117,7 @@ pub(crate) fn format_external_commit_resync_failure(rejoin_err: &CliError) -> St
         || msg_lower.contains("admin");
     if rejoin_err.body.code == ErrorCode::Forbidden && !other_known_403 {
         format!(
-            "{} (if you are currently muted on this channel, ask an admin to un-mute you before resyncing)",
+            "{} (if you are currently muted in this group, ask an admin to un-mute you before resyncing)",
             rejoin_err.body.message
         )
     } else {

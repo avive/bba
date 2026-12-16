@@ -195,7 +195,7 @@ pub enum WsStreamFrameDto {
     FollowingDegraded(FollowingDegradedDto),
 }
 
-/// `GET /v1/groups/invites`: your pending channel invitations.
+/// `GET /v1/groups/invites`: your pending group invitations.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PendingGroupInvitesQuery {
@@ -203,7 +203,7 @@ pub struct PendingGroupInvitesQuery {
     pub limit: Option<usize>,
 }
 
-/// `GET /v1/groups/{id}/messages`: encrypted channel messages from a cursor.
+/// `GET /v1/groups/{id}/messages`: encrypted group messages from a cursor.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupMsgScanQuery {
@@ -211,7 +211,7 @@ pub struct GroupMsgScanQuery {
     pub since: Option<String>,
     /// Maximum messages to return: default 50, at most 200.
     pub limit: Option<usize>,
-    /// Optional server-side private-room topic slug (`^[a-z0-9][a-z0-9._-]{0,63}$`) to filter by.
+    /// Optional server-side group topic slug (`^[a-z0-9][a-z0-9._-]{0,63}$`) to filter by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
 }
@@ -318,7 +318,7 @@ pub struct PendingRepliesQuery {
     pub limit: Option<usize>,
 }
 
-/// `GET /v1/groups/{id}/audit`: list newest-first channel governance and join-request audit entries.
+/// `GET /v1/groups/{id}/audit`: list newest-first group governance and join-request audit entries.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupAuditQuery {

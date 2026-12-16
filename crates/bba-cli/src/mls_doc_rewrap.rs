@@ -589,14 +589,14 @@ impl MlsSession {
                                             uncached_overflow_docs.insert(doc_name.clone());
                                             let limit_label = match reason {
                                                 DocCacheOverflowReason::PerChannelDocLimit => {
-                                                    "local 64-doc-per-channel rollback cache cap"
+                                                    "local 64-doc-per-group rollback cache cap"
                                                 }
                                                 DocCacheOverflowReason::TotalByteLimit => {
                                                     "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
                                                 }
                                             };
                                             crate::cli_eprintln!(
-                                                "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
+                                                "hgy doc: warning: group {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
                                                 pol.policy_version
                                             );
                                         }
@@ -642,14 +642,14 @@ impl MlsSession {
                                             uncached_overflow_docs.insert(doc_name.clone());
                                             let limit_label = match reason {
                                                 DocCacheOverflowReason::PerChannelDocLimit => {
-                                                    "local 64-doc-per-channel rollback cache cap"
+                                                    "local 64-doc-per-group rollback cache cap"
                                                 }
                                                 DocCacheOverflowReason::TotalByteLimit => {
                                                     "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
                                                 }
                                             };
                                             crate::cli_eprintln!(
-                                                "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
+                                                "hgy doc: warning: group {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
                                                 pol.policy_version
                                             );
                                         }
@@ -784,14 +784,14 @@ impl MlsSession {
                                                 uncached_overflow_docs.insert(doc_name.clone());
                                                 let limit_label = match reason {
                                                     DocCacheOverflowReason::PerChannelDocLimit => {
-                                                        "local 64-doc-per-channel rollback cache cap"
+                                                        "local 64-doc-per-group rollback cache cap"
                                                     }
                                                     DocCacheOverflowReason::TotalByteLimit => {
                                                         "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
                                                     }
                                                 };
                                                 crate::cli_eprintln!(
-                                                    "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache `{doc_name}` (v{})",
+                                                    "hgy doc: warning: group {channel_id} living docs exceed {limit_label}; could not cache `{doc_name}` (v{})",
                                                     doc.version
                                                 );
                                             }
@@ -837,14 +837,14 @@ impl MlsSession {
                                                 uncached_overflow_docs.insert(doc_name.clone());
                                                 let limit_label = match reason {
                                                     DocCacheOverflowReason::PerChannelDocLimit => {
-                                                        "local 64-doc-per-channel rollback cache cap"
+                                                        "local 64-doc-per-group rollback cache cap"
                                                     }
                                                     DocCacheOverflowReason::TotalByteLimit => {
                                                         "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
                                                     }
                                                 };
                                                 crate::cli_eprintln!(
-                                                    "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache `{doc_name}` (v{})",
+                                                    "hgy doc: warning: group {channel_id} living docs exceed {limit_label}; could not cache `{doc_name}` (v{})",
                                                     doc.version
                                                 );
                                             }
@@ -985,7 +985,7 @@ impl MlsSession {
                     String::new()
                 } else {
                     format!(
-                        " (other channels holding awaiting-rewrap docs: {}; run `hgy group read <grp_id>` then `hgy group sync-mls <grp_id>` [or `hgy group sync-mls <grp_id> --skip-unread` if deferred], or replace/delete blocked docs via `hgy doc put` / `hgy doc delete`)",
+                        " (other groups holding awaiting-rewrap docs: {}; run `hgy group read <grp_id>` then `hgy group sync-mls <grp_id>` [or `hgy group sync-mls <grp_id> --skip-unread` if deferred], or replace/delete blocked docs via `hgy doc put` / `hgy doc delete`)",
                         other_pending.join(", ")
                     )
                 };
@@ -993,8 +993,8 @@ impl MlsSession {
                     overflow_hit_per_channel_limit,
                     overflow_hit_total_byte_limit,
                 ) {
-                    (true, false) => "local 64-doc-per-channel living-doc cache",
-                    (true, true) => "local 12 MiB / 64-doc-per-channel living-doc cache",
+                    (true, false) => "local 64-doc-per-group living-doc cache",
+                    (true, true) => "local 12 MiB / 64-doc-per-group living-doc cache",
                     _ => "local 12 MiB living-doc cache",
                 };
                 let mut err = CliError::local(

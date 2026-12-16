@@ -2102,7 +2102,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         doc_err_json["message"]
             .as_str()
             .is_some_and(|m| m.contains("sealed under epoch 0")
-                && m.contains("current channel epoch is 1")
+                && m.contains("current group epoch is 1")
                 && m.contains("wait for an existing editor")
                 && m.contains("hgy group sync-mls --group")),
         "unexpected doc get epoch-mismatch error: {doc_err_json}"
@@ -2143,8 +2143,8 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         pol_err_json["message"]
             .as_str()
             .is_some_and(|m| m.contains("sealed under epoch 0")
-                && m.contains("current channel epoch is 1")
-                && m.contains("wait for an existing channel admin")),
+                && m.contains("current group epoch is 1")
+                && m.contains("wait for an existing group admin")),
         "unexpected doc policy-get epoch-mismatch error: {pol_err_json}"
     );
 

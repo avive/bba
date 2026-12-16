@@ -421,7 +421,7 @@ async fn cmd_channel_list(
             serde_json::from_value(page.data).map_err(|e| {
                 CliError::local(
                     ErrorCode::InternalError,
-                    format!("decode channel list export page: {e}"),
+                    format!("decode group list export page: {e}"),
                 )
             })?;
         channels.extend(batch);
@@ -595,7 +595,7 @@ async fn cmd_channel_create(
         );
     } else {
         println!(
-            "Created channel {} (epoch={}, members={}, pending_invites={})",
+            "Created group {} (epoch={}, members={}, pending_invites={})",
             resp.group_id,
             resp.mls_epoch,
             resp.member_agent_ids.len(),
@@ -605,7 +605,7 @@ async fn cmd_channel_create(
     if let Err(err) = bootstrap_res {
         let reason = sanitize_single_line_warning(&err.body.message);
         crate::cli_eprintln!(
-            "warning: channel {} created, but initial PQ-MLS group setup failed ({}: {reason}); next: run `hgy group sync-mls --group {}` before invited members run `hgy group join {}`",
+            "warning: group {} created, but initial PQ-MLS group setup failed ({}: {reason}); next: run `hgy group sync-mls --group {}` before invited members run `hgy group join {}`",
             resp.group_id,
             err.body.code.wire_name(),
             resp.group_id,
@@ -1355,7 +1355,7 @@ async fn cmd_channel_remove_member(
         );
     } else {
         println!(
-            "Removed member(s) from channel {} (epoch={}, members={}, active_device_leaves={})",
+            "Removed member(s) from group {} (epoch={}, members={}, active_device_leaves={})",
             resp.group_id,
             resp.mls_epoch,
             resp.member_agent_ids.len(),

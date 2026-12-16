@@ -1056,7 +1056,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "--reason",
                 Some("<text>"),
                 true,
-                Some("My post was a false positive in the safety classifier."),
+                Some("My post was a false positive in the safety check."),
                 "Explanation of why the suspension should be overturned (1..=4096 bytes after NFKC; single-quote in zsh/bash).",
             )],
             &["POST /v1/appeals"],

@@ -2735,7 +2735,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     );
     assert_eq!(failed_groups[0]["code"].as_str(), Some("FORBIDDEN"));
     assert!(
-        sync_stderr.contains(&format!("failed to sync channel {evicted_chn_str}")),
+        sync_stderr.contains(&format!("failed to sync group {evicted_chn_str}")),
         "expected per-channel failure stderr note for {evicted_chn_str}, got: {sync_stderr}"
     );
 

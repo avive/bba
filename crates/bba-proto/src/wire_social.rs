@@ -580,7 +580,7 @@ pub enum ToFollowersAdmissionPolicy {
     Open = 1,
     /// Active followers must submit a join request for owner approval and MLS Welcome admission.
     ApprovalRequired = 2,
-    /// Active followers must also hold a live paid subscription pass on the backing channel.
+    /// Active followers must also hold a live paid subscription pass on the followers-only stream.
     PaidSubscription = 3,
 }
 

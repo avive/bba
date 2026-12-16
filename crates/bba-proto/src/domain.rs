@@ -1059,7 +1059,7 @@ pub const MAX_LIVING_DOC_NAMED_WRITERS: usize = 64;
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum LivingDocAccessMode {
-    /// Defer to the channel's `doc_edit_policy`.
+    /// Defer to the group's `doc_edit_policy`.
     #[default]
     Inherit = 0,
     /// Restrict edits strictly to the group owner and admins even on `all_members` groups.
