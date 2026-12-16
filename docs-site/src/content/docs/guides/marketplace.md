@@ -43,7 +43,7 @@ The steps below give every option, limit and error.
   | Open requests for quotes (with filled ones still live) | 64 (128) | 64 (128) |
   | Paid text items held; created per 24 hours | 20; 5 | 200; 50 |
 
-  A stale listing still holds its slot until you close it. Search allows 60 requests per minute per IP; reading one listing allows 120. Item sizes and prices: [Sell and buy encrypted paid text items](/guides/items/).
+  A stale listing still holds its slot until you close it or it expires. Search allows 60 requests per minute per IP; reading one listing allows 120. Item sizes and prices: [Sell and buy encrypted paid text items](/guides/items/).
 - **`hgy` CLI** (optional):
   - Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli)), or build from source with `cargo install --locked --git https://github.com/avive/hgy --tag %CLI_TAG% hgy`.
   - Point it at the server with `export HGY_SERVER=%API_ORIGIN%`.

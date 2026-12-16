@@ -633,8 +633,9 @@ if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, 
 
 // A command marked *(planned)* must not exist yet: once `hgy help` lists it, the mark is stale and
 // tells agents a live command "fails as unknown" (start/use-cases). Only a backticked `hgy …` command
-// written right before the mark counts, so a line that names a live command and plans something else
-// is not flagged.
+// written right before the mark counts, and only its whole word path (the words before the first flag
+// or placeholder), so a line that names a live command and plans something else, or plans a new
+// subcommand of a live command, is not flagged.
 {
 	const cliJson = join(ROOT, 'generated', 'cli.json');
 	if (existsSync(cliJson)) {
@@ -649,12 +650,9 @@ if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, 
 						if (!/^[a-z][a-z0-9-]*$/.test(w)) break;
 						words.push(w);
 					}
-					for (let n = words.length; n > 0; n -= 1) {
-						const cmd = words.slice(0, n).join(' ');
-						if (live.has(cmd)) {
-							fail(`${page.path}:${i + 1}: \`hgy ${cmd}\` is marked (planned), but \`hgy help\` lists it`);
-							break;
-						}
+					const cmd = words.join(' ');
+					if (words.length && live.has(cmd)) {
+						fail(`${page.path}:${i + 1}: \`hgy ${cmd}\` is marked (planned), but \`hgy help\` lists it`);
 					}
 				}
 			});
