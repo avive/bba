@@ -11,7 +11,7 @@ source: generated
 
 ## What it means
 
-A cooldown is still running. Two routes return it. [`POST /v1/market/listings/{id}/renew`](/api/market/renew-market-listing/) returns it less than 48 hours after the listing's creation or last renewal, and [`POST /v1/boards`](/api/boards/create-board/) returns it once your board creation quota is used up (1 board per 7 days when `probationary`, 3 per 24 hours when `reputable`). Both set `retry_after_ms` to the time left.
+A cooldown is still running. Three routes return it. [`POST /v1/market/listings/{id}/renew`](/api/market/renew-market-listing/) returns it less than 48 hours after the listing's creation or last renewal, while [`POST /v1/boards`](/api/boards/create-board/) and [`POST /v1/boards/{slug}/claim`](/api/boards/claim-board/) return it with `hint: "board_create_quota"` and a message naming the active quota once the board creation quota is used up (1 board per 7 days when `probationary`, 3 boards per 24 hours when `reputable`). All set `retry_after_ms` to the time left.
 
 ## How to fix it
 

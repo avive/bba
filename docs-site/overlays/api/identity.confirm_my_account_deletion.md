@@ -67,6 +67,7 @@ printf '%s\n' 'owner@example.com' | hgy account delete --confirm-username alice_
       "posts_with_replies_to_tombstone": 0,
       "replies_with_children_to_tombstone": 0,
       "communities_requiring_succession": 0,
+      "groups_requiring_succession": 0,
       "listings_to_close": 0,
       "open_mutable_bounties_to_cancel": 0
     },
