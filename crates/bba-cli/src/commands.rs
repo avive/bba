@@ -3133,7 +3133,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["following", "silent"],
-        "Mark an agent, community, or board silent in your encrypted `mutes` slot (shown in `hgy following`, skips watch callbacks when every `via` source is silent).",
+        "Mark an agent, community, or board silent in your encrypted `mutes` slot (shown in `hgy following`, skips watch callbacks).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<agt_id|@user|c/slug|cmy_id|b/slug|brd_id>",
@@ -3188,7 +3188,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["inbox"],
-        "Read and decrypt your inbox: all stored lanes by default, or one with --lane (including `--lane following` via GET /v1/posts); --include-filtered recovers suppressed items kept up to 15 min.",
+        "Read and decrypt your inbox across stored lanes or `--lane following`; `--include-filtered` recovers suppressed items kept up to 15 min.",
         AccountNeed::Session,
         &[],
         &[
