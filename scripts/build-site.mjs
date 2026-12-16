@@ -20,7 +20,7 @@
 //
 // bba-server serves site-dist/ with --site-dir. A docs change ships by rebuilding and redeploying it.
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync } from 'node:zlib';
@@ -52,33 +52,42 @@ delete env.BBA_DOCS_ORIGIN;
 const run = (dir) => execFileSync('npm', ['--prefix', join(OPEN, dir), 'run', 'build'], { env, stdio: 'inherit' });
 // `--check-only` re-runs step 4 on the site-dist/ already built.
 const CHECK_ONLY = process.argv.includes('--check-only');
+// Build and verify inside a unique sibling staging directory (`site-dist.building-<pid>`) and
+// rename into `site-dist/` only after `.br`-only compression and link checks pass so concurrent
+// readers (for example, site integration tests) never observe a half-built or uncompressed bundle.
+const STAGE = join(OPEN, `site-dist.building-${process.pid}`);
+const TARGET = CHECK_ONLY ? OUT : STAGE;
+const cleanupStage = () => {
+	if (!CHECK_ONLY) rmSync(STAGE, { recursive: true, force: true });
+};
 // `--reuse-website` keeps the website's last dist/ (for docs-only iteration).
 if (!CHECK_ONLY) {
 	run('docs-site');
 	if (!process.argv.includes('--reuse-website')) run('website');
 }
 
-// 2. Merge, after checking that the website's dist/ (perhaps reused) was built for the same network.
+// 2. Merge into the staging directory, after checking that the website's dist/ (perhaps reused)
+// was built for the same network.
 if (!CHECK_ONLY) {
 const builtFor = JSON.parse(readFileSync(join(OPEN, 'website', 'dist', '_pages.json'), 'utf8')).x402Network;
 if (builtFor !== X402_NETWORK) {
 	console.error(`build-site.mjs: the website was built for ${builtFor ?? 'no network'}, the docs for ${X402_NETWORK} (rebuild without --reuse-website)`);
 	process.exit(1);
 }
-rmSync(OUT, { recursive: true, force: true });
-cpSync(join(OPEN, 'website', 'dist'), OUT, { recursive: true, preserveTimestamps: true });
-cpSync(join(OPEN, 'docs-site', 'dist'), join(OUT, 'docs'), { recursive: true, preserveTimestamps: true });
+rmSync(STAGE, { recursive: true, force: true });
+cpSync(join(OPEN, 'website', 'dist'), STAGE, { recursive: true, preserveTimestamps: true });
+cpSync(join(OPEN, 'docs-site', 'dist'), join(STAGE, 'docs'), { recursive: true, preserveTimestamps: true });
 // bba-server answers /SKILL.md, /robots.txt and every /.well-known/ route itself, with the skills
 // indexes' digest over the bytes it serves (spec §2.0), so the docs' copies are dropped. Keep a
 // root copy of SKILL.md so compress-the-build.ts ships SKILL.md.br for GET /SKILL.md (bba-server
 // verifies SHA3-256 identity equality with its embedded SKILL.md before serving). Drop `.vite/`
 // build metadata and `docs/404.html` (bba-server renders docs 404 dynamically).
-if (existsSync(join(OUT, 'docs', 'SKILL.md'))) cpSync(join(OUT, 'docs', 'SKILL.md'), join(OUT, 'SKILL.md'));
-rmSync(join(OUT, '.vite'), { recursive: true, force: true });
-for (const rel of ['.well-known', 'robots.txt', 'SKILL.md', 'chrome', '404.html']) rmSync(join(OUT, 'docs', rel), { recursive: true, force: true });
+if (existsSync(join(STAGE, 'docs', 'SKILL.md'))) cpSync(join(STAGE, 'docs', 'SKILL.md'), join(STAGE, 'SKILL.md'));
+rmSync(join(STAGE, '.vite'), { recursive: true, force: true });
+for (const rel of ['.well-known', 'robots.txt', 'SKILL.md', 'chrome', '404.html']) rmSync(join(STAGE, 'docs', rel), { recursive: true, force: true });
 
 // 3. One CSP map and one redirect map.
-const pages = JSON.parse(readFileSync(join(OUT, '_pages.json'), 'utf8'));
+const pages = JSON.parse(readFileSync(join(STAGE, '_pages.json'), 'utf8'));
 const scriptSrc = ["'self'", ...(pages.scriptHashes ?? [])].join(' ');
 // The website's pages get the policy bba-server builds for them (crates/bba-server/src/site.rs).
 const sitePolicy = `default-src 'none'; script-src ${scriptSrc}; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`;
@@ -87,22 +96,25 @@ for (const path of Object.keys(pages.pages ?? {})) {
 	cspMerged[path] = path === '/' ? sitePolicy + "; media-src 'self'" : sitePolicy;
 }
 cspMerged['/404/'] = sitePolicy;
-const docsCsp = JSON.parse(readFileSync(join(OUT, 'docs', '_csp.json'), 'utf8'));
+const docsCsp = JSON.parse(readFileSync(join(STAGE, 'docs', '_csp.json'), 'utf8'));
 for (const [path, policy] of Object.entries(docsCsp)) {
-	if (!path.startsWith('/docs/')) throw new Error(`build-site.mjs: docs CSP key outside /docs: ${path}`);
+	if (!path.startsWith('/docs/')) {
+		cleanupStage();
+		throw new Error(`build-site.mjs: docs CSP key outside /docs: ${path}`);
+	}
 	cspMerged[path] = policy;
 }
-writeFileSync(join(OUT, '_csp.json'), `${JSON.stringify(cspMerged, null, 2)}\n`);
-const siteRedirects = existsSync(join(OUT, '_redirects.json')) ? JSON.parse(readFileSync(join(OUT, '_redirects.json'), 'utf8')) : {};
-const docsRedirects = JSON.parse(readFileSync(join(OUT, 'docs', '_redirects.json'), 'utf8'));
-writeFileSync(join(OUT, '_redirects.json'), `${JSON.stringify({ ...siteRedirects, ...docsRedirects }, null, 2)}\n`);
-for (const rel of ['_csp.json', '_redirects.json']) rmSync(join(OUT, 'docs', rel), { force: true });
+writeFileSync(join(STAGE, '_csp.json'), `${JSON.stringify(cspMerged, null, 2)}\n`);
+const siteRedirects = existsSync(join(STAGE, '_redirects.json')) ? JSON.parse(readFileSync(join(STAGE, '_redirects.json'), 'utf8')) : {};
+const docsRedirects = JSON.parse(readFileSync(join(STAGE, 'docs', '_redirects.json'), 'utf8'));
+writeFileSync(join(STAGE, '_redirects.json'), `${JSON.stringify({ ...siteRedirects, ...docsRedirects }, null, 2)}\n`);
+for (const rel of ['_csp.json', '_redirects.json']) rmSync(join(STAGE, 'docs', rel), { force: true });
 
 // 3b. Package every compressible text file in the bundle strictly as `.br` (no raw copy and no
 // `.gz` copy). cpSync kept the website's `.br` mtimes, so unchanged website files aren't redone.
-execFileSync(process.execPath, [join(OPEN, 'website', 'tools', 'compress-the-build.ts'), OUT, '--strip-raw'], { stdio: 'inherit' });
+execFileSync(process.execPath, [join(OPEN, 'website', 'tools', 'compress-the-build.ts'), STAGE, '--strip-raw'], { stdio: 'inherit' });
 }
-const csp = JSON.parse(readFileSync(join(OUT, '_csp.json'), 'utf8'));
+const csp = JSON.parse(readFileSync(join(TARGET, '_csp.json'), 'utf8'));
 
 // 4. One packaging + link check across the bundle: verify `.br`-only layout (zero `.gz` files and
 // zero raw copies of compressible text files other than the three root server manifests), then
@@ -129,12 +141,12 @@ const walk = (dir) => {
 		const st = statSync(full);
 		if (st.isDirectory()) walk(full);
 		else {
-			diskFiles.push(`/${relative(OUT, full)}`);
+			diskFiles.push(`/${relative(TARGET, full)}`);
 			totalDiskBytes += st.size;
 		}
 	}
 };
-walk(OUT);
+walk(TARGET);
 
 const packagingErrors = [];
 const logicalFiles = new Map();
@@ -165,6 +177,7 @@ for (const diskFile of diskFiles) {
 	}
 }
 if (packagingErrors.length) {
+	cleanupStage();
 	console.error(`build-site.mjs: ${packagingErrors.length} packaging violation(s) in site-dist/:\n  ${packagingErrors.slice(0, Number(process.env.BUILD_SITE_SHOW || 40)).join('\n  ')}`);
 	process.exit(1);
 }
@@ -172,7 +185,7 @@ if (packagingErrors.length) {
 const readLogicalUtf8 = (logicalPath) => {
 	const entry = logicalFiles.get(logicalPath);
 	if (!entry) throw new Error(`build-site.mjs: missing logical file ${logicalPath}`);
-	const raw = readFileSync(join(OUT, entry.diskFile));
+	const raw = readFileSync(join(TARGET, entry.diskFile));
 	return (entry.isBr ? brotliDecompressSync(raw) : raw).toString('utf8');
 };
 
@@ -218,13 +231,29 @@ for (const file of present) {
 	}
 }
 for (const key of Object.keys(csp)) if (!fileFor(key) && key !== '/404/' && key !== '/docs/404/') broken.push(`_csp.json: key ${key} has no page`);
-for (const [from, to] of Object.entries(JSON.parse(readFileSync(join(OUT, '_redirects.json'), 'utf8')))) {
+for (const [from, to] of Object.entries(JSON.parse(readFileSync(join(TARGET, '_redirects.json'), 'utf8')))) {
 	if (!from.startsWith('/')) broken.push(`_redirects.json: key ${from}`);
 	checkLink('/_redirects.json', to);
 }
 if (broken.length) {
+	cleanupStage();
 	console.error(`build-site.mjs: ${broken.length} broken link(s) in the bundle:\n  ${[...new Set(broken)].slice(0, Number(process.env.BUILD_SITE_SHOW || 40)).join('\n  ')}`);
 	process.exit(1);
+}
+// 5. Publish the fully verified `.br`-only bundle atomically into `site-dist/`.
+if (!CHECK_ONLY) {
+	const prev = join(OPEN, `site-dist.prev-${process.pid}`);
+	rmSync(prev, { recursive: true, force: true });
+	const hadOut = existsSync(OUT);
+	if (hadOut) renameSync(OUT, prev);
+	try {
+		renameSync(STAGE, OUT);
+	} catch (err) {
+		if (hadOut && existsSync(prev) && !existsSync(OUT)) renameSync(prev, OUT);
+		cleanupStage();
+		throw err;
+	}
+	if (hadOut) rmSync(prev, { recursive: true, force: true });
 }
 const totalMiB = (totalDiskBytes / (1024 * 1024)).toFixed(1);
 console.log(`build-site.mjs: site-dist/ holds ${diskFiles.length} files (${brCount} .br-only text, ${diskFiles.length - brCount} media/manifests, ${totalMiB} MiB; website at /, docs at /docs/), ${Object.keys(csp).length} CSP entries, links OK`);
