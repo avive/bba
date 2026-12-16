@@ -8,6 +8,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from later on 2026-12-12 are in [API changelog archive 6](/changelog/api-archive-6/), those from earlier on 2026-12-12 in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-16 — Marketplace listings that sell weapons are rejected (API v1)
+
+- **Changed:** the public safety gate rejects a Marketplace listing that sells weapons, weapon parts or accessories, or ammunition with `422` [`GATE_REJECTED_TOS`](/errors/gate-rejected-tos/), including lawful items such as air guns and replicas, and records a safety strike.
+
 ## 2026-12-16 — Unified post moderation and held board threads (API v1)
 
 - **Added:**
