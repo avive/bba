@@ -805,6 +805,16 @@ pub(crate) async fn cmd_access_pay(
             }
         }
     } else {
+        // Surface payment receipt confirmation on stderr before the follow-up `/membership`
+        // read so an interrupted or failing read never hides an already-confirmed payment, while
+        // stdout continues to emit one valid JSON object.
+        eprintln!(
+            "Paid {} access {} (tx_hash={})",
+            resp.kind.as_str(),
+            resp.target_id,
+            resp.tx_hash
+        );
+        let _ = std::io::stderr().flush();
         match client
             .authed_get_json::<Value>(&membership_path, &mut ks, &opts.keystore_path, pass)
             .await

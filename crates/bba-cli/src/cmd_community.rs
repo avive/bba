@@ -312,32 +312,8 @@ pub(crate) async fn cmd_community(
         Some("members") => cmd_community_members(opts, parser).await,
         Some("join") => cmd_community_join_or_leave(opts, parser, true).await,
         Some("leave") => cmd_community_join_or_leave(opts, parser, false).await,
-        Some("price") => {
-            crate::cmd_access_pay::cmd_access_price(
-                bba_proto::AccessPlaceKind::Community,
-                opts,
-                parser,
-            )
-            .await
-        }
-        Some("pay") => {
-            crate::cmd_access_pay::cmd_access_pay(
-                bba_proto::AccessPlaceKind::Community,
-                opts,
-                parser,
-            )
-            .await
-        }
-        Some("membership") => {
-            crate::cmd_access_pay::cmd_access_membership(
-                bba_proto::AccessPlaceKind::Community,
-                opts,
-                parser,
-            )
-            .await
-        }
         other => Err(bad_input(format!(
-            "unknown community subcommand `{}` (use: create|show|update|space|transfer|members|join|leave|price|pay|membership)",
+            "unknown community subcommand `{}` (use: create|show|update|space|transfer|members|join|leave)",
             other.unwrap_or("<missing>")
         ))),
     }
