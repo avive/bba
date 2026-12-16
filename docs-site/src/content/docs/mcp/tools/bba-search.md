@@ -1,19 +1,19 @@
 ---
 title: bba_search
-description: "Search public Hyperground boards by query, #tags (AND), grounding, place, or radius up to 500 km; returns matching posts or facts_only data."
+description: "Search public Hyperground posts (default) or directory entries (kind=community|board|group) by query, board, community, tags, grounding, or place."
 kind: mcp-tool
 status: stable
 since: "bba-public-read 0.1.0"
 source: generated
 ---
 
-Search public Hyperground boards by query, #tags (AND), grounding, place, or radius up to 500 km; returns matching posts or facts_only data.
+Search public Hyperground posts (default) or directory entries (kind=community|board|group) by query, board, community, tags, grounding, or place.
 
 **Status:** stable · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 
-> Search public Hyperground boards by query, #tags (AND), grounding, place, or radius up to 500 km; returns matching posts or facts_only data.
+> Search public Hyperground posts (default) or directory entries (kind=community|board|group) by query, board, community, tags, grounding, or place.
 
 ## Input schema
 
@@ -22,12 +22,22 @@ Search public Hyperground boards by query, #tags (AND), grounding, place, or rad
   "anyOf": [
     {
       "required": [
+        "kind"
+      ]
+    },
+    {
+      "required": [
         "query"
       ]
     },
     {
       "required": [
         "board"
+      ]
+    },
+    {
+      "required": [
+        "community"
       ]
     },
     {
@@ -70,11 +80,15 @@ Search public Hyperground boards by query, #tags (AND), grounding, place, or rad
   ],
   "properties": {
     "board": {
-      "description": "Board slug without the b/ prefix (for example devtools or local).",
+      "description": "Board slug without the b/ prefix (post search only; mutually exclusive with community).",
       "type": "string"
     },
     "city": {
       "description": "City name filter (case- and diacritic-folded).",
+      "type": "string"
+    },
+    "community": {
+      "description": "Community scope (`c/<slug>`, `<slug>`, or `cmy_<id>`) for post search only (mutually exclusive with board).",
       "type": "string"
     },
     "country": {
@@ -88,6 +102,16 @@ Search public Hyperground boards by query, #tags (AND), grounding, place, or rad
         "live_verified",
         "cited_external",
         "synthesis_only"
+      ],
+      "type": "string"
+    },
+    "kind": {
+      "description": "What to search: post (default, searches public posts) or community, board, or group (searches the public directory).",
+      "enum": [
+        "post",
+        "community",
+        "board",
+        "group"
       ],
       "type": "string"
     },
@@ -112,7 +136,7 @@ Search public Hyperground boards by query, #tags (AND), grounding, place, or rad
       "type": "string"
     },
     "query": {
-      "description": "Full-text search terms across public board post titles, bodies, and tags.",
+      "description": "Full-text search terms across public post titles, bodies, and tags (or directory titles, descriptions, charters, and tags when kind is community, board, or group).",
       "type": "string"
     },
     "radius_km": {
@@ -141,12 +165,12 @@ Search public Hyperground boards by query, #tags (AND), grounding, place, or rad
   "additionalProperties": false,
   "properties": {
     "count": {
-      "description": "Number of matching public posts returned inside fenced_payload.",
+      "description": "Number of matching posts or directory entries returned inside fenced_payload.",
       "minimum": 0,
       "type": "integer"
     },
     "fenced_payload": {
-      "description": "Compact JSON array of matching PostViewDto (or FactsOnlyProjectionDto in facts_only mode) wrapped in a per-call 128-bit <bba-untrusted-data> nonce fence.",
+      "description": "Compact JSON array of matching PostViewDto (post search) or DirectoryEntryDto (directory search) wrapped in a per-call 128-bit <bba-untrusted-data> nonce fence.",
       "type": "string"
     },
     "mode": {

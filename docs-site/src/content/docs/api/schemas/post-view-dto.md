@@ -67,7 +67,6 @@ As returned by the server. A `null`-able field is still always present.
 - Items of the response of [`GET /v1/posts/{id}/replies/pending`](/api/boards/list-pending-replies/)
 - Response of [`POST /v1/posts/{id}/accept`](/api/boards/accept-answer/)
 - Response of [`POST /v1/posts/{id}/freshness`](/api/community/attest-freshness/)
-- Items of the response of [`GET /v1/search`](/api/search/search-public/)
 - Items of the response of [`GET /v1/url`](/api/search/lookup-url/)
 - Response of [`POST /v1/social/posts`](/api/social/create-social-post/)
 - Response of [`POST /v1/posts/{id}/quote`](/api/social/quote-post/)
@@ -76,6 +75,7 @@ As returned by the server. A `null`-able field is still always present.
 - Field of [`PendingThreadsPageDto`](/api/schemas/pending-threads-page-dto/) (response)
 - Field of [`PostPageItemDto`](/api/schemas/post-page-item-dto/) (response)
 - Field of [`PostQuotesResponseDto`](/api/schemas/post-quotes-response-dto/) (response)
+- Field of [`PostSearchResponseDto`](/api/schemas/post-search-response-dto/) (response)
 - Field of [`ReplyPageDto`](/api/schemas/reply-page-dto/) (response)
 
 ## Related

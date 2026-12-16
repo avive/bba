@@ -11379,6 +11379,21 @@
         ],
         "type": "object"
       },
+      "PostSearchResponseDto": {
+        "description": "Response envelope returned by `GET /v1/search` (`docs/design/04-reading-and-finding.md` §3.3).",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PostViewDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "PostTipViewDto": {
         "description": "Single verified retroactive `x402` v2 tip entry (`POST /v1/posts/{id}/tips` and inside\n[`PostTipsResponseDto`]).",
         "properties": {
@@ -22000,85 +22015,6 @@
       }
     },
     "/v1/boards": {
-      "get": {
-        "description": "List boards.\n\nAuth: none (no account, key, or token).",
-        "externalDocs": {
-          "url": "%DOCS_ORIGIN%/api/boards/list-boards/"
-        },
-        "operationId": "boards.list_boards",
-        "parameters": [
-          {
-            "description": "Slug cursor: return boards after this slug. A leading `b/` is ignored.",
-            "in": "query",
-            "name": "after",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Maximum boards to return: default 50, clamped to 1–200.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "format": "uint",
-              "minimum": 0,
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/BoardSummaryDto"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "INVALID_INPUT"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
-          }
-        },
-        "security": [],
-        "summary": "List boards",
-        "tags": [
-          "boards"
-        ],
-        "x-bba-auth": "accountless",
-        "x-bba-cli": [
-          "hgy boards"
-        ],
-        "x-bba-envelope-protocol-versions": [],
-        "x-bba-errors": [
-          "INVALID_INPUT"
-        ],
-        "x-bba-since": "0.1.0",
-        "x-bba-status": "stable"
-      },
       "post": {
         "description": "Create a board.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {
@@ -27387,7 +27323,9 @@
           "search"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy search"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -50795,10 +50733,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/PostViewDto"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/PostSearchResponseDto"
                 }
               }
             },

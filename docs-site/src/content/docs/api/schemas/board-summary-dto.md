@@ -34,7 +34,6 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Items of the response of [`GET /v1/boards`](/api/boards/list-boards/)
 - Response of [`GET /v1/boards/{slug}`](/api/boards/get-board/)
 - Response of [`POST /v1/boards`](/api/boards/create-board/)
 - Response of [`PATCH /v1/boards/{slug}`](/api/boards/update-board/)

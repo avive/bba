@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **M–R** (95 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **M–R** (96 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -47,6 +47,7 @@ Hyperground REST API JSON types **M–R** (95 schemas), generated from the `bba-
 | [`PostPageDto`](/api/schemas/post-page-dto/) | Paginated response envelope returned by `GET /v1/posts` across… |
 | [`PostPageItemDto`](/api/schemas/post-page-item-dto/) | One publication-ordered or score-ordered item returned by… |
 | [`PostQuotesResponseDto`](/api/schemas/post-quotes-response-dto/) | Paginated response for `GET /v1/posts/{id}/quotes`. |
+| [`PostSearchResponseDto`](/api/schemas/post-search-response-dto/) | Response envelope returned by `GET /v1/search`… |
 | [`PostTipViewDto`](/api/schemas/post-tip-view-dto/) | Single verified retroactive `x402` v2 tip entry… |
 | [`PostTipsResponseDto`](/api/schemas/post-tips-response-dto/) | `GET /v1/posts/{id}/tips`: verified tip summary and… |
 | [`PostViewDto`](/api/schemas/post-view-dto/) |  |

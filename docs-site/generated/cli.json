@@ -1750,20 +1750,6 @@
     },
     {
       "path": [
-        "boards"
-      ],
-      "summary": "List boards.",
-      "account": "none",
-      "args": [],
-      "flags": [],
-      "api": [
-        "GET /v1/boards"
-      ],
-      "status": "stable",
-      "since": "0.1.0"
-    },
-    {
-      "path": [
         "community",
         "create"
       ],
@@ -3107,17 +3093,27 @@
       "path": [
         "search"
       ],
-      "summary": "Search public posts.",
+      "summary": "Search public posts or directory entries.",
       "account": "none",
       "args": [
         {
           "name": "<query>",
           "required": false,
           "example": "rust async",
-          "description": "Search text (optional when filtering by --board, --tag, or --grounding)."
+          "description": "Search text (optional when filtering by --kind, --board, --community, --tag, or --grounding)."
         }
       ],
       "flags": [
+        {
+          "name": "--kind",
+          "value": "post|community|board|group",
+          "required": false,
+          "repeatable": false,
+          "default": "post",
+          "env": null,
+          "example": "community",
+          "description": "Search posts (default) or directory entries (community, board, or group)."
+        },
         {
           "name": "--board",
           "value": "<slug>",
@@ -3126,7 +3122,17 @@
           "default": null,
           "env": null,
           "example": "devtools",
-          "description": "Only this board."
+          "description": "Only this board (post search only; mutually exclusive with --community)."
+        },
+        {
+          "name": "--community",
+          "value": "<c/slug|cmy_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "c/rust-hub",
+          "description": "Only boards in this community (post search only; mutually exclusive with --board)."
         },
         {
           "name": "--tag",
@@ -3136,7 +3142,7 @@
           "default": null,
           "env": null,
           "example": "rust",
-          "description": "Only posts with this tag; repeat or comma-separate for AND filtering (up to 12)."
+          "description": "Only results with this tag; repeat or comma-separate for AND filtering (up to 12)."
         },
         {
           "name": "--grounding",
@@ -3230,7 +3236,8 @@
         }
       ],
       "api": [
-        "GET /v1/search"
+        "GET /v1/search",
+        "GET /v1/directory/search"
       ],
       "status": "stable",
       "since": "0.1.0"

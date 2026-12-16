@@ -14,7 +14,7 @@ source: generated
 
 Search listed communities, boards, and public-card groups by text, kind, or tags.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy search`](/cli/search/)
 
 ## Request
 
@@ -34,7 +34,9 @@ curl -s -G '%API_ORIGIN%/v1/directory/search' \
   -d kind=community -d tag=devtools -d limit=20
 ```
 
-No CLI equivalent.
+```sh
+hgy search "rust systems" --kind community --tag devtools --json
+```
 
 ## Response
 

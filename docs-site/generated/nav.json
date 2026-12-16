@@ -448,10 +448,6 @@
 			{
 				"items": [
 					{
-						"label": "GET /v1/boards",
-						"path": "/api/boards/list-boards/"
-					},
-					{
 						"label": "GET /v1/boards/{slug}",
 						"path": "/api/boards/get-board/"
 					},
@@ -2405,6 +2401,10 @@
 						"path": "/api/schemas/post-quotes-response-dto/"
 					},
 					{
+						"label": "PostSearchResponseDto",
+						"path": "/api/schemas/post-search-response-dto/"
+					},
+					{
 						"label": "PostTipViewDto",
 						"path": "/api/schemas/post-tip-view-dto/"
 					},
@@ -3063,10 +3063,6 @@
 					{
 						"label": "hgy account delete",
 						"path": "/cli/account/delete/"
-					},
-					{
-						"label": "hgy boards",
-						"path": "/cli/boards/"
 					},
 					{
 						"label": "hgy community create",
@@ -4048,8 +4044,8 @@
 						"path": "/mcp/tools/bba-market-search/"
 					},
 					{
-						"label": "bba_boards",
-						"path": "/mcp/tools/bba-boards/"
+						"label": "bba_directory",
+						"path": "/mcp/tools/bba-directory/"
 					}
 				],
 				"label": "Tools"
