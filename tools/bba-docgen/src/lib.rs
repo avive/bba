@@ -10,6 +10,7 @@ pub mod render;
 pub mod schema_docs;
 pub mod schemas;
 pub mod vectors;
+pub mod versions;
 
 use std::fs;
 use std::path::Path;

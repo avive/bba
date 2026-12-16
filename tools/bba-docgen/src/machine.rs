@@ -1,4 +1,4 @@
-//! Machine-readable files for the docs host (docs/agent-docs-site-spec.md §6.5, §10.3):
+//! Machine-readable files for the docs host (docs/agent-docs-site-spec.md §6.5, §10.4):
 //! `generated/mcp-tools.json`, `generated/errors.json` and `generated/versions.json`.
 //!
 //! Output is deterministic so the drift test can compare it. The site build adds the
@@ -55,7 +55,7 @@ pub fn errors() -> Value {
 }
 
 /// `versions.json` without its build-time fields. Envelope versions and `v2_accepted_on` are
-/// derived from the route catalog, never typed by hand (spec §10.3). `server_version` tracks
+/// derived from the route catalog, never typed by hand (spec §10.4). `server_version` tracks
 /// `bba-server` separately from the `hgy` CLI version.
 pub fn versions(cli: &Value, server_version: &str) -> Value {
     let cli_latest = cli["cli_version"]

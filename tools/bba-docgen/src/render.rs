@@ -415,7 +415,10 @@ fn render_endpoint(
                 let link = format!("[`hgy {c}`](/cli/{}/)", c.replace(' ', "/"));
                 match cli_command_planned_since(cli, c) {
                     Some(since) => format!("{link} *(planned · {since})*"),
-                    None => link,
+                    None => match crate::versions::command_since_by_words(cli, c) {
+                        Some(since) => format!("{link} (hgy {since} or later)"),
+                        None => link,
+                    },
                 }
             })
             .collect::<Vec<_>>()
@@ -442,7 +445,13 @@ fn render_endpoint(
         ),
         ("kind", "endpoint".into()),
         ("status", r.status.as_str().into()),
-        ("since", yaml_str(&format!("api v1 · server {}", r.since))),
+        (
+            "since",
+            yaml_str(&format!(
+                "api v1 · server {}",
+                crate::versions::route_since(r)
+            )),
+        ),
         ("operation_id", r.operation_id.into()),
         ("method", method.into()),
         ("path", yaml_str(r.path)),
@@ -453,9 +462,13 @@ fn render_endpoint(
         r.summary.trim_end_matches('.')
     ));
     body.push_str(&format!(
-        "**Status:** {} · **Since:** api v1 · **Auth:** {} · **Envelope protocol versions:** {versions} · **CLI:** {cli_text}\n\n",
+        "**Status:** {} · **Since:** server {} (API v1) · **Auth:** {} · **Envelope protocol versions:** {versions} · **CLI:** {cli_text}\n\n",
         r.status.as_str(),
+        crate::versions::route_since(r),
         route_auth_sentence(r)
+    ));
+    body.push_str(&crate::versions::changed_lines(
+        crate::versions::Item::Route(r.operation_id),
     ));
     body.push_str("## Request\n\n");
     let params = path_params(r.path);
@@ -619,14 +632,18 @@ fn render_cli_command(c: &Value) -> Option<Page> {
         ),
         (
             "since",
-            yaml_str(&format!("hgy {}", c["since"].as_str().unwrap_or("0.1.0"))),
+            yaml_str(&format!("hgy {}", crate::versions::command_since(c))),
         ),
     ]);
     body.push_str(&format!(
-        "{summary}\n\n**Status:** {} · **Since:** hgy {} · **Account:** {}\n\n",
+        "{summary}\n\n**Status:** {} · **Since:** hgy {} · **Account:** {}\n\n**Needs:** hgy {} or later · server {} or later ({}, {})\n\n",
         c["status"].as_str().unwrap_or(LIVE.as_str()),
-        c["since"].as_str().unwrap_or("0.1.0"),
-        c["account"].as_str().unwrap_or("none")
+        crate::versions::command_since(c),
+        c["account"].as_str().unwrap_or("none"),
+        crate::versions::command_since(c),
+        crate::versions::command_server_since(c),
+        crate::versions::CHECK_VERSION_LINK,
+        crate::versions::UPGRADE_HGY_LINK,
     ));
     let mut synopsis = format!("hgy {name}");
     let mut lines = Vec::new();
@@ -716,9 +733,15 @@ fn render_mcp_tool(t: &Value) -> Option<Page> {
         ("description", yaml_str(desc)),
         ("kind", "mcp-tool".into()),
         ("status", LIVE.as_str().into()),
-        ("since", yaml_str("bba-public-read 0.1.0")),
+        (
+            "since",
+            yaml_str(&format!("server {}", crate::versions::BASELINE_SERVER)),
+        ),
     ]);
-    body.push_str(&format!("{desc}\n\n**Status:** {} · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes\n\n", LIVE.as_str()));
+    body.push_str(&format!("{desc}\n\n**Status:** {} · **Since:** server {} (`bba-public-read`) · **Account required:** no · **Read-only:** yes\n\n", LIVE.as_str(), crate::versions::BASELINE_SERVER));
+    body.push_str(&crate::versions::changed_lines(
+        crate::versions::Item::Tool(name),
+    ));
     body.push_str(&format!("## Description shown to the model\n\n> {desc}\n\n## Input schema\n\n```json\n{schema}\n```\n\n"));
     if let Some(output_schema) = t.get("outputSchema") {
         let out_str = serde_json::to_string_pretty(output_schema).unwrap_or_default();
@@ -743,9 +766,10 @@ fn render_mcp_tool(t: &Value) -> Option<Page> {
 fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
     let retryable = if c.default_retryable() { "yes" } else { "no" };
     let planned_since = crate::planned::planned_error(c);
+    let live_since = format!("server {}", crate::versions::BASELINE_SERVER);
     let (status, since) = match planned_since {
         Some(target) => ("planned", target),
-        None => (LIVE.as_str(), "api v1"),
+        None => (LIVE.as_str(), live_since.as_str()),
     };
     let mut body = front_matter(&[
         ("title", c.wire_name().into()),
@@ -766,6 +790,9 @@ fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
         "**HTTP status:** {} · **Retryable:** {retryable} · **CLI exit code:** {} · **Status:** {status} · **Since:** {since}\n\n",
         c.http_status(),
         c.cli_exit_code(),
+    ));
+    body.push_str(&crate::versions::changed_lines(
+        crate::versions::Item::Error(c.wire_name()),
     ));
     if let Some(meaning) = overlay.and_then(|o| o.meaning.as_deref()) {
         body.push_str(&format!("## What it means\n\n{meaning}\n\n"));

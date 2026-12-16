@@ -376,9 +376,10 @@ impl SchemaDocs {
             }
             d + "."
         };
+        let live_since = format!("server {}", crate::versions::BASELINE_SERVER);
         let (status, since) = match crate::planned::planned_schema(name) {
             Some(target) => ("planned", target),
-            None => (LIVE.as_str(), "api v1"),
+            None => (LIVE.as_str(), live_since.as_str()),
         };
         let mut body = format!(
             "---\ntitle: {}\ndescription: {}\nkind: schema\nstatus: {status}\nsince: {}\nsource: generated\n---\n\n",
