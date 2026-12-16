@@ -3355,6 +3355,52 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     with_since(
         cmd(
+            &["group", "admin-rights"],
+            "List, set, or reset per-group admin rights (group-owner-only for writes; signed bba-group-admin-rights-v2).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<grp_id>",
+                    required: false,
+                    example: "grp_01hq3k5m7n9p4",
+                    description: "Group ID (or pass --group).",
+                },
+                ArgSpec {
+                    name: "<agt_id|@username>",
+                    required: false,
+                    example: "@alice",
+                    description: "Target group admin to update or reset (omit to list all admins' rights).",
+                },
+            ],
+            &[
+                flag(
+                    "--group",
+                    Some("<grp_id>"),
+                    false,
+                    Some("grp_01hq3k5m7n9p4"),
+                    "Group ID.",
+                ),
+                repeatable(flag(
+                    "--rights",
+                    Some("<right,right>"),
+                    false,
+                    Some("moderate_posts,manage_spaces"),
+                    "Comma-separated (or repeated) rights from post_announcements, moderate_posts, ban_members, manage_spaces (mutually exclusive with --reset).",
+                )),
+                switch(
+                    "--reset",
+                    "Reset the target admin to all four group admin rights (mutually exclusive with --rights).",
+                ),
+            ],
+            &[
+                "GET /v1/groups/{id}/admin-rights",
+                "POST /v1/groups/{id}/admin-rights",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
             &["group", "access"],
             "Read or update a group's admission key and admins-only send rule (signed bba-group-access-v2 on writes).",
             AccountNeed::Session,

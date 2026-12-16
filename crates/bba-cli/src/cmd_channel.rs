@@ -326,7 +326,7 @@ pub(crate) async fn cmd_channel(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|access|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|access|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -338,6 +338,9 @@ pub(crate) async fn cmd_channel(
         "decline-invite" => cmd_channel_decline_invite(opts, parser).await,
         "directory" => cmd_channel_directory(opts, parser).await,
         "update" => cmd_channel_update(opts, parser).await,
+        "admin-rights" => {
+            crate::cmd_channel_admin_rights::cmd_channel_admin_rights(opts, parser).await
+        }
         "access" => cmd_channel_access(opts, parser).await,
         "pay" => cmd_channel_pay(opts, parser).await,
         "expired-subscribers" => cmd_channel_expired_subscribers(opts, parser).await,

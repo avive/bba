@@ -9,6 +9,7 @@ mod cmd_board_actions;
 mod cmd_boards;
 mod cmd_bounty_lifecycle;
 mod cmd_channel;
+mod cmd_channel_admin_rights;
 mod cmd_channel_invites;
 mod cmd_channel_join;
 mod cmd_channel_mls;

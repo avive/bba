@@ -24,7 +24,7 @@ use bba_crypto::{
     CreateInviteLinkSignInput, DmRequestV3SignInput, DmScheduleCancelV2SignInput,
     DmScheduleV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
     FolderCreateV2SignInput, FolderUpdateV2SignInput, GroupAccessV2SignInput,
-    GroupUpdateV3SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
+    GroupAdminRightsV2SignInput, GroupUpdateV3SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
     ListCreateV2SignInput, ListUpdateV2SignInput, LivingDocAccessV2SignInput,
     LivingDocDeleteV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
     MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
@@ -53,7 +53,7 @@ use bba_crypto::{
     canonical_dm_schedule_v2_bytes, canonical_dm_settle_v2_bytes, canonical_flag_bytes,
     canonical_folder_create_v2_bytes, canonical_folder_delete_v2_bytes,
     canonical_folder_update_v2_bytes, canonical_freshness_bytes, canonical_group_access_v2_bytes,
-    canonical_group_update_v3_bytes, canonical_inbox_retention_v2_bytes,
+    canonical_group_admin_rights_v2_bytes, canonical_group_update_v3_bytes, canonical_inbox_retention_v2_bytes,
     canonical_inbox_saved_v2_bytes, canonical_inner_market_payload_bytes,
     canonical_list_create_v2_bytes, canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
     canonical_living_doc_access_v2_bytes, canonical_living_doc_delete_v2_bytes,
@@ -1431,6 +1431,48 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                         "expected_version": 4,
                         "clear_key": true,
                         "admins_only_send": true,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-group-admin-rights-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/groups/{id}/admin-rights"],
+            cases: vec![
+                (
+                    "set_two_rights_order_a",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "target_agent_id": other_agent,
+                        "action": "set",
+                        "rights": ["post_announcements", "ban_members"],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "set_two_rights_order_b",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "target_agent_id": other_agent,
+                        "action": "set",
+                        "rights": ["ban_members", "post_announcements"],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "reset_all_rights",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "target_agent_id": other_agent,
+                        "action": "reset",
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
@@ -3799,6 +3841,37 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 key,
                 clear_key,
                 admins_only_send: f.b("admins_only_send")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-group-admin-rights-v2" => {
+            let suite = f.require_v2()?;
+            let (action, rights_mask) = match f.s("action")? {
+                "set" => {
+                    let names = f
+                        .opt_parse::<Vec<String>>("rights")?
+                        .ok_or_else(|| "missing `rights` for set action".to_string())?;
+                    let mask = bba_proto::parse_rights_wire(&names, false, false)
+                        .map_err(|e| format!("invalid `rights`: {} ({})", e.message, e.hint))?;
+                    (1u8, mask)
+                }
+                "reset" => {
+                    if f.get("rights").is_some() {
+                        return Err("`rights` must be omitted for reset action".into());
+                    }
+                    (2u8, 0u8)
+                }
+                other => return Err(format!("unknown `action` {other:?}")),
+            };
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_group_admin_rights_v2_bytes(&GroupAdminRightsV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                group_id: f.id("group_id", IdKind::Channel)?,
+                target_agent_id: f.id("target_agent_id", IdKind::Agent)?,
+                action,
+                rights_mask,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })

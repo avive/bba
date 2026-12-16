@@ -732,15 +732,6 @@ pub struct ToFollowersStreamRecord {
     pub updated_at_ms: u64,
 }
 
-/// Persisted `living_docs/tfp:<channel_id_be8><agent_id_be8>` immediate server-side cutoff record
-/// written atomically on `FullBlock`, `remove-follower`, and `unfollow` until owner MLS `Remove`.
-/// Positional-safe for Postcard (zero `skip_serializing_if`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PendingStreamEvictionRecord {
-    pub reason: u8,
-    pub marked_at_ms: u64,
-}
-
 /// `PUT /v1/social/to-followers` request body (mandatory `protocol_version: 2`,
 /// `bba-to-followers-config-v2` or `bba-to-followers-config-q3-v2`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1114,7 +1114,8 @@ pub struct ChannelTopicRecord {
 pub struct PrivateChannelRecord {
     pub channel_id: u64,
     pub sysop_agent_id: u64,
-    pub co_admin_ids: Vec<u64>,
+    /// Group admins sorted strictly ascending by `agent_id`; never holds the group owner.
+    pub admins: Vec<crate::GroupAdmin>,
     pub member_agent_ids: Vec<u64>,
     pub read_only_agent_ids: Vec<u64>,
     pub active_device_leaves: u32,
@@ -1126,6 +1127,40 @@ pub struct PrivateChannelRecord {
     /// Device IDs evicted from this channel via admin MLS `Remove` (`remove_device_id`).
     #[serde(default)]
     pub removed_device_ids: Vec<u64>,
+}
+
+impl PrivateChannelRecord {
+    /// Returns `true` iff `agent_id` is listed in `admins` (never includes the group owner).
+    #[must_use]
+    pub fn has_admin(&self, agent_id: u64) -> bool {
+        self.admins.iter().any(|a| a.agent_id == agent_id)
+    }
+
+    /// Returns `true` iff `agent_id` is the group owner (`sysop_agent_id`) or an admin in `admins`.
+    #[must_use]
+    pub fn is_owner_or_admin(&self, agent_id: u64) -> bool {
+        (self.sysop_agent_id != 0 && self.sysop_agent_id == agent_id) || self.has_admin(agent_id)
+    }
+
+    /// Iterate over all admin agent IDs (excluding the group owner) in ascending stored order.
+    pub fn admin_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.admins.iter().map(|a| a.agent_id)
+    }
+
+    /// Collect all admin agent IDs (excluding the group owner) into a `Vec<u64>`.
+    #[must_use]
+    pub fn admin_id_vec(&self) -> Vec<u64> {
+        self.admins.iter().map(|a| a.agent_id).collect()
+    }
+
+    /// Look up an admin's stored 4-bit rights mask (`None` when not in `admins`).
+    #[must_use]
+    pub fn stored_admin_rights(&self, agent_id: u64) -> Option<u8> {
+        self.admins
+            .iter()
+            .find(|a| a.agent_id == agent_id)
+            .map(|a| a.rights)
+    }
 }
 
 /// Blind PQ-E2EE channel/DM message stored in `relay` keyspace (90-day default compaction TTL).
