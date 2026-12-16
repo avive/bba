@@ -2,15 +2,17 @@
 //! prompt-injection scanning, and 128-bit `NonceFence` framing tests for `hgy`'s
 //! `bba.mls.payload.v2` codec.
 
+use bba_cli::client::CliError;
 use bba_cli::mls_payload_codec::{
     OutboundMlsMessageInput, OutboundMlsQuoteInput, OutboundMlsReplyInput, RenderedMlsPayload,
     mls_payload_pre_send_hook_fields, prepare_outbound_mls_message, prepare_outbound_mls_reaction,
     render_inbound_mls_payload,
 };
 use bba_proto::{
-    ErrorCode, IdKind, MAX_MLS_QUOTED_TEXT_BYTES, MAX_MLS_REPLY_EXCERPT_BYTES, MlsAppPayloadV2,
-    MlsQuoteRef, MlsQuoteSourceKind, MlsReplyRef, ReactionKind, encode_mls_app_payload_v2,
-    format_typed_id,
+    ErrorCode, IdKind, MAX_MLS_APP_PLAINTEXT_BYTES, MAX_MLS_MESSAGE_BODY_BYTES,
+    MAX_MLS_QUOTED_TEXT_BYTES, MAX_MLS_REPLY_EXCERPT_BYTES, MLS_APP_PAYLOAD_PAD_BLOCK_BYTES,
+    MlsAppPayloadV2, MlsQuoteRef, MlsQuoteSourceKind, MlsReplyRef, ReactionKind,
+    encode_mls_app_payload_v2, format_typed_id,
 };
 use std::collections::BTreeMap;
 
@@ -345,5 +347,163 @@ fn inbound_verifies_reply_excerpts_detects_forgeries_scans_pi_and_wraps_all_fiel
             target_msg_id: reply_evt,
             reaction: Some(ReactionKind::Helpful),
         }
+    );
+}
+
+#[test]
+fn outbound_message_enforces_60000_byte_body_limit_blank_and_65536_encoded_cap() {
+    let evt = format_typed_id(IdKind::Event, 4001);
+    let grp = format_typed_id(IdKind::Channel, 4002);
+    let agt = format_typed_id(IdKind::Agent, 4003);
+
+    // 1. A 60,000-byte plain body together with a 4,096-byte quote and 280-byte excerpt encodes
+    //    cleanly to a 256-byte padded multiple <= 65,536 B and round-trips through inbound render.
+    let max_plain_input = OutboundMlsMessageInput {
+        body: "m".repeat(MAX_MLS_MESSAGE_BODY_BYTES),
+        reply_to: Some(OutboundMlsReplyInput {
+            msg_id: evt.clone(),
+            excerpt: Some("e".repeat(MAX_MLS_REPLY_EXCERPT_BYTES)),
+        }),
+        quote: Some(OutboundMlsQuoteInput {
+            source_kind: MlsQuoteSourceKind::GroupMessage,
+            source_id: Some(evt.clone()),
+            source_context_id: Some(grp),
+            author_agent_id: Some(agt),
+            quoted_text: "q".repeat(MAX_MLS_QUOTED_TEXT_BYTES),
+            forwarded: true,
+        }),
+    };
+    let (payload, bytes) = prepare_outbound_mls_message(&max_plain_input)
+        .expect("60,000 B plain body + 4,096 B quote + 280 B excerpt must send");
+    assert!(bytes.len() <= MAX_MLS_APP_PLAINTEXT_BYTES);
+    assert!(bytes.len().is_multiple_of(MLS_APP_PAYLOAD_PAD_BLOCK_BYTES));
+    let rendered =
+        render_inbound_mls_payload(&evt, &bytes, &BTreeMap::new(), false).expect("render 60k");
+    assert_eq!(
+        rendered.sanitized_body.as_deref().map(str::len),
+        Some(MAX_MLS_MESSAGE_BODY_BYTES)
+    );
+    assert_eq!(
+        rendered.sanitized_reply_excerpt.as_deref().map(str::len),
+        Some(MAX_MLS_REPLY_EXCERPT_BYTES)
+    );
+    assert_eq!(
+        rendered.sanitized_quoted_text.as_deref().map(str::len),
+        Some(MAX_MLS_QUOTED_TEXT_BYTES)
+    );
+    let _ = payload;
+
+    // 2. 60,001 raw UTF-8 bytes is refused before encoding with `INVALID_INPUT`, hint
+    //    `body_too_long`, details `{ limit: "message_body", max: 60000 }`.
+    let too_long_raw = OutboundMlsMessageInput {
+        body: "a".repeat(MAX_MLS_MESSAGE_BODY_BYTES + 1),
+        reply_to: None,
+        quote: None,
+    };
+    let err_raw =
+        prepare_outbound_mls_message(&too_long_raw).expect_err("60,001-byte body must be refused");
+    assert_eq!(err_raw.code, ErrorCode::InvalidInput);
+    assert_eq!(err_raw.exit_code(), 2);
+    assert_eq!(err_raw.hint.as_deref(), Some("body_too_long"));
+    let raw_details = err_raw.details.as_deref().expect("body_too_long details");
+    assert_eq!(raw_details.limit.as_deref(), Some("message_body"));
+    assert_eq!(raw_details.max, Some(MAX_MLS_MESSAGE_BODY_BYTES as u64));
+    assert_eq!(raw_details.size, None);
+
+    // 2b. Post-NFKC expansion past 60,000 B (both into 60,001..=65,536 via `⅓` and past 65,536
+    //     via `U+FDFA`) is also refused with `INVALID_INPUT`, hint `body_too_long`,
+    //     details `{ limit: "message_body", max: 60000 }`.
+    // `\u{2153}` ("⅓") is 3 UTF-8 bytes raw and expands to 5 UTF-8 bytes under NFKC (`1⁄3`).
+    let nfkc_moderate = OutboundMlsMessageInput {
+        body: "\u{2153}".repeat(12_100), // 36,300 raw B -> 60,500 post-NFKC B
+        reply_to: None,
+        quote: None,
+    };
+    let err_nfkc_mod = prepare_outbound_mls_message(&nfkc_moderate)
+        .expect_err("post-NFKC > 60,000 B must be refused as body_too_long");
+    assert_eq!(err_nfkc_mod.code, ErrorCode::InvalidInput);
+    assert_eq!(err_nfkc_mod.hint.as_deref(), Some("body_too_long"));
+    assert_eq!(
+        err_nfkc_mod
+            .details
+            .as_deref()
+            .and_then(|d| d.limit.as_deref()),
+        Some("message_body")
+    );
+    assert_eq!(
+        err_nfkc_mod.details.as_deref().and_then(|d| d.max),
+        Some(MAX_MLS_MESSAGE_BODY_BYTES as u64)
+    );
+
+    // `\u{FDFA}` is 3 UTF-8 bytes raw and expands > 11x under NFKC (exceeding Stage-0's 64 KiB).
+    let nfkc_huge = OutboundMlsMessageInput {
+        body: "\u{FDFA}".repeat(4_000), // 12,000 raw B -> > 65,536 post-NFKC B
+        reply_to: None,
+        quote: None,
+    };
+    let err_nfkc_huge = prepare_outbound_mls_message(&nfkc_huge)
+        .expect_err("post-NFKC > 65,536 B must still surface body_too_long");
+    assert_eq!(err_nfkc_huge.code, ErrorCode::InvalidInput);
+    assert_eq!(err_nfkc_huge.hint.as_deref(), Some("body_too_long"));
+    assert_eq!(
+        err_nfkc_huge.details.as_deref().and_then(|d| d.max),
+        Some(MAX_MLS_MESSAGE_BODY_BYTES as u64)
+    );
+
+    // 3. Blank bodies (empty, whitespace-only, and invisible-controls-only that become empty after
+    //    Stage-0 NFKC) are refused with `INVALID_INPUT`, hint `body_empty`,
+    //    details `{ limit: "message_body", max: 60000 }`.
+    for blank in ["", "   \n\t  ", "\u{200B}\u{200C}\u{FEFF}"] {
+        let blank_input = OutboundMlsMessageInput {
+            body: blank.to_string(),
+            reply_to: None,
+            quote: None,
+        };
+        let err_blank =
+            prepare_outbound_mls_message(&blank_input).expect_err("blank body must be refused");
+        assert_eq!(err_blank.code, ErrorCode::InvalidInput);
+        assert_eq!(err_blank.exit_code(), 2);
+        assert_eq!(err_blank.hint.as_deref(), Some("body_empty"));
+        let d = err_blank.details.as_deref().expect("body_empty details");
+        assert_eq!(d.limit.as_deref(), Some("message_body"));
+        assert_eq!(d.max, Some(MAX_MLS_MESSAGE_BODY_BYTES as u64));
+        assert_eq!(d.size, None);
+    }
+
+    // 4. A 60,000-byte body of quote marks (`"`) passes the body check but encodes past the 65,536 B
+    //    wire cap (67 + 120,000 = 120,067 B) and is refused without truncation with `INVALID_INPUT`,
+    //    hint `message_too_large`, details `{ limit: "message_encoded", max: 65536, size: 120067 }`.
+    let quotes_60k = OutboundMlsMessageInput {
+        body: "\"".repeat(MAX_MLS_MESSAGE_BODY_BYTES),
+        reply_to: None,
+        quote: None,
+    };
+    let err_enc = prepare_outbound_mls_message(&quotes_60k)
+        .expect_err("60,000 quote marks must be refused as message_too_large");
+    assert_eq!(err_enc.code, ErrorCode::InvalidInput);
+    assert_eq!(err_enc.exit_code(), 2);
+    assert_eq!(err_enc.hint.as_deref(), Some("message_too_large"));
+    let enc_details = err_enc
+        .details
+        .as_deref()
+        .expect("message_too_large details");
+    assert_eq!(enc_details.limit.as_deref(), Some("message_encoded"));
+    assert_eq!(enc_details.max, Some(MAX_MLS_APP_PLAINTEXT_BYTES as u64));
+    assert_eq!(enc_details.size, Some(120_067));
+
+    // Verify `From<MlsCodecError> for CliError` preserves code, hint, details, and doc_url on the
+    // JSON error envelope emitted on stderr.
+    let cli_err: CliError = err_enc.into();
+    let cli_json = serde_json::to_value(&cli_err.body).expect("serialize ApiErrorBody");
+    assert_eq!(cli_json["code"], "INVALID_INPUT");
+    assert_eq!(cli_json["hint"], "message_too_large");
+    assert_eq!(cli_json["details"]["limit"], "message_encoded");
+    assert_eq!(cli_json["details"]["max"], 65_536);
+    assert_eq!(cli_json["details"]["size"], 120_067);
+    assert!(
+        cli_json["doc_url"]
+            .as_str()
+            .is_some_and(|u| u.ends_with("/errors/invalid-input/")),
+        "missing doc_url on local CLI error: {cli_json}"
     );
 }

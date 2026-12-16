@@ -3,7 +3,7 @@
 //! for `bba.mls.payload.v2` encrypted PQ-MLS DM, group, and followers-only stream messages.
 
 use bba_proto::{
-    DecodedMlsAppPayload, ErrorCode, IdKind, MAX_MLS_APP_PLAINTEXT_BYTES,
+    DecodedMlsAppPayload, ErrorCode, ErrorDetailsDto, IdKind, MAX_MLS_MESSAGE_BODY_BYTES,
     MAX_MLS_QUOTED_TEXT_BYTES, MAX_MLS_QUOTED_TEXT_RAW_BYTES, MAX_MLS_REPLY_EXCERPT_BYTES,
     MAX_MLS_REPLY_EXCERPT_RAW_BYTES, MlsAppPayloadV2, MlsPayloadError, MlsQuoteRef,
     MlsQuoteSourceKind, MlsReplyRef, ReactionKind, decode_mls_application_payload,
@@ -17,11 +17,13 @@ use std::collections::BTreeMap;
 
 /// Structured local error from encoding or rendering an encrypted MLS application payload,
 /// preserving exact `hgy` CLI exit codes (`4` for DLP / pure-text / oversize, `2` for bad IDs
-/// or invalid user input).
+/// or invalid user input) plus machine-readable `hint` and `details` metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MlsCodecError {
     pub code: ErrorCode,
     pub message: String,
+    pub hint: Option<String>,
+    pub details: Option<Box<ErrorDetailsDto>>,
 }
 
 impl std::fmt::Display for MlsCodecError {
@@ -38,7 +40,21 @@ impl MlsCodecError {
         Self {
             code,
             message: message.into(),
+            hint: None,
+            details: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_details(mut self, details: ErrorDetailsDto) -> Self {
+        self.details = Some(Box::new(details));
+        self
     }
 
     /// Map this codec error to the canonical `hgy` CLI exit code (`2`, `4`, or `1`).
@@ -141,6 +157,57 @@ fn sanitize_and_dlp_outbound_field(
     Ok(clean)
 }
 
+fn message_body_limit_details() -> ErrorDetailsDto {
+    ErrorDetailsDto {
+        limit: Some("message_body".into()),
+        max: Some(MAX_MLS_MESSAGE_BODY_BYTES as u64),
+        ..ErrorDetailsDto::default()
+    }
+}
+
+fn body_too_long_error(len: usize) -> MlsCodecError {
+    MlsCodecError::new(
+        ErrorCode::InvalidInput,
+        format!("message body exceeds {MAX_MLS_MESSAGE_BODY_BYTES} bytes ({len} bytes)"),
+    )
+    .with_hint("body_too_long")
+    .with_details(message_body_limit_details())
+}
+
+fn body_empty_error() -> MlsCodecError {
+    MlsCodecError::new(
+        ErrorCode::InvalidInput,
+        "message body must not be empty or whitespace-only",
+    )
+    .with_hint("body_empty")
+    .with_details(message_body_limit_details())
+}
+
+/// Sanitize and DLP-check an outbound `bba.mls.payload.v2` message `body`, enforcing the public
+/// 1..=60,000-byte non-blank UTF-8 rule both on the raw text as given and again after Stage-0 NFKC
+/// normalization before encoding (doc 05 §4.1).
+fn sanitize_and_dlp_outbound_body(raw: &str) -> Result<String, MlsCodecError> {
+    if raw.len() > MAX_MLS_MESSAGE_BODY_BYTES {
+        return Err(body_too_long_error(raw.len()));
+    }
+    if raw.trim().is_empty() {
+        return Err(body_empty_error());
+    }
+    scan_outbound_dlp(raw)?;
+    let clean = sanitize_pure_text(raw).map_err(|err| match err {
+        SafetyError::TooLarge { len, .. } => body_too_long_error(len),
+        other => MlsCodecError::from(other),
+    })?;
+    scan_outbound_dlp(&clean)?;
+    if clean.trim().is_empty() {
+        return Err(body_empty_error());
+    }
+    if clean.len() > MAX_MLS_MESSAGE_BODY_BYTES {
+        return Err(body_too_long_error(clean.len()));
+    }
+    Ok(clean)
+}
+
 /// Validate, Stage-0 sanitize, DLP-scan across ALL text fields (`body`, `reply_to.excerpt`,
 /// `quote.quoted_text`), and encode an outbound `bba.mls.payload.v2` `"message"` payload.
 ///
@@ -149,12 +216,7 @@ fn sanitize_and_dlp_outbound_field(
 pub fn prepare_outbound_mls_message(
     input: &OutboundMlsMessageInput,
 ) -> Result<(MlsAppPayloadV2, Vec<u8>), MlsCodecError> {
-    let clean_body = sanitize_and_dlp_outbound_field(
-        "body",
-        &input.body,
-        MAX_MLS_APP_PLAINTEXT_BYTES,
-        MAX_MLS_APP_PLAINTEXT_BYTES,
-    )?;
+    let clean_body = sanitize_and_dlp_outbound_body(&input.body)?;
 
     let reply_to = match &input.reply_to {
         Some(r) => {
@@ -287,7 +349,22 @@ pub fn prepare_outbound_mls_message(
         reply_to,
         quote,
     };
-    let bytes = encode_mls_app_payload_v2(&payload)?;
+    let bytes = encode_mls_app_payload_v2(&payload).map_err(|err| match err {
+        MlsPayloadError::TooLarge { size, max } => MlsCodecError::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "encoded MLS message exceeds maximum wire size ({size} > {max} bytes); reduce JSON-escaped characters, quote, or excerpt"
+            ),
+        )
+        .with_hint("message_too_large")
+        .with_details(ErrorDetailsDto {
+            limit: Some("message_encoded".into()),
+            max: Some(max as u64),
+            size: Some(size as u64),
+            ..ErrorDetailsDto::default()
+        }),
+        other => MlsCodecError::from(other),
+    })?;
     Ok((payload, bytes))
 }
 

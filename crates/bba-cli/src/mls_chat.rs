@@ -45,7 +45,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 impl From<MlsCodecError> for CliError {
     fn from(err: MlsCodecError) -> Self {
-        CliError::local(err.code, err.message)
+        let mut cli = CliError::local(err.code, err.message);
+        if let Some(hint) = err.hint {
+            cli.body = cli.body.with_hint(hint);
+        }
+        if let Some(details) = err.details {
+            cli.body = cli.body.with_details(*details);
+        }
+        cli
     }
 }
 

@@ -28,6 +28,13 @@ pub const MLS_APP_PAYLOAD_PAD_BLOCK_BYTES: usize = 256;
 /// (itself an exact multiple of [`MLS_APP_PAYLOAD_PAD_BLOCK_BYTES`]).
 pub const MAX_MLS_APP_PLAINTEXT_BYTES: usize = 65_536;
 
+/// Public UTF-8 byte ceiling for `MlsAppPayloadV2::Message.body` (checked both on raw input and
+/// again after Stage-0 NFKC normalization; 1..=60,000 bytes, non-blank).
+///
+/// Plain text up to 60,000 bytes always fits within the internal 65,536-byte encoded wire ceiling
+/// alongside a 4,096-byte quote and 280-byte reply excerpt.
+pub const MAX_MLS_MESSAGE_BODY_BYTES: usize = 60_000;
+
 /// Static 255-byte ASCII space buffer used to slice exact 256-byte padding without heap allocation.
 const SPACE_PAD_255: &str = "                                                                                                                                                                                                                                                               ";
 
@@ -365,16 +372,16 @@ pub fn validate_mls_app_payload_v2(payload: &MlsAppPayloadV2) -> Result<(), MlsP
             reply_to,
             quote,
         } => {
+            if body.len() > MAX_MLS_MESSAGE_BODY_BYTES {
+                return Err(MlsPayloadError::TooLarge {
+                    size: body.len(),
+                    max: MAX_MLS_MESSAGE_BODY_BYTES,
+                });
+            }
             if body.trim().is_empty() {
                 return Err(MlsPayloadError::Validation(
                     "message body must not be empty".into(),
                 ));
-            }
-            if body.len() > MAX_MLS_APP_PLAINTEXT_BYTES {
-                return Err(MlsPayloadError::TooLarge {
-                    size: body.len(),
-                    max: MAX_MLS_APP_PLAINTEXT_BYTES,
-                });
             }
             if let Some(reply) = reply_to {
                 parse_typed_id(IdKind::Event, &reply.msg_id).map_err(|e| {

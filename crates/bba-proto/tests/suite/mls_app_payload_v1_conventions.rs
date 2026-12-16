@@ -5,7 +5,8 @@
 //! multi-device reaction folding).
 
 use bba_proto::{
-    DecodedMlsAppPayload, IdKind, MAX_MLS_APP_PLAINTEXT_BYTES, MAX_MLS_QUOTED_TEXT_RAW_BYTES,
+    DecodedMlsAppPayload, IdKind, MAX_MLS_APP_PLAINTEXT_BYTES, MAX_MLS_MESSAGE_BODY_BYTES,
+    MAX_MLS_QUOTED_TEXT_BYTES, MAX_MLS_QUOTED_TEXT_RAW_BYTES, MAX_MLS_REPLY_EXCERPT_BYTES,
     MAX_MLS_REPLY_EXCERPT_RAW_BYTES, MLS_APP_PAYLOAD_PAD_BLOCK_BYTES, MLS_APP_PAYLOAD_SCHEMA_V2,
     MlsAppPayloadV2, MlsPayloadError, MlsQuoteRef, MlsQuoteSourceKind, MlsReactionEvent,
     MlsReplyRef, ReactionKind, decode_mls_application_payload, encode_mls_app_payload_v2,
@@ -231,10 +232,19 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
     assert_eq!(short_msg_len, Some(256));
     assert_eq!(reaction_len, Some(256));
 
-    // Exact 65,536-byte boundary (empty pad `""` when unpadded length is already 65,536):
+    // Exact 65,536-byte wire boundary with a compliant 60,000-byte body (empty pad `""` when
+    // unpadded length is already 65,536):
     // `{"schema":"bba.mls.payload.v2","kind":"message","body":"","pad":""}` is 67 bytes.
+    // Each `"` adds 1 extra JSON escape byte, so `60,000 - extra` `'x'` + `extra` `'"'` yields
+    // a 60,000-byte body whose serialized JSON length is exactly 65,536 bytes.
     let overhead = r#"{"schema":"bba.mls.payload.v2","kind":"message","body":"","pad":""}"#.len();
-    let max_exact_body = "x".repeat(MAX_MLS_APP_PLAINTEXT_BYTES - overhead);
+    let extra_escapes = MAX_MLS_APP_PLAINTEXT_BYTES - overhead - MAX_MLS_MESSAGE_BODY_BYTES;
+    let max_exact_body = format!(
+        "{}{}",
+        "x".repeat(MAX_MLS_MESSAGE_BODY_BYTES - extra_escapes),
+        "\"".repeat(extra_escapes)
+    );
+    assert_eq!(max_exact_body.len(), MAX_MLS_MESSAGE_BODY_BYTES);
     let exact_max = MlsAppPayloadV2::Message {
         body: max_exact_body,
         reply_to: None,
@@ -249,16 +259,66 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
         DecodedMlsAppPayload::V2(exact_max)
     );
 
-    // One byte over 65,536 B must fail TooLarge before padding.
-    let one_over = MlsAppPayloadV2::Message {
-        body: "x".repeat(MAX_MLS_APP_PLAINTEXT_BYTES - overhead + 1),
+    // One byte over 65,536 B wire cap within a 60,000-byte body must fail TooLarge before padding.
+    let one_over_wire = MlsAppPayloadV2::Message {
+        body: format!(
+            "{}{}",
+            "x".repeat(MAX_MLS_MESSAGE_BODY_BYTES - extra_escapes - 1),
+            "\"".repeat(extra_escapes + 1)
+        ),
         reply_to: None,
         quote: None,
     };
-    assert!(matches!(
-        encode_mls_app_payload_v2(&one_over),
-        Err(MlsPayloadError::TooLarge { .. })
-    ));
+    assert_eq!(
+        encode_mls_app_payload_v2(&one_over_wire),
+        Err(MlsPayloadError::TooLarge {
+            size: MAX_MLS_APP_PLAINTEXT_BYTES + 1,
+            max: MAX_MLS_APP_PLAINTEXT_BYTES,
+        })
+    );
+
+    // Plain 60,000-byte body + 4,096-byte quote + 280-byte excerpt fits inside 65,536 B.
+    let max_plain_with_refs = MlsAppPayloadV2::Message {
+        body: "a".repeat(MAX_MLS_MESSAGE_BODY_BYTES),
+        reply_to: Some(MlsReplyRef {
+            msg_id: evt_1.clone(),
+            excerpt: Some("e".repeat(MAX_MLS_REPLY_EXCERPT_BYTES)),
+        }),
+        quote: Some(MlsQuoteRef {
+            source_kind: MlsQuoteSourceKind::GroupMessage,
+            source_id: Some(evt_1.clone()),
+            source_context_id: Some(id(IdKind::Channel, 3001)),
+            author_agent_id: Some(id(IdKind::Agent, 6001)),
+            quoted_text: "q".repeat(MAX_MLS_QUOTED_TEXT_BYTES),
+            forwarded: true,
+        }),
+    };
+    let enc_max_refs = encode_mls_app_payload_v2(&max_plain_with_refs)
+        .expect("60,000 B plain body + 4,096 B quote + 280 B excerpt must encode");
+    assert!(enc_max_refs.len() <= MAX_MLS_APP_PLAINTEXT_BYTES);
+    assert!(
+        enc_max_refs
+            .len()
+            .is_multiple_of(MLS_APP_PAYLOAD_PAD_BLOCK_BYTES)
+    );
+    assert_eq!(
+        decode_mls_application_payload(&enc_max_refs).expect("decode 60k + refs"),
+        DecodedMlsAppPayload::V2(max_plain_with_refs)
+    );
+
+    // 60,001-byte body fails body limit before encoding.
+    let one_over_body = MlsAppPayloadV2::Message {
+        body: "x".repeat(MAX_MLS_MESSAGE_BODY_BYTES + 1),
+        reply_to: None,
+        quote: None,
+    };
+    assert_eq!(
+        encode_mls_app_payload_v2(&one_over_body),
+        Err(MlsPayloadError::TooLarge {
+            size: MAX_MLS_MESSAGE_BODY_BYTES + 1,
+            max: MAX_MLS_MESSAGE_BODY_BYTES,
+        })
+    );
 
     // Literal JSON inside `body` stays unambiguous because senders always wrap in V2.
     let literal_json_body = r#"{"schema":"bba.mls.payload.v3","trick":"literal text"}"#;

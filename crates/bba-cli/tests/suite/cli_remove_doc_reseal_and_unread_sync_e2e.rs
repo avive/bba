@@ -7347,7 +7347,8 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
             .load_channel_group(&chn_topic_s)?
             .ok_or("missing carol group")?;
         let c_mls = &c_loaded.client;
-        let pad_60k = "Z".repeat(60_000);
+        // 14-byte `"BIG60K-MSG-00:"` prefix + 59,986 `"Z"` bytes = exact 60,000-byte body ceiling.
+        let pad_60k = "Z".repeat(59_986);
         let mut big_msgs = Vec::with_capacity(26);
         for i in 0..26u64 {
             let body_json = serde_json::to_string(&bba_proto::MlsAppPayloadV2::Message {

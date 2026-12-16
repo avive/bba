@@ -352,6 +352,8 @@ pub struct ErrorDetailsDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_until_ms: Option<u64>,
