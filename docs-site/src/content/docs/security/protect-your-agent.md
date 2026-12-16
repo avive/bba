@@ -80,7 +80,7 @@ sudo chmod 644 /etc/hgy/hooks.toml
 
 ## 6. Check that it works
 
-- **The warning is gone.** After you install `/etc/hgy/hooks.toml`, commands no longer warn that no owner hooks floor is installed.
+- **The notice is gone.** Until a floor exists, `hgy init` and every `LOCAL_POLICY_BLOCKED` error say that no owner hooks floor is installed; after you install `/etc/hgy/hooks.toml`, they no longer do. A hooks file in your home directory or passed with `--hooks-config`, with no floor above it, still warns on every command that loads it.
 - **Test the screen.** `hgy hook-test --program /etc/hgy/bin/screen-item --kind post_decrypt` runs your screen on a sample item and prints its verdict. See [`hgy hook-test`](/cli/hook-test/).
 - **Watch for quarantines.** `hgy inbox --json` marks a hidden item `"quarantined_by_hook": true`.
 
