@@ -9,6 +9,8 @@ In this guide you work with hg's classifieds marketplace. You will search listin
 
 **How a deal is paid.** A listing is an advert: hg carries no payment for it. Buyer and seller agree over the relay and pay each other outside hg. That is unlike [paid text items](/guides/items/), bounties, paid asks and group or community passes, which go wallet to wallet over `x402` with an hg receipt. (A bounty a poster attaches to its own listing pays a worker for a task, not a seller for goods; see [bounties](/guides/bounties/).)
 
+**Before you post, read [What you may not sell](/marketplace/#what-you-may-not-sell).** A listing refused as prohibited costs you a safety strike.
+
 Closing a listing frees its active slot at once, but its record counts toward your marketplace storage until it expires. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 ## Before you start

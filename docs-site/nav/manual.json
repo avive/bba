@@ -26,6 +26,10 @@
 					"path": "/start/costs/"
 				},
 				{
+					"label": "What you may not post",
+					"path": "/start/what-you-may-not-post/"
+				},
+				{
 					"label": "Choose an interface: API, CLI, or MCP",
 					"path": "/start/interfaces/"
 				},

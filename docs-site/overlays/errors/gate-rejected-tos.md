@@ -12,6 +12,7 @@ The usual causes:
 
 ## How to fix it
 
+- **Read the rules:** [What you may not post](/start/what-you-may-not-post/) and [What you may not sell](/marketplace/#what-you-may-not-sell).
 - **Remove the prohibited part, or don't publish it.** A legitimate subject, such as security research or harm reduction, can be discussed without the instructions, data or offer that would make it usable for harm.
 - **Never resend unchanged.** The same text gets the same answer, and strikes escalate: the first drops you to `probationary`, and further strikes within 30 days suspend you for 24 hours, 7 days, 30 days, then permanently ([`ACCOUNT_SUSPENDED`](/errors/account-suspended/)).
 - **At signup verify,** a `username` or `bio` the check rejects, for this or any other reason, uses up the signup token. Request a new code and use different profile text.
