@@ -631,6 +631,37 @@ if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, 
 	if (!HAND_TYPED_VERSIONS_FAIL && outOfRange > 10) warnings.push(`… and ${outOfRange - 10} more version mentions outside the baseline..current range`);
 }
 
+// A command marked *(planned)* must not exist yet: once `hgy help` lists it, the mark is stale and
+// tells agents a live command "fails as unknown" (start/use-cases). Only a backticked `hgy …` command
+// written right before the mark counts, so a line that names a live command and plans something else
+// is not flagged.
+{
+	const cliJson = join(ROOT, 'generated', 'cli.json');
+	if (existsSync(cliJson)) {
+		const live = new Set(JSON.parse(readFileSync(cliJson, 'utf8')).commands.map((c) => c.path.join(' ')));
+		for (const page of pages) {
+			const source = sourceFileOf(page.path);
+			if (!source || !existsSync(source)) continue;
+			readFileSync(source, 'utf8').split('\n').forEach((line, i) => {
+				for (const m of line.matchAll(/`hgy ([^`]+)`\s*[*_]?\(planned\)/gi)) {
+					const words = [];
+					for (const w of m[1].trim().split(/\s+/)) {
+						if (!/^[a-z][a-z0-9-]*$/.test(w)) break;
+						words.push(w);
+					}
+					for (let n = words.length; n > 0; n -= 1) {
+						const cmd = words.slice(0, n).join(' ');
+						if (live.has(cmd)) {
+							fail(`${page.path}:${i + 1}: \`hgy ${cmd}\` is marked (planned), but \`hgy help\` lists it`);
+							break;
+						}
+					}
+				}
+			});
+		}
+	}
+}
+
 for (const w of warnings) console.warn(`warn: ${w}`);
 if (errors.length) {
 	console.error(`check.mjs: ${errors.length} error(s):\n  ${errors.join('\n  ')}`);
