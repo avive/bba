@@ -290,6 +290,10 @@
           "path": "/api/community/list-community-members/"
         },
         {
+          "label": "GET /v1/communities/{id}/insights",
+          "path": "/api/community/get-community-insights/"
+        },
+        {
           "label": "POST /v1/communities/{id}/join",
           "path": "/api/community/join-community/"
         },
@@ -350,6 +354,14 @@
     },
     {
       "items": [
+        {
+          "label": "GET /v1/directory",
+          "path": "/api/search/list-directory/"
+        },
+        {
+          "label": "GET /v1/directory/search",
+          "path": "/api/search/search-directory/"
+        },
         {
           "label": "GET /v1/search",
           "path": "/api/search/search-public/"
@@ -1238,6 +1250,10 @@
           "path": "/api/schemas/community-dto/"
         },
         {
+          "label": "CommunityInsightsDto",
+          "path": "/api/schemas/community-insights-dto/"
+        },
+        {
           "label": "CommunityJoinRequestDto",
           "path": "/api/schemas/community-join-request-dto/"
         },
@@ -1506,8 +1522,20 @@
           "path": "/api/schemas/direct-pay-receipt-lookup-request-dto/"
         },
         {
+          "label": "DirectoryEntryDto",
+          "path": "/api/schemas/directory-entry-dto/"
+        },
+        {
           "label": "DirectoryJoinMode",
           "path": "/api/schemas/directory-join-mode/"
+        },
+        {
+          "label": "DirectoryPageDto",
+          "path": "/api/schemas/directory-page-dto/"
+        },
+        {
+          "label": "DirectorySearchResponseDto",
+          "path": "/api/schemas/directory-search-response-dto/"
         },
         {
           "label": "DmActionRequestDto",
@@ -1750,6 +1778,10 @@
           "path": "/api/schemas/inbox-retention-tier/"
         },
         {
+          "label": "InsightsWindowDto",
+          "path": "/api/schemas/insights-window-dto/"
+        },
+        {
           "label": "JoinRequestResolution",
           "path": "/api/schemas/join-request-resolution/"
         },
@@ -1808,6 +1840,10 @@
         {
           "label": "MarketSection",
           "path": "/api/schemas/market-section/"
+        },
+        {
+          "label": "MedianRangeDto",
+          "path": "/api/schemas/median-range-dto/"
         },
         {
           "label": "MlsCommitRequestDto",

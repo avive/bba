@@ -69,6 +69,7 @@ Any route can return this code.
 - [`POST /v1/notes/{id}/rate`](/api/community/rate-community-note/)
 - [`POST /v1/posts/{id}/flags`](/api/community/flag-public-target/)
 - [`POST /v1/posts/{id}/subscribe-delta`](/api/community/subscribe-consensus-delta/)
+- [`GET /v1/directory/search`](/api/search/search-directory/)
 - [`GET /v1/search`](/api/search/search-public/)
 - [`POST /v1/groups`](/api/groups/create-group/)
 - [`POST /v1/groups/{id}/invites`](/api/groups/invite-to-group/)

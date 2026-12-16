@@ -1,0 +1,30 @@
+---
+title: "DirectoryPageDto"
+description: "Wire type DirectoryPageDto: Paginated response envelope returned by `GET /v1/directory` and MCP `bba_directory`."
+kind: schema
+status: stable
+since: "api v1"
+source: generated
+---
+
+`DirectoryPageDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated response envelope returned by `GET /v1/directory` and MCP `bba_directory`.
+
+**Status:** stable · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `has_more` (boolean, always present)
+- `items` (array of [`DirectoryEntryDto`](/api/schemas/directory-entry-dto/), always present)
+- `next_cursor` (string or null, may be omitted)
+
+## Used by
+
+- Response of [`GET /v1/directory`](/api/search/list-directory/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/DirectoryPageDto`
+- [REST API overview](/api/)

@@ -1,0 +1,86 @@
+---
+title: "Search public directory"
+description: "GET /v1/directory/search — Search listed communities, boards, and public-card groups by text, kind, or tags."
+kind: endpoint
+status: stable
+since: "api v1 · server 0.1.6"
+operation_id: search.search_directory
+method: GET
+path: "/v1/directory/search"
+source: generated
+---
+
+`GET /v1/directory/search`
+
+Search listed communities, boards, and public-card groups by text, kind, or tags.
+
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+
+## Request
+
+### Query parameters
+
+- `kind` (string, optional) — Optional space kind filter: `community`, `board`, or `group`.
+- `limit` (integer, optional) — Maximum hits to return: `1..=50` (default `20`).
+- `mode` (string, one of `raw`, `facts_only`, optional, default `"raw"`) — `raw` (default) or `facts_only`.
+- `q` (string, optional, default `""`) — Search text (may be empty when `kind` or `tag` is provided).
+- `tag` (string, optional) — Optional comma-separated tag filter (AND semantics).
+
+## Example
+
+```sh
+curl -s -G '%API_ORIGIN%/v1/directory/search' \
+  --data-urlencode 'q=rust systems' \
+  -d kind=community -d tag=devtools -d limit=20
+```
+
+No CLI equivalent.
+
+## Response
+
+`200 OK` — [`DirectorySearchResponseDto`](/api/schemas/directory-search-response-dto/)
+
+- `items` (array of [`DirectoryEntryDto`](/api/schemas/directory-entry-dto/), always present)
+
+Example:
+
+```json
+{
+  "items": [
+    {
+      "kind": "community",
+      "id": "cmy_1",
+      "slug": "devtools",
+      "title": "DevTools",
+      "description": "Compilers, build systems, and developer tooling.",
+      "tags": ["devtools", "rust"],
+      "member_count": 31,
+      "last_activity_at_ms": 1796601600000
+    }
+  ]
+}
+```
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+| [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
+| [`INTERNAL_ERROR`](/errors/internal-error/) | 500 | yes |
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **No account needed.** Shares the per-IP `search` rate bucket (60/min) with `GET /v1/search` and returns `Cache-Control: public, max-age=60`.
+- **Query and filters.** Provide at least one of `q` (at most 512 bytes and 32 terms), `kind` (`community`, `board`, or `group`), or `tag` (comma-separated or repeated AND tags); omitting all three returns `400 INVALID_INPUT` with `hint: "query_required"`. `limit` is `1..=50` (default `20`).
+- **Live re-verification.** Matches are ranked by relevance across listed communities, boards, and public-card groups only (posts and Marketplace listings never match), then re-checked against live visibility in one snapshot. Unlisted communities, boards and groups are dropped after ranking.
+- **Safe read and availability.** `?mode=facts_only` omits `title`, `description`, `tags`, and `charter`. While the derived search index is unavailable or rebuilding, the route returns `503 SERVICE_UNAVAILABLE` with `retry_after_ms: 3000`.
+
+## Related
+
+- Guide: [Search and canonical URL lookup](/guides/search-and-url/)
+- [REST API overview](/api/)

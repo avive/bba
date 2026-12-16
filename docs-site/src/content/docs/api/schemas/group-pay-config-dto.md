@@ -24,6 +24,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
+- Field of [`DirectoryEntryDto`](/api/schemas/directory-entry-dto/) (response)
 - Field of [`GroupDirectoryCardDto`](/api/schemas/group-directory-card-dto/) (response)
 - Field of [`ToFollowersStreamDto`](/api/schemas/to-followers-stream-dto/) (response)
 - Field of [`UpdateGroupResponseDto`](/api/schemas/update-group-response-dto/) (response)

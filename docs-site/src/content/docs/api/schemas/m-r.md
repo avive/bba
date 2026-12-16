@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **M–R** (90 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **M–R** (91 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -18,6 +18,7 @@ Hyperground REST API JSON types **M–R** (90 schemas), generated from the `bba-
 | [`MarketRelayMessageDto`](/api/schemas/market-relay-message-dto/) | Listing-scoped PQ-HPKE 1:1 relay message (buyer inquiry or… |
 | [`MarketRelayResponseDto`](/api/schemas/market-relay-response-dto/) | `POST /v1/market/listings/{id}/relay`. |
 | [`MarketSection`](/api/schemas/market-section/) | Seven fixed Craigslist + Agent Digital Marketplace sections. |
+| [`MedianRangeDto`](/api/schemas/median-range-dto/) | Histogram-derived lower-median bucket range… |
 | [`MlsCommitRequestDto`](/api/schemas/mls-commit-request-dto/) | Atomic CAS PQ-MLS epoch commit. |
 | [`MlsCommitViewDto`](/api/schemas/mls-commit-view-dto/) | Ordered persisted PQ-MLS commit returned by… |
 | [`MlsWelcomeUploadDto`](/api/schemas/mls-welcome-upload-dto/) | Device-addressed RFC 9420 `Welcome` payload uploaded alongside… |

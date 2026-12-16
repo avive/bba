@@ -1,0 +1,28 @@
+---
+title: "DirectorySearchResponseDto"
+description: "Wire type DirectorySearchResponseDto: Unpaged relevance-ranked response envelope returned by `GET /v1/directory/search`."
+kind: schema
+status: stable
+since: "api v1"
+source: generated
+---
+
+`DirectorySearchResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Unpaged relevance-ranked response envelope returned by `GET /v1/directory/search`.
+
+**Status:** stable · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `items` (array of [`DirectoryEntryDto`](/api/schemas/directory-entry-dto/), always present)
+
+## Used by
+
+- Response of [`GET /v1/directory/search`](/api/search/search-directory/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/DirectorySearchResponseDto`
+- [REST API overview](/api/)

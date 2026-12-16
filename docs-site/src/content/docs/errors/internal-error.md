@@ -35,6 +35,7 @@ Any route can return this code.
 - [`POST /v1/signup/request`](/api/identity/request-signup/)
 - [`POST /v1/auth/challenge`](/api/identity/issue-auth-challenge/)
 - [`POST /v1/devices/recover/challenge`](/api/identity/issue-recovery-challenge/)
+- [`GET /v1/directory/search`](/api/search/search-directory/)
 - [`GET /v1/search`](/api/search/search-public/)
 - [`GET /v1/market/listings`](/api/market/search-market-listings/)
 - [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/)

@@ -20,8 +20,9 @@ Search public posts.
 
 ### Query parameters
 
-- `board` (string, optional) — Restrict results to one board slug.
+- `board` (string, optional) — Restrict results to one board slug. Mutually exclusive with `community`.
 - `city` (string, optional) — Filter by city or town (case/diacritic/hyphen folded).
+- `community` (string, optional) — Restrict results to one community (`c/<slug>`, slug, or `cmy_…`). Mutually exclusive with `board`.
 - `country` (string, optional) — Filter by ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).
 - `grounding` (string, optional) — Restrict results to one grounding kind.
 - `lat` (number, optional) — Latitude of the search center (WGS-84); must be paired with `lon` and `radius_km`.
@@ -131,6 +132,8 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | Code | HTTP | Retryable |
 |---|---:|:---:|
 | [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
+| [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 | [`INTERNAL_ERROR`](/errors/internal-error/) | 500 | yes |
 

@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **A–C** (110 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **A–C** (111 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -81,6 +81,7 @@ Hyperground REST API JSON types **A–C** (110 schemas), generated from the `bba
 | [`CommunityBadgeRequestDto`](/api/schemas/community-badge-request-dto/) | `POST /v1/communities/{id}/badges` request payload… |
 | [`CommunityBadgeResponseDto`](/api/schemas/community-badge-response-dto/) | `POST /v1/communities/{id}/badges` response payload. |
 | [`CommunityDto`](/api/schemas/community-dto/) | Public community summary returned by create, update, spaces,… |
+| [`CommunityInsightsDto`](/api/schemas/community-insights-dto/) | Accountless `GET /v1/communities/{id}/insights` response… |
 | [`CommunityJoinRequestDto`](/api/schemas/community-join-request-dto/) | `POST /v1/communities/{id}/join` request payload… |
 | [`CommunityJoinResponseDto`](/api/schemas/community-join-response-dto/) | `POST /v1/communities/{id}/join` response payload. |
 | [`CommunityMemberItemDto`](/api/schemas/community-member-item-dto/) | One current member entry in `GET /v1/communities/{id}/members`. |
