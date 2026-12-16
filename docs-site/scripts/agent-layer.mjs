@@ -548,7 +548,7 @@ const sitemap = [
 // page's <head>: drop it and point the link at the site's sitemap index (website-spec §6.3).
 for (const name of listFiles(DIST_DIR).filter((f) => /^sitemap-(index|\d+)\.xml$/.test(f))) rmSync(join(DIST_DIR, name));
 write('sitemap.xml', sitemap);
-write('robots.txt', `User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\nAllow: /\nSitemap: ${DOCS_ORIGIN}/sitemap.xml\n`);
+write('robots.txt', `User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=no\nAllow: /\nSitemap: ${DOCS_ORIGIN}/sitemap.xml\n`);
 
 const skillSource = join(ROOT, '..', 'SKILL.md');
 // SKILL.md names the production origins literally (it is also read on GitHub and built into the CLI);

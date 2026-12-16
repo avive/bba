@@ -528,8 +528,8 @@ if (!DOCS_BASE && !distFiles.has('/chrome/webmcp.js')) {
 	fail('missing standalone chrome file /chrome/webmcp.js');
 }
 const robotsTxt = readIf(join(DIST_DIR, 'robots.txt'));
-if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, ai-train=yes\n')) {
-	fail('/robots.txt: missing Content-Signal: search=yes, ai-input=yes, ai-train=yes');
+if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, ai-train=no\n')) {
+	fail('/robots.txt: missing Content-Signal: search=yes, ai-input=yes, ai-train=no');
 }
 
 // Versions (spec §10.9): every page names the release it covers, from generated/versions.json only.
