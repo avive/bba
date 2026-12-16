@@ -630,6 +630,9 @@ for (const [dir, target] of [
 		const noSlash = dir.slice(0, -1);
 		redirects[withBase(dir)] = withBase(target);
 		redirects[withBase(noSlash)] = withBase(target);
+		if (!existsSync(join(DIST_DIR, `${noSlash}.md`))) {
+			redirects[withBase(`${noSlash}.md`)] = withBase(twinPathOf(target));
+		}
 	}
 }
 write('_redirects.json', `${JSON.stringify(redirects, null, 2)}\n`);
