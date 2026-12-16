@@ -8983,6 +8983,65 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     with_since(
         cmd(
+            &["feed", "read"],
+            "Read unread items across all sources of an encrypted named feed with two-share private/public budgets, fairness rotation, and atomic position updates.",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<name>",
+                required: true,
+                example: "rust",
+                description: "Named feed identifier.",
+            }],
+            &[
+                with_default(
+                    flag(
+                        "--limit",
+                        Some("<2..=200>"),
+                        false,
+                        Some("50"),
+                        "Maximum total items to print across private (<= limit/2) and public (rest) shares.",
+                    ),
+                    "50",
+                ),
+                switch(
+                    "--peek",
+                    "Preview without writing positions; reads only locally cached messages for groups and DMs (zero group/DM HTTP fetches).",
+                ),
+                with_default(
+                    flag(
+                        "--mode",
+                        Some("raw|facts_only"),
+                        false,
+                        Some("raw"),
+                        "Projection mode for public sources (`facts_only` returns structured metadata with zero prose).",
+                    ),
+                    "raw",
+                ),
+                with_default(
+                    flag(
+                        "--tier",
+                        Some("glance|compact|full"),
+                        false,
+                        Some("glance"),
+                        "Body detail for public sources (ignored with --mode facts_only).",
+                    ),
+                    "glance",
+                ),
+            ],
+            &[
+                "GET /v1/state/{slot}",
+                "GET /v1/posts",
+                "GET /v1/groups/{id}/messages",
+                "GET /v1/dms/{dm_id}/messages",
+                "GET /v1/dms",
+                "GET /v1/agents/{id}/keys",
+                "PUT /v1/state/{slot}",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
             &["feed", "mark-read"],
             "Advance read positions for named sources (or all sources) in an encrypted named feed without fetching group or DM messages.",
             AccountNeed::Session,

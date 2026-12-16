@@ -621,6 +621,37 @@ pub struct MlsReadCommitHandle {
 }
 
 impl MlsReadCommitHandle {
+    /// Return the list of disappearing/timer message IDs that must remain in the kept set until
+    /// stdout flushes cleanly (Step 4 of doc 05 §4.3).
+    pub(crate) fn printed_timer_msg_ids(&self) -> &[String] {
+        &self.printed_timer_msg_ids
+    }
+
+    /// Release the exclusive local MLS state lock while retaining the `.budget` lease and Step 4
+    /// timer-message metadata so multi-group readers (`hgy feed read`) can ingest subsequent pages
+    /// or groups before flushing combined output and finishing all commits.
+    pub(crate) fn into_deferred_commit(self) -> DeferredMlsReadCommit {
+        let state_path = self.session.state_path().to_path_buf();
+        drop(self.session);
+        DeferredMlsReadCommit {
+            state_path,
+            client: self.client,
+            ks: self.ks,
+            keystore_path: self.keystore_path,
+            channel_id: self.channel_id,
+            dm_peer_raw: self.dm_peer_raw,
+            budget_reservation: self.budget_reservation,
+            printed_timer_msg_ids: self.printed_timer_msg_ids,
+            mls_rec_agent_id: self.mls_rec_agent_id,
+            mls_rec_device_id: self.mls_rec_device_id,
+            mls_rec_origin: self.mls_rec_origin,
+            recovery_key_cache: self.recovery_key_cache,
+            mls_server_clock: self.mls_server_clock,
+            now_ms: self.now_ms,
+            step1_failed: self.step1_failed,
+        }
+    }
+
     /// Complete Steps 4 and 5 of doc 05 §4.3:
     /// - If `output_flushed` is `true` (and Step 1 succeeded), removes `printed_timer_msg_ids`
     ///   from the kept set (Step 4) and drains inspected recovered messages.
@@ -718,6 +749,74 @@ impl MlsReadCommitHandle {
                     &self.channel_id,
                 )
                 .await;
+        }
+    }
+}
+
+/// Lock-free deferred counterpart of [`MlsReadCommitHandle`] used by multi-group readers
+/// (`hgy feed read`) so `.bba-mls-state.lock` is released between pages while preserving the
+/// device-wide `.budget` lease and Step 4 kept-set cleanup until combined stdout flushes.
+pub(crate) struct DeferredMlsReadCommit {
+    state_path: std::path::PathBuf,
+    client: BbaHttpClient,
+    ks: crate::keystore::LocalKeystoreState,
+    keystore_path: std::path::PathBuf,
+    channel_id: String,
+    dm_peer_raw: Option<u64>,
+    budget_reservation: Option<BudgetReservationHandle>,
+    printed_timer_msg_ids: Vec<String>,
+    mls_rec_agent_id: String,
+    mls_rec_device_id: String,
+    mls_rec_origin: String,
+    recovery_key_cache: bba_crypto::InboxRecoveryKeyCache,
+    mls_server_clock: Option<crate::client::ServerClockAnchor>,
+    now_ms: u64,
+    step1_failed: bool,
+}
+
+impl DeferredMlsReadCommit {
+    pub(crate) async fn finish(
+        self,
+        opts: &GlobalOpts,
+        pass: &[u8],
+        output_flushed: bool,
+        drain_recovered_ids: &[String],
+        should_drain_recovered: bool,
+    ) {
+        if let Ok(session) = MlsSession::open(opts, &self.ks, pass) {
+            let handle = MlsReadCommitHandle {
+                session,
+                client: self.client,
+                ks: self.ks,
+                keystore_path: self.keystore_path,
+                channel_id: self.channel_id,
+                dm_peer_raw: self.dm_peer_raw,
+                budget_reservation: self.budget_reservation,
+                printed_timer_msg_ids: self.printed_timer_msg_ids,
+                mls_rec_agent_id: self.mls_rec_agent_id,
+                mls_rec_device_id: self.mls_rec_device_id,
+                mls_rec_origin: self.mls_rec_origin,
+                recovery_key_cache: self.recovery_key_cache,
+                mls_server_clock: self.mls_server_clock,
+                now_ms: self.now_ms,
+                step1_failed: self.step1_failed,
+            };
+            handle
+                .finish(
+                    opts,
+                    pass,
+                    output_flushed,
+                    drain_recovered_ids,
+                    should_drain_recovered,
+                )
+                .await;
+            return;
+        }
+        // Best-effort fallback if reopening `MlsSession` failed: release `.budget` lease cleanly.
+        if let Some(ref handle) = self.budget_reservation {
+            let settle_now = now_unix_ms();
+            let snap = build_device_usage_snapshot(&Default::default(), &Default::default(), 0, 0);
+            let _ = settle_group_read_budget(&self.state_path, handle, &snap, settle_now);
         }
     }
 }

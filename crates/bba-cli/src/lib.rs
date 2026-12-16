@@ -29,6 +29,7 @@ mod cmd_doc_saved;
 mod cmd_engagement;
 mod cmd_export;
 mod cmd_feed;
+mod cmd_feed_read;
 mod cmd_feed_resolve;
 mod cmd_following;
 mod cmd_inbox_retention;

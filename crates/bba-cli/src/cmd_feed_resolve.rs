@@ -179,7 +179,20 @@ pub(crate) async fn commit_feed_mutation(
     op: &FeedMutationOp,
 ) -> Result<(NamedFeedsDocV1, u64, bool), CliError> {
     enforce_pre_send_hook(opts, cmd_label, "PUT /v1/state/feeds", hook_payload).await?;
+    commit_feed_mutation_after_pre_send(opts, client, ks, pass, initial_snapshot, op).await
+}
 
+/// Apply one ID-bound [`FeedMutationOp`] across up to 3 CAS attempts after the caller has already
+/// run `[pre_send]` for `PUT /v1/state/feeds` (used by `hgy feed read` so `[pre_send]` is enforced
+/// before consuming any private group/DM messages).
+pub(crate) async fn commit_feed_mutation_after_pre_send(
+    opts: &crate::GlobalOpts,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+    initial_snapshot: Option<(NamedFeedsDocV1, u64)>,
+    op: &FeedMutationOp,
+) -> Result<(NamedFeedsDocV1, u64, bool), CliError> {
     let mut cached_initial = initial_snapshot;
     let mut last_err: Option<CliError> = None;
     let mut saw_ambiguous_write = false;

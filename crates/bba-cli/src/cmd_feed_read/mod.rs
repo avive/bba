@@ -1,0 +1,868 @@
+//! `hgy feed read <name>` implementation (`CMY-18`, Design Doc 07 §1.5):
+//!
+//! Merges private (`group`, `dm`) and public (`community`, `board`, `list`, `agent`) sources from
+//! a named feed in the encrypted `feeds` personal-state slot under strict fairness, two-share
+//! output/page budgets, and crash/broken-pipe safety:
+//! - Two-share budgets: private sources share at most `R = limit / 2` items and `32` pages;
+//!   public sources receive at least `P = limit - R` items and the remaining `64 - private_pages`
+//!   pages (at least `32`).
+//! - Within each share, sources are ordered by `read_at` ascending (oldest first); `deferred`
+//!   sources keep their old `pos` and `read_at` so they run first next time.
+//! - Private sources run first through the single shared decrypt step
+//!   ([`crate::mls_chat::ingest_mls_channel_page`] in [`crate::mls_chat::MlsIngestMode::NonInteractiveFeedOrWatch`]);
+//!   `--peek` reads cached local messages only with zero network fetches and zero slot writes.
+//! - Public sources run accountlessly via `GET /v1/posts?scope=...&sort=new` (retrying with owner
+//!   Bearer auth strictly for private `list` sources), deduplicating by `post_id` and filtering
+//!   exclusively by `muted_accounts`, `muted_tags`, and `muted_keywords` (ignoring
+//!   `muted_sources`, `silent_sources`, and Quality Filter).
+//! - All selected items are sorted by `event_id` oldest-first and flushed to stdout BEFORE
+//!   completing MLS Step 4 (dropping printed timer messages from the kept set) and committing one
+//!   batched [`FeedMutationOp::UpdatePositions`] CAS update to `/v1/state/feeds`. On broken pipe,
+//!   Step 4 is skipped and zero positions are saved.
+
+mod private;
+
+use crate::client::{BbaHttpClient, CliError};
+use crate::cmd_feed_resolve::{
+    FEEDS_SLOT, commit_feed_mutation_after_pre_send, fetch_feeds_doc, map_named_feeds_err,
+    validate_feed_name_arg,
+};
+use crate::cmd_following::{agent_is_muted, post_matches_keyword_or_tag_mute};
+use crate::cmd_posts::{
+    PostsCursorArg, PostsQueryParams, build_posts_query_path, frame_post_page_item,
+    parse_read_tier, render_post_page_item_plain,
+};
+use crate::cmd_social::screen_outbound_arg;
+use crate::hooks_runtime::{enforce_pre_send_hook, now_unix_ms};
+use crate::inbox_filter::fetch_personal_mutes_state;
+use crate::keystore::{LocalKeystoreState, load_keystore};
+use crate::mls_chat::DeferredMlsReadCommit;
+use crate::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
+    next_str, parse_arg_err, parse_read_mode, require_passphrase, unexpected_arg_err,
+    validate_facts_only_view,
+};
+use bba_proto::{
+    ErrorCode, FeedMutationOp, FeedSourceKind, FeedSourceV1, IdKind, NamedFeedsError, PostPageDto,
+    PostPageItemDto, format_typed_id, parse_feed_pos_u64, parse_typed_id,
+};
+use lexopt::prelude::*;
+use private::{PrivateReadContext, read_private_feed_sources};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::io::Write as _;
+
+const DEFAULT_FEED_READ_LIMIT: usize = 50;
+const MIN_FEED_READ_LIMIT: usize = 2;
+const MAX_FEED_READ_LIMIT: usize = 200;
+const MAX_TOTAL_SOURCE_PAGES: usize = 64;
+pub(super) const MAX_PRIVATE_SOURCE_PAGES: usize = 32;
+pub(super) const MAX_PAGES_PER_SOURCE: usize = 2;
+pub(super) const START_SET_LIMIT: usize = 20;
+
+/// Per-source outcome reported at the end of `hgy feed read` (Design Doc 07 §1.5.4).
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct FeedSourceReport {
+    pub(super) sid: String,
+    pub(super) kind: String,
+    #[serde(rename = "ref")]
+    pub(super) target_ref: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) label: Option<String>,
+    pub(super) status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) error_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) ingested: Option<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) malformed_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) expired_undecrypted_ids: Vec<String>,
+    pub(super) pos_before: String,
+    pub(super) pos_after: String,
+}
+
+impl FeedSourceReport {
+    pub(super) fn simple(
+        src: FeedSourceV1,
+        status: &'static str,
+        pos_before: u64,
+        pos_after: u64,
+    ) -> Self {
+        Self {
+            sid: src.sid,
+            kind: src.kind.as_str().to_string(),
+            target_ref: src.target_ref,
+            label: src.label,
+            status,
+            hint: None,
+            error_code: None,
+            ingested: None,
+            malformed_ids: Vec::new(),
+            expired_undecrypted_ids: Vec::new(),
+            pos_before: pos_before.to_string(),
+            pos_after: pos_after.to_string(),
+        }
+    }
+
+    pub(super) fn deferred(src: FeedSourceV1, pos: u64, hint: impl Into<String>) -> Self {
+        let mut r = Self::simple(src, "deferred", pos, pos);
+        r.hint = Some(hint.into());
+        r
+    }
+
+    pub(super) fn skipped(
+        src: FeedSourceV1,
+        pos: u64,
+        error_code: String,
+        hint: Option<String>,
+    ) -> Self {
+        let mut r = Self::simple(src, "skipped", pos, pos);
+        r.error_code = Some(error_code);
+        r.hint = hint;
+        r
+    }
+}
+
+/// One selected output entry from either a public or private source, ordered by `event_id_raw`.
+pub(super) struct SelectedFeedItem {
+    pub(super) event_id_raw: u64,
+    pub(super) event_id: String,
+    pub(super) source_sid: String,
+    pub(super) source_kind: FeedSourceKind,
+    pub(super) source_ref: String,
+    pub(super) payload: SelectedItemPayload,
+}
+
+pub(super) enum SelectedItemPayload {
+    Public(Box<PostPageItemDto>),
+    Private(Value),
+}
+
+struct FetchedPublicPage {
+    items: Vec<(u64, PostPageItemDto)>,
+    next_cursor_raw: Option<u64>,
+    has_more: bool,
+}
+
+struct FetchedPublicSource {
+    src: FeedSourceV1,
+    is_start: bool,
+    pos_before: u64,
+    new_pos: u64,
+    pages: Vec<FetchedPublicPage>,
+    page_idx: usize,
+    item_idx: usize,
+    hit_rate_limit_mid_source: bool,
+}
+
+impl FetchedPublicSource {
+    /// Advance past any empty pages whose server `next_cursor` lies above `self.new_pos`.
+    fn advance_empty_pages(&mut self) {
+        while self.page_idx < self.pages.len() {
+            let page = &self.pages[self.page_idx];
+            if self.item_idx < page.items.len() {
+                break;
+            }
+            if !self.is_start
+                && let Some(nc) = page.next_cursor_raw
+            {
+                self.new_pos = self.new_pos.max(nc);
+            }
+            self.page_idx += 1;
+            self.item_idx = 0;
+        }
+    }
+
+    fn peek_event_id_raw(&self) -> Option<u64> {
+        self.pages
+            .get(self.page_idx)
+            .and_then(|p| p.items.get(self.item_idx))
+            .map(|(id, _)| *id)
+    }
+
+    fn pop_head(&mut self) -> Option<(u64, PostPageItemDto)> {
+        let page = self.pages.get(self.page_idx)?;
+        let (evt_raw, item) = page.items.get(self.item_idx)?.clone();
+        self.item_idx += 1;
+        self.new_pos = self.new_pos.max(evt_raw);
+        if self.item_idx >= page.items.len() {
+            if !self.is_start
+                && let Some(nc) = page.next_cursor_raw
+            {
+                self.new_pos = self.new_pos.max(nc);
+            }
+            self.page_idx += 1;
+            self.item_idx = 0;
+            self.advance_empty_pages();
+        }
+        Some((evt_raw, item))
+    }
+
+    fn is_behind(&self) -> bool {
+        if self.hit_rate_limit_mid_source {
+            return true;
+        }
+        if self.page_idx < self.pages.len() {
+            return true;
+        }
+        self.pages.last().is_some_and(|p| p.has_more)
+    }
+}
+
+/// Fetch one public `GET /v1/posts` page accountlessly, retrying with owner Bearer auth strictly
+/// for `FeedSourceKind::List` on an accountless miss (private list).
+async fn fetch_feed_public_page(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    opts: &GlobalOpts,
+    pass: &[u8],
+    kind: FeedSourceKind,
+    path: &str,
+) -> Result<PostPageDto, CliError> {
+    match client.get_json::<PostPageDto>(path, None).await {
+        Ok(page) => Ok(page),
+        Err(err)
+            if kind == FeedSourceKind::List
+                && err.parsed_from_api_error
+                && matches!(
+                    err.body.code,
+                    ErrorCode::Unauthorized | ErrorCode::Forbidden | ErrorCode::NotFound
+                ) =>
+        {
+            client
+                .authed_get_json::<PostPageDto>(path, ks, &opts.keystore_path, pass)
+                .await
+        }
+        Err(err) => Err(err),
+    }
+}
+
+pub(super) fn error_code_str(code: ErrorCode) -> String {
+    serde_json::to_value(code)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| format!("{code:?}"))
+}
+
+type PublicPageFault = (String, Option<String>);
+
+fn validate_public_page_items(
+    items: Vec<PostPageItemDto>,
+    mode: Option<&'static str>,
+) -> Result<Vec<(u64, PostPageItemDto)>, PublicPageFault> {
+    let mut parsed = Vec::with_capacity(items.len());
+    for item in items {
+        if mode == Some("facts_only")
+            && let Err(e) = validate_facts_only_view(&item.post)
+        {
+            return Err((error_code_str(e.body.code), Some(e.body.message)));
+        }
+        match parse_typed_id(IdKind::Event, &item.event_id) {
+            Ok(evt_raw) if evt_raw > 0 => parsed.push((evt_raw, item)),
+            _ => {
+                return Err((
+                    "INVALID_RESPONSE".to_string(),
+                    Some("missing_event_id".to_string()),
+                ));
+            }
+        }
+    }
+    Ok(parsed)
+}
+
+fn format_private_item_plain(item: &SelectedFeedItem, val: &Value) -> String {
+    let mid = val["msg_id"].as_str().unwrap_or(&item.event_id);
+    let sender = val["sender_agent_id"].as_str().unwrap_or("?");
+    let ep = val["mls_epoch"].as_u64().unwrap_or(0);
+    let body = val["body"]
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| val["decrypt_status"].as_str().unwrap_or("").to_string());
+    format!(
+        "[source={} {}] {mid} (epoch={ep}) from={sender}\n{body}",
+        item.source_kind.as_str(),
+        item.source_ref
+    )
+}
+
+/// Execute `hgy feed read <name> [--limit <2..=200>] [--peek] [--mode raw|facts_only] [--tier glance|compact|full]`.
+pub(crate) async fn cmd_feed_read(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut name: Option<String> = None;
+    let mut limit: usize = DEFAULT_FEED_READ_LIMIT;
+    let mut peek = false;
+    let mut mode: Option<&'static str> = None;
+    let mut tier: &'static str = "glance";
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("limit") => {
+                limit = next_parse(parser)?;
+                if !(MIN_FEED_READ_LIMIT..=MAX_FEED_READ_LIMIT).contains(&limit) {
+                    return Err(bad_input(format!(
+                        "--limit must be between {MIN_FEED_READ_LIMIT} and {MAX_FEED_READ_LIMIT}"
+                    )));
+                }
+            }
+            Long("peek") => peek = true,
+            Long("mode") => {
+                let raw = next_str(parser)?;
+                screen_outbound_arg(&raw)?;
+                mode = Some(parse_read_mode(&raw)?);
+            }
+            Long("tier") => {
+                let raw = next_str(parser)?;
+                screen_outbound_arg(&raw)?;
+                tier = parse_read_tier(&raw)?;
+            }
+            Value(v) if name.is_none() => name = Some(v.to_string_lossy().into_owned()),
+            other => return Err(unexpected_arg_err("feed read", other)),
+        }
+    }
+    let raw_name = name.ok_or_else(|| {
+        bad_input(
+            "usage: hgy feed read <name> [--limit <2..=200>] [--peek] [--mode raw|facts_only] [--tier glance|compact|full]",
+        )
+    })?;
+    let name = validate_feed_name_arg(&raw_name)?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+
+    // Step 1: Read the `feeds` slot and the `mutes` slot once upfront (Doc 07 §1.5).
+    let (doc, feeds_version) = fetch_feeds_doc(&client, &mut ks, &opts.keystore_path, pass).await?;
+    if doc.is_future_version() {
+        if peek {
+            eprintln!(
+                "warning: encrypted `feeds` slot uses newer format v{} (this `hgy` supports v1); reading with --peek only — upgrade `hgy` before modifying feeds",
+                doc.v
+            );
+        } else {
+            return Err(map_named_feeds_err(
+                NamedFeedsError::UnsupportedFutureVersion { version: doc.v },
+            ));
+        }
+    }
+    let feed = doc
+        .find_by_name(&name)
+        .ok_or_else(|| {
+            map_named_feeds_err(NamedFeedsError::FeedNotFound {
+                target: name.clone(),
+            })
+        })?
+        .clone();
+
+    let (mutes_state, _) =
+        fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
+
+    // Run `[pre_send]` for the position-update write BEFORE consuming any private group/DM
+    // messages so a policy denial never burns a disappearing message without saving `pos`.
+    if !peek && !feed.sources.is_empty() {
+        enforce_pre_send_hook(
+            opts,
+            "feed read",
+            "PUT /v1/state/feeds",
+            json!({
+                "action": "feed_read",
+                "slot": FEEDS_SLOT,
+                "feed_id": feed.id,
+                "name": feed.name,
+                "source_count": feed.sources.len(),
+            }),
+        )
+        .await?;
+    }
+
+    let now_ms = now_unix_ms();
+    let private_item_budget = limit / 2;
+    let public_item_budget = limit - private_item_budget;
+
+    // Partition into private and public sources, each stably sorted by `read_at` oldest first.
+    let mut private_sources: Vec<(usize, FeedSourceV1)> = Vec::new();
+    let mut public_sources: Vec<(usize, FeedSourceV1)> = Vec::new();
+    for (idx, src) in feed.sources.iter().cloned().enumerate() {
+        if src.kind.is_private() {
+            private_sources.push((idx, src));
+        } else {
+            public_sources.push((idx, src));
+        }
+    }
+    private_sources.sort_by_key(|(idx, s)| (s.read_at, *idx));
+    public_sources.sort_by_key(|(idx, s)| (s.read_at, *idx));
+
+    let mut selected_items: Vec<SelectedFeedItem> = Vec::with_capacity(limit);
+    let mut source_reports: Vec<(usize, FeedSourceReport)> = Vec::with_capacity(feed.sources.len());
+    let mut position_updates: Vec<(String, u64, u64)> = Vec::new();
+    let mut deferred_commits: Vec<DeferredMlsReadCommit> = Vec::new();
+
+    // Step 2a: Private sources (groups & DMs) run FIRST (Doc 07 §1.5.3).
+    let private_out = read_private_feed_sources(
+        &mut PrivateReadContext {
+            opts,
+            client: &client,
+            ks: &mut ks,
+            pass,
+            mutes_state: &mutes_state,
+            now_ms,
+            peek,
+            private_item_budget,
+            selected_items: &mut selected_items,
+            source_reports: &mut source_reports,
+            position_updates: &mut position_updates,
+            deferred_commits: &mut deferred_commits,
+        },
+        private_sources,
+    )
+    .await;
+
+    // Step 2b: Public sources (ordered by `read_at` oldest first, Doc 07 §1.5.2).
+    let mut public_pages_remaining = MAX_TOTAL_SOURCE_PAGES.saturating_sub(private_out.pages_used);
+    let mut rate_limited_public = false;
+    let mut fetched_public: Vec<(usize, FetchedPublicSource)> =
+        Vec::with_capacity(public_sources.len());
+
+    for (orig_idx, src) in public_sources {
+        let Some(scope) = src.kind.pager_scope() else {
+            continue;
+        };
+        let pos_before = parse_feed_pos_u64(&src.pos).unwrap_or(0);
+        if rate_limited_public || public_pages_remaining == 0 {
+            let hint = if rate_limited_public {
+                "rate_limited"
+            } else {
+                "budget_exhausted"
+            };
+            source_reports.push((orig_idx, FeedSourceReport::deferred(src, pos_before, hint)));
+            continue;
+        }
+
+        if pos_before == 0 {
+            // Start: 1 descending page with no cursor and `limit=20`, reversed to oldest-first.
+            public_pages_remaining -= 1;
+            let path = build_posts_query_path(&PostsQueryParams {
+                scope,
+                id: Some(&src.target_ref),
+                within: None,
+                sort: "new",
+                window: None,
+                section: None,
+                kind: None,
+                cursor: None,
+                limit: START_SET_LIMIT,
+                tier,
+                mode,
+            });
+            let page =
+                match fetch_feed_public_page(&client, &mut ks, opts, pass, src.kind, &path).await {
+                    Ok(p) => p,
+                    Err(err)
+                        if err.parsed_from_api_error && err.body.code == ErrorCode::RateLimited =>
+                    {
+                        rate_limited_public = true;
+                        source_reports
+                            .push((orig_idx, FeedSourceReport::deferred(src, 0, "rate_limited")));
+                        continue;
+                    }
+                    Err(err) => {
+                        source_reports.push((
+                            orig_idx,
+                            FeedSourceReport::skipped(
+                                src,
+                                0,
+                                error_code_str(err.body.code),
+                                err.body.hint,
+                            ),
+                        ));
+                        continue;
+                    }
+                };
+
+            let mut parsed_items = match validate_public_page_items(page.items, mode) {
+                Ok(v) => v,
+                Err((code, hint)) => {
+                    source_reports.push((orig_idx, FeedSourceReport::skipped(src, 0, code, hint)));
+                    continue;
+                }
+            };
+            parsed_items.sort_by_key(|(id, _)| *id);
+            let mut fetched = FetchedPublicSource {
+                src,
+                is_start: true,
+                pos_before: 0,
+                new_pos: 0,
+                pages: vec![FetchedPublicPage {
+                    items: parsed_items,
+                    next_cursor_raw: None,
+                    has_more: false,
+                }],
+                page_idx: 0,
+                item_idx: 0,
+                hit_rate_limit_mid_source: false,
+            };
+            fetched.advance_empty_pages();
+            fetched_public.push((orig_idx, fetched));
+        } else {
+            // After start: up to 2 ascending pages with `after=<evt_pos>`, `limit = min(P, 100)`.
+            let page_limit = public_item_budget.clamp(1, 100);
+            let mut cur_after = format_typed_id(IdKind::Event, pos_before);
+            let mut pages: Vec<FetchedPublicPage> = Vec::new();
+            let mut total_items_fetched: usize = 0;
+            let mut deferred_rl = false;
+            let mut hit_rl_mid = false;
+            let mut skipped_fault: Option<(String, Option<String>)> = None;
+
+            for page_n in 0..MAX_PAGES_PER_SOURCE {
+                if public_pages_remaining == 0 {
+                    if page_n > 0 {
+                        hit_rl_mid = true;
+                    }
+                    break;
+                }
+                public_pages_remaining -= 1;
+                let cursor_arg = PostsCursorArg::After(cur_after.clone());
+                let path = build_posts_query_path(&PostsQueryParams {
+                    scope,
+                    id: Some(&src.target_ref),
+                    within: None,
+                    sort: "new",
+                    window: None,
+                    section: None,
+                    kind: None,
+                    cursor: Some(&cursor_arg),
+                    limit: page_limit,
+                    tier,
+                    mode,
+                });
+                let page =
+                    match fetch_feed_public_page(&client, &mut ks, opts, pass, src.kind, &path)
+                        .await
+                    {
+                        Ok(p) => p,
+                        Err(err)
+                            if err.parsed_from_api_error
+                                && err.body.code == ErrorCode::RateLimited =>
+                        {
+                            rate_limited_public = true;
+                            if page_n == 0 {
+                                deferred_rl = true;
+                            } else {
+                                hit_rl_mid = true;
+                            }
+                            break;
+                        }
+                        Err(err) => {
+                            skipped_fault = Some((error_code_str(err.body.code), err.body.hint));
+                            break;
+                        }
+                    };
+
+                let parsed_items = match validate_public_page_items(page.items, mode) {
+                    Ok(v) => v,
+                    Err(fault) => {
+                        skipped_fault = Some(fault);
+                        break;
+                    }
+                };
+                let next_cursor_raw = page
+                    .next_cursor
+                    .as_deref()
+                    .and_then(|c| parse_typed_id(IdKind::Event, c).ok());
+                total_items_fetched += parsed_items.len();
+                let has_more = page.has_more;
+                pages.push(FetchedPublicPage {
+                    items: parsed_items,
+                    next_cursor_raw,
+                    has_more,
+                });
+
+                if !has_more || total_items_fetched >= public_item_budget {
+                    break;
+                }
+                let Some(nc) = page.next_cursor else {
+                    break;
+                };
+                cur_after = nc;
+            }
+
+            if deferred_rl {
+                source_reports.push((
+                    orig_idx,
+                    FeedSourceReport::deferred(src, pos_before, "rate_limited"),
+                ));
+                continue;
+            }
+            if let Some((code, hint)) = skipped_fault {
+                source_reports.push((
+                    orig_idx,
+                    FeedSourceReport::skipped(src, pos_before, code, hint),
+                ));
+                continue;
+            }
+
+            let mut fetched = FetchedPublicSource {
+                src,
+                is_start: false,
+                pos_before,
+                new_pos: pos_before,
+                pages,
+                page_idx: 0,
+                item_idx: 0,
+                hit_rate_limit_mid_source: hit_rl_mid,
+            };
+            fetched.advance_empty_pages();
+            fetched_public.push((orig_idx, fetched));
+        }
+    }
+
+    // Step 3: Merge public items oldest-first across all fetched public sources,
+    // filling the remaining output share (`limit - private_items_selected`, >= P).
+    let public_share_cap = limit.saturating_sub(private_out.items_selected);
+    let mut public_items_selected: usize = 0;
+    let mut seen_public_post_ids: HashSet<String> = HashSet::new();
+
+    while public_items_selected < public_share_cap {
+        let next_idx = fetched_public
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, src))| src.peek_event_id_raw().map(|evt| (evt, i)))
+            .min_by_key(|(evt, i)| (*evt, *i))
+            .map(|(_, i)| i);
+        let Some(winner_i) = next_idx else {
+            break;
+        };
+        let Some((evt_raw, item)) = fetched_public[winner_i].1.pop_head() else {
+            break;
+        };
+
+        // Dedup by `post_id` (the reposted post's ID for reposts): consumed in every source it
+        // appears in, shown only once (Doc 07 §1.5.4).
+        if !seen_public_post_ids.insert(item.public_ref.post_id.clone()) {
+            continue;
+        }
+        // Apply `muted_accounts`, `muted_tags`, and `muted_keywords` ONLY (ignoring
+        // `muted_sources`, `silent_sources`, and Quality Filter; consumed without showing).
+        let is_muted = agent_is_muted(&mutes_state, &item.public_ref.actor_agent_id, now_ms)
+            || agent_is_muted(&mutes_state, &item.public_ref.author_agent_id, now_ms)
+            || post_matches_keyword_or_tag_mute(&mutes_state, &item.post, now_ms).is_some();
+        if is_muted {
+            continue;
+        }
+
+        let src_ref = &fetched_public[winner_i].1.src;
+        selected_items.push(SelectedFeedItem {
+            event_id_raw: evt_raw,
+            event_id: item.event_id.clone(),
+            source_sid: src_ref.sid.clone(),
+            source_kind: src_ref.kind,
+            source_ref: src_ref.target_ref.clone(),
+            payload: SelectedItemPayload::Public(Box::new(item)),
+        });
+        public_items_selected += 1;
+    }
+
+    for (orig_idx, fetched) in fetched_public {
+        let behind = fetched.is_behind();
+        position_updates.push((fetched.src.sid.clone(), fetched.new_pos, now_ms));
+        source_reports.push((
+            orig_idx,
+            FeedSourceReport::simple(
+                fetched.src,
+                if behind { "behind" } else { "read" },
+                fetched.pos_before,
+                fetched.new_pos,
+            ),
+        ));
+    }
+
+    // Sort all selected items oldest-first by position ID (Doc 07 §1.5.4), and restore source
+    // report ordering to the feed's configured source order.
+    selected_items.sort_by_key(|item| item.event_id_raw);
+    source_reports.sort_by_key(|(orig_idx, _)| *orig_idx);
+    let reports: Vec<FeedSourceReport> = source_reports.into_iter().map(|(_, r)| r).collect();
+
+    // Step 4: Render & flush stdout BEFORE MLS Step 4 and before saving `pos`.
+    // Settle every deferred MLS commit even if rendering errors so `.budget` leases never leak.
+    let stdout_ok = match render_and_flush_feed_output(
+        opts,
+        &feed.name,
+        &feed.id,
+        limit,
+        peek,
+        selected_items,
+        &reports,
+    ) {
+        Ok(ok) => ok,
+        Err(err) => {
+            for dc in deferred_commits {
+                dc.finish(opts, pass, false, &[], false).await;
+            }
+            return Err(err);
+        }
+    };
+
+    // Complete MLS Steps 4 & 5 for every ingested private page (on `!stdout_ok`, Step 4 is
+    // skipped so timer messages stay in the kept set for the next reader, and `.budget` settles).
+    for dc in deferred_commits {
+        dc.finish(opts, pass, stdout_ok, &[], false).await;
+    }
+
+    if !stdout_ok {
+        let mut err = CliError::local(
+            ErrorCode::InternalError,
+            "failed writing feed output to stdout",
+        );
+        err.body.retryable = false;
+        err.body = err.body.with_hint(
+            "stdout write or flush failed; kept timer messages remain preserved and no feed positions were saved",
+        );
+        return Err(err);
+    }
+
+    // Step 5: Unless `--peek`, write all updated positions in one batched CAS commit (Doc 07 §1.6).
+    if !peek && !position_updates.is_empty() {
+        let op = FeedMutationOp::UpdatePositions {
+            feed_id: feed.id.clone(),
+            updates: position_updates,
+        };
+        let _ = commit_feed_mutation_after_pre_send(
+            opts,
+            &client,
+            &mut ks,
+            pass,
+            Some((doc, feeds_version)),
+            &op,
+        )
+        .await?;
+    }
+
+    Ok(())
+}
+
+fn render_and_flush_feed_output(
+    opts: &GlobalOpts,
+    feed_name: &str,
+    feed_id: &str,
+    limit: usize,
+    peek: bool,
+    selected_items: Vec<SelectedFeedItem>,
+    reports: &[FeedSourceReport],
+) -> Result<bool, CliError> {
+    if opts.json_output {
+        let mut json_items = Vec::with_capacity(selected_items.len());
+        for item in selected_items {
+            let entry = match item.payload {
+                SelectedItemPayload::Public(page_item) => {
+                    let framed = frame_post_page_item(*page_item, opts.unsafe_raw)?;
+                    json!({
+                        "event_id": item.event_id,
+                        "source_sid": item.source_sid,
+                        "source_kind": item.source_kind.as_str(),
+                        "source_ref": item.source_ref,
+                        "item": framed,
+                    })
+                }
+                SelectedItemPayload::Private(val) => json!({
+                    "event_id": item.event_id,
+                    "source_sid": item.source_sid,
+                    "source_kind": item.source_kind.as_str(),
+                    "source_ref": item.source_ref,
+                    "message": val,
+                }),
+            };
+            json_items.push(entry);
+        }
+        let out = json!({
+            "feed": feed_name,
+            "feed_id": feed_id,
+            "limit": limit,
+            "peek": peek,
+            "items": json_items,
+            "sources": reports,
+        });
+        let mut out_stream = std::io::stdout().lock();
+        return Ok(writeln!(
+            out_stream,
+            "{}",
+            serde_json::to_string_pretty(&out).unwrap_or_default()
+        )
+        .is_ok()
+            && out_stream.flush().is_ok());
+    }
+
+    let mut lines: Vec<String> = Vec::with_capacity(selected_items.len() + reports.len() + 2);
+    if selected_items.is_empty() {
+        lines.push(format!("(no new items in feed `{feed_name}`)"));
+    } else {
+        for item in &selected_items {
+            match &item.payload {
+                SelectedItemPayload::Public(page_item) => {
+                    let rendered = render_post_page_item_plain(
+                        page_item,
+                        opts.unsafe_raw,
+                        false,
+                        Some(&format!(
+                            "source={}:{}",
+                            item.source_kind.as_str(),
+                            item.source_ref
+                        )),
+                    )?;
+                    lines.push(rendered);
+                }
+                SelectedItemPayload::Private(val) => {
+                    lines.push(format_private_item_plain(item, val));
+                }
+            }
+        }
+    }
+    lines.push(format!("--- sources ({}) ---", reports.len()));
+    for rep in reports {
+        let mut details = vec![format!(
+            "{} {} {} status={}",
+            rep.sid, rep.kind, rep.target_ref, rep.status
+        )];
+        if let Some(ref lbl) = rep.label {
+            details.push(format!("label={lbl}"));
+        }
+        if let Some(ref code) = rep.error_code {
+            details.push(format!("error={code}"));
+        }
+        if let Some(ref hint) = rep.hint {
+            details.push(format!("hint={hint}"));
+        }
+        if let Some(n) = rep.ingested {
+            details.push(format!("ingested={n}"));
+        }
+        if !rep.malformed_ids.is_empty() {
+            details.push(format!("malformed=[{}]", rep.malformed_ids.join(",")));
+        }
+        if !rep.expired_undecrypted_ids.is_empty() {
+            details.push(format!(
+                "expired_undecrypted=[{}]",
+                rep.expired_undecrypted_ids.join(",")
+            ));
+        }
+        details.push(format!("pos={}->{}", rep.pos_before, rep.pos_after));
+        lines.push(details.join(" "));
+    }
+    let mut out_stream = std::io::stdout().lock();
+    let mut ok = true;
+    for line in &lines {
+        if writeln!(out_stream, "{line}").is_err() {
+            ok = false;
+            break;
+        }
+    }
+    Ok(ok && out_stream.flush().is_ok())
+}
