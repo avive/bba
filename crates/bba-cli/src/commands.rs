@@ -2398,7 +2398,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["board", "delete"],
-            "Delete an empty board you own (90-day slug hold and bounded deferred cleanup; allowed while suspended).",
+            "Delete an empty board in a community you own (90-day slug hold and bounded deferred cleanup; allowed while suspended).",
             AccountNeed::Session,
             &[ArgSpec {
                 name: "<b/slug>",
@@ -2410,7 +2410,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 flag(
                     "--confirm",
                     Some("<slug>"),
-                    false,
+                    true,
                     Some("rust-notes"),
                     "Exact board slug confirmation required before deleting.",
                 ),
