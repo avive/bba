@@ -3340,6 +3340,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         acc.recovered_for_lane.push(entry);
                     }
                 }
+                acc.suppressed_mls_fingerprints
+                    .extend(pf.suppressed_mls_fingerprints);
             } else {
                 for entry in &pf.recovered_for_lane {
                     seen_rec_ids.insert(entry.item.event_id.clone());
@@ -3376,7 +3378,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut seen_fetched_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut cursor_truncated = false;
     let mut more_remaining_lanes: Vec<(String, Option<String>)> = Vec::new();
-    let mut skipped_lanes_for_limit: Vec<String> = Vec::new();
+    let mut merged_omitted_count = 0usize;
+    let mut merged_omitted_deadlines: Vec<(String, Option<bool>, u64)> = Vec::new();
+    let mut preserved_burned_overflow = 0usize;
     let mut resume_cursor: Option<String> = None;
     let mut continuation_err: Option<CliError> = None;
     let mut fetched_irreplaceable_items = 0usize;
@@ -3392,11 +3396,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         .map(str::to_string);
 
     'lanes: for (lane_idx, active_lane) in target_lanes.iter().enumerate() {
-        if items.len() >= target_limit {
-            skipped_lanes_for_limit.extend(target_lanes[lane_idx..].iter().cloned());
-            break;
-        }
         let mut cur_since = if multi_lane { None } else { since.clone() };
+        let mut lane_fetched_count = 0usize;
         let mut lane_more_remaining = false;
         let mut lane_resume_cursor: Option<String> = None;
 
@@ -3404,7 +3405,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             // Always fetch page 0 even when local encrypted recovery is already at its 256-item
             // Tier-1 cap so default `hgy inbox` never silently returns empty with no cursor; only
             // pause follow-up pages (`page >= 1`) behind an explicit `--since <cursor>`.
-            let remaining_for_target = target_limit.saturating_sub(items.len());
+            let remaining_for_target = target_limit.saturating_sub(lane_fetched_count);
             let remaining = if page == 0 && (!multi_lane || lane_idx == 0) {
                 remaining_for_target
             } else if is_default_filtered {
@@ -3420,7 +3421,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 remaining_for_target
             };
             if remaining == 0 {
-                if page == 0 && multi_lane && items.len() < target_limit {
+                if page == 0 && multi_lane {
                     stopped_for_recovery_budget = true;
                     paused_lane_for_recovery = Some(active_lane.clone());
                 }
@@ -3521,6 +3522,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 }
             }
             for item in page_items {
+                lane_fetched_count = lane_fetched_count.saturating_add(1);
                 if seen_fetched_ids.insert(item.event_id.clone()) {
                     items.push(item);
                 }
@@ -3545,7 +3547,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             cur_since = Some(nc.clone());
             lane_more_remaining = true;
             lane_resume_cursor = Some(nc);
-            if items.len() >= target_limit {
+            if lane_fetched_count >= target_limit {
                 break;
             }
             if is_default_filtered && let Some(ref pf) = preflight {
@@ -3574,15 +3576,37 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         }
     }
 
-    if multi_lane && items.len() > 1 {
-        items.sort_by(|a, b| {
-            let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(u64::MAX);
-            let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(u64::MAX);
-            a_raw
-                .cmp(&b_raw)
-                .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
-                .then_with(|| a.event_id.cmp(&b.event_id))
-        });
+    if multi_lane {
+        if items.len() > 1 {
+            items.sort_by(|a, b| {
+                let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(0);
+                let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(0);
+                b.created_at_ms
+                    .cmp(&a.created_at_ms)
+                    .then_with(|| b_raw.cmp(&a_raw))
+                    .then_with(|| b.event_id.cmp(&a.event_id))
+            });
+        }
+        if items.len() > target_limit {
+            let mut kept = Vec::with_capacity(target_limit);
+            for (idx, item) in items.into_iter().enumerate() {
+                if idx < target_limit {
+                    kept.push(item);
+                } else if item.burned_on_read == Some(true) {
+                    // Never drop an older item the server already deleted on delivery.
+                    kept.push(item);
+                    preserved_burned_overflow += 1;
+                } else {
+                    merged_omitted_deadlines.push((
+                        item.event_id,
+                        item.burned_on_read,
+                        item.expires_at_ms,
+                    ));
+                    merged_omitted_count += 1;
+                }
+            }
+            items = kept;
+        }
     }
 
     if cursor_truncated {
@@ -3614,10 +3638,14 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             }
         }
     }
-    if !skipped_lanes_for_limit.is_empty() {
+    if merged_omitted_count > 0 {
         eprintln!(
-            "hgy inbox: reached --limit {target_limit}; skipped remaining lane(s): {} (pass --lane <name> or raise --limit)",
-            skipped_lanes_for_limit.join(", ")
+            "hgy inbox: showing newest {target_limit} items across all lanes ({merged_omitted_count} older item(s) omitted; pass --lane <name> or raise --limit)"
+        );
+    }
+    if preserved_burned_overflow > 0 {
+        eprintln!(
+            "hgy inbox: also kept {preserved_burned_overflow} older burn-on-read item(s) already consumed on the server so they are not lost"
         );
     }
 
@@ -3659,24 +3687,27 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             && !self_device_id.is_empty()
         {
             let mut observed_tightenings: Vec<(String, Option<bool>, u64)> = Vec::new();
-            for srv in &items {
-                let Some(&(stored_burned, stored_exp)) =
-                    pf.retained_inbox_deadlines.get(&srv.event_id)
+            for (srv_id, srv_burned, srv_exp) in items
+                .iter()
+                .map(|s| (&s.event_id, s.burned_on_read, s.expires_at_ms))
+                .chain(
+                    merged_omitted_deadlines
+                        .iter()
+                        .map(|(id, burned, exp)| (id, *burned, *exp)),
+                )
+            {
+                let Some(&(stored_burned, stored_exp)) = pf.retained_inbox_deadlines.get(srv_id)
                 else {
                     continue;
                 };
-                let merged_burned = match (stored_burned, srv.burned_on_read) {
+                let merged_burned = match (stored_burned, srv_burned) {
                     (Some(true), _) | (_, Some(true)) => Some(true),
                     (Some(false), _) | (_, Some(false)) => Some(false),
                     (None, None) => None,
                 };
-                let merged_exp = stored_exp.min(srv.expires_at_ms);
+                let merged_exp = stored_exp.min(srv_exp);
                 if merged_burned != stored_burned || merged_exp < stored_exp {
-                    observed_tightenings.push((
-                        srv.event_id.clone(),
-                        srv.burned_on_read,
-                        srv.expires_at_ms,
-                    ));
+                    observed_tightenings.push((srv_id.clone(), srv_burned, srv_exp));
                 }
             }
             if !observed_tightenings.is_empty() || needs_server_clock_prune {
@@ -3755,14 +3786,25 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 }
             }
             if added_any {
-                items.sort_by(|a, b| {
-                    let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(u64::MAX);
-                    let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(u64::MAX);
-                    a_raw
-                        .cmp(&b_raw)
-                        .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
-                        .then_with(|| a.event_id.cmp(&b.event_id))
-                });
+                if multi_lane {
+                    items.sort_by(|a, b| {
+                        let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(0);
+                        let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(0);
+                        b.created_at_ms
+                            .cmp(&a.created_at_ms)
+                            .then_with(|| b_raw.cmp(&a_raw))
+                            .then_with(|| b.event_id.cmp(&a.event_id))
+                    });
+                } else {
+                    items.sort_by(|a, b| {
+                        let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(u64::MAX);
+                        let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(u64::MAX);
+                        a_raw
+                            .cmp(&b_raw)
+                            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+                            .then_with(|| a.event_id.cmp(&b.event_id))
+                    });
+                }
             }
         }
     }
