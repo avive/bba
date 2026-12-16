@@ -22,6 +22,7 @@ pub mod release_verify;
 pub mod signing;
 pub mod signing_account_delete;
 pub mod signing_dms;
+pub mod signing_hubs;
 pub mod signing_lists;
 pub mod signing_mls;
 pub mod signing_primitives;
@@ -37,6 +38,7 @@ pub use release_verify::*;
 pub use signing::*;
 pub use signing_account_delete::*;
 pub use signing_dms::*;
+pub use signing_hubs::*;
 pub use signing_lists::*;
 pub use signing_mls::*;
 pub use signing_primitives::{

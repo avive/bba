@@ -125,7 +125,7 @@ pub fn push_str_list<S: AsRef<str>>(out: &mut Vec<u8>, items: &[S]) {
 }
 
 /// Append an arbitrary optional payload (`0x00` or `0x01 || encode(val)`).
-pub fn push_opt<T, F>(out: &mut Vec<u8>, val: Option<&T>, encode: F)
+pub fn push_opt<T: ?Sized, F>(out: &mut Vec<u8>, val: Option<&T>, encode: F)
 where
     F: FnOnce(&mut Vec<u8>, &T),
 {
