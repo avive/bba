@@ -444,6 +444,8 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
                             member_count: 1,
                             directory_join_mode: DirectoryJoinMode::RequestToJoin,
                             pay_config: None,
+                            notice_until_ms: None,
+                            paused_since_ms: None,
                             key: None,
                         };
                         serde_json::to_vec(&card).unwrap_or_default()

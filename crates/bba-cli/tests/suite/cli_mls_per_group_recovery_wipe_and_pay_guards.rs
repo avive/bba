@@ -26,12 +26,13 @@ use bba_crypto::{
     mls_welcomes_digest_sha384, random_bytes, sha384,
 };
 use bba_proto::{
-    AccountDeletionReceiptDto, AccountDeletionReceiptState, CipherSuiteId,
-    EncryptedGroupMessageViewDto, ErrorCode, GroupAccessPassDto, GroupDto, GroupPayConfigDto,
-    GroupPayMode, IdKind, LivingDocEditPolicy, MlsAppPayloadV2, MlsCommitRequestDto,
-    MlsCommitViewDto, TerminalReceiptReason, ToFollowersAdmissionPolicy, ToFollowersStreamDto,
-    WebhookPublicKeyDto, WebhookSigningKeysResponseDto, WipeLocalAccountResultDto, b64_decode,
-    b64_encode, encode_mls_app_payload_v2, format_typed_id, parse_typed_id,
+    AccessAdmissionKind, AccessPassDto, AccessPlaceKind, AccountDeletionReceiptDto,
+    AccountDeletionReceiptState, CipherSuiteId, EncryptedGroupMessageViewDto, ErrorCode, GroupDto,
+    GroupPayConfigDto, GroupPayMode, IdKind, LivingDocEditPolicy, MlsAppPayloadV2,
+    MlsCommitRequestDto, MlsCommitViewDto, TerminalReceiptReason, ToFollowersAdmissionPolicy,
+    ToFollowersStreamDto, WebhookPublicKeyDto, WebhookSigningKeysResponseDto,
+    WipeLocalAccountResultDto, b64_decode, b64_encode, encode_mls_app_payload_v2, format_typed_id,
+    parse_typed_id,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -863,9 +864,12 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
                         "{\"code\":\"PAYMENT_REQUIRED\",\"message\":\"pay first\",\"retryable\":false}".to_string(),
                     ),
                     ("POST", p) if p.ends_with("/access/pay") => {
-                        let dto = GroupAccessPassDto {
-                            group_id: chn_unindexed,
+                        let dto = AccessPassDto {
+                            kind: AccessPlaceKind::Group,
+                            target_id: chn_unindexed,
                             agent_id: agent,
+                            recipient_agent_id: owner,
+                            pay_to: "0x2222222222222222222222222222222222222222".to_string(),
                             mode: GroupPayMode::PayToJoin,
                             amount_cents: 500,
                             asset: "USDC-BASE".to_string(),
@@ -918,6 +922,40 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         Ok(())
     };
 
+    let seed_group_quote = |target_id: &str| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        bba_cli::pay_quotes::save_pay_quote(
+            &ks_path,
+            bba_cli::pay_quotes::SavedPayQuote {
+                origin: server_url.clone(),
+                payer_agent_id: agent_id.clone(),
+                place_kind: AccessPlaceKind::Group,
+                target_id: target_id.to_string(),
+                target_slug: None,
+                owner_agent_id: owner_agent_id.clone(),
+                price_version: 1,
+                mode: GroupPayMode::PayToJoin,
+                period_days: None,
+                amount_cents: 500,
+                asset: "USDC-BASE".to_string(),
+                network: "eip155:8453".to_string(),
+                pay_to: "0x2222222222222222222222222222222222222222".to_string(),
+                admission: AccessAdmissionKind::First,
+                membership_rev: "0".to_string(),
+                rules_version: 0,
+                shown_at_ms: now,
+                expires_at_ms: now + bba_cli::pay_quotes::PAY_QUOTE_TTL_MS,
+            },
+            now,
+        )
+    };
+    seed_group_quote(&chn_group).map_err(|e| e.to_string())?;
+    seed_group_quote(&chn_stream).map_err(|e| e.to_string())?;
+    seed_group_quote(&chn_unindexed).map_err(|e| e.to_string())?;
+
     // Case 1: `hgy group join` on indexed `chn_group` whose `<grp>.enc` is missing ->
     // receipt-lookup runs first, then local lazy target validation fails BEFORE `/access/pay`
     // with exit code 2 and released spend hold.
@@ -930,15 +968,7 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         &mls_path,
         &pass_file,
         Some(&hooks_path),
-        &[
-            "group",
-            "join",
-            &chn_group,
-            "--payment-proof",
-            &proof1,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_group, "--payment-proof", &proof1],
     )
     .await?;
     assert_eq!(
@@ -976,15 +1006,7 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         &mls_path,
         &pass_file,
         Some(&hooks_path),
-        &[
-            "group",
-            "join",
-            &chn_group,
-            "--payment-proof",
-            &proof2,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_group, "--payment-proof", &proof2],
     )
     .await?;
     assert!(
@@ -1070,15 +1092,7 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         &mls_path,
         &pass_file,
         Some(&hooks_path),
-        &[
-            "group",
-            "join",
-            &chn_unindexed,
-            "--payment-proof",
-            &proof4,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_unindexed, "--payment-proof", &proof4],
     )
     .await?;
     assert_eq!(out4.status.code(), Some(5));
@@ -1118,15 +1132,7 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         &mls_path,
         &pass_file,
         Some(&hooks_path),
-        &[
-            "group",
-            "join",
-            &chn_group,
-            "--payment-proof",
-            &proof5a,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_group, "--payment-proof", &proof5a],
     )
     .await?;
     assert_eq!(
@@ -1218,15 +1224,7 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         &mls_path,
         &pass_file,
         Some(&hooks_path),
-        &[
-            "group",
-            "join",
-            &chn_group,
-            "--payment-proof",
-            &proof6,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_group, "--payment-proof", &proof6],
     )
     .await?;
     assert_eq!(

@@ -632,9 +632,15 @@ pub struct GroupDirectoryCardDto {
     pub doc_edit_policy: LivingDocEditPolicy,
     pub member_count: usize,
     pub directory_join_mode: DirectoryJoinMode,
-    /// Present when the channel uses `pay_to_join` or `paid_subscription` admission pricing.
+    /// Present when the group uses `pay_to_join` or `paid_subscription` admission pricing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pay_config: Option<crate::GroupPayConfigDto>,
+    /// Present while a `notice` free-to-paid conversion window is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_until_ms: Option<u64>,
+    /// Present while paid access is paused awaiting successor owner price confirmation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_since_ms: Option<u64>,
     /// Optional community admission key when the group is attached to a community and public.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<GroupKeyViewDto>,
@@ -733,10 +739,9 @@ pub struct UpdateGroupRequestDto {
     /// Optional public directory card charter (`0..=4096` bytes after Stage 0; `""` clears).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_charter: Option<String>,
-    /// Optional group-owner-only group monetization pricing (`free`, `pay_to_join`, `paid_subscription`).
-    /// Setting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2`
-    /// when `existing_members_policy` is set during a `free -> paid` conversion).
+    /// Retired pay field; rejected with `400 INVALID_INPUT` (use `PUT /v1/groups/{id}/price`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "json-schema", schemars(skip))]
     pub pay_config: Option<crate::GroupPayConfigDto>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,

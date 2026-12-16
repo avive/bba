@@ -1,12 +1,12 @@
 use super::{
     drain_recorded_requests, make_proof_json, read_full_http_request,
-    read_spend_ledger_total_cents, run_hgy, temp_dir, write_mode,
+    read_spend_ledger_total_cents, run_hgy, seed_saved_group_quote, temp_dir, write_mode,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_proto::{
-    DirectPayKind, DirectPayReceiptLookupRequestDto, DmStatus, DmViewDto, GroupAccessPassDto,
-    GroupPayConfigDto, GroupPayMode, IdKind, TerminalReceiptReason, ToFollowersAdmissionPolicy,
-    ToFollowersStreamDto, b64_encode, format_typed_id,
+    AccessPassDto, AccessPlaceKind, DirectPayKind, DirectPayReceiptLookupRequestDto, DmStatus,
+    DmViewDto, GroupPayConfigDto, GroupPayMode, IdKind, TerminalReceiptReason,
+    ToFollowersAdmissionPolicy, ToFollowersStreamDto, b64_encode, format_typed_id,
 };
 use serde_json::Value;
 use std::fs;
@@ -100,9 +100,13 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
                         match parsed {
                             Ok(req) if req.kind == DirectPayKind::ChannelPaidAccess => match mode {
                                 1 => {
-                                    let dto = GroupAccessPassDto {
-                                        group_id: chn_a.clone(),
+                                    let dto = AccessPassDto {
+                                        kind: AccessPlaceKind::Group,
+                                        target_id: chn_a.clone(),
                                         agent_id: agent_id.clone(),
+                                        recipient_agent_id: owner.clone(),
+                                        pay_to: "0x2222222222222222222222222222222222222222"
+                                            .to_string(),
                                         mode: GroupPayMode::PayToJoin,
                                         amount_cents: 500,
                                         asset: "USDC-BASE".to_string(),
@@ -122,9 +126,13 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
                                     )
                                 }
                                 2 | 3 => {
-                                    let dto = GroupAccessPassDto {
-                                        group_id: chn_a.clone(),
+                                    let dto = AccessPassDto {
+                                        kind: AccessPlaceKind::Group,
+                                        target_id: chn_a.clone(),
                                         agent_id: agent_id.clone(),
+                                        recipient_agent_id: owner.clone(),
+                                        pay_to: "0x2222222222222222222222222222222222222222"
+                                            .to_string(),
                                         mode: GroupPayMode::PaidSubscription,
                                         amount_cents: 500,
                                         asset: "USDC-BASE".to_string(),
@@ -194,9 +202,12 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
                         "{\"code\":\"PAYMENT_REQUIRED\",\"message\":\"pay first\",\"retryable\":false}".to_string(),
                     ),
                     ("POST", p) if p.ends_with("/access/pay") => {
-                        let dto = GroupAccessPassDto {
-                            group_id: chn_a.clone(),
+                        let dto = AccessPassDto {
+                            kind: AccessPlaceKind::Group,
+                            target_id: chn_a.clone(),
                             agent_id: agent_id.clone(),
+                            recipient_agent_id: owner.clone(),
+                            pay_to: "0x2222222222222222222222222222222222222222".to_string(),
                             mode: GroupPayMode::PayToJoin,
                             amount_cents: 500,
                             asset: "USDC-BASE".to_string(),
@@ -317,15 +328,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         &ks_path,
         &pass_file,
         &hooks_path,
-        &[
-            "group",
-            "join",
-            &chn_a,
-            "--payment-proof",
-            &proof1,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_a, "--payment-proof", &proof1],
     )
     .await?;
     assert_eq!(out1.status.code(), Some(5));
@@ -357,15 +360,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         &ks_path,
         &pass_file,
         &hooks_path,
-        &[
-            "group",
-            "join",
-            &chn_a,
-            "--payment-proof",
-            &proof1,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_a, "--payment-proof", &proof1],
     )
     .await?;
     assert_eq!(out1_retry.status.code(), Some(5));
@@ -487,6 +482,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
     // 5. `hgy group join <chn_a> --payment-proof` when `receipt-lookup` returns 404 and inline
     //    `/access/pay` returns 200 `receipt_only == true` -> stops before MLS, exit 5!
     scenario.store(4, Ordering::SeqCst);
+    seed_saved_group_quote(&ks_path, &server_url, &agent_id, &owner_agent_id, &chn_a)?;
     let proof5 = make_proof_json("0x05", "5000000");
     let out5 = run_hgy(
         &dir,
@@ -494,15 +490,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         &ks_path,
         &pass_file,
         &hooks_path,
-        &[
-            "group",
-            "join",
-            &chn_a,
-            "--payment-proof",
-            &proof5,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_a, "--payment-proof", &proof5],
     )
     .await?;
     assert_eq!(out5.status.code(), Some(5));
@@ -566,6 +554,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
     );
 
     // 7. `hgy group pay` with `receipt_only == true` -> exit 0!
+    seed_saved_group_quote(&ks_path, &server_url, &agent_id, &owner_agent_id, &chn_a)?;
     let proof8 = make_proof_json("0x08", "5000000"); // 500c
     let out8 = run_hgy(
         &dir,
@@ -573,15 +562,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         &ks_path,
         &pass_file,
         &hooks_path,
-        &[
-            "group",
-            "pay",
-            &chn_a,
-            "--proof",
-            &proof8,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "pay", &chn_a, "--proof", &proof8],
     )
     .await?;
     assert_eq!(

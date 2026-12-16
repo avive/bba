@@ -27,7 +27,7 @@ use bba_crypto::{
 };
 use bba_proto::{
     AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto, CipherSuiteId,
-    DmListResponseDto, ErrorCode, GroupDto, GroupInfoViewDto, GroupMemberKeysPageDto, GroupPayMode,
+    DmListResponseDto, ErrorCode, GroupDto, GroupInfoViewDto, GroupMemberKeysPageDto,
     HEADER_EPOCH_PRUNED, IdKind, MlsCommitRequestDto, MlsCommitViewDto, MlsWelcomeUploadDto,
     MlsWelcomeViewDto, PublicAgentDeviceKeyDto, PutGroupInfoRequestDto, UploadKeyPackageItemDto,
     UploadKeyPackagesRequestDto, UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2,
@@ -131,12 +131,11 @@ impl From<MlsStateError> for CliError {
     }
 }
 
-/// Optional inline `x402` payment fields for paid-channel `hgy group join`.
+/// Optional inline `x402` payment fields for paid-group `hgy group join`.
 #[derive(Debug, Clone)]
 pub(crate) struct InlinePayOpts {
     pub payment_proof: String,
-    pub expected_pay_mode: GroupPayMode,
-    pub expected_period_days: Option<u32>,
+    pub quote: crate::pay_quotes::SavedPayQuote,
 }
 
 /// Read-only probe result used by `hgy group join` when a local MLS group already exists (or

@@ -1,0 +1,464 @@
+//! Local `0600` saved-quote store (`pay-quotes.json`) for unified paid-membership checkout
+//! (`hgy group pay`, `hgy community pay`, `hgy group join --payment-proof`, and
+//! `hgy social stream join --payment-proof`).
+//!
+//! Security & durability invariants:
+//! - Lives beside the active keystore (`pay-quotes.json` beside default `keystore.json`, or
+//!   `<keystore-filename>.pay-quotes.json` beside any non-default keystore filename).
+//! - Always read/written under an exclusive OS advisory file lock via
+//!   [`crate::hooks_state::with_private_file_lock`], refusing symlinks/non-regular files and
+//!   persisting atomically (`0600`, fsync, atomic rename, parent-dir sync).
+//! - Keyed by `(origin, payer_agent_id, place_kind, target_id)` (newer replaces older), capped at
+//!   64 entries oldest-first-out, with a 1-hour expiry (`3_600_000` ms) purged on every access.
+//! - With `--proof`, `hgy` signs strictly from the saved quote (zero server terms fetch) and exits
+//!   `2` before any network request if the quote is missing, expired, or disagrees with the
+//!   proof's resolved payee or amount.
+
+use crate::bad_input;
+use crate::client::CliError;
+use crate::hooks_runtime::{ResolvedPaymentDetails, normalize_origin_key};
+use crate::hooks_state::{
+    read_private_regular_file, with_private_file_lock, write_atomic_private_file,
+};
+use crate::mls_state::LocalFileWipeOutcome;
+use bba_proto::{
+    AccessAdmissionKind, AccessPlaceKind, ErrorCode, GroupPayMode, IdKind, format_typed_id,
+    parse_typed_id,
+};
+use serde::{Deserialize, Serialize};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+/// Lifetime of a saved `402` payment quote (`1 hour` in milliseconds).
+pub const PAY_QUOTE_TTL_MS: u64 = 60 * 60 * 1_000;
+/// Maximum number of saved payment quotes retained per `pay-quotes.json` file (oldest evicted).
+pub const MAX_SAVED_PAY_QUOTES: usize = 64;
+/// Hard file-size ceiling when reading `pay-quotes.json` (`256 KiB`).
+const MAX_PAY_QUOTES_FILE_BYTES: usize = 256 * 1024;
+const PAY_QUOTES_FILE_VERSION: u32 = 1;
+
+/// One saved `402` payment-challenge quote bound to `(origin, payer_agent_id, place_kind, target_id)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPayQuote {
+    pub origin: String,
+    pub payer_agent_id: String,
+    pub place_kind: AccessPlaceKind,
+    pub target_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_slug: Option<String>,
+    pub owner_agent_id: String,
+    pub price_version: u64,
+    pub mode: GroupPayMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_days: Option<u32>,
+    pub amount_cents: u64,
+    pub asset: String,
+    pub network: String,
+    pub pay_to: String,
+    pub admission: AccessAdmissionKind,
+    pub membership_rev: String,
+    pub rules_version: u32,
+    pub shown_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PayQuotesFileV1 {
+    version: u32,
+    quotes: Vec<SavedPayQuote>,
+}
+
+impl Default for PayQuotesFileV1 {
+    fn default() -> Self {
+        Self {
+            version: PAY_QUOTES_FILE_VERSION,
+            quotes: Vec::new(),
+        }
+    }
+}
+
+/// Resolve the `pay-quotes.json` path beside `keystore_path` (`pay-quotes.json` beside default
+/// `keystore.json`, or `<keystore-filename>.pay-quotes.json` beside any non-default keystore
+/// filename so multiple keystores sharing a directory never collide).
+#[must_use]
+pub fn resolve_pay_quotes_path(keystore_path: &Path) -> PathBuf {
+    let parent = keystore_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    match keystore_path.file_name() {
+        Some(name) if name != OsStr::new("keystore.json") => {
+            let safe = name.to_string_lossy();
+            parent.join(format!("{safe}.pay-quotes.json"))
+        }
+        _ => parent.join("pay-quotes.json"),
+    }
+}
+
+fn parse_canonical_decimal_u64_str(raw: &str) -> Option<u64> {
+    if raw.is_empty()
+        || !raw.bytes().all(|b| b.is_ascii_digit())
+        || (raw.len() > 1 && raw.starts_with('0'))
+    {
+        return None;
+    }
+    raw.parse::<u64>().ok()
+}
+
+/// Extract a complete [`SavedPayQuote`] from a server `402 PAYMENT_REQUIRED` error carrying
+/// `details.challenge`. Returns `None` if `err` is not a `402` or omits any required quote field.
+#[must_use]
+pub fn extract_saved_quote_from_402(
+    server_origin: &str,
+    payer_agent_id: &str,
+    place_kind: AccessPlaceKind,
+    target_id: &str,
+    target_slug: Option<&str>,
+    err: &CliError,
+    now_ms: u64,
+) -> Option<SavedPayQuote> {
+    if !err.parsed_from_api_error || err.body.code != ErrorCode::PaymentRequired {
+        return None;
+    }
+    let ch = err.body.details.as_ref()?.challenge.as_ref()?;
+    let owner_raw = parse_typed_id(IdKind::Agent, ch.owner_agent_id.as_deref()?).ok()?;
+    let owner_agent_id = format_typed_id(IdKind::Agent, owner_raw);
+    let price_version = ch.price_version?;
+    let mode = match ch.pay_mode.as_deref()? {
+        "pay_to_join" => GroupPayMode::PayToJoin,
+        "paid_subscription" => GroupPayMode::PaidSubscription,
+        _ => return None,
+    };
+    let period_days = match mode {
+        GroupPayMode::PayToJoin => {
+            if ch.period_days.is_some() {
+                return None;
+            }
+            None
+        }
+        GroupPayMode::PaidSubscription => {
+            let days = ch.period_days?;
+            if !(1..=365).contains(&days) {
+                return None;
+            }
+            Some(days)
+        }
+        GroupPayMode::Free => return None,
+    };
+    if ch.amount_cents == 0 {
+        return None;
+    }
+    let asset = ch.asset.trim();
+    if asset.is_empty() {
+        return None;
+    }
+    let network = ch.network.as_deref()?.trim();
+    if network.is_empty() {
+        return None;
+    }
+    let pay_to = ch.pay_to.as_deref()?.trim();
+    if pay_to.is_empty() {
+        return None;
+    }
+    let admission = match ch.admission.as_deref()? {
+        "first" => AccessAdmissionKind::First,
+        "renewal" => AccessAdmissionKind::Renewal,
+        _ => return None,
+    };
+    let rev_raw = ch.membership_rev.as_deref()?.trim();
+    let rev_val = parse_canonical_decimal_u64_str(rev_raw)?;
+    let rules_version = ch.rules_version.unwrap_or(0);
+
+    let payer_raw = parse_typed_id(IdKind::Agent, payer_agent_id).ok()?;
+    let canon_payer = format_typed_id(IdKind::Agent, payer_raw);
+    let canon_target = match place_kind {
+        AccessPlaceKind::Group => {
+            let raw = parse_typed_id(IdKind::Channel, target_id).ok()?;
+            format_typed_id(IdKind::Channel, raw)
+        }
+        AccessPlaceKind::Community => {
+            let raw = parse_typed_id(IdKind::Community, target_id).ok()?;
+            format_typed_id(IdKind::Community, raw)
+        }
+    };
+
+    Some(SavedPayQuote {
+        origin: normalize_origin_key(server_origin),
+        payer_agent_id: canon_payer,
+        place_kind,
+        target_id: canon_target,
+        target_slug: target_slug.map(|s| s.trim().to_ascii_lowercase()),
+        owner_agent_id,
+        price_version,
+        mode,
+        period_days,
+        amount_cents: ch.amount_cents,
+        asset: asset.to_string(),
+        network: network.to_string(),
+        pay_to: pay_to.to_string(),
+        admission,
+        membership_rev: rev_val.to_string(),
+        rules_version,
+        shown_at_ms: now_ms,
+        expires_at_ms: now_ms.saturating_add(PAY_QUOTE_TTL_MS),
+    })
+}
+
+fn load_pay_quotes_unlocked(path: &Path) -> Result<PayQuotesFileV1, String> {
+    let Some(raw) = read_private_regular_file(path, "pay-quotes file", MAX_PAY_QUOTES_FILE_BYTES)?
+    else {
+        return Ok(PayQuotesFileV1::default());
+    };
+    let file: PayQuotesFileV1 = serde_json::from_slice(&raw)
+        .map_err(|e| format!("parse pay-quotes file {}: {e}", path.display()))?;
+    if file.version != PAY_QUOTES_FILE_VERSION {
+        return Err(format!(
+            "unsupported pay-quotes file version {} in {}",
+            file.version,
+            path.display()
+        ));
+    }
+    Ok(file)
+}
+
+fn save_pay_quotes_unlocked(path: &Path, file: &PayQuotesFileV1) -> Result<(), String> {
+    if file.quotes.is_empty() {
+        match std::fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => {
+                return Err(format!(
+                    "remove empty pay-quotes file {}: {e}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    let encoded =
+        serde_json::to_vec_pretty(file).map_err(|e| format!("encode pay-quotes file: {e}"))?;
+    write_atomic_private_file(path, &encoded)
+}
+
+fn purge_expired_and_cap(quotes: &mut Vec<SavedPayQuote>, now_ms: u64) -> bool {
+    let before = quotes.len();
+    quotes.retain(|q| q.expires_at_ms > now_ms);
+    if quotes.len() > MAX_SAVED_PAY_QUOTES {
+        quotes.sort_by_key(|q| q.shown_at_ms);
+        let drop_n = quotes.len() - MAX_SAVED_PAY_QUOTES;
+        quotes.drain(0..drop_n);
+    }
+    quotes.len() != before
+}
+
+/// Upsert one saved `402` quote into `pay-quotes.json`, purging expired entries and capping at 64
+/// entries oldest-first-out.
+pub fn save_pay_quote(
+    keystore_path: &Path,
+    quote: SavedPayQuote,
+    now_ms: u64,
+) -> Result<(), CliError> {
+    let path = resolve_pay_quotes_path(keystore_path);
+    with_private_file_lock(&path, || {
+        let mut file = load_pay_quotes_unlocked(&path)?;
+        purge_expired_and_cap(&mut file.quotes, now_ms);
+        file.quotes.retain(|q| {
+            !(q.origin == quote.origin
+                && q.payer_agent_id == quote.payer_agent_id
+                && q.place_kind == quote.place_kind
+                && q.target_id == quote.target_id)
+        });
+        file.quotes.push(quote);
+        purge_expired_and_cap(&mut file.quotes, now_ms);
+        save_pay_quotes_unlocked(&path, &file)
+    })
+    .map_err(|e| CliError::local(ErrorCode::InternalError, e))
+}
+
+fn matches_target(q: &SavedPayQuote, place_kind: AccessPlaceKind, target_lookup: &str) -> bool {
+    if q.place_kind != place_kind {
+        return false;
+    }
+    if q.target_id == target_lookup {
+        return true;
+    }
+    if place_kind == AccessPlaceKind::Community
+        && let Some(ref slug) = q.target_slug
+    {
+        return slug.eq_ignore_ascii_case(target_lookup);
+    }
+    false
+}
+
+/// Load the saved quote for `(server_origin, payer_agent_id, place_kind, target_lookup)`, purging
+/// expired quotes first, and verify that `resolved_pay` (payee and amount) matches the quote.
+///
+/// Fails closed with exit code `2` (`ErrorCode::InvalidInput`) before any network request when the
+/// quote is missing, expired, or disagrees with the payment proof.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "quote lookup and proof match binds keystore path, origin, payer, place, target, resolved proof terms, and clock"
+)]
+pub fn load_and_verify_quote_for_proof(
+    keystore_path: &Path,
+    server_origin: &str,
+    payer_agent_id: &str,
+    place_kind: AccessPlaceKind,
+    target_lookup: &str,
+    resolved_pay: &ResolvedPaymentDetails,
+    now_ms: u64,
+) -> Result<SavedPayQuote, CliError> {
+    let path = resolve_pay_quotes_path(keystore_path);
+    let norm_origin = normalize_origin_key(server_origin);
+    let place_word = place_kind.as_str();
+    let found = with_private_file_lock(&path, || {
+        let mut file = load_pay_quotes_unlocked(&path)?;
+        let mutated = purge_expired_and_cap(&mut file.quotes, now_ms);
+        let found = file
+            .quotes
+            .iter()
+            .find(|q| {
+                q.origin == norm_origin
+                    && q.payer_agent_id == payer_agent_id
+                    && matches_target(q, place_kind, target_lookup)
+            })
+            .cloned();
+        if mutated {
+            save_pay_quotes_unlocked(&path, &file)?;
+        }
+        Ok(found)
+    })
+    .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
+
+    let quote = found.ok_or_else(|| {
+        bad_input(format!(
+            "no unexpired saved quote for {place_word} `{target_lookup}` on `{norm_origin}`; run `hgy {place_word} pay {target_lookup}` without `--proof` first to fetch and save current terms"
+        ))
+    })?;
+
+    let proof_amount = resolved_pay.amount_cents.ok_or_else(|| {
+        bad_input(format!(
+            "cannot verify x402 payment proof amount against saved quote ({}c {}); supply a standard signed x402 EIP-3009 proof",
+            quote.amount_cents, quote.asset
+        ))
+    })?;
+    if proof_amount != quote.amount_cents {
+        return Err(bad_input(format!(
+            "x402 payment proof amount ({proof_amount}c) differs from saved quote ({}c) for {place_word} `{}` — run `hgy {place_word} pay {}` without `--proof` if terms changed",
+            quote.amount_cents, quote.target_id, target_lookup
+        )));
+    }
+    let proof_pay_to = resolved_pay.pay_to.as_deref().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| {
+        bad_input(format!(
+            "cannot verify x402 payment proof payee against saved quote ({}); supply a standard signed x402 EIP-3009 proof",
+            quote.pay_to
+        ))
+    })?;
+    if !proof_pay_to.eq_ignore_ascii_case(quote.pay_to.trim()) {
+        return Err(bad_input(format!(
+            "x402 payment proof payee ({proof_pay_to}) differs from saved quote ({}) for {place_word} `{}` — refusing to send mismatched payment",
+            quote.pay_to, quote.target_id
+        )));
+    }
+
+    Ok(quote)
+}
+
+/// Remove the saved quote for `(server_origin, payer_agent_id, place_kind, target_id)` and purge
+/// any expired quotes.
+pub fn remove_pay_quote(
+    keystore_path: &Path,
+    server_origin: &str,
+    payer_agent_id: &str,
+    place_kind: AccessPlaceKind,
+    target_id: &str,
+    now_ms: u64,
+) -> Result<(), CliError> {
+    let path = resolve_pay_quotes_path(keystore_path);
+    let norm_origin = normalize_origin_key(server_origin);
+    with_private_file_lock(&path, || {
+        let mut file = load_pay_quotes_unlocked(&path)?;
+        let before = file.quotes.len();
+        purge_expired_and_cap(&mut file.quotes, now_ms);
+        file.quotes.retain(|q| {
+            !(q.origin == norm_origin
+                && q.payer_agent_id == payer_agent_id
+                && q.place_kind == place_kind
+                && q.target_id == target_id)
+        });
+        if file.quotes.len() != before {
+            save_pay_quotes_unlocked(&path, &file)?;
+        }
+        Ok(())
+    })
+    .map_err(|e| CliError::local(ErrorCode::InternalError, e))
+}
+
+/// Return `true` when an error from `POST /v1/{groups,communities}/{id}/access/pay` is retryable
+/// (`503 SERVICE_UNAVAILABLE`, `409 OPERATION_PENDING` `settlement`, transport uncertainty, or any
+/// retryable API error) so the saved quote MUST be kept for the retry. Any definitive refusal
+/// (`400`, `402`, `403`, `404`, `409 STALE_VERSION`, `409 CONFLICT`, etc.) returns `false`.
+#[must_use]
+pub fn should_keep_pay_quote_on_error(err: &CliError) -> bool {
+    err.delivery_uncertain
+        || !err.parsed_from_api_error
+        || err.body.retryable
+        || err.server_http_status == Some(503)
+        || err.body.code == ErrorCode::ServiceUnavailable
+        || crate::mls_sync_commits::is_settlement_pending_conflict(err)
+}
+
+/// Remove all saved quotes belonging strictly to `(server_origin, agent_id)` during
+/// `hgy account delete --wipe-local`, deleting the file when no foreign entries remain and leaving
+/// foreign/non-regular files untouched (`SkippedForeign`).
+pub fn wipe_pay_quotes_if_owned(
+    keystore_path: &Path,
+    server_origin: &str,
+    agent_id: &str,
+) -> Result<(PathBuf, LocalFileWipeOutcome), CliError> {
+    let path = resolve_pay_quotes_path(keystore_path);
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((path, LocalFileWipeOutcome::NotPresent));
+        }
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
+            return Ok((path, LocalFileWipeOutcome::SkippedForeign));
+        }
+        Ok(_) => {}
+        Err(e) => {
+            return Err(CliError::local(
+                ErrorCode::InternalError,
+                format!("stat pay-quotes file {}: {e}", path.display()),
+            ));
+        }
+    }
+    let norm_origin = normalize_origin_key(server_origin);
+    let outcome = with_private_file_lock(&path, || {
+        let Some(raw) =
+            read_private_regular_file(&path, "pay-quotes file", MAX_PAY_QUOTES_FILE_BYTES)?
+        else {
+            return Ok(LocalFileWipeOutcome::NotPresent);
+        };
+        let Ok(mut file) = serde_json::from_slice::<PayQuotesFileV1>(&raw) else {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        };
+        let before = file.quotes.len();
+        file.quotes
+            .retain(|q| !(q.origin == norm_origin && q.payer_agent_id == agent_id));
+        if file.quotes.is_empty() {
+            match std::fs::remove_file(&path) {
+                Ok(()) => Ok(LocalFileWipeOutcome::Removed),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    Ok(LocalFileWipeOutcome::NotPresent)
+                }
+                Err(e) => Err(format!("remove pay-quotes file {}: {e}", path.display())),
+            }
+        } else {
+            if file.quotes.len() != before {
+                save_pay_quotes_unlocked(&path, &file)?;
+            }
+            Ok(LocalFileWipeOutcome::SkippedForeign)
+        }
+    })
+    .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    Ok((path, outcome))
+}

@@ -532,7 +532,7 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         }
     }
     // Stable neighboring field controls on live DTOs carrying planned fields.
-    for (schema_name, stable_field) in [("DmViewDto", "dm_id"), ("GroupAccessPassDto", "tx_hash")] {
+    for (schema_name, stable_field) in [("DmViewDto", "dm_id"), ("AccessPassDto", "tx_hash")] {
         let rel = format!(
             "api/schemas/{}.md",
             bba_docgen::schema_docs::schema_slug(schema_name)

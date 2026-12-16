@@ -1,8 +1,10 @@
-use super::{make_proof_json, read_full_http_request, run_hgy, temp_dir, write_mode};
+use super::{
+    make_proof_json, read_full_http_request, run_hgy, seed_saved_group_quote, temp_dir, write_mode,
+};
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_proto::{
-    AuthChallengeResponseDto, GroupAccessPassDto, GroupPayMode, IdKind, TerminalReceiptReason,
-    b64_encode, format_typed_id,
+    AccessPassDto, AccessPlaceKind, AuthChallengeResponseDto, GroupPayMode, IdKind,
+    TerminalReceiptReason, b64_encode, format_typed_id,
 };
 use serde_json::Value;
 use std::fs;
@@ -99,9 +101,12 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
                         "{\"code\":\"PAYMENT_REQUIRED\",\"message\":\"pay first\",\"retryable\":false}".to_string(),
                     ),
                     ("POST", p) if p.ends_with("/access/pay") => {
-                        let dto = GroupAccessPassDto {
-                            group_id: chn_a.clone(),
+                        let dto = AccessPassDto {
+                            kind: AccessPlaceKind::Group,
+                            target_id: chn_a.clone(),
                             agent_id: agent_id.clone(),
+                            recipient_agent_id: format_typed_id(IdKind::Agent, 51_099),
+                            pay_to: "0x2222222222222222222222222222222222222222".to_string(),
                             mode: GroupPayMode::PayToJoin,
                             amount_cents: 500,
                             asset: "USDC-BASE".to_string(),
@@ -142,15 +147,7 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
         &ks_path,
         &pass_file,
         &hooks_path,
-        &[
-            "group",
-            "join",
-            &chn_a,
-            "--payment-proof",
-            &proof1,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_a, "--payment-proof", &proof1],
     )
     .await?;
     assert_eq!(out1.status.code(), Some(5));
@@ -176,15 +173,7 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
         &ks_path,
         &pass_file,
         &hooks_path,
-        &[
-            "group",
-            "join",
-            &chn_a,
-            "--payment-proof",
-            &proof2,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_a, "--payment-proof", &proof2],
     )
     .await?;
     assert_eq!(out2.status.code(), Some(5));
@@ -203,6 +192,13 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
 
     // 3. Genuine parsed API HTTP 404 `NOT_FOUND` -> opens fresh-payment branch (`/access/pay` called once).
     mode.store(3, Ordering::SeqCst);
+    seed_saved_group_quote(
+        &ks_path,
+        &server_url,
+        &agent_id,
+        &format_typed_id(IdKind::Agent, 51_099),
+        &chn_a,
+    )?;
     let proof3 = make_proof_json("0x53", "5000000");
     let out3 = run_hgy(
         &dir,
@@ -210,15 +206,7 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
         &ks_path,
         &pass_file,
         &hooks_path,
-        &[
-            "group",
-            "join",
-            &chn_a,
-            "--payment-proof",
-            &proof3,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_a, "--payment-proof", &proof3],
     )
     .await?;
     assert_eq!(out3.status.code(), Some(5));
@@ -344,9 +332,12 @@ async fn receipt_lookup_and_stream_resolve_ignore_auth_ceremony_404_not_found()
                             .to_string(),
                     ),
                     ("POST", "/v1/payments/direct/receipt-lookup") if m == 3 || m == 4 => {
-                        let dto = GroupAccessPassDto {
-                            group_id: chn_a.clone(),
+                        let dto = AccessPassDto {
+                            kind: AccessPlaceKind::Group,
+                            target_id: chn_a.clone(),
                             agent_id: agent_id.clone(),
+                            recipient_agent_id: format_typed_id(IdKind::Agent, 52_099),
+                            pay_to: "0x2222222222222222222222222222222222222222".to_string(),
                             mode: GroupPayMode::PayToJoin,
                             amount_cents: 500,
                             asset: "USDC-BASE".to_string(),
@@ -413,15 +404,7 @@ async fn receipt_lookup_and_stream_resolve_ignore_auth_ceremony_404_not_found()
         &ks_path,
         &pass_file,
         &hooks_path,
-        &[
-            "group",
-            "join",
-            &chn_a,
-            "--payment-proof",
-            &proof1,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_a, "--payment-proof", &proof1],
     )
     .await?;
     assert_eq!(out1.status.code(), Some(5));
@@ -447,15 +430,7 @@ async fn receipt_lookup_and_stream_resolve_ignore_auth_ceremony_404_not_found()
         &ks_path,
         &pass_file,
         &hooks_path,
-        &[
-            "group",
-            "join",
-            &chn_a,
-            "--payment-proof",
-            &proof1b,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_a, "--payment-proof", &proof1b],
     )
     .await?;
     assert_eq!(out1b.status.code(), Some(5));
@@ -483,15 +458,7 @@ async fn receipt_lookup_and_stream_resolve_ignore_auth_ceremony_404_not_found()
         &ks_path,
         &pass_file,
         &hooks_path,
-        &[
-            "group",
-            "join",
-            &chn_a,
-            "--payment-proof",
-            &proof2,
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "join", &chn_a, "--payment-proof", &proof2],
     )
     .await?;
     assert_eq!(out2.status.code(), Some(5));

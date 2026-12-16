@@ -375,12 +375,61 @@ impl ErrorDetailsDto {
         }
     }
 
+    /// Construct `OPERATION_PENDING` details naming the in-flight operation and optional broadcast
+    /// transaction hash.
+    #[must_use]
+    pub fn operation_pending_with_tx(pending: impl Into<String>, tx_hash: Option<String>) -> Self {
+        Self {
+            pending: Some(pending.into()),
+            tx_hash,
+            ..Self::default()
+        }
+    }
+
     /// Construct `STALE_VERSION` details naming `object` and its decimal string `current_version`.
     #[must_use]
     pub fn stale_version(object: impl Into<String>, current_version: u64) -> Self {
         Self {
             object: Some(object.into()),
             current_version: Some(current_version.to_string()),
+            ..Self::default()
+        }
+    }
+
+    /// Construct `STALE_VERSION` details for an owner change (`object: "owner"`,
+    /// `current_id: "agt_..."`).
+    #[must_use]
+    pub fn stale_owner(current_owner_agent_id: u64) -> Self {
+        Self {
+            object: Some("owner".into()),
+            current_id: Some(crate::format_typed_id(
+                crate::IdKind::Agent,
+                current_owner_agent_id,
+            )),
+            ..Self::default()
+        }
+    }
+
+    /// Construct `STALE_VERSION` details for stale paid-access terms (`object: "access_price"`,
+    /// `current_terms: { pay_mode, period_days? }`).
+    #[must_use]
+    pub fn stale_access_price_terms(pay_mode: impl Into<String>, period_days: Option<u32>) -> Self {
+        Self {
+            object: Some("access_price".into()),
+            current_terms: Some(ErrorCurrentTermsDto {
+                pay_mode: Some(pay_mode.into()),
+                period_days,
+                ..ErrorCurrentTermsDto::default()
+            }),
+            ..Self::default()
+        }
+    }
+
+    /// Construct `PAYMENT_REQUIRED` details carrying structured payment challenge terms.
+    #[must_use]
+    pub fn payment_challenge(challenge: ErrorChallengeDetailsDto) -> Self {
+        Self {
+            challenge: Some(challenge),
             ..Self::default()
         }
     }

@@ -30,6 +30,7 @@ use crate::keystore::{
     KeychainWipeOutcome, LocalKeystoreState, load_keystore, wipe_keystore_and_keychain_if_owned,
 };
 use crate::mls_state::{LocalFileWipeOutcome, resolve_mls_state_path, wipe_mls_state_if_owned};
+use crate::pay_quotes::wipe_pay_quotes_if_owned;
 use crate::watch_stream::wipe_watch_cursor_if_owned;
 use crate::{GlobalOpts, bad_input, keystore_err, require_passphrase};
 use bba_crypto::{
@@ -432,6 +433,16 @@ pub(crate) async fn cmd_account_delete_wipe_local(
         LocalFileWipeOutcome::Removed => push_unique_path(&mut removed_paths, &recovery_path),
         LocalFileWipeOutcome::SkippedForeign => {
             push_unique_path(&mut skipped_foreign, &recovery_path)
+        }
+        LocalFileWipeOutcome::NotPresent => {}
+    }
+
+    let (pay_quotes_path, pay_quotes_outcome) =
+        wipe_pay_quotes_if_owned(&opts.keystore_path, &canonical_origin, &agent_id)?;
+    match pay_quotes_outcome {
+        LocalFileWipeOutcome::Removed => push_unique_path(&mut removed_paths, &pay_quotes_path),
+        LocalFileWipeOutcome::SkippedForeign => {
+            push_unique_path(&mut skipped_foreign, &pay_quotes_path)
         }
         LocalFileWipeOutcome::NotPresent => {}
     }

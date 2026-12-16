@@ -331,12 +331,12 @@ fn success_response(
                 )
             }
             (Method::Post, "/v1/payments/direct/receipt-lookup") => {
-                let pass = body_schema(generator, "GroupAccessPassDto")?;
+                let pass = body_schema(generator, "AccessPassDto")?;
                 let dm = body_schema(generator, "DmViewDto")?;
                 (
                     "200".to_string(),
                     json!({
-                        "description": "OK — returns `GroupAccessPassDto` when `kind` is `group_paid_access` or `DmViewDto` when `kind` is `dm_paid_ask_settle` or `dm_paid_ask_refund`, together with `PAYMENT-RESPONSE` and `Cache-Control: no-store`.",
+                        "description": "OK — returns `AccessPassDto` when `kind` is `group_paid_access` or `community_admission`, or `DmViewDto` when `kind` is `dm_paid_ask_settle` or `dm_paid_ask_refund`, together with `PAYMENT-RESPONSE` and `Cache-Control: no-store`.",
                         "headers": {
                             "PAYMENT-RESPONSE": {
                                 "description": "Base64-encoded x402 v2 settlement receipt header matching the stored direct-payment proof.",

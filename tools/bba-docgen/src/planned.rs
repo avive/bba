@@ -26,7 +26,6 @@ pub const PLANNED: &[PlannedRow] = &[];
 pub const PLANNED_ERRORS: &[(ErrorCode, &str)] = &[
     (ErrorCode::CommunityBanned, "communities"),
     (ErrorCode::CommunityTimedOut, "communities"),
-    (ErrorCode::UseOtherRoute, "communities"),
 ];
 
 /// Wire schemas present in `bba-proto` ahead of the server release that populates them.
@@ -39,7 +38,6 @@ pub const PLANNED_SCHEMA_FIELDS: &[(&str, &str, &str)] = &[];
 pub const PLANNED_ENUM_VALUES: &[(&str, &str, &str)] = &[
     ("ErrorCode", "COMMUNITY_BANNED", "communities"),
     ("ErrorCode", "COMMUNITY_TIMED_OUT", "communities"),
-    ("ErrorCode", "USE_OTHER_ROUTE", "communities"),
 ];
 
 /// Target release label when `code` is not yet emitted by the live server.

@@ -48,7 +48,7 @@ fn scaled_transfer_timeout(base: Duration, expected_bytes: usize) -> Duration {
 #[derive(Debug, Clone)]
 pub struct SettledAccessPassContext {
     pub channel_id: String,
-    pub access_pass: bba_proto::GroupAccessPassDto,
+    pub access_pass: bba_proto::AccessPassDto,
     pub tx_hash: String,
     pub payment_response: Option<String>,
     pub retry_without_proof: String,
@@ -59,7 +59,7 @@ impl SettledAccessPassContext {
     /// optional `PAYMENT-RESPONSE` header (never reading or copying `payment_proof`).
     pub fn new(
         channel_id: impl Into<String>,
-        access_pass: bba_proto::GroupAccessPassDto,
+        access_pass: bba_proto::AccessPassDto,
         payment_response: Option<String>,
         retry_without_proof: impl Into<String>,
     ) -> Self {
@@ -111,7 +111,7 @@ pub struct TerminalDirectPayReceiptContext {
     pub receipt_channel_id: Option<String>,
     pub receipt_target_mismatch: Option<bool>,
     pub tx_hash: String,
-    pub access_pass: bba_proto::GroupAccessPassDto,
+    pub access_pass: bba_proto::AccessPassDto,
     pub payment_response: Option<String>,
 }
 

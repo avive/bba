@@ -98,7 +98,6 @@ pub enum DirectPayKind {
     DmPaidAskRefund = 2,
     #[cfg_attr(feature = "json-schema", schemars(rename = "group_paid_access"))]
     ChannelPaidAccess = 3,
-    #[cfg_attr(feature = "json-schema", schemars(skip))]
     CommunityAdmission = 4,
     #[cfg_attr(feature = "json-schema", schemars(skip))]
     ItemPurchase = 5,
@@ -198,7 +197,6 @@ pub enum TerminalReceiptReason {
     CounterpartyDeleted,
     #[serde(rename = "group_deleted")]
     ChannelDeleted,
-    #[cfg_attr(feature = "json-schema", schemars(skip))]
     CommunityDeleted,
 }
 
@@ -648,6 +646,8 @@ pub struct DirectPayReceiptLookupRequestDto {
     pub kind: DirectPayKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_agent_id: Option<String>,
     pub payment_proof: String,

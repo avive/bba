@@ -18,23 +18,13 @@ use crate::{
     next_str, parse_arg_err, require_passphrase,
 };
 use bba_proto::{
-    ErrorCode, GroupAccessPassDto, GroupPayMode, IdKind, b64_decode, normalize_channel_topic_slug,
-    parse_typed_id,
+    AccessPassDto, AccessPlaceKind, ErrorCode, GroupPayMode, IdKind, b64_decode, format_typed_id,
+    normalize_channel_topic_slug, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::json;
 use std::fmt::Write as _;
-
-fn parse_join_pay_mode(raw: &str) -> Result<GroupPayMode, CliError> {
-    match raw {
-        "pay_to_join" => Ok(GroupPayMode::PayToJoin),
-        "paid_subscription" => Ok(GroupPayMode::PaidSubscription),
-        other => Err(bad_input(format!(
-            "invalid --pay-mode `{other}` (use pay_to_join|paid_subscription)"
-        ))),
-    }
-}
 
 pub(crate) async fn cmd_channel_send(
     opts: &mut GlobalOpts,
@@ -252,8 +242,6 @@ pub(crate) async fn cmd_channel_join(
     let mut channel_id: Option<String> = None;
     let mut invite_token: Option<String> = None;
     let mut payment_proof: Option<String> = None;
-    let mut pay_mode: Option<GroupPayMode> = None;
-    let mut period_days: Option<u32> = None;
     let mut amount_cents_override: Option<u64> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -266,8 +254,6 @@ pub(crate) async fn cmd_channel_join(
             Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("invite-token") => invite_token = Some(next_str(parser)?),
             Long("payment-proof") => payment_proof = Some(next_str(parser)?),
-            Long("pay-mode") => pay_mode = Some(parse_join_pay_mode(&next_str(parser)?)?),
-            Long("period-days") => period_days = Some(next_parse(parser)?),
             Long("amount-cents") => amount_cents_override = Some(next_parse(parser)?),
             Long("yes-confirm-pay") => {
                 return Err(bad_input(
@@ -280,7 +266,9 @@ pub(crate) async fn cmd_channel_join(
     }
 
     let channel_id = channel_id.ok_or_else(|| {
-        bad_input("usage: hgy group join <grp_id> [--invite-token <grpinv_...>] ...")
+        bad_input(
+            "usage: hgy group join <grp_id> [--invite-token <grpinv_...>] [--payment-proof <proof>]",
+        )
     })?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -288,67 +276,31 @@ pub(crate) async fn cmd_channel_join(
         .as_deref()
         .map(crate::cmd_channel_join::validate_channel_invite_token)
         .transpose()?;
-    let pay_opts = match payment_proof {
+    let payment_proof = match payment_proof {
         Some(raw_proof) => {
             let proof = raw_proof.trim().to_string();
             if proof.is_empty() {
                 return Err(bad_input("--payment-proof must not be empty"));
             }
-            let mode = pay_mode.ok_or_else(|| {
-                bad_input(
-                    "--pay-mode <pay_to_join|paid_subscription> required with --payment-proof",
-                )
-            })?;
-            match mode {
-                GroupPayMode::PayToJoin => {
-                    if period_days.is_some() {
-                        return Err(bad_input(
-                            "--period-days must be omitted when --pay-mode is pay_to_join",
-                        ));
-                    }
-                }
-                GroupPayMode::PaidSubscription => {
-                    let days = period_days.ok_or_else(|| {
-                        bad_input(
-                            "--period-days <1..=365> is required when --pay-mode is paid_subscription",
-                        )
-                    })?;
-                    if !(1..=365).contains(&days) {
-                        return Err(bad_input("--period-days must be between 1 and 365"));
-                    }
-                }
-                GroupPayMode::Free => {
-                    return Err(bad_input(
-                        "--pay-mode <pay_to_join|paid_subscription> required with --payment-proof",
-                    ));
-                }
-            }
-            Some(InlinePayOpts {
-                payment_proof: proof,
-                expected_pay_mode: mode,
-                expected_period_days: period_days,
-            })
+            Some(proof)
         }
-        None => {
-            if pay_mode.is_some() || period_days.is_some() {
-                return Err(bad_input(
-                    "--pay-mode and --period-days require --payment-proof",
-                ));
-            }
-            None
-        }
+        None => None,
     };
 
     // Enforce `[pre_pay]` spending guardrails and monthly spend-ledger reservation BEFORE any
     // keystore decryption or HTTP traffic whenever an x402 payment proof is supplied.
-    let mut pre_pay_guard =
-        crate::hooks_state::PrePayDispatchGuard::new(if let Some(ref pay) = pay_opts {
-            let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
-                &opts.server_url,
-                &pay.payment_proof,
-                amount_cents_override,
-                false,
-            )?;
+    let resolved_pay_opt = if let Some(ref proof) = payment_proof {
+        Some(crate::hooks_runtime::resolve_authoritative_payment_details(
+            &opts.server_url,
+            proof,
+            amount_cents_override,
+            false,
+        )?)
+    } else {
+        None
+    };
+    let mut pre_pay_guard = crate::hooks_state::PrePayDispatchGuard::new(
+        if let Some(ref resolved_pay) = resolved_pay_opt {
             crate::hooks_runtime::check_pre_pay_guardrail(
                 opts,
                 "group join",
@@ -361,11 +313,18 @@ pub(crate) async fn cmd_channel_join(
             .await?
         } else {
             None
-        });
+        },
+    );
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::from_opts(opts);
+    let canonical_origin = client.validate_transport_policy()?;
+    let canon_payer = ks
+        .agent_id
+        .as_deref()
+        .and_then(|s| parse_typed_id(IdKind::Agent, s).ok())
+        .map(|raw| format_typed_id(IdKind::Agent, raw));
     let retry_without_proof = crate::mls_sync_commits::channel_join_retry_without_proof_cmd(
         &channel_id,
         invite_token.is_some(),
@@ -374,18 +333,20 @@ pub(crate) async fn cmd_channel_join(
     // When `--payment-proof` is supplied:
     // 1. FIRST — strictly BEFORE `ensure_channel_join_eligible_before_pay` or opening MLS —
     //    probe read-only `POST /v1/payments/direct/receipt-lookup` so an already-settled proof
-    //    never fails behind a deleted channel/owner preflight or dispatches a duplicate payment.
+    //    never fails behind a deleted group/owner preflight or dispatches a duplicate payment.
     //    - `200 OK` with `receipt_only == true`: record confirmed spend ONCE, render the terminal
     //      receipt, STOP immediately before any eligibility/MLS call, and exit `5` (`NOT_FOUND`).
     //    - `200 OK` with `receipt_only == false`: record confirmed spend ONCE FIRST, then open
-    //      MLS and proceed directly to join on `pass.channel_id` with zero duplicate `/access/pay`.
-    // 2. On `404 NOT_FOUND`: open local `mls-state.enc` BEFORE dispatching `/access/pay` so a
-    //    corrupt, locked, or unreadable `mls-state.enc` fails locally and releases `pre_pay_guard`
-    //    without spending, then run `ensure_channel_join_eligible_before_pay` +
-    //    `settle_channel_access_pay` (preserving `--invite-token`, `--pay-mode`, `--period-days`,
-    //    and `[pre_pay]` ledger accounting).
-    let (mut session, settled_pass): (MlsSession, Option<(GroupAccessPassDto, Option<String>)>) =
-        if let Some(ref pay) = pay_opts {
+    //      MLS and proceed directly to join on `pass.target_id` with zero duplicate `/access/pay`.
+    // 2. On `404 NOT_FOUND`: load and verify the saved quote from `pay-quotes.json` (exiting `2`
+    //    before any eligibility/pay call if absent, expired, or mismatched), open local
+    //    `mls-state.enc` BEFORE dispatching `/access/pay` so a corrupt, locked, or unreadable
+    //    `mls-state.enc` fails locally and releases `pre_pay_guard` without spending, then run
+    //    `ensure_channel_join_eligible_before_pay` + `settle_channel_access_pay`.
+    let (mut session, settled_pass): (MlsSession, Option<(AccessPassDto, Option<String>)>) =
+        if let (Some(proof), Some(resolved_pay)) =
+            (payment_proof.as_ref(), resolved_pay_opt.as_ref())
+        {
             if let Some((pass_resp, pr_hdr)) =
                 crate::mls_sync_commits::lookup_channel_access_pay_receipt(
                     &client,
@@ -394,7 +355,7 @@ pub(crate) async fn cmd_channel_join(
                     pass,
                     Some(&channel_id),
                     None,
-                    &pay.payment_proof,
+                    proof,
                 )
                 .await?
             {
@@ -403,7 +364,7 @@ pub(crate) async fn cmd_channel_join(
                         pre_pay_guard.take(),
                         &pass_resp,
                         pr_hdr.as_deref(),
-                        &pay.payment_proof,
+                        proof,
                         Some(&retry_without_proof),
                     )?;
                 if pass_resp.receipt_only {
@@ -424,6 +385,22 @@ pub(crate) async fn cmd_channel_join(
                 };
                 (session, Some((pass_resp, pr_hdr)))
             } else {
+                let payer_id = canon_payer.as_deref().ok_or_else(|| {
+                    keystore_err("keystore missing agent_id; complete signup first")
+                })?;
+                let quote = crate::pay_quotes::load_and_verify_quote_for_proof(
+                    &opts.keystore_path,
+                    &canonical_origin,
+                    payer_id,
+                    AccessPlaceKind::Group,
+                    &channel_id,
+                    resolved_pay,
+                    crate::cmd_community::now_unix_ms(),
+                )?;
+                let pay = InlinePayOpts {
+                    payment_proof: proof.clone(),
+                    quote,
+                };
                 // Open local encrypted MLS state AND validate any already-indexed local group state
                 // (`<grp>.enc`, optional `.secrets.enc` / `.pending.enc`, and `pending_commits`
                 // header cross-consistency) under `.bba-mls-state.lock` BEFORE dispatching
@@ -449,7 +426,7 @@ pub(crate) async fn cmd_channel_join(
                     &channel_id,
                     channel_raw,
                     invite_token.as_deref(),
-                    pay,
+                    &pay,
                     pre_pay_guard.take(),
                     &retry_without_proof,
                 )
@@ -651,6 +628,20 @@ pub(crate) async fn cmd_channel_join(
                     pr_hdr,
                     &retry_without_proof,
                 )));
+            }
+            if let Some(payer_id) = canon_payer.as_deref() {
+                let now_ms = crate::cmd_community::now_unix_ms();
+                if let Some(quote) = crate::pay_quotes::extract_saved_quote_from_402(
+                    &canonical_origin,
+                    payer_id,
+                    AccessPlaceKind::Group,
+                    &channel_id,
+                    None,
+                    &err,
+                    now_ms,
+                ) {
+                    let _ = crate::pay_quotes::save_pay_quote(&opts.keystore_path, quote, now_ms);
+                }
             }
             return Err(err);
         }

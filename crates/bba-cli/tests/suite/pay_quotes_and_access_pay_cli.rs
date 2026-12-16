@@ -1,0 +1,792 @@
+//! Integration & unit tests for `pay-quotes.json` and unified `hgy group price|pay|membership`
+//! CLI flows (Doc 05 §5):
+//! 1. Path resolution (`pay-quotes.json` beside default `keystore.json` vs `<name>.pay-quotes.json`),
+//!    mode `0600`, 64-entry oldest-first eviction, expiry purge, and `--wipe-local` ownership check.
+//! 2. `hgy group pay <grp_id>` without `--proof` saves the `402` `details.challenge` quote;
+//!    `--proof` with missing quote, expired quote, mismatched payee, or mismatched amount exits
+//!    `2` with ZERO HTTP calls.
+//! 3. Retryable errors (`503 SERVICE_UNAVAILABLE`, `409 OPERATION_PENDING` `settlement`) KEEP the
+//!    saved quote; definitive refusals (`409 STALE_VERSION`) and `200` settlement REMOVE it.
+//! 4. After `200` settlement: prints receipt first, stops if `receipt_only == true` (zero
+//!    `/membership` request), else fetches `/membership` and treats a `/membership` failure as a
+//!    stderr warning only (exit `0`).
+//! 5. `hgy group price` auto-retries once on `409 STALE_VERSION` (`object = "access_price"`) when
+//!    `--expected-version` is omitted, and does NOT retry when `--expected-version` is explicit.
+
+use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use bba_cli::mls_state::LocalFileWipeOutcome;
+use bba_cli::pay_quotes::{
+    MAX_SAVED_PAY_QUOTES, PAY_QUOTE_TTL_MS, SavedPayQuote, load_and_verify_quote_for_proof,
+    resolve_pay_quotes_path, save_pay_quote, wipe_pay_quotes_if_owned,
+};
+use bba_cli::resolve_authoritative_payment_details;
+use bba_proto::{
+    AccessAdmissionKind, AccessPassDto, AccessPlaceKind, AccessPriceDto, ApiErrorBody,
+    ErrorChallengeDetailsDto, ErrorCode, ErrorDetailsDto, GroupMembershipDto, GroupPayMode, IdKind,
+    PayAccessRequestDto, SetAccessPriceRequestDto, format_typed_id,
+};
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+
+fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "bba-pay-quotes-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+fn make_eip3009_proof(nonce_hex: &str, to: &str, amount_atomic: &str) -> String {
+    json!({
+        "x402Version": 2,
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "payload": {
+            "authorization": {
+                "from": "0x1111111111111111111111111111111111111111",
+                "to": to,
+                "value": amount_atomic,
+                "validAfter": "0",
+                "validBefore": "9999999999",
+                "nonce": nonce_hex
+            },
+            "signature": "0xdeadbeef"
+        }
+    })
+    .to_string()
+}
+
+async fn read_http_req(stream: &mut tokio::net::TcpStream) -> Option<(String, String, Vec<u8>)> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end;
+    loop {
+        let n = stream.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            header_end = pos + 4;
+            break;
+        }
+        if buf.len() > 128 * 1024 {
+            return None;
+        }
+    }
+    let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let mut lines = head.lines();
+    let req_line = lines.next()?;
+    let mut parts = req_line.split_whitespace();
+    let method = parts.next()?.to_string();
+    let path = parts.next()?.to_string();
+    let mut content_len = 0usize;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':')
+            && k.eq_ignore_ascii_case("content-length")
+        {
+            content_len = v.trim().parse().unwrap_or(0);
+        }
+    }
+    while buf.len() < header_end + content_len {
+        let n = stream.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    Some((
+        method,
+        path,
+        buf[header_end..(header_end + content_len).min(buf.len())].to_vec(),
+    ))
+}
+
+async fn run_hgy(
+    home: &Path,
+    server_url: &str,
+    keystore: &Path,
+    pass_file: &Path,
+    args: &[&str],
+) -> std::io::Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .args(args)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HGY_SERVER", server_url)
+        .env("HGY_KEYSTORE", keystore)
+        .env("HGY_PASSPHRASE_FILE", pass_file)
+        .output()
+        .await
+}
+
+#[test]
+fn pay_quotes_store_paths_cap_64_expiry_purge_and_owned_wipe()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("unit")?;
+    let default_ks = dir.join("keystore.json");
+    let named_ks = dir.join("alt-agent.json");
+    assert_eq!(
+        resolve_pay_quotes_path(&default_ks),
+        dir.join("pay-quotes.json")
+    );
+    assert_eq!(
+        resolve_pay_quotes_path(&named_ks),
+        dir.join("alt-agent.json.pay-quotes.json")
+    );
+
+    let origin_a = "https://a.hyperground.test";
+    let origin_b = "https://b.hyperground.test";
+    let payer_a = format_typed_id(IdKind::Agent, 1001);
+    let payer_b = format_typed_id(IdKind::Agent, 1002);
+    let owner = format_typed_id(IdKind::Agent, 2001);
+    let t0 = 1_900_000_000_000u64;
+
+    // Insert 70 quotes with strictly increasing shown_at_ms -> oldest 6 must be evicted (cap 64).
+    for i in 0..70u64 {
+        let gid = format_typed_id(IdKind::Channel, 10_000 + i);
+        save_pay_quote(
+            &default_ks,
+            SavedPayQuote {
+                origin: origin_a.to_string(),
+                payer_agent_id: payer_a.clone(),
+                place_kind: AccessPlaceKind::Group,
+                target_id: gid,
+                target_slug: None,
+                owner_agent_id: owner.clone(),
+                price_version: 1,
+                mode: GroupPayMode::PayToJoin,
+                period_days: None,
+                amount_cents: 500,
+                asset: "USDC".to_string(),
+                network: "eip155:8453".to_string(),
+                pay_to: "0x2222222222222222222222222222222222222222".to_string(),
+                admission: AccessAdmissionKind::First,
+                membership_rev: "0".to_string(),
+                rules_version: 0,
+                shown_at_ms: t0 + i * 1_000,
+                expires_at_ms: t0 + i * 1_000 + PAY_QUOTE_TTL_MS,
+            },
+            t0 + i * 1_000,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    let q_path = resolve_pay_quotes_path(&default_ks);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&q_path)?.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "pay-quotes.json must have mode 0600");
+    }
+    let raw: Value = serde_json::from_str(&fs::read_to_string(&q_path)?)?;
+    assert_eq!(
+        raw["quotes"].as_array().map(Vec::len),
+        Some(MAX_SAVED_PAY_QUOTES)
+    );
+
+    let proof_ok = make_eip3009_proof(
+        "0x01",
+        "0x2222222222222222222222222222222222222222",
+        "5000000",
+    );
+    let resolved_ok = resolve_authoritative_payment_details(origin_a, &proof_ok, None, false)
+        .map_err(|e| e.to_string())?;
+
+    // Oldest entry (0) was evicted; newest entry (69) loads cleanly.
+    let evicted_gid = format_typed_id(IdKind::Channel, 10_000);
+    assert!(
+        load_and_verify_quote_for_proof(
+            &default_ks,
+            origin_a,
+            &payer_a,
+            AccessPlaceKind::Group,
+            &evicted_gid,
+            &resolved_ok,
+            t0 + 70_000,
+        )
+        .is_err()
+    );
+    let newest_gid = format_typed_id(IdKind::Channel, 10_069);
+    let loaded = load_and_verify_quote_for_proof(
+        &default_ks,
+        origin_a,
+        &payer_a,
+        AccessPlaceKind::Group,
+        &newest_gid,
+        &resolved_ok,
+        t0 + 70_000,
+    )
+    .map_err(|e| e.to_string())?;
+    assert_eq!(loaded.target_id, newest_gid);
+
+    // Past expiry -> rejected & purged!
+    assert!(
+        load_and_verify_quote_for_proof(
+            &default_ks,
+            origin_a,
+            &payer_a,
+            AccessPlaceKind::Group,
+            &newest_gid,
+            &resolved_ok,
+            t0 + 70_000 + PAY_QUOTE_TTL_MS,
+        )
+        .is_err()
+    );
+    assert!(
+        !q_path.exists(),
+        "file must be removed once all expired quotes are purged"
+    );
+
+    // Owned vs foreign wipe check:
+    save_pay_quote(
+        &default_ks,
+        SavedPayQuote {
+            origin: origin_a.to_string(),
+            payer_agent_id: payer_a.clone(),
+            place_kind: AccessPlaceKind::Group,
+            target_id: newest_gid.clone(),
+            target_slug: None,
+            owner_agent_id: owner.clone(),
+            price_version: 1,
+            mode: GroupPayMode::PayToJoin,
+            period_days: None,
+            amount_cents: 500,
+            asset: "USDC".to_string(),
+            network: "eip155:8453".to_string(),
+            pay_to: "0x2222222222222222222222222222222222222222".to_string(),
+            admission: AccessAdmissionKind::First,
+            membership_rev: "0".to_string(),
+            rules_version: 0,
+            shown_at_ms: t0,
+            expires_at_ms: t0 + PAY_QUOTE_TTL_MS,
+        },
+        t0,
+    )
+    .map_err(|e| e.to_string())?;
+    save_pay_quote(
+        &default_ks,
+        SavedPayQuote {
+            origin: origin_b.to_string(),
+            payer_agent_id: payer_b.clone(),
+            place_kind: AccessPlaceKind::Group,
+            target_id: newest_gid.clone(),
+            target_slug: None,
+            owner_agent_id: owner.clone(),
+            price_version: 1,
+            mode: GroupPayMode::PayToJoin,
+            period_days: None,
+            amount_cents: 500,
+            asset: "USDC".to_string(),
+            network: "eip155:8453".to_string(),
+            pay_to: "0x2222222222222222222222222222222222222222".to_string(),
+            admission: AccessAdmissionKind::First,
+            membership_rev: "0".to_string(),
+            rules_version: 0,
+            shown_at_ms: t0,
+            expires_at_ms: t0 + PAY_QUOTE_TTL_MS,
+        },
+        t0,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let (_, w1) =
+        wipe_pay_quotes_if_owned(&default_ks, origin_a, &payer_a).map_err(|e| e.to_string())?;
+    assert_eq!(w1, LocalFileWipeOutcome::SkippedForeign);
+    assert!(q_path.exists());
+    let (_, w2) =
+        wipe_pay_quotes_if_owned(&default_ks, origin_b, &payer_b).map_err(|e| e.to_string())?;
+    assert_eq!(w2, LocalFileWipeOutcome::Removed);
+    assert!(!q_path.exists());
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn hgy_group_price_pay_quote_lifecycle_and_membership_warning_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("e2e")?;
+    let pass = b"pq-test-pass-1234";
+    let pass_file = dir.join("pass");
+    write_mode(&pass_file, pass, 0o600)?;
+
+    let payer_id = format_typed_id(IdKind::Agent, 70_001);
+    let device_id = format_typed_id(IdKind::Device, 70_002);
+    let owner_id = format_typed_id(IdKind::Agent, 70_003);
+    let grp_id = format_typed_id(IdKind::Channel, 70_010);
+    let pay_to = "0x2222222222222222222222222222222222222222";
+
+    // Modes for `POST /access/pay`:
+    // 1 = 402 quote discovery
+    // 2 = 503 SERVICE_UNAVAILABLE (must KEEP quote)
+    // 3 = 409 OPERATION_PENDING settlement (must KEEP quote)
+    // 4 = 409 STALE_VERSION access_price (must REMOVE quote)
+    // 5 = 200 OK live pass, GET /membership returns 503 (must REMOVE quote, warn stderr, exit 0)
+    // 6 = 200 OK live pass, GET /membership returns 200 (prints receipt + membership)
+    let pay_mode = Arc::new(AtomicU8::new(1));
+    // Price mode: returns 409 STALE_VERSION current_version="3" when expected_version != 3, else 200.
+    let (req_tx, mut req_rx) = mpsc::unbounded_channel::<(String, String, Vec<u8>)>();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server_url = format!("http://{addr}");
+
+    let mut ks = LocalKeystoreState::generate("pq-dev").map_err(|e| e.to_string())?;
+    ks.agent_id = Some(payer_id.clone());
+    ks.device_id = Some(device_id);
+    ks.username = Some("pq_payer".to_string());
+    let _ = ks.bind_trusted_origin(&server_url, true);
+    ks.set_session(&server_url, "live-bearer".to_string(), u64::MAX / 2);
+    let ks_path = dir.join("keystore.json");
+    save_keystore(&ks_path, pass, &ks).map_err(|e| e.to_string())?;
+
+    let pay_mode_c = Arc::clone(&pay_mode);
+    let payer_c = payer_id.clone();
+    let owner_c = owner_id.clone();
+    let grp_c = grp_id.clone();
+    let mut srv_tasks = JoinSet::new();
+    srv_tasks.spawn(async move {
+        let mut conns = JoinSet::new();
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let pay_mode = Arc::clone(&pay_mode_c);
+            let req_tx = req_tx.clone();
+            let payer = payer_c.clone();
+            let owner = owner_c.clone();
+            let grp = grp_c.clone();
+            conns.spawn(async move {
+                let Some((method, path, body)) = read_http_req(&mut stream).await else {
+                    return;
+                };
+                let _ = req_tx.send((method.clone(), path.clone(), body.clone()));
+                let m = pay_mode.load(Ordering::SeqCst);
+                let (status_line, resp_body) = match (method.as_str(), path.as_str()) {
+                    ("PUT", p) if p == format!("/v1/groups/{grp}/price") => {
+                        let req: SetAccessPriceRequestDto =
+                            serde_json::from_slice(&body).unwrap_or_else(|_| {
+                                SetAccessPriceRequestDto {
+                                    protocol_version: 2,
+                                    signature_suite: bba_proto::CipherSuiteId::MlDsa87,
+                                    expected_version: 999,
+                                    mode: GroupPayMode::Free,
+                                    price_cents: 0,
+                                    asset: "USDC".into(),
+                                    period_days: None,
+                                    existing_members: None,
+                                    notice_period_days: None,
+                                    signed_at_ms: 0,
+                                    client_nonce_b64: String::new(),
+                                    signature_b64: String::new(),
+                                }
+                            });
+                        if req.expected_version != 3 {
+                            let err = ApiErrorBody::new(ErrorCode::StaleVersion, "stale price")
+                                .with_details(ErrorDetailsDto::stale_version("access_price", 3));
+                            (
+                                "HTTP/1.1 409 Conflict",
+                                serde_json::to_string(&err).unwrap_or_default(),
+                            )
+                        } else {
+                            let dto = AccessPriceDto {
+                                kind: AccessPlaceKind::Group,
+                                target_id: grp.clone(),
+                                version: 4,
+                                mode: req.mode,
+                                price_cents: req.price_cents,
+                                asset: req.asset,
+                                period_days: req.period_days,
+                                existing_members: req.existing_members,
+                                notice_until_ms: None,
+                                paused_since_ms: None,
+                            };
+                            (
+                                "HTTP/1.1 200 OK",
+                                serde_json::to_string(&dto).unwrap_or_default(),
+                            )
+                        }
+                    }
+                    ("POST", p) if p == format!("/v1/groups/{grp}/access/pay") => match m {
+                        1 => {
+                            let err =
+                                ApiErrorBody::new(ErrorCode::PaymentRequired, "payment required")
+                                    .with_details(ErrorDetailsDto::payment_challenge(
+                                        ErrorChallengeDetailsDto {
+                                            pay_to: Some(pay_to.to_string()),
+                                            amount_cents: 500,
+                                            asset: "USDC".to_string(),
+                                            network: Some("eip155:8453".to_string()),
+                                            pay_mode: Some("paid_subscription".to_string()),
+                                            period_days: Some(30),
+                                            owner_agent_id: Some(owner.clone()),
+                                            price_version: Some(4),
+                                            admission: Some("first".to_string()),
+                                            membership_rev: Some("0".to_string()),
+                                            rules_version: Some(0),
+                                            reply_price_cents: None,
+                                            reply_within_hours: None,
+                                        },
+                                    ));
+                            (
+                                "HTTP/1.1 402 Payment Required",
+                                serde_json::to_string(&err).unwrap_or_default(),
+                            )
+                        }
+                        2 => {
+                            let err = ApiErrorBody::new(
+                                ErrorCode::ServiceUnavailable,
+                                "facilitator temporary outage",
+                            );
+                            (
+                                "HTTP/1.1 503 Service Unavailable",
+                                serde_json::to_string(&err).unwrap_or_default(),
+                            )
+                        }
+                        3 => {
+                            let err = ApiErrorBody::new(
+                                ErrorCode::OperationPending,
+                                "settlement pending",
+                            )
+                            .with_details(ErrorDetailsDto::operation_pending("settlement"));
+                            (
+                                "HTTP/1.1 409 Conflict",
+                                serde_json::to_string(&err).unwrap_or_default(),
+                            )
+                        }
+                        4 => {
+                            let err = ApiErrorBody::new(ErrorCode::StaleVersion, "price changed")
+                                .with_details(ErrorDetailsDto::stale_version("access_price", 5));
+                            (
+                                "HTTP/1.1 409 Conflict",
+                                serde_json::to_string(&err).unwrap_or_default(),
+                            )
+                        }
+                        _ => {
+                            let parsed: PayAccessRequestDto =
+                                serde_json::from_slice(&body).unwrap_or_default();
+                            assert_eq!(parsed.expected_price_version, Some(4));
+                            assert_eq!(
+                                parsed.expected_owner_agent_id.as_deref(),
+                                Some(owner.as_str())
+                            );
+                            assert_eq!(parsed.admission, Some(AccessAdmissionKind::First));
+                            assert_eq!(parsed.expected_membership_rev.as_deref(), Some("0"));
+                            let dto = AccessPassDto {
+                                kind: AccessPlaceKind::Group,
+                                target_id: grp.clone(),
+                                agent_id: payer.clone(),
+                                recipient_agent_id: owner.clone(),
+                                pay_to: pay_to.to_string(),
+                                mode: GroupPayMode::PaidSubscription,
+                                amount_cents: 500,
+                                asset: "USDC".to_string(),
+                                tx_hash: "0xabc123def456".to_string(),
+                                paid_at_ms: 1_900_000_000_000,
+                                expires_at_ms: Some(1_902_592_000_000),
+                                receipt_only: false,
+                                terminal_receipt_reason: None,
+                                receipt_sha384_hex: None,
+                            };
+                            (
+                                "HTTP/1.1 200 OK",
+                                serde_json::to_string(&dto).unwrap_or_default(),
+                            )
+                        }
+                    },
+                    ("GET", p) if p == format!("/v1/groups/{grp}/membership") => {
+                        if m == 5 {
+                            let err = ApiErrorBody::new(
+                                ErrorCode::ServiceUnavailable,
+                                "transient membership read failure",
+                            );
+                            (
+                                "HTTP/1.1 503 Service Unavailable",
+                                serde_json::to_string(&err).unwrap_or_default(),
+                            )
+                        } else {
+                            let dto = GroupMembershipDto {
+                                group_id: grp.clone(),
+                                member: true,
+                                state: Some("current".to_string()),
+                                membership_rev: 1,
+                                member_count: 3,
+                                pass: None,
+                                notice_until_ms: None,
+                                grandfathered: false,
+                            };
+                            (
+                                "HTTP/1.1 200 OK",
+                                serde_json::to_string(&dto).unwrap_or_default(),
+                            )
+                        }
+                    }
+                    _ => (
+                        "HTTP/1.1 404 Not Found",
+                        "{\"code\":\"NOT_FOUND\",\"message\":\"not found\",\"retryable\":false}"
+                            .to_string(),
+                    ),
+                };
+                let resp = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let drain = |rx: &mut mpsc::UnboundedReceiver<(String, String, Vec<u8>)>| {
+        let mut out = Vec::new();
+        while let Ok(item) = rx.try_recv() {
+            out.push(item);
+        }
+        out
+    };
+
+    // 1. `hgy group price` auto-retries once on STALE_VERSION when --expected-version is omitted.
+    let out_price = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "group",
+            "price",
+            &grp_id,
+            "--subscription",
+            "500",
+            "--period-days",
+            "30",
+            "--notice-days",
+            "7",
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_price.status.code(),
+        Some(0),
+        "group price failed: {}",
+        String::from_utf8_lossy(&out_price.stderr)
+    );
+    let price_reqs = drain(&mut req_rx);
+    assert_eq!(price_reqs.len(), 2, "must auto-retry once on stale_version");
+
+    // Explicit `--expected-version 0` must NOT retry (returns 409 STALE_VERSION -> exit code 5).
+    let out_price_stale = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "group",
+            "price",
+            &grp_id,
+            "--free",
+            "--expected-version",
+            "0",
+        ],
+    )
+    .await?;
+    assert_eq!(out_price_stale.status.code(), Some(5));
+    assert_eq!(drain(&mut req_rx).len(), 1);
+
+    // 2. `--proof` with NO saved quote -> exits 2 with ZERO HTTP requests!
+    let good_proof = make_eip3009_proof("0x01", pay_to, "5000000");
+    let out_no_quote = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "pay", &grp_id, "--proof", &good_proof],
+    )
+    .await?;
+    assert_eq!(out_no_quote.status.code(), Some(2));
+    assert!(
+        drain(&mut req_rx).is_empty(),
+        "must make zero HTTP requests"
+    );
+
+    // 3. Discovery (`group pay` without `--proof`) saves quote to `pay-quotes.json`.
+    pay_mode.store(1, Ordering::SeqCst);
+    let out_disc = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "pay", &grp_id],
+    )
+    .await?;
+    assert_eq!(out_disc.status.code(), Some(3)); // 402 PaymentRequired -> exit 3
+    assert_eq!(drain(&mut req_rx).len(), 1);
+    let q_path = resolve_pay_quotes_path(&ks_path);
+    assert!(q_path.exists(), "discovery 402 must write pay-quotes.json");
+
+    // 4. Mismatched payee or mismatched amount -> exits 2 with ZERO HTTP requests!
+    let bad_payee_proof = make_eip3009_proof(
+        "0x02",
+        "0x9999999999999999999999999999999999999999",
+        "5000000",
+    );
+    let out_bad_payee = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "pay", &grp_id, "--proof", &bad_payee_proof],
+    )
+    .await?;
+    assert_eq!(out_bad_payee.status.code(), Some(2));
+    assert!(drain(&mut req_rx).is_empty());
+
+    let bad_amt_proof = make_eip3009_proof("0x03", pay_to, "6000000");
+    let out_bad_amt = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "pay", &grp_id, "--proof", &bad_amt_proof],
+    )
+    .await?;
+    assert_eq!(out_bad_amt.status.code(), Some(2));
+    assert!(drain(&mut req_rx).is_empty());
+
+    // 5. Retryable 503 and 409 OPERATION_PENDING settlement KEEP the quote!
+    pay_mode.store(2, Ordering::SeqCst);
+    let out_503 = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "pay", &grp_id, "--proof", &good_proof],
+    )
+    .await?;
+    assert!(!out_503.status.success());
+    assert!(q_path.exists(), "503 must keep saved quote for retry");
+    let _ = drain(&mut req_rx);
+
+    pay_mode.store(3, Ordering::SeqCst);
+    let out_pending = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "pay", &grp_id, "--proof", &good_proof],
+    )
+    .await?;
+    assert!(!out_pending.status.success());
+    assert!(
+        q_path.exists(),
+        "409 OPERATION_PENDING settlement must keep saved quote for retry"
+    );
+    let _ = drain(&mut req_rx);
+
+    // 6. Definitive 409 STALE_VERSION REMOVES the saved quote!
+    pay_mode.store(4, Ordering::SeqCst);
+    let out_stale = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "pay", &grp_id, "--proof", &good_proof],
+    )
+    .await?;
+    assert_eq!(out_stale.status.code(), Some(5));
+    assert!(
+        !q_path.exists(),
+        "definitive 409 STALE_VERSION must remove saved quote"
+    );
+    let _ = drain(&mut req_rx);
+
+    // 7. Re-discover quote, then settle with 200 OK while GET /membership fails 503 ->
+    //    exit 0 (receipt printed!), stderr warning ONLY, quote removed!
+    pay_mode.store(1, Ordering::SeqCst);
+    let _ = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "pay", &grp_id],
+    )
+    .await?;
+    let _ = drain(&mut req_rx);
+    pay_mode.store(5, Ordering::SeqCst);
+    let out_ok_warn = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "pay", &grp_id, "--proof", &good_proof],
+    )
+    .await?;
+    assert_eq!(
+        out_ok_warn.status.code(),
+        Some(0),
+        "membership read failure after settled pay must still exit 0"
+    );
+    let stdout_warn = String::from_utf8_lossy(&out_ok_warn.stdout);
+    let stderr_warn = String::from_utf8_lossy(&out_ok_warn.stderr);
+    assert!(stdout_warn.contains("0xabc123def456"));
+    assert!(
+        stderr_warn.contains("warning: payment confirmed"),
+        "expected stderr warning on failed membership read: {stderr_warn}"
+    );
+    assert!(!q_path.exists(), "200 settlement must remove saved quote");
+    let _ = drain(&mut req_rx);
+
+    // 8. Standalone `hgy group membership <grp_id> --json` succeeds.
+    pay_mode.store(6, Ordering::SeqCst);
+    let out_mem = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "membership", &grp_id, "--json"],
+    )
+    .await?;
+    assert_eq!(out_mem.status.code(), Some(0));
+    let mem_json: GroupMembershipDto = serde_json::from_slice(&out_mem.stdout)?;
+    assert_eq!(mem_json.group_id, grp_id);
+    assert!(mem_json.member);
+    assert_eq!(mem_json.membership_rev, 1);
+
+    let _ = now_ms();
+    srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

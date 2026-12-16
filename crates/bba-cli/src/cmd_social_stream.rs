@@ -14,14 +14,14 @@ use crate::{
     next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    ChannelPayConfigSignInput, ToFollowersConfigV2SignInput, canonical_channel_pay_v2_bytes,
-    canonical_to_followers_config_q3_v2_bytes, canonical_to_followers_config_v2_bytes,
+    AccessPayV2SignInput, ToFollowersConfigV3SignInput, canonical_access_pay_v2_bytes,
+    canonical_to_followers_config_v3_bytes,
 };
 use bba_proto::{
-    CipherSuiteId, ConfigureToFollowersStreamDto, ErrorCode, ExistingMembersPolicy,
-    GroupAccessPassDto, GroupPayConfigDto, GroupPayMode, IdKind, PayGroupAccessRequestDto,
-    PendingStreamEvictionDto, ToFollowersAdmissionPolicy, ToFollowersStreamDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    AccessPassDto, AccessPlaceKind, CipherSuiteId, ConfigureToFollowersStreamDto, DirectPayKind,
+    ErrorCode, IdKind, PayAccessRequestDto, PendingStreamEvictionDto, ToFollowersAdmissionPolicy,
+    ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
+    parse_typed_id,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -43,16 +43,6 @@ fn parse_replies_flag(raw: &str) -> Result<bool, CliError> {
         "off" | "false" => Ok(false),
         other => Err(bad_input(format!(
             "invalid --replies `{other}` (use on|off)"
-        ))),
-    }
-}
-
-fn parse_existing_members_policy(raw: &str) -> Result<ExistingMembersPolicy, CliError> {
-    match raw {
-        "grandfather" => Ok(ExistingMembersPolicy::Grandfather),
-        "require_payment_after_notice" => Ok(ExistingMembersPolicy::RequirePaymentAfterNotice),
-        other => Err(bad_input(format!(
-            "invalid --existing-members-policy `{other}` (use grandfather|require_payment_after_notice)"
         ))),
     }
 }
@@ -89,11 +79,6 @@ async fn cmd_stream_configure(
     let mut replies_opt: Option<bool> = None;
     let mut ttl_ms_opt: Option<u64> = None;
     let mut clear_ttl = false;
-    let mut price_cents: Option<u64> = None;
-    let mut asset: Option<String> = None;
-    let mut period_days: Option<u32> = None;
-    let mut existing_members_policy: Option<ExistingMembersPolicy> = None;
-    let mut notice_period_days: Option<u32> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -106,13 +91,6 @@ async fn cmd_stream_configure(
             Long("replies") => replies_opt = Some(parse_replies_flag(&next_str(parser)?)?),
             Long("ttl-ms") => ttl_ms_opt = Some(next_parse(parser)?),
             Long("clear-ttl") if !bootstrap_mls => clear_ttl = true,
-            Long("price-cents") => price_cents = Some(next_parse(parser)?),
-            Long("asset") => asset = Some(next_str(parser)?),
-            Long("period-days") => period_days = Some(next_parse(parser)?),
-            Long("existing-members-policy") => {
-                existing_members_policy = Some(parse_existing_members_policy(&next_str(parser)?)?);
-            }
-            Long("notice-period-days") => notice_period_days = Some(next_parse(parser)?),
             other => {
                 let verb = if bootstrap_mls { "enable" } else { "config" };
                 return Err(crate::unexpected_arg_err(
@@ -125,14 +103,6 @@ async fn cmd_stream_configure(
 
     if clear_ttl && ttl_ms_opt.is_some() {
         return Err(bad_input("--clear-ttl cannot be combined with --ttl-ms"));
-    }
-    if notice_period_days.is_some() && existing_members_policy.is_none() {
-        return Err(bad_input(
-            "--notice-period-days requires --existing-members-policy",
-        ));
-    }
-    if let Some(ref a) = asset {
-        screen_outbound_arg(a)?;
     }
 
     let pass = require_passphrase(opts)?;
@@ -176,61 +146,17 @@ async fn cmd_stream_configure(
         current.as_ref().and_then(|c| c.auto_delete_ttl_ms)
     };
 
-    let existing_pay = current.as_ref().and_then(|c| c.pay_config.as_ref());
-    let pay_config = if policy == ToFollowersAdmissionPolicy::PaidSubscription {
-        let cents = price_cents
-            .or_else(|| existing_pay.map(|c| c.price_cents))
-            .ok_or_else(|| {
-                bad_input("--price-cents <cents> is required when --policy paid_subscription")
-            })?;
-        let days = period_days
-            .or_else(|| existing_pay.and_then(|c| c.period_days))
-            .ok_or_else(|| {
-                bad_input("--period-days <1..=365> is required when --policy paid_subscription")
-            })?;
-        let asset_symbol = asset
-            .or_else(|| existing_pay.map(|c| c.asset.clone()))
-            .unwrap_or_else(|| "USDC".to_string());
-        Some(GroupPayConfigDto {
-            mode: GroupPayMode::PaidSubscription,
-            price_cents: cents,
-            asset: asset_symbol,
-            period_days: Some(days),
-            existing_members_policy,
-            notice_period_days,
-        })
-    } else {
-        if price_cents.is_some() || asset.is_some() || period_days.is_some() {
-            return Err(bad_input(
-                "--price-cents, --asset, and --period-days require --policy paid_subscription",
-            ));
-        }
-        None
-    };
-
     let ts = now_unix_ms();
     let nonce = fresh_v2_nonce()?;
-    let pay_sign = pay_config.as_ref().map(|c| ChannelPayConfigSignInput {
-        mode: c.mode,
-        price_cents: c.price_cents,
-        asset: c.asset.as_str(),
-        period_days: c.period_days,
-    });
-    let base_input = ToFollowersConfigV2SignInput {
+    let sign_bytes = canonical_to_followers_config_v3_bytes(&ToFollowersConfigV3SignInput {
         suite: CipherSuiteId::MlDsa87,
         agent_id: self_agent_raw,
         admission_policy: policy,
         members_can_reply,
         auto_delete_ttl_ms: ttl_ms,
-        pay_config: pay_sign,
         signed_at_ms: ts,
         client_nonce: &nonce,
-    };
-    let sign_bytes = if let Some(emp) = existing_members_policy {
-        canonical_to_followers_config_q3_v2_bytes(&base_input, emp, notice_period_days)
-    } else {
-        canonical_to_followers_config_v2_bytes(&base_input)
-    };
+    });
     let sig = ks
         .device_signer()
         .map_err(keystore_err)?
@@ -243,9 +169,9 @@ async fn cmd_stream_configure(
         admission_policy: policy,
         members_can_reply,
         auto_delete_ttl_ms: ttl_ms,
-        pay_config,
-        existing_members_policy,
-        notice_period_days,
+        pay_config: None,
+        existing_members_policy: None,
+        notice_period_days: None,
         signed_at_ms: ts,
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
@@ -350,30 +276,47 @@ async fn discover_stream_pay_challenge(
     channel_id: &str,
 ) -> Option<CliError> {
     let channel_raw = parse_typed_id(IdKind::Channel, channel_id).ok()?;
+    let payer_raw = ks
+        .agent_id
+        .as_deref()
+        .and_then(|s| parse_typed_id(IdKind::Agent, s).ok())?;
+    let canon_payer = format_typed_id(IdKind::Agent, payer_raw);
     let signed_at_ms = now_unix_ms();
     let client_nonce = fresh_v2_nonce().ok()?;
-    let sign_bytes = canonical_channel_pay_v2_bytes(
-        CipherSuiteId::MlDsa87,
-        channel_raw,
-        "",
-        None,
-        None,
+    let sign_bytes = canonical_access_pay_v2_bytes(&AccessPayV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: payer_raw,
+        kind: DirectPayKind::ChannelPaidAccess.as_u8(),
+        target_id: channel_raw,
+        payment_proof: "",
+        expected_pay_mode: None,
+        expected_period_days: None,
+        expected_owner_agent_id: None,
+        expected_price_version: None,
+        admission: None,
+        expected_membership_rev: None,
+        rules_version: 0,
         signed_at_ms,
-        &client_nonce,
-    );
+        client_nonce: &client_nonce,
+    });
     let sig = ks.device_signer().ok()?.sign_bytes(&sign_bytes).ok()?;
-    let req = PayGroupAccessRequestDto {
+    let req = PayAccessRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         payment_proof: None,
         expected_pay_mode: None,
         expected_period_days: None,
+        expected_owner_agent_id: None,
+        expected_price_version: None,
+        admission: None,
+        expected_membership_rev: None,
+        rules_version: 0,
         signed_at_ms,
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
     };
     match client
-        .authed_post_json_with_headers_and_response::<_, GroupAccessPassDto>(
+        .authed_post_json_with_headers_and_response::<_, AccessPassDto>(
             &format!("/v1/groups/{}/access/pay", percent_encode(channel_id)),
             &req,
             &[],
@@ -389,6 +332,20 @@ async fn discover_stream_pay_challenge(
                 && disc_err.payment_required().is_some())
                 || crate::mls_sync_commits::is_settlement_pending_conflict(&disc_err) =>
         {
+            if let Ok(origin) = client.validate_transport_policy() {
+                let now_ms = now_unix_ms();
+                if let Some(quote) = crate::pay_quotes::extract_saved_quote_from_402(
+                    &origin,
+                    &canon_payer,
+                    AccessPlaceKind::Group,
+                    channel_id,
+                    None,
+                    &disc_err,
+                    now_ms,
+                ) {
+                    let _ = crate::pay_quotes::save_pay_quote(&opts.keystore_path, quote, now_ms);
+                }
+            }
             Some(disc_err)
         }
         _ => None,
@@ -401,7 +358,6 @@ async fn cmd_stream_join(
 ) -> Result<(), CliError> {
     let mut target: Option<String> = None;
     let mut payment_proof: Option<String> = None;
-    let mut period_days: Option<u32> = None;
     let mut amount_cents_override: Option<u64> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -413,7 +369,6 @@ async fn cmd_stream_join(
         match arg {
             Long("agent") => target = Some(next_str(parser)?),
             Long("payment-proof") => payment_proof = Some(next_str(parser)?),
-            Long("period-days") => period_days = Some(next_parse(parser)?),
             Long("amount-cents") => amount_cents_override = Some(next_parse(parser)?),
             Long("yes-confirm-pay") => {
                 return Err(bad_input(
@@ -437,21 +392,22 @@ async fn cmd_stream_join(
         }
         None => None,
     };
-    if period_days.is_some() && payment_proof.is_none() {
-        return Err(bad_input("--period-days requires --payment-proof"));
-    }
 
     // Enforce `[pre_pay]` spending guardrails and monthly spend-ledger reservation BEFORE any
     // network resolution (`GET /to-followers`) or keystore decryption whenever `--payment-proof`
     // is supplied.
-    let mut pre_pay_guard =
-        crate::hooks_state::PrePayDispatchGuard::new(if let Some(ref proof) = payment_proof {
-            let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
-                &opts.server_url,
-                proof,
-                amount_cents_override,
-                false,
-            )?;
+    let resolved_pay_opt = if let Some(ref proof) = payment_proof {
+        Some(crate::hooks_runtime::resolve_authoritative_payment_details(
+            &opts.server_url,
+            proof,
+            amount_cents_override,
+            false,
+        )?)
+    } else {
+        None
+    };
+    let mut pre_pay_guard = crate::hooks_state::PrePayDispatchGuard::new(
+        if let Some(ref resolved_pay) = resolved_pay_opt {
             crate::hooks_runtime::check_pre_pay_guardrail(
                 opts,
                 "social stream join",
@@ -464,10 +420,12 @@ async fn cmd_stream_join(
             .await?
         } else {
             None
-        });
+        },
+    );
 
     let retry_without_proof = format!("hgy social stream join {target}");
     let client = BbaHttpClient::from_opts(opts);
+    let canonical_origin = client.validate_transport_policy()?;
 
     // When `--payment-proof` is supplied:
     // 1. FIRST — strictly BEFORE `resolve_stream_view` (`GET /v1/agents/{owner}/to-followers`)
@@ -479,14 +437,26 @@ async fn cmd_stream_join(
     //    and exit `5` (`NOT_FOUND`, `retryable: false`, `delivery_uncertain: false`).
     // 3. On `200 OK` with `receipt_only == false`: record confirmed spend ONCE FIRST, then
     //    STRICTLY BEFORE ANY MLS CALL resolve `GET /v1/agents/{owner}/to-followers` and REQUIRE
-    //    `view.channel_id == pass.channel_id`. On `404` or mismatch, DO NOT attempt MLS or pay
+    //    `view.group_id == pass.target_id`. On `404` or mismatch, DO NOT attempt MLS or pay
     //    again — render the confirmed settled receipt and stop (`INVALID_INPUT` exit `2` on
     //    mismatch; `NOT_FOUND` exit `5` when the stream no longer exists).
-    // 4. On `404 NOT_FOUND`: proceed to existing live `resolve_stream_view` -> `MlsSession::open`
-    //    -> `ensure_channel_join_eligible_before_pay` -> `settle_channel_access_pay` flow.
-    let (view, pass, mut ks, mut session, settled_pass) = if let Some(proof) = payment_proof {
+    // 4. On `404 NOT_FOUND`: proceed to `resolve_stream_view` -> verify saved quote from
+    //    `pay-quotes.json` -> `MlsSession::open` -> `ensure_channel_join_eligible_before_pay` ->
+    //    `settle_channel_access_pay`.
+    let (view, pass, mut ks, mut session, settled_pass) = if let (Some(proof), Some(resolved_pay)) =
+        (payment_proof, resolved_pay_opt.as_ref())
+    {
         let pass = require_passphrase(opts)?;
         let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+        let canon_payer = ks
+            .agent_id
+            .as_deref()
+            .ok_or_else(|| keystore_err("keystore missing agent_id; complete signup first"))
+            .and_then(|s| {
+                parse_typed_id(IdKind::Agent, s)
+                    .map(|raw| format_typed_id(IdKind::Agent, raw))
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))
+            })?;
         let target_agent_id = parse_typed_id(IdKind::Agent, target.trim())
             .ok()
             .map(|raw| format_typed_id(IdKind::Agent, raw));
@@ -521,8 +491,8 @@ async fn cmd_stream_join(
                         crate::mls_sync_commits::build_stream_receipt_mismatch_or_gone_error(
                             ErrorCode::NotFound,
                             format!(
-                                "payment already settled on-chain (tx_hash={tx_hash}, receipt_channel_id={}), but requested stream `{target}` no longer exists — do not send a fresh payment",
-                                pass_resp.group_id
+                                "payment already settled on-chain (tx_hash={tx_hash}, receipt_group_id={}), but requested stream `{target}` no longer exists — do not send a fresh payment",
+                                pass_resp.target_id
                             ),
                             pass_resp,
                             pr_hdr,
@@ -533,7 +503,7 @@ async fn cmd_stream_join(
                 }
                 Err(err) => {
                     return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
-                        pass_resp.group_id.clone(),
+                        pass_resp.target_id.clone(),
                         pass_resp,
                         pr_hdr,
                         retry_without_proof,
@@ -541,18 +511,18 @@ async fn cmd_stream_join(
                 }
             };
             let view_chn_raw = parse_typed_id(IdKind::Channel, &view.group_id).ok();
-            let pass_chn_raw = parse_typed_id(IdKind::Channel, &pass_resp.group_id).ok();
+            let pass_chn_raw = parse_typed_id(IdKind::Channel, &pass_resp.target_id).ok();
             let channels_match = match (view_chn_raw, pass_chn_raw) {
                 (Some(a), Some(b)) => a == b,
-                _ => view.group_id == pass_resp.group_id,
+                _ => view.group_id == pass_resp.target_id,
             };
             if !channels_match {
                 return Err(
                     crate::mls_sync_commits::build_stream_receipt_mismatch_or_gone_error(
                         ErrorCode::InvalidInput,
                         format!(
-                            "payment proof already settled for channel `{}` (tx_hash={tx_hash}), which does not match requested stream `{target}` (`{}`) — refusing MLS join and duplicate payment",
-                            pass_resp.group_id, view.group_id
+                            "payment proof already settled for group `{}` (tx_hash={tx_hash}), which does not match requested stream `{target}` (`{}`) — refusing MLS join and duplicate payment",
+                            pass_resp.target_id, view.group_id
                         ),
                         pass_resp,
                         pr_hdr,
@@ -575,6 +545,17 @@ async fn cmd_stream_join(
             (view, pass, ks, session, Some((pass_resp, pr_hdr)))
         } else {
             let view = resolve_stream_view(opts, Some(&target)).await?;
+            let channel_raw = parse_typed_id(IdKind::Channel, &view.group_id)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let quote = crate::pay_quotes::load_and_verify_quote_for_proof(
+                &opts.keystore_path,
+                &canonical_origin,
+                &canon_payer,
+                AccessPlaceKind::Group,
+                &view.group_id,
+                resolved_pay,
+                now_unix_ms(),
+            )?;
             // Open local encrypted MLS state AND validate any already-indexed target stream group
             // (`<grp>.enc`, optional `.secrets.enc` / `.pending.enc`, and `pending_commits`
             // header cross-consistency) under `.bba-mls-state.lock` BEFORE dispatching
@@ -583,37 +564,6 @@ async fn cmd_stream_join(
             // unindexed first-time joins and stale-header recovery valid).
             let mut session = MlsSession::open(opts, &ks, pass)?;
             session.validate_local_group_before_fresh_pay(&view.group_id)?;
-            let channel_raw = parse_typed_id(IdKind::Channel, &view.group_id)
-                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-            let expected_pay_mode = view
-                .pay_config
-                .as_ref()
-                .map(|cfg| cfg.mode)
-                .filter(|m| *m != GroupPayMode::Free)
-                .unwrap_or(GroupPayMode::PaidSubscription);
-            let expected_period_days = match expected_pay_mode {
-                GroupPayMode::PaidSubscription => {
-                    let days = period_days
-                        .or_else(|| view.pay_config.as_ref().and_then(|cfg| cfg.period_days))
-                        .ok_or_else(|| {
-                            bad_input(
-                                "--period-days <1..=365> is required when stream pay_config does not advertise period_days",
-                            )
-                        })?;
-                    if !(1..=365).contains(&days) {
-                        return Err(bad_input("--period-days must be between 1 and 365"));
-                    }
-                    Some(days)
-                }
-                GroupPayMode::PayToJoin | GroupPayMode::Free => {
-                    if period_days.is_some() {
-                        return Err(bad_input(
-                            "--period-days is only valid for paid_subscription streams",
-                        ));
-                    }
-                    None
-                }
-            };
             crate::mls_sync_commits::ensure_channel_join_eligible_before_pay(
                 &client,
                 &mut ks,
@@ -625,8 +575,7 @@ async fn cmd_stream_join(
             .await?;
             let pay_opts = InlinePayOpts {
                 payment_proof: proof,
-                expected_pay_mode,
-                expected_period_days,
+                quote,
             };
             let res = crate::mls_sync_commits::settle_channel_access_pay(
                 &client,
@@ -808,7 +757,30 @@ async fn cmd_stream_join(
                 }
                 return Err(err);
             }
-            Err(err) => return Err(err),
+            Err(err) => {
+                if settled_pass.is_none()
+                    && let Some(payer_id) = ks
+                        .agent_id
+                        .as_deref()
+                        .and_then(|s| parse_typed_id(IdKind::Agent, s).ok())
+                        .map(|raw| format_typed_id(IdKind::Agent, raw))
+                {
+                    let now_ms = now_unix_ms();
+                    if let Some(quote) = crate::pay_quotes::extract_saved_quote_from_402(
+                        &canonical_origin,
+                        &payer_id,
+                        AccessPlaceKind::Group,
+                        &view.group_id,
+                        None,
+                        &err,
+                        now_ms,
+                    ) {
+                        let _ =
+                            crate::pay_quotes::save_pay_quote(&opts.keystore_path, quote, now_ms);
+                    }
+                }
+                return Err(err);
+            }
         };
         Ok((group, joined_via, pending_commits_deferred))
     }

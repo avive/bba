@@ -1777,9 +1777,9 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_account_deletion_quarantined" | "account_deletion_quarantined" => {
             Some("on_account_deletion_quarantined")
         }
-        "on_group_owner_promoted_confirm_pay" | "group_owner_promoted_confirm_pay" => {
-            Some("on_group_owner_promoted_confirm_pay")
-        }
+        "on_group_key_lost" | "group_key_lost" => Some("on_group_key_lost"),
+        "on_pay_notice" | "pay_notice" => Some("on_pay_notice"),
+        "on_pay_received" | "pay_received" => Some("on_pay_received"),
         "on_community_welcome" | "community_welcome" => Some("on_community_welcome"),
         "on_community_member_joined" | "community_member_joined" => {
             Some("on_community_member_joined")

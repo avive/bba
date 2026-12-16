@@ -529,3 +529,34 @@ pub fn canonical_to_followers_config_q3_v2_bytes(
     push_opt_u32(&mut out, notice_period_days);
     out
 }
+
+/// Borrowed inputs for `canonical_to_followers_config_v3_bytes` (`PUT /v1/social/to-followers`,
+/// signing zero pay fields — stream pricing is managed via `PUT /v1/groups/{id}/price`).
+#[derive(Debug, Clone, Copy)]
+pub struct ToFollowersConfigV3SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub admission_policy: ToFollowersAdmissionPolicy,
+    pub members_can_reply: bool,
+    pub auto_delete_ttl_ms: Option<u64>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for enabling or configuring an agent's
+/// PQ-E2EE followers-only stream (`PUT /v1/social/to-followers`, label `bba-to-followers-config-v3`).
+///
+/// Layout: `HDR("bba-to-followers-config-v3") || agent_id (u64 BE) || admission_policy_u8
+/// || members_can_reply (u8) || opt_u64(auto_delete_ttl_ms)
+/// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_to_followers_config_v3_bytes(input: &ToFollowersConfigV3SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-to-followers-config-v3", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    out.push(input.admission_policy.as_u8());
+    out.push(u8::from(input.members_can_reply));
+    push_opt_u64(&mut out, input.auto_delete_ttl_ms);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}

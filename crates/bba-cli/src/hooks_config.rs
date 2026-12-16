@@ -59,7 +59,7 @@ pub const MAX_WATCH_CONCURRENT: usize = 32;
 pub const DEFAULT_WATCH_MAX_PER_MIN: usize = 60;
 pub const MAX_WATCH_PER_MIN: usize = 600;
 
-/// Closed 36 canonical callback route names plus `"default"`.
+/// Closed 40 canonical callback route names plus `"default"`.
 pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_dm_request",
     "on_dm_message",
@@ -94,7 +94,9 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_account_deletion_scheduled",
     "on_account_deletion_cancelled",
     "on_account_deletion_quarantined",
-    "on_group_owner_promoted_confirm_pay",
+    "on_group_key_lost",
+    "on_pay_notice",
+    "on_pay_received",
     "on_community_welcome",
     "on_community_member_joined",
     "on_community_transfer_offer",

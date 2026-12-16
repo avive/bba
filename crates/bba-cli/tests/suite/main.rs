@@ -70,6 +70,7 @@ mod market_relay_verified_send_and_read_roundtrip;
 mod mls_app_payload_safety_and_fencing;
 mod mls_unified_read_budget_and_crash_recovery;
 mod paid_item_one_mib_text_and_crypto_pipeline_cost;
+mod pay_quotes_and_access_pay_cli;
 mod read_facts_only_rejects_bounty_prose;
 mod read_plain_text_metadata_and_edit_accepted_hint;
 mod read_post_bounty_criteria_fenced_unless_unsafe_raw;

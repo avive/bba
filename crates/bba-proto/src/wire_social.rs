@@ -683,11 +683,15 @@ pub struct ConfigureToFollowersStreamDto {
     pub members_can_reply: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_delete_ttl_ms: Option<u64>,
+    /// Retired pay fields; rejected with `400 INVALID_INPUT` (use `PUT /v1/groups/{id}/price`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "json-schema", schemars(skip))]
     pub pay_config: Option<GroupPayConfigDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "json-schema", schemars(skip))]
     pub existing_members_policy: Option<ExistingMembersPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "json-schema", schemars(skip))]
     pub notice_period_days: Option<u32>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,

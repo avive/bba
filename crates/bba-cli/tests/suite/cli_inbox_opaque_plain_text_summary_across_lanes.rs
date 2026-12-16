@@ -15,9 +15,10 @@ use bba_crypto::{
     seal_ephemeral_inbox_alert,
 };
 use bba_proto::{
-    AgentDeviceKeysDto, CipherSuiteId, DmListResponseDto, DmStatus, DmViewDto, GroupAccessPassDto,
-    GroupPayMode, IdKind, PublicDeviceKeyDto, SealedInboxItemDto, UploadKeyPackagesResponseDto,
-    b64_encode, format_typed_id,
+    AccessAdmissionKind, AccessPassDto, AccessPlaceKind, AgentDeviceKeysDto, CipherSuiteId,
+    DmListResponseDto, DmStatus, DmViewDto, GroupMembershipDto, GroupPayMode, IdKind,
+    PublicDeviceKeyDto, SealedInboxItemDto, UploadKeyPackagesResponseDto, b64_encode,
+    format_typed_id,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -89,7 +90,8 @@ struct MockInboxFixtures {
     peer_keys: AgentDeviceKeysDto,
     dms_response: DmListResponseDto,
     pay_channel_id: String,
-    pay_pass: GroupAccessPassDto,
+    pay_pass: AccessPassDto,
+    pay_membership: GroupMembershipDto,
     payment_response_b64: String,
 }
 
@@ -156,6 +158,7 @@ async fn spawn_mock(
             }
 
             let pay_path = format!("/v1/groups/{}/access/pay", cfg.pay_channel_id);
+            let membership_path = format!("/v1/groups/{}/membership", cfg.pay_channel_id);
             let peer_keys_path = format!("/v1/agents/{}/keys", cfg.peer_keys.agent_id);
             let mut extra_headers = String::new();
             let (status, resp_body) = match (method.as_str(), path) {
@@ -202,6 +205,10 @@ async fn spawn_mock(
                         serde_json::to_vec(&cfg.pay_pass).unwrap_or_default(),
                     )
                 }
+                ("GET", p) if p == membership_path => (
+                    StatusCode::OK,
+                    serde_json::to_vec(&cfg.pay_membership).unwrap_or_default(),
+                ),
                 _ => (
                     StatusCode::NOT_FOUND,
                     serde_json::to_vec(&json!({
@@ -552,9 +559,12 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         next_cursor: None,
     };
 
-    let pay_pass = GroupAccessPassDto {
-        group_id: room_chn.clone(),
+    let pay_pass = AccessPassDto {
+        kind: AccessPlaceKind::Group,
+        target_id: room_chn.clone(),
         agent_id: self_agent_id.clone(),
+        recipient_agent_id: peer_agent_id.clone(),
+        pay_to: "0x2222222222222222222222222222222222222222".to_string(),
         mode: GroupPayMode::PayToJoin,
         amount_cents: 500,
         asset: "USDC".to_string(),
@@ -564,6 +574,16 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         receipt_only: false,
         terminal_receipt_reason: None,
         receipt_sha384_hex: None,
+    };
+    let pay_membership = GroupMembershipDto {
+        group_id: room_chn.clone(),
+        member: true,
+        state: Some("current".to_string()),
+        membership_rev: 1,
+        member_count: 2,
+        pass: None,
+        notice_until_ms: None,
+        grandfathered: false,
     };
     let payment_response_b64 = b64_encode(br#"{"settled":true,"tx":"0xabc123payhash"}"#);
 
@@ -578,6 +598,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         dms_response,
         pay_channel_id: room_chn.clone(),
         pay_pass,
+        pay_membership,
         payment_response_b64: payment_response_b64.clone(),
     })
     .await?;
@@ -814,65 +835,102 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     assert_eq!(mkt_json[2]["sender_verified"], json!(false));
     assert_eq!(mkt_json[3]["sender_verified"], json!(true));
 
-    // 4. `hgy group pay` plain-text vs `--json` (preserving `payment_response` fields in JSON).
+    // 4. `hgy group pay` plain-text vs `--json` (preserving `payment_response` + `membership`).
+    let mock_proof = json!({
+        "x402Version": 2,
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "payload": {
+            "authorization": {
+                "from": "0x1111111111111111111111111111111111111111",
+                "to": "0x2222222222222222222222222222222222222222",
+                "value": "5000000",
+                "validAfter": "0",
+                "validBefore": "9999999999",
+                "nonce": "0x01"
+            },
+            "signature": "0xdeadbeef"
+        }
+    })
+    .to_string();
+    let seed_quote = || {
+        bba_cli::pay_quotes::save_pay_quote(
+            &ks_path,
+            bba_cli::pay_quotes::SavedPayQuote {
+                origin: server_url.clone(),
+                payer_agent_id: self_agent_id.clone(),
+                place_kind: AccessPlaceKind::Group,
+                target_id: room_chn.clone(),
+                target_slug: None,
+                owner_agent_id: peer_agent_id.clone(),
+                price_version: 1,
+                mode: GroupPayMode::PayToJoin,
+                period_days: None,
+                amount_cents: 500,
+                asset: "USDC".to_string(),
+                network: "eip155:8453".to_string(),
+                pay_to: "0x2222222222222222222222222222222222222222".to_string(),
+                admission: AccessAdmissionKind::First,
+                membership_rev: "0".to_string(),
+                rules_version: 0,
+                shown_at_ms: now,
+                expires_at_ms: now + bba_cli::pay_quotes::PAY_QUOTE_TTL_MS,
+            },
+            now,
+        )
+    };
+    seed_quote().map_err(|e| e.to_string())?;
     let pay_plain = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &[
-            "group",
-            "pay",
-            &room_chn,
-            "--proof",
-            "mock-payment-proof-bytes",
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["group", "pay", &room_chn, "--proof", &mock_proof],
     )
     .await?;
     assert_eq!(
         pay_plain.status.code(),
         Some(0),
-        "channel pay plain failed: {}",
+        "group pay plain failed: {}",
         String::from_utf8_lossy(&pay_plain.stderr)
     );
     let pay_stdout = String::from_utf8(pay_plain.stdout)?;
-    assert_eq!(pay_stdout.lines().count(), 1);
+    assert_eq!(
+        pay_stdout.lines().count(),
+        2,
+        "receipt + membership lines: {pay_stdout}"
+    );
     assert!(
-        pay_stdout.len() < 250
+        pay_stdout.len() < 400
             && pay_stdout.contains(&room_chn)
             && pay_stdout.contains("pay_to_join")
-            && pay_stdout.contains("0xabc123payhash"),
-        "unexpected plain-text channel pay output: {pay_stdout}"
+            && pay_stdout.contains("0xabc123payhash")
+            && pay_stdout.contains("Membership group"),
+        "unexpected plain-text group pay output: {pay_stdout}"
     );
     assert!(serde_json::from_str::<Value>(&pay_stdout).is_err());
 
+    seed_quote().map_err(|e| e.to_string())?;
     let pay_json_out = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &[
-            "--json",
-            "group",
-            "pay",
-            &room_chn,
-            "--proof",
-            "mock-payment-proof-bytes",
-            "--pay-mode",
-            "pay_to_join",
-        ],
+        &["--json", "group", "pay", &room_chn, "--proof", &mock_proof],
     )
     .await?;
     assert_eq!(pay_json_out.status.code(), Some(0));
     let pay_json: Value = serde_json::from_slice(&pay_json_out.stdout)?;
-    assert_eq!(pay_json["group_id"].as_str(), Some(room_chn.as_str()));
+    assert_eq!(pay_json["target_id"].as_str(), Some(room_chn.as_str()));
     assert_eq!(
         pay_json["payment_response"].as_str(),
         Some(payment_response_b64.as_str())
     );
     assert_eq!(pay_json["payment_response_decoded"]["settled"], json!(true));
+    assert_eq!(
+        pay_json["membership"]["group_id"].as_str(),
+        Some(room_chn.as_str())
+    );
 
     let _ = stop_tx.send(()).await;
     while srv_tasks.join_next().await.is_some() {}

@@ -94,7 +94,7 @@ fn hooks_toml_account_and_pre_delete_schema_validation_and_watch_routes()
 -> Result<(), Box<dyn std::error::Error>> {
     // 1. Valid [account] + [pre_delete] with max 120_000 ms timeout (> 60_000 ms standard hook cap).
     let valid = format!(
-        "[account]\nallow = [\"delete\"]\n\n[pre_delete]\ncommand = [\"/usr/bin/true\"]\ntimeout_ms = {MAX_PRE_DELETE_TIMEOUT_MS}\n\n[watch.routes.on_account_deletion_scheduled]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_account_deletion_cancelled]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_account_deletion_quarantined]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_group_owner_promoted_confirm_pay]\ncommand = [\"/usr/bin/true\"]\n"
+        "[account]\nallow = [\"delete\"]\n\n[pre_delete]\ncommand = [\"/usr/bin/true\"]\ntimeout_ms = {MAX_PRE_DELETE_TIMEOUT_MS}\n\n[watch.routes.on_account_deletion_scheduled]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_account_deletion_cancelled]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_account_deletion_quarantined]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_group_key_lost]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_pay_notice]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_pay_received]\ncommand = [\"/usr/bin/true\"]\n"
     );
     let cfg = parse_hooks_toml(&valid).map_err(|e| format!("expected valid config: {e}"))?;
     assert!(cfg.allows_account_action(bba_cli::hooks_config::AccountLifecycleAction::Delete));
@@ -115,10 +115,15 @@ fn hooks_toml_account_and_pre_delete_schema_validation_and_watch_routes()
             .routes
             .contains_key("on_account_deletion_quarantined")
     );
+    assert!(cfg.watch.routes.contains_key("on_group_key_lost"));
+    assert!(cfg.watch.routes.contains_key("on_pay_notice"));
+    assert!(cfg.watch.routes.contains_key("on_pay_received"));
     assert!(
-        cfg.watch
-            .routes
-            .contains_key("on_group_owner_promoted_confirm_pay")
+        parse_hooks_toml(
+            "[watch.routes.on_group_owner_promoted_confirm_pay]\ncommand = [\"/usr/bin/true\"]\n"
+        )
+        .is_err(),
+        "retired on_group_owner_promoted_confirm_pay route must be rejected"
     );
 
     // Default timeout_ms for [pre_delete] is 10_000 ms.
@@ -157,7 +162,9 @@ fn hooks_toml_account_and_pre_delete_schema_validation_and_watch_routes()
         "on_account_deletion_scheduled",
         "on_account_deletion_cancelled",
         "on_account_deletion_quarantined",
-        "on_group_owner_promoted_confirm_pay",
+        "on_group_key_lost",
+        "on_pay_notice",
+        "on_pay_received",
         "on_community_welcome",
         "on_community_member_joined",
     ] {

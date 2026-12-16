@@ -1,6 +1,6 @@
 //! Channel creation, discovery directory cards, SysOp/co-admin governance, and join-request queues.
 
-use crate::client::{BbaHttpClient, CliError, ConfirmedPaymentLedgerErrorContext, percent_encode};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_channel_invites::{
     cmd_channel_accept_invite, cmd_channel_decline_invite, cmd_channel_invite, cmd_channel_invites,
 };
@@ -18,22 +18,19 @@ use crate::{
     keystore_err, next_parse, next_str, parse_arg_err, parse_read_mode, require_passphrase,
 };
 use bba_crypto::{
-    ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
-    GroupAccessV2SignInput, GroupPinsV2SignInput, GroupUpdateV3SignInput, MlsCommitExtV2SignInput,
-    canonical_channel_create_v2_bytes, canonical_channel_pay_v2_bytes,
-    canonical_channel_update_with_pay_q3_v2_bytes, canonical_channel_update_with_pay_v2_bytes,
+    CreateInviteLinkSignInput, GroupAccessV2SignInput, GroupPinsV2SignInput,
+    GroupUpdateV3SignInput, MlsCommitExtV2SignInput, canonical_channel_create_v2_bytes,
     canonical_group_access_v2_bytes, canonical_group_pins_v2_bytes,
     canonical_group_update_v3_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
     canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
     mls_group_info_bundle_digest_sha384, random_bytes,
 };
 use bba_proto::{
-    AgentExportPageDto, CipherSuiteId, CommunityViewDto, CreateGroupDto, CreateInviteLinkSpecDto,
-    DirectoryJoinMode, ErrorCode, ExistingMembersPolicy, ExpiredSubscribersResponseDto,
-    ExportGroupMembershipDto, GroupAccessDto, GroupAccessPassDto, GroupAuditEntryDto,
-    GroupDirectoryCardDto, GroupDto, GroupInviteLinkMode, GroupKeyInputDto, GroupKeyKind,
-    GroupPayConfigDto, GroupPayMode, GroupPinsResponseDto, IdKind, JoinRequestResolution,
-    LivingDocEditPolicy, MlsCommitRequestDto, PayGroupAccessRequestDto, PutGroupAccessRequestDto,
+    AccessPlaceKind, AgentExportPageDto, CipherSuiteId, CommunityViewDto, CreateGroupDto,
+    CreateInviteLinkSpecDto, DirectoryJoinMode, ErrorCode, ExpiredSubscribersResponseDto,
+    ExportGroupMembershipDto, GroupAccessDto, GroupAuditEntryDto, GroupDirectoryCardDto, GroupDto,
+    GroupInviteLinkMode, GroupKeyInputDto, GroupKeyKind, GroupPinsResponseDto, IdKind,
+    JoinRequestResolution, LivingDocEditPolicy, MlsCommitRequestDto, PutGroupAccessRequestDto,
     PutGroupPinsRequestDto, UpdateGroupRequestDto, UpdateGroupResponseDto,
     WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
@@ -301,34 +298,13 @@ fn screen_mls_artifact_bytes_dlp(bytes: &[u8]) -> Result<(), CliError> {
     Ok(())
 }
 
-fn parse_channel_pay_mode(raw: &str) -> Result<GroupPayMode, CliError> {
-    match raw {
-        "free" => Ok(GroupPayMode::Free),
-        "pay_to_join" => Ok(GroupPayMode::PayToJoin),
-        "paid_subscription" => Ok(GroupPayMode::PaidSubscription),
-        other => Err(bad_input(format!(
-            "invalid --pay-mode `{other}` (use free|pay_to_join|paid_subscription)"
-        ))),
-    }
-}
-
-fn parse_existing_members_policy(raw: &str) -> Result<ExistingMembersPolicy, CliError> {
-    match raw {
-        "grandfather" => Ok(ExistingMembersPolicy::Grandfather),
-        "require_payment_after_notice" => Ok(ExistingMembersPolicy::RequirePaymentAfterNotice),
-        other => Err(bad_input(format!(
-            "invalid --existing-members-policy `{other}` (use grandfather|require_payment_after_notice)"
-        ))),
-    }
-}
-
 pub(crate) async fn cmd_channel(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|access|pins|pin|unpin|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|access|pins|pin|unpin|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -347,7 +323,13 @@ pub(crate) async fn cmd_channel(
         "pins" => cmd_channel_pins(opts, parser).await,
         "pin" => cmd_channel_pin(opts, parser, true).await,
         "unpin" => cmd_channel_pin(opts, parser, false).await,
-        "pay" => cmd_channel_pay(opts, parser).await,
+        "price" => {
+            crate::cmd_access_pay::cmd_access_price(AccessPlaceKind::Group, opts, parser).await
+        }
+        "pay" => crate::cmd_access_pay::cmd_access_pay(AccessPlaceKind::Group, opts, parser).await,
+        "membership" => {
+            crate::cmd_access_pay::cmd_access_membership(AccessPlaceKind::Group, opts, parser).await
+        }
         "expired-subscribers" => cmd_channel_expired_subscribers(opts, parser).await,
         "add-member" => cmd_channel_add_member(opts, parser).await,
         "remove-member" => cmd_channel_remove_member(opts, parser).await,
@@ -367,7 +349,7 @@ pub(crate) async fn cmd_channel(
             cmd_channel_resolve_join(opts, parser, JoinRequestResolution::Decline).await
         }
         other => Err(bad_input(format!(
-            "unknown channel action `{other}` (use create|list|invites|invite|accept-invite|decline-invite|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
+            "unknown group action `{other}` (use create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|access|pins|pin|unpin|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
         ))),
     }
 }
@@ -721,12 +703,6 @@ async fn cmd_channel_update(
     let mut create_invite_max_uses: Option<u32> = None;
     let mut create_invite_expires_ms: Option<u64> = None;
     let mut revoke_invite_link_id: Option<String> = None;
-    let mut pay_mode: Option<GroupPayMode> = None;
-    let mut price_cents: Option<u64> = None;
-    let mut pay_asset: Option<String> = None;
-    let mut period_days: Option<u32> = None;
-    let mut existing_members_policy: Option<ExistingMembersPolicy> = None;
-    let mut notice_period_days: Option<u32> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -758,22 +734,6 @@ async fn cmd_channel_update(
                 create_invite_expires_ms = Some(next_parse(parser)?);
             }
             Long("revoke-invite-link") => revoke_invite_link_id = Some(next_str(parser)?),
-            Long("pay-mode") => pay_mode = Some(parse_channel_pay_mode(&next_str(parser)?)?),
-            Long("price-cents") => price_cents = Some(next_parse(parser)?),
-            Long("asset") => {
-                let a = sanitize_pure_text(&next_str(parser)?)?
-                    .trim()
-                    .to_ascii_uppercase();
-                if !matches!(a.as_str(), "USDC" | "USDC-BASE") {
-                    return Err(bad_input("--asset must be USDC or USDC-BASE"));
-                }
-                pay_asset = Some(a);
-            }
-            Long("period-days") => period_days = Some(next_parse(parser)?),
-            Long("existing-members-policy") => {
-                existing_members_policy = Some(parse_existing_members_policy(&next_str(parser)?)?);
-            }
-            Long("notice-period-days") => notice_period_days = Some(next_parse(parser)?),
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("group update", other)),
         }
@@ -886,39 +846,6 @@ async fn cmd_channel_update(
         None => None,
     };
 
-    let pay_config = match pay_mode {
-        Some(mode) => {
-            if notice_period_days.is_some()
-                && existing_members_policy != Some(ExistingMembersPolicy::RequirePaymentAfterNotice)
-            {
-                return Err(bad_input(
-                    "--notice-period-days requires --existing-members-policy require_payment_after_notice",
-                ));
-            }
-            Some(GroupPayConfigDto {
-                mode,
-                price_cents: price_cents.unwrap_or(0),
-                asset: pay_asset.unwrap_or_else(|| "USDC".to_string()),
-                period_days,
-                existing_members_policy,
-                notice_period_days,
-            })
-        }
-        None => {
-            if price_cents.is_some()
-                || pay_asset.is_some()
-                || period_days.is_some()
-                || existing_members_policy.is_some()
-                || notice_period_days.is_some()
-            {
-                return Err(bad_input(
-                    "--pay-mode <free|pay_to_join|paid_subscription> is required when setting --price-cents, --asset, --period-days, --existing-members-policy, or --notice-period-days",
-                ));
-            }
-            None
-        }
-    };
-
     if slow_mode_secs.is_none()
         && doc_edit_policy.is_none()
         && co_admin_u64s.is_none()
@@ -929,7 +856,6 @@ async fn cmd_channel_update(
         && join_mode.is_none()
         && create_invite_link.is_none()
         && revoke_link_raw.is_none()
-        && pay_config.is_none()
     {
         return Err(bad_input(
             "specify at least one group setting to update (see `hgy help group update`)",
@@ -951,11 +877,6 @@ async fn cmd_channel_update(
         || clean_desc.is_some()
         || card_tags.is_some()
         || card_charter.is_some();
-    if pay_config.is_some() && touches_card {
-        return Err(bad_input(
-            "cannot combine --pay-mode with directory card flags (--title, --description, --clear-directory); update the directory card and pricing in separate commands",
-        ));
-    }
     let expected_version = if touches_card {
         let access: GroupAccessDto = client
             .authed_get_json(
@@ -979,61 +900,26 @@ async fn cmd_channel_update(
             max_uses: l.max_uses,
             expires_at_ms: l.expires_at_ms,
         });
-    let sign_bytes = if let Some(ref pc) = pay_config {
-        let base_sign_input = ChannelUpdateV2SignInput {
-            suite: CipherSuiteId::MlDsa87,
-            channel_id: channel_raw,
-            slow_mode_secs,
-            doc_edit_policy,
-            co_admin_ids: co_admin_u64s.as_deref(),
-            read_only_agent_ids: read_only_u64s.as_deref(),
-            auto_delete_ttl_ms,
-            public_directory_title: clean_title.as_deref(),
-            public_directory_description: clean_desc.as_deref(),
-            directory_join_mode: join_mode,
-            create_invite_link: sign_link,
-            revoke_invite_link_id: revoke_link_raw,
-            signed_at_ms,
-            client_nonce: &client_nonce,
-        };
-        let pay_input = ChannelPayConfigSignInput {
-            mode: pc.mode,
-            price_cents: pc.price_cents,
-            asset: &pc.asset,
-            period_days: pc.period_days,
-        };
-        if let Some(policy) = pc.existing_members_policy {
-            canonical_channel_update_with_pay_q3_v2_bytes(
-                &base_sign_input,
-                &pay_input,
-                policy,
-                pc.notice_period_days,
-            )
-        } else {
-            canonical_channel_update_with_pay_v2_bytes(&base_sign_input, &pay_input)
-        }
-    } else {
-        canonical_group_update_v3_bytes(&GroupUpdateV3SignInput {
-            suite: CipherSuiteId::MlDsa87,
-            agent_id: agent_raw,
-            group_id: channel_raw,
-            expected_version,
-            slow_mode_secs,
-            doc_edit_policy,
-            admin_ids: co_admin_u64s.as_deref(),
-            read_only_agent_ids: read_only_u64s.as_deref(),
-            auto_delete_ttl_ms,
-            public_directory_title: clean_title.as_deref(),
-            public_directory_description: clean_desc.as_deref(),
-            directory_join_mode: join_mode,
-            create_invite_link: sign_link,
-            revoke_invite_link_id: revoke_link_raw,
-            card_tags: card_tags.as_deref(),
-            card_charter: card_charter.as_deref(),
-            signed_at_ms,
-            client_nonce: &client_nonce,
-        })
-    };
+    let sign_bytes = canonical_group_update_v3_bytes(&GroupUpdateV3SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        group_id: channel_raw,
+        expected_version,
+        slow_mode_secs,
+        doc_edit_policy,
+        admin_ids: co_admin_u64s.as_deref(),
+        read_only_agent_ids: read_only_u64s.as_deref(),
+        auto_delete_ttl_ms,
+        public_directory_title: clean_title.as_deref(),
+        public_directory_description: clean_desc.as_deref(),
+        directory_join_mode: join_mode,
+        create_invite_link: sign_link,
+        revoke_invite_link_id: revoke_link_raw,
+        card_tags: card_tags.as_deref(),
+        card_charter: card_charter.as_deref(),
+        signed_at_ms,
+        client_nonce: &client_nonce,
+    });
     let sig = ks
         .device_signer()
         .map_err(keystore_err)?
@@ -1056,7 +942,7 @@ async fn cmd_channel_update(
         revoke_invite_link_id,
         card_tags,
         card_charter,
-        pay_config,
+        pay_config: None,
         signed_at_ms,
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
@@ -1112,259 +998,6 @@ async fn cmd_channel_update(
             resp.group.member_agent_ids.len(),
             resp.invite_links.len()
         );
-    }
-    Ok(())
-}
-
-async fn cmd_channel_pay(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
-    let mut channel: Option<String> = None;
-    let mut proof: Option<String> = None;
-    let mut invite_token: Option<String> = None;
-    let mut expected_pay_mode: Option<GroupPayMode> = None;
-    let mut expected_period_days: Option<u32> = None;
-    let mut amount_cents_override: Option<u64> = None;
-    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
-        if let Some(gf) = detect_global_flag(&arg) {
-            drop(arg);
-            apply_global_flag(opts, gf, parser)?;
-            continue;
-        }
-        match arg {
-            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
-            Long("proof") => proof = Some(next_str(parser)?),
-            Long("invite-token") => invite_token = Some(next_str(parser)?),
-            Long("amount-cents") => amount_cents_override = Some(next_parse(parser)?),
-            Long("yes-confirm-pay") => {
-                return Err(bad_input(
-                    "--yes-confirm-pay was removed; configure [pre_pay].command in hooks.toml or confirm interactively on a TTY",
-                ));
-            }
-            Long("pay-mode") => {
-                expected_pay_mode = Some(match next_str(parser)?.as_str() {
-                    "pay_to_join" => GroupPayMode::PayToJoin,
-                    "paid_subscription" => GroupPayMode::PaidSubscription,
-                    other => {
-                        return Err(bad_input(format!(
-                            "invalid --pay-mode `{other}` (use pay_to_join|paid_subscription)"
-                        )));
-                    }
-                });
-            }
-            Long("period-days") => expected_period_days = Some(next_parse(parser)?),
-            Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("group pay", other)),
-        }
-    }
-    let channel = channel.ok_or_else(|| {
-        bad_input(
-            "usage: hgy group pay <grp_id> [--proof <x402-proof> --pay-mode pay_to_join|paid_subscription [--period-days <n>]] [--invite-token <grpinv_...>]",
-        )
-    })?;
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let effective_proof = proof.as_deref().map(str::trim).unwrap_or("");
-    if !effective_proof.is_empty() {
-        match expected_pay_mode {
-            Some(GroupPayMode::PayToJoin) => {
-                if expected_period_days.is_some() {
-                    return Err(bad_input(
-                        "--period-days must be omitted when --pay-mode is pay_to_join",
-                    ));
-                }
-            }
-            Some(GroupPayMode::PaidSubscription) => {
-                let days = expected_period_days.ok_or_else(|| {
-                    bad_input(
-                        "--period-days <1..=365> is required when --pay-mode is paid_subscription",
-                    )
-                })?;
-                if !(1..=365).contains(&days) {
-                    return Err(bad_input("--period-days must be between 1 and 365"));
-                }
-            }
-            Some(GroupPayMode::Free) | None => {
-                return Err(bad_input(
-                    "--pay-mode pay_to_join|paid_subscription is required when passing --proof",
-                ));
-            }
-        }
-    } else if expected_pay_mode.is_some() || expected_period_days.is_some() {
-        return Err(bad_input(
-            "--pay-mode and --period-days require --proof <x402-proof>",
-        ));
-    }
-
-    let pre_pay_receipt = if !effective_proof.is_empty() {
-        let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
-            &opts.server_url,
-            effective_proof,
-            amount_cents_override,
-            false,
-        )?;
-        crate::hooks_runtime::check_pre_pay_guardrail(
-            opts,
-            "group pay",
-            &channel,
-            resolved_pay.amount_cents,
-            resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
-            resolved_pay.pay_to.as_deref().unwrap_or(&channel),
-            &resolved_pay.auth_key,
-        )
-        .await?
-    } else {
-        None
-    };
-
-    let prep_res: Result<
-        (
-            crate::keystore::LocalKeystoreState,
-            &[u8],
-            PayGroupAccessRequestDto,
-        ),
-        CliError,
-    > = (|| {
-        let pass = require_passphrase(opts)?;
-        let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-        let signed_at_ms = now_unix_ms();
-        let client_nonce = fresh_v2_nonce()?;
-        let sign_bytes = canonical_channel_pay_v2_bytes(
-            CipherSuiteId::MlDsa87,
-            channel_raw,
-            effective_proof,
-            expected_pay_mode,
-            expected_period_days,
-            signed_at_ms,
-            &client_nonce,
-        );
-        let sig = ks
-            .device_signer()
-            .map_err(keystore_err)?
-            .sign_bytes(&sign_bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        let req = PayGroupAccessRequestDto {
-            protocol_version: WIRE_PROTOCOL_VERSION_V2,
-            signature_suite: CipherSuiteId::MlDsa87,
-            payment_proof: (!effective_proof.is_empty()).then(|| effective_proof.to_string()),
-            expected_pay_mode,
-            expected_period_days,
-            signed_at_ms,
-            client_nonce_b64: b64_encode(&client_nonce),
-            signature_b64: b64_encode(&sig),
-        };
-        Ok((ks, pass, req))
-    })();
-    let (mut ks, pass, req) = match prep_res {
-        Ok(v) => v,
-        Err(e) => {
-            if let Some(ref receipt) = pre_pay_receipt {
-                receipt.release_pre_dispatch();
-            }
-            return Err(e);
-        }
-    };
-    let mut extra_headers: Vec<(&str, &str)> = Vec::new();
-    if let Some(ref tok) = invite_token {
-        extra_headers.push(("x-bba-invite-token", tok.as_str()));
-    }
-    let client = BbaHttpClient::from_opts(opts);
-    let (resp, resp_headers): (GroupAccessPassDto, _) = match client
-        .authed_post_json_with_headers_and_response(
-            &format!("/v1/groups/{}/access/pay", percent_encode(&channel)),
-            &req,
-            &extra_headers,
-            &mut ks,
-            &opts.keystore_path,
-            pass,
-        )
-        .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            if let Some(ref receipt) = pre_pay_receipt {
-                receipt.release_if_definite_rejection(&e);
-            }
-            return Err(e);
-        }
-    };
-    let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
-    let pr_hdr = resp_headers
-        .get("payment-response")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(pr) = pr_hdr
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("payment_response".into(), Value::String(pr.to_string()));
-        if let Ok(raw) = b64_decode(pr)
-            && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
-        {
-            obj.insert("payment_response_decoded".into(), decoded);
-        }
-    }
-    let confirmed_tx_hash =
-        crate::hooks_runtime::extract_confirmed_tx_hash(pr_hdr, &out, effective_proof);
-    if let Some(ref receipt) = pre_pay_receipt
-        && let Err(mut ledger_err) = receipt.record_confirmed_tx(&confirmed_tx_hash)
-    {
-        let cause = ledger_err.body.message.clone();
-        ledger_err.body.retryable = false;
-        ledger_err.delivery_uncertain = false;
-        ledger_err.body.message = if resp.receipt_only {
-            format!(
-                "group access payment settled on-chain into a terminal receipt_only response (group_id={}, tx_hash={confirmed_tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
-                resp.group_id
-            )
-        } else {
-            format!(
-                "group access payment settled on-chain (group_id={}, tx_hash={confirmed_tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
-                resp.group_id
-            )
-        };
-        ledger_err.body.hint = Some(
-            "local_spend_ledger_write_failed; payment already settled on-chain — do not send a fresh payment proof; reconcile local spend-ledger.json"
-                .to_string(),
-        );
-        return Err(ledger_err.with_confirmed_payment_ledger_error(
-            ConfirmedPaymentLedgerErrorContext {
-                settled: true,
-                receipt_only: resp.receipt_only,
-                terminal_receipt_reason: resp.terminal_receipt_reason,
-                tx_hash: confirmed_tx_hash,
-                payment_response: pr_hdr.map(str::to_string),
-                receipt: out,
-            },
-        ));
-    }
-    if opts.json_output {
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-    } else if resp.receipt_only {
-        let reason_label = resp
-            .terminal_receipt_reason
-            .map_or("deleted", bba_proto::TerminalReceiptReason::as_str);
-        println!(
-            "Confirmed terminal channel payment receipt for {} (receipt_only=true, reason={reason_label}, amount_cents={}, asset={}, tx_hash={}): payment settled on-chain; no channel access was granted (do not send a fresh payment proof).",
-            resp.group_id, resp.amount_cents, resp.asset, resp.tx_hash
-        );
-    } else {
-        let mode_str = match resp.mode {
-            GroupPayMode::Free => "free",
-            GroupPayMode::PayToJoin => "pay_to_join",
-            GroupPayMode::PaidSubscription => "paid_subscription",
-        };
-        match resp.expires_at_ms {
-            Some(exp) => println!(
-                "Paid channel access {} (mode={}, amount_cents={}, asset={}, tx_hash={}, expires_at_ms={})",
-                resp.group_id, mode_str, resp.amount_cents, resp.asset, resp.tx_hash, exp
-            ),
-            None => println!(
-                "Paid channel access {} (mode={}, amount_cents={}, asset={}, tx_hash={})",
-                resp.group_id, mode_str, resp.amount_cents, resp.asset, resp.tx_hash
-            ),
-        }
     }
     Ok(())
 }

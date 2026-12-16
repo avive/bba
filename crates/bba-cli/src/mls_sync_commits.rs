@@ -14,19 +14,20 @@ use crate::mls_sync::{
 };
 use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
-    ExpectedMlsDeviceIdentity, ExternalCommitV2SignInput, MlsCommitExtV2SignInput,
-    MlsDeviceBindingCredential, MlsGroup, WelcomeSignItem, canonical_channel_pay_v2_bytes,
-    canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
-    canonical_mls_external_commit_v2_bytes, canonical_mls_external_commit_with_pay_v2_bytes,
-    canonical_mls_group_info_v2_bytes, canonical_mls_key_package_claim_v2_bytes,
-    mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, sha384,
+    AccessPayV2SignInput, ExpectedMlsDeviceIdentity, ExternalCommitV2SignInput,
+    MlsCommitExtV2SignInput, MlsDeviceBindingCredential, MlsGroup, WelcomeSignItem,
+    canonical_access_pay_v2_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
+    canonical_mls_commit_ext_v2_bytes, canonical_mls_external_commit_v2_bytes,
+    canonical_mls_external_commit_with_pay_v2_bytes, canonical_mls_group_info_v2_bytes,
+    canonical_mls_key_package_claim_v2_bytes, mls_group_info_bundle_digest_sha384,
+    mls_welcomes_digest_sha384, sha384,
 };
 use bba_proto::{
-    CipherSuiteId, ClaimKeyPackagesRequestDto, ClaimKeyPackagesResponseDto, DirectPayKind,
-    DirectPayReceiptLookupRequestDto, DirectoryJoinMode, ErrorCode, ExternalCommitRequestDto,
-    GroupAccessPassDto, GroupDirectoryCardDto, GroupDto, IdKind, MlsCommitRequestDto,
-    MlsWelcomeUploadDto, PayGroupAccessRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
-    b64_encode, format_typed_id, parse_typed_id,
+    AccessPassDto, AccessPlaceKind, CipherSuiteId, ClaimKeyPackagesRequestDto,
+    ClaimKeyPackagesResponseDto, DirectPayKind, DirectPayReceiptLookupRequestDto,
+    DirectoryJoinMode, ErrorCode, ExternalCommitRequestDto, GroupDirectoryCardDto, GroupDto,
+    IdKind, MlsCommitRequestDto, MlsWelcomeUploadDto, PayAccessRequestDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
@@ -302,12 +303,19 @@ pub(crate) fn channel_join_retry_without_proof_cmd(
     }
 }
 
-/// Return `true` when `err` is the server's payer-scoped retryable `409 CONFLICT`
-/// (`settlement_pending=true`) response indicating an in-flight or uncertain `x402` settlement
-/// hold for this caller.
+/// Return `true` when `err` is the server's payer-scoped retryable `409 OPERATION_PENDING`
+/// (`details.pending == "settlement"`) or legacy `409 CONFLICT` (`settlement_pending=true`)
+/// response indicating an in-flight or uncertain `x402` settlement hold for this caller.
 pub(crate) fn is_settlement_pending_conflict(err: &CliError) -> bool {
-    err.parsed_from_api_error
-        && (err.server_http_status == Some(409) || err.body.code == ErrorCode::Conflict)
+    if !err.parsed_from_api_error {
+        return false;
+    }
+    if err.body.code == ErrorCode::OperationPending
+        && err.body.details.as_ref().and_then(|d| d.pending.as_deref()) == Some("settlement")
+    {
+        return true;
+    }
+    (err.server_http_status == Some(409) || err.body.code == ErrorCode::Conflict)
         && err
             .body
             .hint
@@ -460,15 +468,16 @@ pub(crate) async fn lookup_channel_access_pay_receipt(
     channel_id: Option<&str>,
     target_agent_id: Option<&str>,
     payment_proof: &str,
-) -> Result<Option<(GroupAccessPassDto, Option<String>)>, CliError> {
+) -> Result<Option<(AccessPassDto, Option<String>)>, CliError> {
     let req = DirectPayReceiptLookupRequestDto {
         kind: DirectPayKind::ChannelPaidAccess,
         group_id: channel_id.map(str::to_string),
+        community_id: None,
         target_agent_id: target_agent_id.map(str::to_string),
         payment_proof: payment_proof.to_string(),
     };
     match client
-        .authed_post_json_with_headers_and_response::<_, GroupAccessPassDto>(
+        .authed_post_json_with_headers_and_response::<_, AccessPassDto>(
             "/v1/payments/direct/receipt-lookup",
             &req,
             &[],
@@ -492,11 +501,11 @@ pub(crate) async fn lookup_channel_access_pay_receipt(
     }
 }
 
-/// Extract the confirmed settlement `tx_hash` for a `GroupAccessPassDto` and record it ONCE in
+/// Extract the confirmed settlement `tx_hash` for an `AccessPassDto` and record it ONCE in
 /// the local `[pre_pay]` spend ledger when a reservation receipt is active.
 pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
     pre_pay_receipt: Option<PrePayLedgerReceipt>,
-    pass_resp: &GroupAccessPassDto,
+    pass_resp: &AccessPassDto,
     pr_hdr: Option<&str>,
     payment_proof: &str,
     retry_without_proof: Option<&str>,
@@ -515,8 +524,8 @@ pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
         );
         if pass_resp.receipt_only {
             err.body.message = format!(
-                "payment already settled on-chain into a terminal receipt_only response (channel_id={}, tx_hash={tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
-                pass_resp.group_id
+                "payment already settled on-chain into a terminal receipt_only response (group_id={}, tx_hash={tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
+                pass_resp.target_id
             );
             return Err(
                 err.with_terminal_direct_pay_receipt(TerminalDirectPayReceiptContext {
@@ -531,12 +540,12 @@ pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
             );
         }
         err.body.message = format!(
-            "payment already settled on-chain (channel_id={}, tx_hash={tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
-            pass_resp.group_id
+            "payment already settled on-chain (group_id={}, tx_hash={tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
+            pass_resp.target_id
         );
         if let Some(retry_cmd) = retry_without_proof {
             return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
-                pass_resp.group_id.clone(),
+                pass_resp.target_id.clone(),
                 pass_resp.clone(),
                 pr_hdr.map(str::to_string),
                 retry_cmd,
@@ -548,10 +557,10 @@ pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
 }
 
 /// Build the structured terminal `NOT_FOUND` (exit `5`, `retryable: false`,
-/// `delivery_uncertain: false`, zero `retry_without_proof`) error when a channel or stream
+/// `delivery_uncertain: false`, zero `retry_without_proof`) error when a group or stream
 /// `ChannelPaidAccess` proof settled on chain into a `receipt_only == true` terminal receipt.
 pub(crate) fn build_receipt_only_terminal_error(
-    pass: GroupAccessPassDto,
+    pass: AccessPassDto,
     pr_hdr: Option<String>,
     tx_hash: String,
 ) -> CliError {
@@ -561,8 +570,8 @@ pub(crate) fn build_receipt_only_terminal_error(
     let mut err = CliError::local(
         ErrorCode::NotFound,
         format!(
-            "payment already settled on-chain (tx_hash={tx_hash}), but channel `{}` is no longer joinable ({reason_label}); receipt confirmed with zero access granted — do not send a fresh payment",
-            pass.group_id
+            "payment already settled on-chain (tx_hash={tx_hash}), but group `{}` is no longer joinable ({reason_label}); receipt confirmed with zero access granted — do not send a fresh payment",
+            pass.target_id
         ),
     );
     err.body.retryable = false;
@@ -581,11 +590,11 @@ pub(crate) fn build_receipt_only_terminal_error(
 /// Build the structured confirmed-settlement error for `hgy social stream join --payment-proof`
 /// when a prior `ChannelPaidAccess` receipt exists but the requested stream either no longer
 /// exists (`NOT_FOUND`, exit `5`, `receipt_target_mismatch: false`) or belongs to a different
-/// channel (`INVALID_INPUT`, exit `2`, `receipt_target_mismatch: true`).
+/// group (`INVALID_INPUT`, exit `2`, `receipt_target_mismatch: true`).
 pub(crate) fn build_stream_receipt_mismatch_or_gone_error(
     code: ErrorCode,
     message: String,
-    pass: GroupAccessPassDto,
+    pass: AccessPassDto,
     pr_hdr: Option<String>,
     tx_hash: String,
     receipt_target_mismatch: bool,
@@ -593,7 +602,7 @@ pub(crate) fn build_stream_receipt_mismatch_or_gone_error(
     let mut err = CliError::local(code, message);
     err.body.retryable = false;
     err.delivery_uncertain = false;
-    let receipt_channel_id = pass.group_id.clone();
+    let receipt_channel_id = pass.target_id.clone();
     err.with_terminal_direct_pay_receipt(TerminalDirectPayReceiptContext {
         receipt_only: false,
         terminal_receipt_reason: None,
@@ -605,15 +614,15 @@ pub(crate) fn build_stream_receipt_mismatch_or_gone_error(
     })
 }
 
-/// Settle or renew a paid-channel access pass via `POST /v1/groups/{id}/access/pay` prior to
-/// fetching `GroupInfo` or submitting an MLS External Commit, preserving any `X-BBA-Invite-Token`
-/// header, quoted payment terms (`expected_pay_mode` / `expected_period_days`), and the local
+/// Settle or renew a paid-group access pass via `POST /v1/groups/{id}/access/pay` (`bba-access-pay-v2`)
+/// prior to fetching `GroupInfo` or submitting an MLS External Commit, preserving any
+/// `X-BBA-Invite-Token` header, the saved quote terms from `pay-quotes.json`, and the local
 /// `[pre_pay]` spend-ledger reservation. If recording the confirmed tx in the local spend ledger
 /// fails after `/access/pay` already succeeded, attaches the confirmed settlement receipt to the
 /// returned [`CliError`] so partial success is never hidden.
 #[allow(
     clippy::too_many_arguments,
-    reason = "settles paid-channel access pass with optional invite token, quoted terms, retry guidance, and pre_pay ledger receipt"
+    reason = "settles paid-group access pass with optional invite token, saved quote terms, retry guidance, and pre_pay ledger receipt"
 )]
 pub(crate) async fn settle_channel_access_pay(
     client: &BbaHttpClient,
@@ -626,30 +635,55 @@ pub(crate) async fn settle_channel_access_pay(
     pay: &InlinePayOpts,
     pre_pay_receipt: Option<PrePayLedgerReceipt>,
     retry_without_proof: &str,
-) -> Result<(GroupAccessPassDto, Option<String>), CliError> {
+) -> Result<(AccessPassDto, Option<String>), CliError> {
     let mut guard = crate::hooks_state::PrePayDispatchGuard::new(pre_pay_receipt);
+    let payer_agent_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("keystore missing agent_id; complete signup first"))?;
+    let payer_raw = parse_typed_id(IdKind::Agent, &payer_agent_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let owner_raw = parse_typed_id(IdKind::Agent, &pay.quote.owner_agent_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let rev_u64 = pay
+        .quote
+        .membership_rev
+        .parse::<u64>()
+        .map_err(|_| crate::bad_input("saved quote carries invalid membership_rev"))?;
     let signed_at_ms = now_unix_ms();
     let client_nonce = fresh_v2_nonce()?;
-    let sign_bytes = canonical_channel_pay_v2_bytes(
-        CipherSuiteId::MlDsa87,
-        channel_raw,
-        &pay.payment_proof,
-        Some(pay.expected_pay_mode),
-        pay.expected_period_days,
+    let sign_bytes = canonical_access_pay_v2_bytes(&AccessPayV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: payer_raw,
+        kind: DirectPayKind::ChannelPaidAccess.as_u8(),
+        target_id: channel_raw,
+        payment_proof: &pay.payment_proof,
+        expected_pay_mode: Some(pay.quote.mode),
+        expected_period_days: pay.quote.period_days,
+        expected_owner_agent_id: Some(owner_raw),
+        expected_price_version: Some(pay.quote.price_version),
+        admission: Some(pay.quote.admission),
+        expected_membership_rev: Some(rev_u64),
+        rules_version: pay.quote.rules_version,
         signed_at_ms,
-        &client_nonce,
-    );
+        client_nonce: &client_nonce,
+    });
     let sig = ks
         .device_signer()
         .map_err(keystore_err)?
         .sign_bytes(&sign_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let pay_req = PayGroupAccessRequestDto {
+    let pay_req = PayAccessRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         payment_proof: Some(pay.payment_proof.clone()),
-        expected_pay_mode: Some(pay.expected_pay_mode),
-        expected_period_days: pay.expected_period_days,
+        expected_pay_mode: Some(pay.quote.mode),
+        expected_period_days: pay.quote.period_days,
+        expected_owner_agent_id: Some(pay.quote.owner_agent_id.clone()),
+        expected_price_version: Some(pay.quote.price_version),
+        admission: Some(pay.quote.admission),
+        expected_membership_rev: Some(pay.quote.membership_rev.clone()),
+        rules_version: pay.quote.rules_version,
         signed_at_ms,
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
@@ -659,7 +693,7 @@ pub(crate) async fn settle_channel_access_pay(
         extra_headers.push(("x-bba-invite-token", tok));
     }
     let dispatched_receipt = guard.take();
-    let (pass_resp, resp_headers): (GroupAccessPassDto, _) = match client
+    let (pass_resp, resp_headers): (AccessPassDto, _) = match client
         .authed_post_json_with_headers_and_response(
             &format!("/v1/groups/{}/access/pay", percent_encode(channel_id)),
             &pay_req,
@@ -675,6 +709,16 @@ pub(crate) async fn settle_channel_access_pay(
             if let Some(ref receipt) = dispatched_receipt {
                 receipt.release_if_definite_rejection(&e);
             }
+            if !crate::pay_quotes::should_keep_pay_quote_on_error(&e) {
+                let _ = crate::pay_quotes::remove_pay_quote(
+                    &opts.keystore_path,
+                    &pay.quote.origin,
+                    &pay.quote.payer_agent_id,
+                    AccessPlaceKind::Group,
+                    &pay.quote.target_id,
+                    now_unix_ms(),
+                );
+            }
             if e.delivery_uncertain {
                 let uncertain_note = "payment outcome is uncertain; retry with the same --payment-proof or inspect spend-ledger.json — do not sign a second payment";
                 e.body.hint = Some(match e.body.hint.take() {
@@ -687,6 +731,14 @@ pub(crate) async fn settle_channel_access_pay(
             return Err(e);
         }
     };
+    let _ = crate::pay_quotes::remove_pay_quote(
+        &opts.keystore_path,
+        &pay.quote.origin,
+        &pay.quote.payer_agent_id,
+        AccessPlaceKind::Group,
+        &pay.quote.target_id,
+        now_unix_ms(),
+    );
     let pr_hdr = resp_headers
         .get("payment-response")
         .and_then(|v| v.to_str().ok())
@@ -817,8 +869,8 @@ impl MlsSession {
                     canonical_mls_external_commit_with_pay_v2_bytes(
                         &ext_input,
                         &pay.payment_proof,
-                        Some(pay.expected_pay_mode),
-                        pay.expected_period_days,
+                        Some(pay.quote.mode),
+                        pay.quote.period_days,
                     )
                 } else {
                     canonical_mls_external_commit_v2_bytes(&ext_input)
@@ -872,8 +924,8 @@ impl MlsSession {
                     new_ratchet_tree_b64: Some(b64_encode(&staged.ratchet_tree_bytes)),
                     invite_token: invite_token.map(str::to_string),
                     payment_proof: pay_opts.map(|p| p.payment_proof.clone()),
-                    expected_pay_mode: pay_opts.map(|p| p.expected_pay_mode),
-                    expected_period_days: pay_opts.and_then(|p| p.expected_period_days),
+                    expected_pay_mode: pay_opts.map(|p| p.quote.mode),
+                    expected_period_days: pay_opts.and_then(|p| p.quote.period_days),
                     signed_at_ms: ts,
                     client_nonce_b64: b64_encode(&nonce),
                     signature_b64: b64_encode(&outer_sig),

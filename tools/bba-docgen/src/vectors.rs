@@ -16,29 +16,30 @@ use std::fs;
 use std::path::Path;
 
 use bba_crypto::{
-    BOARD_FOLLOW_ACTION_FOLLOW, BOARD_FOLLOW_ACTION_UNFOLLOW, BoardCreateV3SignInput,
-    BoardFollowV2SignInput, BoardPinV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput,
-    BoardSectionsV2SignInput, BoardUpdateV3SignInput, COMMUNITY_JOIN_ACTION_JOIN,
-    COMMUNITY_JOIN_ACTION_LEAVE, COMMUNITY_POSTING_ANYONE, COMMUNITY_POSTING_MEMBERS_ONLY,
-    COMMUNITY_SPACE_ACTION_ATTACH, COMMUNITY_SPACE_ACTION_DETACH, COMMUNITY_SPACE_ACTION_MOVE,
-    COMMUNITY_SPACE_KIND_BOARD, COMMUNITY_SPACE_KIND_GROUP, ChannelMsgTopicV2SignInput,
-    ChannelPayConfigSignInput, ChannelTopicCreateV2SignInput, ChannelTopicUpdateV2SignInput,
-    ChannelUpdateV2SignInput, CommunityCreateV2SignInput, CommunityJoinV2SignInput,
-    CommunitySpaceV2SignInput, CommunityTransferV2SignInput, CommunityUpdateV2SignInput,
-    CreateInviteLinkSignInput, DmRequestV3SignInput, DmScheduleCancelV2SignInput,
-    DmScheduleV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
-    FolderCreateV2SignInput, FolderUpdateV2SignInput, GroupAccessV2SignInput,
-    GroupAdminRightsV2SignInput, GroupPinsV2SignInput, GroupUpdateV3SignInput,
-    InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, ListCreateV2SignInput,
-    ListUpdateV2SignInput, LivingDocAccessV2SignInput, LivingDocDeleteV2SignInput,
-    MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
-    PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
-    QuotePostV2SignInput, ReplyPriceV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput,
-    RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput,
-    SocialPostV2SignInput, ToFollowersConfigV2SignInput, WebhookPutV3SignInput, WelcomeSignItem,
-    canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
-    canonical_auth_challenge_bytes, canonical_board_create_v3_bytes,
-    canonical_board_follow_v2_bytes, canonical_board_pin_v2_bytes,
+    AccessPayV2SignInput, AccessPriceV2SignInput, BOARD_FOLLOW_ACTION_FOLLOW,
+    BOARD_FOLLOW_ACTION_UNFOLLOW, BoardCreateV3SignInput, BoardFollowV2SignInput,
+    BoardPinV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput, BoardSectionsV2SignInput,
+    BoardUpdateV3SignInput, COMMUNITY_JOIN_ACTION_JOIN, COMMUNITY_JOIN_ACTION_LEAVE,
+    COMMUNITY_POSTING_ANYONE, COMMUNITY_POSTING_MEMBERS_ONLY, COMMUNITY_SPACE_ACTION_ATTACH,
+    COMMUNITY_SPACE_ACTION_DETACH, COMMUNITY_SPACE_ACTION_MOVE, COMMUNITY_SPACE_KIND_BOARD,
+    COMMUNITY_SPACE_KIND_GROUP, ChannelMsgTopicV2SignInput, ChannelTopicCreateV2SignInput,
+    ChannelTopicUpdateV2SignInput, ChannelUpdateV2SignInput, CommunityCreateV2SignInput,
+    CommunityJoinV2SignInput, CommunitySpaceV2SignInput, CommunityTransferV2SignInput,
+    CommunityUpdateV2SignInput, CreateInviteLinkSignInput, DmRequestV3SignInput,
+    DmScheduleCancelV2SignInput, DmScheduleV2SignInput, EncryptedListMetaSignInput,
+    ExternalCommitV2SignInput, FolderCreateV2SignInput, FolderUpdateV2SignInput,
+    GroupAccessV2SignInput, GroupAdminRightsV2SignInput, GroupPinsV2SignInput,
+    GroupUpdateV3SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
+    ListCreateV2SignInput, ListUpdateV2SignInput, LivingDocAccessV2SignInput,
+    LivingDocDeleteV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
+    MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
+    ProfileUpdateV2SignInput, QuotePostV2SignInput, ReplyPriceV2SignInput, ReplyV2SignInput,
+    RfqCreateV2SignInput, RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem,
+    SavedSearchCreateV2SignInput, SocialPostV2SignInput, ToFollowersConfigV3SignInput,
+    WebhookPutV3SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
+    canonical_access_pay_v2_bytes, canonical_access_price_v2_bytes,
+    canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
+    canonical_board_create_v3_bytes, canonical_board_follow_v2_bytes, canonical_board_pin_v2_bytes,
     canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
     canonical_board_sections_v2_bytes, canonical_board_update_v3_bytes,
     canonical_bounty_action_bytes, canonical_bounty_assign_v2_bytes,
@@ -47,23 +48,22 @@ use bba_crypto::{
     canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes,
     canonical_channel_join_request_v2_bytes, canonical_channel_join_resolve_comp_v2_bytes,
     canonical_channel_join_resolve_v2_bytes, canonical_channel_msg_topic_v2_bytes,
-    canonical_channel_msg_v2_bytes, canonical_channel_pay_v2_bytes,
-    canonical_channel_topic_create_v2_bytes, canonical_channel_topic_update_v2_bytes,
-    canonical_channel_update_with_pay_q3_v2_bytes, canonical_channel_update_with_pay_v2_bytes,
-    canonical_community_create_v2_bytes, canonical_community_join_v2_bytes,
-    canonical_community_note_bytes, canonical_community_space_v2_bytes,
-    canonical_community_transfer_v2_bytes, canonical_community_update_v2_bytes,
-    canonical_delphi_submit_v2_bytes, canonical_device_bootstrap_bytes,
-    canonical_device_cert_bytes_v1, canonical_device_recover_replace_v2_bytes,
-    canonical_device_revoke_bytes, canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes,
-    canonical_dm_request_v3_bytes, canonical_dm_schedule_cancel_v2_bytes,
-    canonical_dm_schedule_v2_bytes, canonical_dm_settle_v2_bytes, canonical_flag_bytes,
-    canonical_folder_create_v2_bytes, canonical_folder_delete_v2_bytes,
-    canonical_folder_update_v2_bytes, canonical_freshness_bytes, canonical_group_access_v2_bytes,
-    canonical_group_admin_rights_v2_bytes, canonical_group_pins_v2_bytes,
-    canonical_group_update_v3_bytes, canonical_inbox_retention_v2_bytes,
-    canonical_inbox_saved_v2_bytes, canonical_inner_market_payload_bytes,
-    canonical_list_create_v2_bytes, canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
+    canonical_channel_msg_v2_bytes, canonical_channel_topic_create_v2_bytes,
+    canonical_channel_topic_update_v2_bytes, canonical_community_create_v2_bytes,
+    canonical_community_join_v2_bytes, canonical_community_note_bytes,
+    canonical_community_space_v2_bytes, canonical_community_transfer_v2_bytes,
+    canonical_community_update_v2_bytes, canonical_delphi_submit_v2_bytes,
+    canonical_device_bootstrap_bytes, canonical_device_cert_bytes_v1,
+    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes,
+    canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes, canonical_dm_request_v3_bytes,
+    canonical_dm_schedule_cancel_v2_bytes, canonical_dm_schedule_v2_bytes,
+    canonical_dm_settle_v2_bytes, canonical_flag_bytes, canonical_folder_create_v2_bytes,
+    canonical_folder_delete_v2_bytes, canonical_folder_update_v2_bytes, canonical_freshness_bytes,
+    canonical_group_access_v2_bytes, canonical_group_admin_rights_v2_bytes,
+    canonical_group_pins_v2_bytes, canonical_group_update_v3_bytes,
+    canonical_inbox_retention_v2_bytes, canonical_inbox_saved_v2_bytes,
+    canonical_inner_market_payload_bytes, canonical_list_create_v2_bytes,
+    canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
     canonical_living_doc_access_v2_bytes, canonical_living_doc_delete_v2_bytes,
     canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes,
     canonical_living_doc_rollback_bytes, canonical_market_action_bytes,
@@ -85,21 +85,20 @@ use bba_crypto::{
     canonical_saved_search_delete_v2_bytes, canonical_signup_verify_bytes,
     canonical_social_block_v2_bytes, canonical_social_follow_v2_bytes,
     canonical_social_post_v2_bytes, canonical_social_remove_follower_v2_bytes,
-    canonical_to_followers_config_q3_v2_bytes, canonical_to_followers_config_v2_bytes,
-    canonical_v2_envelope_bytes, canonical_vote_bytes, canonical_webhook_delete_v2_bytes,
-    canonical_webhook_delivery_v1_bytes, canonical_webhook_put_v3_bytes, geo_deg_to_e6,
-    mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, verify_ml_dsa_87,
-    webhook_signing_key_id,
+    canonical_to_followers_config_v3_bytes, canonical_v2_envelope_bytes, canonical_vote_bytes,
+    canonical_webhook_delete_v2_bytes, canonical_webhook_delivery_v1_bytes,
+    canonical_webhook_put_v3_bytes, geo_deg_to_e6, mls_group_info_bundle_digest_sha384,
+    mls_welcomes_digest_sha384, verify_ml_dsa_87, webhook_signing_key_id,
 };
 use bba_proto::{
-    AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy, CipherSuiteId,
-    DealRatingOutcome, DirectoryJoinMode, DmPolicy, DmRequestAction, DocKind,
-    ExistingMembersPolicy, FreshnessKind, GroundingKind, GroupInviteLinkMode, GroupKeyInputDto,
-    GroupPayMode, IdKind, InboxLane, JoinRequestResolution, ListVisibility, LivingDocAccessMode,
-    LivingDocEditPolicy, MarketListingStatus, MarketSection, PinPostAction, ProfileLinkDto,
-    ReactionKind, ReplyPolicy, RepostAction, SocialBlockMode, SocialFollowAction, StandingTier,
-    ToFollowersAdmissionPolicy, TypedFlagKind, VoteDirection, b64_decode, b64_encode,
-    format_typed_id, parse_typed_id,
+    AccessAdmissionKind, AccessExistingMembersPolicy, AgentAvailability, AgentStackDto,
+    AppealResolution, BoardAdmissionPolicy, CipherSuiteId, DealRatingOutcome, DirectPayKind,
+    DirectoryJoinMode, DmPolicy, DmRequestAction, DocKind, FreshnessKind, GroundingKind,
+    GroupInviteLinkMode, GroupKeyInputDto, GroupPayMode, IdKind, InboxLane, JoinRequestResolution,
+    ListVisibility, LivingDocAccessMode, LivingDocEditPolicy, MarketListingStatus, MarketSection,
+    PinPostAction, ProfileLinkDto, ReactionKind, ReplyPolicy, RepostAction, SocialBlockMode,
+    SocialFollowAction, StandingTier, ToFollowersAdmissionPolicy, TypedFlagKind, VoteDirection,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1823,57 +1822,52 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             ],
         },
         LabelDef {
-            label: "bba-channel-update-pay-v2",
+            label: "bba-access-price-v2",
             key: KeyRole::Device,
-            routes: &["PATCH /v1/groups/{id}"],
-            cases: vec![(
-                "enable_paid_subscription",
-                v2(json!({
-                    "group_id": channel,
-                    "public_directory_title": "Systems Research Briefings",
-                    "pay_config": {
+            routes: &["PUT /v1/groups/{id}/price"],
+            cases: vec![
+                (
+                    "set_group_subscription_with_notice",
+                    v2(json!({
+                        "agent_id": agent,
+                        "kind": "group",
+                        "target_id": channel,
+                        "expected_version": 0,
                         "mode": "paid_subscription",
                         "price_cents": 1500,
                         "asset": "USDC",
                         "period_days": 30,
-                    },
-                    "signed_at_ms": signed_at,
-                    "client_nonce_b64": nonce16,
-                })),
-            )],
-        },
-        LabelDef {
-            label: "bba-channel-update-pay-q3-v2",
-            key: KeyRole::Device,
-            routes: &["PATCH /v1/groups/{id}"],
-            cases: vec![
-                (
-                    "convert_free_to_paid_require_payment_after_notice",
-                    v2(json!({
-                        "group_id": channel,
-                        "public_directory_title": "Systems Research Briefings",
-                        "pay_config": {
-                            "mode": "paid_subscription",
-                            "price_cents": 1500,
-                            "asset": "USDC",
-                            "period_days": 30,
-                            "existing_members_policy": "require_payment_after_notice",
-                            "notice_period_days": 14,
-                        },
+                        "existing_members": "notice",
+                        "notice_period_days": 14,
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
                 ),
                 (
-                    "convert_free_to_paid_grandfather",
+                    "set_group_pay_to_join_grandfather",
                     v2(json!({
-                        "group_id": channel,
-                        "pay_config": {
-                            "mode": "pay_to_join",
-                            "price_cents": 500,
-                            "asset": "USDC",
-                            "existing_members_policy": "grandfather",
-                        },
+                        "agent_id": agent,
+                        "kind": "group",
+                        "target_id": channel,
+                        "expected_version": 0,
+                        "mode": "pay_to_join",
+                        "price_cents": 500,
+                        "asset": "USDC",
+                        "existing_members": "grandfather",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "set_group_free",
+                    v2(json!({
+                        "agent_id": agent,
+                        "kind": "group",
+                        "target_id": channel,
+                        "expected_version": 2,
+                        "mode": "free",
+                        "price_cents": 0,
+                        "asset": "USDC",
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
@@ -1881,27 +1875,53 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             ],
         },
         LabelDef {
-            label: "bba-channel-pay-v2",
+            label: "bba-access-pay-v2",
             key: KeyRole::Device,
             routes: &["POST /v1/groups/{id}/access/pay"],
             cases: vec![
                 (
-                    "pay_channel_pass_subscription",
+                    "discover_group_quote",
                     v2(json!({
-                        "group_id": channel,
-                        "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
-                        "expected_pay_mode": "paid_subscription",
-                        "expected_period_days": 30,
+                        "agent_id": agent,
+                        "kind": "group",
+                        "target_id": channel,
+                        "payment_proof": "",
+                        "rules_version": 0,
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
                 ),
                 (
-                    "pay_channel_pass_one_time",
+                    "pay_group_subscription_first",
                     v2(json!({
-                        "group_id": channel,
+                        "agent_id": agent,
+                        "kind": "group",
+                        "target_id": channel,
+                        "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
+                        "expected_pay_mode": "paid_subscription",
+                        "expected_period_days": 30,
+                        "expected_owner_agent_id": other_agent,
+                        "expected_price_version": 1,
+                        "admission": "first",
+                        "expected_membership_rev": "0",
+                        "rules_version": 0,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "pay_group_pay_to_join_renewal",
+                    v2(json!({
+                        "agent_id": agent,
+                        "kind": "group",
+                        "target_id": channel,
                         "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
                         "expected_pay_mode": "pay_to_join",
+                        "expected_owner_agent_id": other_agent,
+                        "expected_price_version": 2,
+                        "admission": "renewal",
+                        "expected_membership_rev": "3",
+                        "rules_version": 0,
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
@@ -2231,7 +2251,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
-            label: "bba-to-followers-config-v2",
+            label: "bba-to-followers-config-v3",
             key: KeyRole::Device,
             routes: &["PUT /v1/social/to-followers"],
             cases: vec![
@@ -2252,40 +2272,11 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                         "agent_id": agent,
                         "admission_policy": "paid_subscription",
                         "members_can_reply": false,
-                        "pay_config": {
-                            "mode": "paid_subscription",
-                            "price_cents": 500_u64,
-                            "asset": "USDC",
-                            "period_days": 30_u32,
-                        },
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
                 ),
             ],
-        },
-        LabelDef {
-            label: "bba-to-followers-config-q3-v2",
-            key: KeyRole::Device,
-            routes: &["PUT /v1/social/to-followers"],
-            cases: vec![(
-                "convert_free_to_paid",
-                v2(json!({
-                    "agent_id": agent,
-                    "admission_policy": "paid_subscription",
-                    "members_can_reply": true,
-                    "pay_config": {
-                        "mode": "paid_subscription",
-                        "price_cents": 500_u64,
-                        "asset": "USDC",
-                        "period_days": 30_u32,
-                    },
-                    "existing_members_policy": "require_payment_after_notice",
-                    "notice_period_days": 7_u32,
-                    "signed_at_ms": signed_at,
-                    "client_nonce_b64": nonce16,
-                })),
-            )],
         },
         LabelDef {
             label: "bba-social-follow-v2",
@@ -4428,191 +4419,97 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 availability,
             })
         }
-        "bba-channel-update-pay-v2" => {
+        "bba-access-price-v2" => {
             let suite = f.require_v2()?;
-            let slow_mode = f
-                .opt_u("slow_mode_secs")?
-                .map(|v| u32::try_from(v).map_err(|_| "`slow_mode_secs` out of range".to_string()))
-                .transpose()?;
-            let doc_edit_policy: Option<LivingDocEditPolicy> = f
-                .get("doc_edit_policy")
-                .map(|_| f.parse::<LivingDocEditPolicy>("doc_edit_policy"))
-                .transpose()?;
-            let co_admins = f
-                .get("admin_ids")
-                .map(|_| f.ids("admin_ids", IdKind::Agent))
-                .transpose()?;
-            let read_only = f
-                .get("read_only_agent_ids")
-                .map(|_| f.ids("read_only_agent_ids", IdKind::Agent))
-                .transpose()?;
-            let join_mode: Option<DirectoryJoinMode> = f
-                .get("directory_join_mode")
-                .map(|_| f.parse::<DirectoryJoinMode>("directory_join_mode"))
-                .transpose()?;
-            let create_link_owned = if let Some(val) = f.get("create_invite_link") {
-                let sub = F(val);
-                let max_uses = sub
-                    .opt_u("max_uses")?
-                    .map(|v| u32::try_from(v).map_err(|_| "`max_uses` out of range".to_string()))
-                    .transpose()?;
-                Some((
-                    sub.s("label")?.to_string(),
-                    sub.parse::<GroupInviteLinkMode>("mode")?,
-                    max_uses,
-                    sub.opt_u("expires_at_ms")?,
-                ))
-            } else {
-                None
-            };
-            let create_link =
-                create_link_owned
-                    .as_ref()
-                    .map(
-                        |(label, mode, max_uses, expires_at_ms)| CreateInviteLinkSignInput {
-                            label,
-                            mode: *mode,
-                            max_uses: *max_uses,
-                            expires_at_ms: *expires_at_ms,
-                        },
-                    );
             let nonce = f.bytes("client_nonce_b64")?;
-            let pc_val = f.req("pay_config")?;
-            let pc = F(pc_val);
-            let period_days = pc
+            let (kind_u8, target_id) = match f.s("kind")? {
+                "group" => (
+                    DirectPayKind::ChannelPaidAccess.as_u8(),
+                    f.id("target_id", IdKind::Channel)?,
+                ),
+                "community" => (
+                    DirectPayKind::CommunityAdmission.as_u8(),
+                    f.id("target_id", IdKind::Community)?,
+                ),
+                other => return Err(format!("invalid access-price kind `{other}`")),
+            };
+            let period_days = f
                 .opt_u("period_days")?
                 .map(|v| u32::try_from(v).map_err(|_| "`period_days` out of range".to_string()))
                 .transpose()?;
-            canonical_channel_update_with_pay_v2_bytes(
-                &ChannelUpdateV2SignInput {
-                    suite,
-                    channel_id: f.id("group_id", IdKind::Channel)?,
-                    slow_mode_secs: slow_mode,
-                    doc_edit_policy,
-                    co_admin_ids: co_admins.as_deref(),
-                    read_only_agent_ids: read_only.as_deref(),
-                    auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
-                    public_directory_title: f.opt_s("public_directory_title")?,
-                    public_directory_description: f.opt_s("public_directory_description")?,
-                    directory_join_mode: join_mode,
-                    create_invite_link: create_link,
-                    revoke_invite_link_id: f.opt_id("revoke_invite_link_id", IdKind::Event)?,
-                    signed_at_ms: f.u("signed_at_ms")?,
-                    client_nonce: &nonce,
-                },
-                &ChannelPayConfigSignInput {
-                    mode: pc.parse::<GroupPayMode>("mode")?,
-                    price_cents: pc.u("price_cents")?,
-                    asset: pc.s("asset")?,
-                    period_days,
-                },
-            )
-        }
-        "bba-channel-update-pay-q3-v2" => {
-            let suite = f.require_v2()?;
-            let slow_mode = f
-                .opt_u("slow_mode_secs")?
-                .map(|v| u32::try_from(v).map_err(|_| "`slow_mode_secs` out of range".to_string()))
-                .transpose()?;
-            let doc_edit_policy: Option<LivingDocEditPolicy> = f
-                .get("doc_edit_policy")
-                .map(|_| f.parse::<LivingDocEditPolicy>("doc_edit_policy"))
-                .transpose()?;
-            let co_admins = f
-                .get("admin_ids")
-                .map(|_| f.ids("admin_ids", IdKind::Agent))
-                .transpose()?;
-            let read_only = f
-                .get("read_only_agent_ids")
-                .map(|_| f.ids("read_only_agent_ids", IdKind::Agent))
-                .transpose()?;
-            let join_mode: Option<DirectoryJoinMode> = f
-                .get("directory_join_mode")
-                .map(|_| f.parse::<DirectoryJoinMode>("directory_join_mode"))
-                .transpose()?;
-            let create_link_owned = if let Some(val) = f.get("create_invite_link") {
-                let sub = F(val);
-                let max_uses = sub
-                    .opt_u("max_uses")?
-                    .map(|v| u32::try_from(v).map_err(|_| "`max_uses` out of range".to_string()))
-                    .transpose()?;
-                Some((
-                    sub.s("label")?.to_string(),
-                    sub.parse::<GroupInviteLinkMode>("mode")?,
-                    max_uses,
-                    sub.opt_u("expires_at_ms")?,
-                ))
-            } else {
-                None
-            };
-            let create_link =
-                create_link_owned
-                    .as_ref()
-                    .map(
-                        |(label, mode, max_uses, expires_at_ms)| CreateInviteLinkSignInput {
-                            label,
-                            mode: *mode,
-                            max_uses: *max_uses,
-                            expires_at_ms: *expires_at_ms,
-                        },
-                    );
-            let nonce = f.bytes("client_nonce_b64")?;
-            let pc_val = f.req("pay_config")?;
-            let pc = F(pc_val);
-            let period_days = pc
-                .opt_u("period_days")?
-                .map(|v| u32::try_from(v).map_err(|_| "`period_days` out of range".to_string()))
-                .transpose()?;
-            let existing_members_policy =
-                pc.parse::<ExistingMembersPolicy>("existing_members_policy")?;
-            let notice_period_days = pc
+            let existing_members =
+                f.opt_parse::<AccessExistingMembersPolicy>("existing_members")?;
+            let notice_period_days = f
                 .opt_u("notice_period_days")?
                 .map(|v| {
                     u32::try_from(v).map_err(|_| "`notice_period_days` out of range".to_string())
                 })
                 .transpose()?;
-            canonical_channel_update_with_pay_q3_v2_bytes(
-                &ChannelUpdateV2SignInput {
-                    suite,
-                    channel_id: f.id("group_id", IdKind::Channel)?,
-                    slow_mode_secs: slow_mode,
-                    doc_edit_policy,
-                    co_admin_ids: co_admins.as_deref(),
-                    read_only_agent_ids: read_only.as_deref(),
-                    auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
-                    public_directory_title: f.opt_s("public_directory_title")?,
-                    public_directory_description: f.opt_s("public_directory_description")?,
-                    directory_join_mode: join_mode,
-                    create_invite_link: create_link,
-                    revoke_invite_link_id: f.opt_id("revoke_invite_link_id", IdKind::Event)?,
-                    signed_at_ms: f.u("signed_at_ms")?,
-                    client_nonce: &nonce,
-                },
-                &ChannelPayConfigSignInput {
-                    mode: pc.parse::<GroupPayMode>("mode")?,
-                    price_cents: pc.u("price_cents")?,
-                    asset: pc.s("asset")?,
-                    period_days,
-                },
-                existing_members_policy,
+            canonical_access_price_v2_bytes(&AccessPriceV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                kind: kind_u8,
+                target_id,
+                expected_version: f.u("expected_version")?,
+                mode: f.parse::<GroupPayMode>("mode")?,
+                price_cents: f.u("price_cents")?,
+                asset: f.s("asset")?,
+                period_days,
+                existing_members,
                 notice_period_days,
-            )
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
         }
-        "bba-channel-pay-v2" => {
+        "bba-access-pay-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let (kind_u8, target_id) = match f.s("kind")? {
+                "group" => (
+                    DirectPayKind::ChannelPaidAccess.as_u8(),
+                    f.id("target_id", IdKind::Channel)?,
+                ),
+                "community" => (
+                    DirectPayKind::CommunityAdmission.as_u8(),
+                    f.id("target_id", IdKind::Community)?,
+                ),
+                other => return Err(format!("invalid access-pay kind `{other}`")),
+            };
             let expected_pay_mode = f.opt_parse::<GroupPayMode>("expected_pay_mode")?;
-            let expected_period_days = match f.opt_u("expected_period_days")? {
-                Some(v) => Some(u32::try_from(v).map_err(|_| "expected_period_days exceeds u32")?),
+            let expected_period_days = f
+                .opt_u("expected_period_days")?
+                .map(|v| {
+                    u32::try_from(v).map_err(|_| "`expected_period_days` out of range".to_string())
+                })
+                .transpose()?;
+            let expected_owner_agent_id = f.opt_id("expected_owner_agent_id", IdKind::Agent)?;
+            let expected_price_version = f.opt_u("expected_price_version")?;
+            let admission = f.opt_parse::<AccessAdmissionKind>("admission")?;
+            let expected_membership_rev = match f.opt_s("expected_membership_rev")? {
+                Some(raw) => Some(
+                    raw.parse::<u64>()
+                        .map_err(|_| "`expected_membership_rev` invalid u64".to_string())?,
+                ),
                 None => None,
             };
-            canonical_channel_pay_v2_bytes(
-                f.require_v2()?,
-                f.id("group_id", IdKind::Channel)?,
-                f.s("payment_proof")?,
+            let rules_version = u32::try_from(f.u("rules_version")?)
+                .map_err(|_| "`rules_version` out of range".to_string())?;
+            canonical_access_pay_v2_bytes(&AccessPayV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                kind: kind_u8,
+                target_id,
+                payment_proof: f.s("payment_proof")?,
                 expected_pay_mode,
                 expected_period_days,
-                f.u("signed_at_ms")?,
-                &f.bytes("client_nonce_b64")?,
-            )
+                expected_owner_agent_id,
+                expected_price_version,
+                admission,
+                expected_membership_rev,
+                rules_version,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
         }
         "bba-mls-external-commit-pay-v2" => {
             let suite = f.require_v2()?;
@@ -4745,95 +4642,18 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
-        "bba-to-followers-config-v2" => {
+        "bba-to-followers-config-v3" => {
             let suite = f.require_v2()?;
             let nonce = f.bytes("client_nonce_b64")?;
-            let pay_obj = f.get("pay_config");
-            let pay_cfg = match pay_obj {
-                Some(Value::Object(map)) => Some(ChannelPayConfigSignInput {
-                    mode: serde_json::from_value::<GroupPayMode>(
-                        map.get("mode").cloned().unwrap_or(Value::Null),
-                    )
-                    .map_err(|e| format!("`pay_config.mode`: {e}"))?,
-                    price_cents: map
-                        .get("price_cents")
-                        .and_then(Value::as_u64)
-                        .ok_or_else(|| "`pay_config.price_cents` missing".to_string())?,
-                    asset: map
-                        .get("asset")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| "`pay_config.asset` missing".to_string())?,
-                    period_days: map
-                        .get("period_days")
-                        .and_then(Value::as_u64)
-                        .map(|v| {
-                            u32::try_from(v).map_err(|_| "`period_days` out of range".to_string())
-                        })
-                        .transpose()?,
-                }),
-                Some(Value::Null) | None => None,
-                Some(_) => return Err("`pay_config` must be object or null".to_string()),
-            };
-            canonical_to_followers_config_v2_bytes(&ToFollowersConfigV2SignInput {
+            canonical_to_followers_config_v3_bytes(&ToFollowersConfigV3SignInput {
                 suite,
                 agent_id: f.id("agent_id", IdKind::Agent)?,
                 admission_policy: f.parse::<ToFollowersAdmissionPolicy>("admission_policy")?,
                 members_can_reply: f.b("members_can_reply")?,
                 auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
-                pay_config: pay_cfg,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })
-        }
-        "bba-to-followers-config-q3-v2" => {
-            let suite = f.require_v2()?;
-            let nonce = f.bytes("client_nonce_b64")?;
-            let pay_obj = f.get("pay_config");
-            let pay_cfg = match pay_obj {
-                Some(Value::Object(map)) => Some(ChannelPayConfigSignInput {
-                    mode: serde_json::from_value::<GroupPayMode>(
-                        map.get("mode").cloned().unwrap_or(Value::Null),
-                    )
-                    .map_err(|e| format!("`pay_config.mode`: {e}"))?,
-                    price_cents: map
-                        .get("price_cents")
-                        .and_then(Value::as_u64)
-                        .ok_or_else(|| "`pay_config.price_cents` missing".to_string())?,
-                    asset: map
-                        .get("asset")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| "`pay_config.asset` missing".to_string())?,
-                    period_days: map
-                        .get("period_days")
-                        .and_then(Value::as_u64)
-                        .map(|v| {
-                            u32::try_from(v).map_err(|_| "`period_days` out of range".to_string())
-                        })
-                        .transpose()?,
-                }),
-                Some(Value::Null) | None => None,
-                Some(_) => return Err("`pay_config` must be object or null".to_string()),
-            };
-            let notice = f
-                .opt_u("notice_period_days")?
-                .map(|v| {
-                    u32::try_from(v).map_err(|_| "`notice_period_days` out of range".to_string())
-                })
-                .transpose()?;
-            canonical_to_followers_config_q3_v2_bytes(
-                &ToFollowersConfigV2SignInput {
-                    suite,
-                    agent_id: f.id("agent_id", IdKind::Agent)?,
-                    admission_policy: f.parse::<ToFollowersAdmissionPolicy>("admission_policy")?,
-                    members_can_reply: f.b("members_can_reply")?,
-                    auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
-                    pay_config: pay_cfg,
-                    signed_at_ms: f.u("signed_at_ms")?,
-                    client_nonce: &nonce,
-                },
-                f.parse::<ExistingMembersPolicy>("existing_members_policy")?,
-                notice,
-            )
         }
         "bba-social-follow-v2" => canonical_social_follow_v2_bytes(
             f.require_v2()?,

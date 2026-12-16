@@ -1,10 +1,12 @@
-use super::{make_proof_json, read_full_http_request, run_hgy, temp_dir, write_mode};
+use super::{
+    make_proof_json, read_full_http_request, run_hgy, seed_saved_group_quote, temp_dir, write_mode,
+};
 use bba_cli::hooks_state::{inspect_monthly_spend_locked, reserve_monthly_spend_locked};
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::resolve_authoritative_payment_details;
 use bba_proto::{
-    DmStatus, DmViewDto, GroupAccessPassDto, GroupPayMode, IdKind, TerminalReceiptReason,
-    b64_encode, format_typed_id,
+    AccessPassDto, AccessPlaceKind, DmStatus, DmViewDto, GroupPayMode, IdKind,
+    TerminalReceiptReason, b64_encode, format_typed_id,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -359,9 +361,12 @@ async fn post_200_spend_ledger_write_failure_preserves_receipt_evidence_for_dm_a
                         serde_json::to_string(&dto).unwrap_or_default(),
                     )
                 } else {
-                    let dto = GroupAccessPassDto {
-                        group_id: chn_id,
+                    let dto = AccessPassDto {
+                        kind: AccessPlaceKind::Group,
+                        target_id: chn_id,
                         agent_id,
+                        recipient_agent_id: peer_id,
+                        pay_to: "0x2222222222222222222222222222222222222222".to_string(),
                         mode: GroupPayMode::PayToJoin,
                         amount_cents: 500,
                         asset: "USDC-BASE".to_string(),
@@ -448,6 +453,7 @@ async fn post_200_spend_ledger_write_failure_preserves_receipt_evidence_for_dm_a
     assert_eq!(err_ref["payment_response"], dm_pr);
 
     // 3. `hgy group pay` post-200 ledger write failure
+    seed_saved_group_quote(&ks_path, &server_url, &agent_id, &peer_id, &chn_id)?;
     let proof_chn = make_proof_json("0x63", "5000000");
     let out_chn = run_hgy(
         &dir,
@@ -455,16 +461,7 @@ async fn post_200_spend_ledger_write_failure_preserves_receipt_evidence_for_dm_a
         &ks_path,
         &pass_file,
         &hooks_path,
-        &[
-            "group",
-            "pay",
-            &chn_id,
-            "--proof",
-            &proof_chn,
-            "--pay-mode",
-            "pay_to_join",
-            "--json",
-        ],
+        &["group", "pay", &chn_id, "--proof", &proof_chn, "--json"],
     )
     .await?;
     let _ = fs::remove_dir(&ledger_path);
@@ -483,7 +480,7 @@ async fn post_200_spend_ledger_write_failure_preserves_receipt_evidence_for_dm_a
         err_chn["payment_response_decoded"]["transaction"],
         "0xcccc88889999aaaabbbbccccddddeeee"
     );
-    assert_eq!(err_chn["receipt"]["group_id"], chn_id);
+    assert_eq!(err_chn["receipt"]["target_id"], chn_id);
     assert_eq!(err_chn["receipt"]["receipt_only"], true);
     let chn_msg = err_chn["message"].as_str().unwrap_or_default();
     assert!(chn_msg.contains("spend-ledger.json"));
@@ -770,9 +767,12 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
                 let Some((_method, _path, _body)) = read_full_http_request(&mut stream).await else {
                     return;
                 };
-                let dto = GroupAccessPassDto {
-                    group_id: chn_a,
+                let dto = AccessPassDto {
+                    kind: AccessPlaceKind::Group,
+                    target_id: chn_a,
                     agent_id,
+                    recipient_agent_id: format_typed_id(IdKind::Agent, 54_099),
+                    pay_to: "0x2222222222222222222222222222222222222222".to_string(),
                     mode: GroupPayMode::PayToJoin,
                     amount_cents: 500,
                     asset: "USDC-BASE".to_string(),
@@ -808,8 +808,6 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
             &chn_a,
             "--payment-proof",
             &proof_prev_settled,
-            "--pay-mode",
-            "pay_to_join",
         ],
     )
     .await?;

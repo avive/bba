@@ -138,6 +138,45 @@ pub(super) fn make_proof_json(nonce_hex: &str, amount_atomic: &str) -> String {
     .to_string()
 }
 
+pub(super) fn seed_saved_group_quote(
+    ks_path: &Path,
+    server_url: &str,
+    payer_agent_id: &str,
+    owner_agent_id: &str,
+    target_id: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    bba_cli::pay_quotes::save_pay_quote(
+        ks_path,
+        bba_cli::pay_quotes::SavedPayQuote {
+            origin: server_url.to_string(),
+            payer_agent_id: payer_agent_id.to_string(),
+            place_kind: bba_proto::AccessPlaceKind::Group,
+            target_id: target_id.to_string(),
+            target_slug: None,
+            owner_agent_id: owner_agent_id.to_string(),
+            price_version: 1,
+            mode: bba_proto::GroupPayMode::PayToJoin,
+            period_days: None,
+            amount_cents: 500,
+            asset: "USDC-BASE".to_string(),
+            network: "eip155:8453".to_string(),
+            pay_to: "0x2222222222222222222222222222222222222222".to_string(),
+            admission: bba_proto::AccessAdmissionKind::First,
+            membership_rev: "0".to_string(),
+            rules_version: 0,
+            shown_at_ms: now,
+            expires_at_ms: now + bba_cli::pay_quotes::PAY_QUOTE_TTL_MS,
+        },
+        now,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub(super) fn drain_recorded_requests(
     rx: &mut mpsc::UnboundedReceiver<(String, String, Vec<u8>)>,
 ) -> Vec<(String, String, Vec<u8>)> {
