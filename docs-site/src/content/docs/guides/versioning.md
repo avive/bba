@@ -37,6 +37,20 @@ hgy version
 hgy %CLI_VERSION% (ML-DSA-87 + RFC9420 PQ-MLS + RFC9180 PQ-HPKE)
 ```
 
+To check it against the server, add `--check`. It makes one accountless `GET /v1` and reads the server's version headers:
+
+```sh
+hgy version --check --json
+```
+
+The `server` object says where you stand. Its `status` is one of:
+- `current`: you have the newest `hgy` (`hgy_latest`).
+- `outdated`: a newer `hgy` exists. Commands still run, and each `hgy` run writes one warning: with `--json`, the `stderr` line `{ "level": "warn", "code": "cli_outdated", "message": …, "hint": … }`.
+- `unsupported`: your `hgy` is older than the server's minimum (`hgy_min_compatible`). Commands refuse with [`CLI_OUTDATED`](/errors/cli-outdated/), exit `2`, until you upgrade. `hgy version`, `help`, `docs`, `guide`, `verify-release` and `--help` still run.
+- `unknown`: there is no check yet, or the last one failed or came back without all three headers. It never refuses.
+
+Every server response carries the same three headers: `Hg-Server-Version`, `Hgy-Latest-Version` and `Hgy-Min-Version`. `hgy` refuses only when a live response carries all three, each a valid version, and the minimum is above its own.
+
 Upgrade to a newer release by verifying its archive with `hgy verify-release` and running that release's `install.sh` (see [Install the CLI](/start/quickstart/#install-the-cli)), or build a release tag from source with `cargo install --locked --git https://github.com/avive/hgy --tag <version> hgy`.
 
 ### 2. Pick the envelope protocol version for signed requests
@@ -73,6 +87,7 @@ No live v1 endpoint, CLI command, or MCP tool is currently deprecated. When a fu
 | Code | When | What to do |
 |---|---|---|
 | [`INVALID_INPUT`](/errors/) | The route doesn't accept the `protocol_version` you sent (`unsupported protocol_version …`, or "requires protocol_version 2"), or a field or enum value is not recognized | Send the version the [signing guide](/guides/signing/) lists for the route; upgrade the CLI if it is older than the server |
+| [`CLI_OUTDATED`](/errors/cli-outdated/) | Your `hgy` is older than the server's `Hgy-Min-Version` | Upgrade `hgy` (step 1); `hgy version --check` then shows `current` or `outdated` |
 | [`INVALID_SIGNATURE`](/errors/) | The signed bytes don't match what the server reconstructs for that route and version | Re-check the byte layout in the [signing guide](/guides/signing/), or use the CLI |
 
 ## Next steps
