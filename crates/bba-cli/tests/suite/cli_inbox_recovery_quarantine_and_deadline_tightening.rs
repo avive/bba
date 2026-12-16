@@ -11,8 +11,8 @@
 
 use bba_cli::hooks_state::{
     WatchDlqEntry, WatchDlqEntryKind, append_watch_dlq_entry,
-    callback_failure_retain_deadlines_for_item_at_server_time,
-    claim_watch_dlq_batch_at, prune_expired_watch_dlq_recovery_entries_at,
+    callback_failure_retain_deadlines_for_item_at_server_time, claim_watch_dlq_batch_at,
+    prune_expired_watch_dlq_recovery_entries_at,
 };
 use bba_cli::inbox_recovery::{
     INBOX_RECOVERY_TTL_MS, InboxRecoveryContext, MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS,
@@ -23,9 +23,7 @@ use bba_cli::inbox_recovery::{
     tighten_existing_recovered_inbox_deadlines_cached, tighten_existing_recovered_mls_deadlines,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
-use bba_cli::mls_state::{
-    acquire_mls_state_lock, load_or_init_mls_state,
-};
+use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state};
 use bba_crypto::{
     ExpectedMlsDeviceIdentity, HpkePublicKey, MlsAgentClient, PqHpkeBox, RootIdentity,
     WelcomeJoinOutcome, seal_dm_request,
@@ -33,7 +31,7 @@ use bba_crypto::{
 use bba_proto::{
     ApiErrorBody, CipherSuiteId, DEFAULT_RELAY_RETENTION_MS, DmListResponseDto, DmStatus,
     DmViewDto, EncryptedGroupMessageViewDto, ErrorCode, IdKind, InboxRetentionTier,
-    MlsAppPayloadV1, SealedInboxItemDto, b64_encode, encode_mls_app_payload_v1, format_typed_id,
+    MlsAppPayloadV2, SealedInboxItemDto, b64_encode, encode_mls_app_payload_v2, format_typed_id,
     parse_typed_id,
 };
 use std::collections::BTreeMap;
@@ -363,7 +361,7 @@ async fn timed_out_post_decrypt_hook_and_unsupported_version_retain_recovery_for
     };
 
     let mls_secret = "BURNED_INBOX_MLS_RECOVERED_AFTER_HOOK_FIX";
-    let mls_payload = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+    let mls_payload = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
         body: mls_secret.to_string(),
         reply_to: None,
         quote: None,
@@ -647,7 +645,7 @@ async fn timed_out_post_decrypt_hook_and_unsupported_version_retain_recovery_for
     let msg_normal_id = format_typed_id(IdKind::Event, 92_001);
     let msg_future_id = format_typed_id(IdKind::Event, 92_002);
     let direct_secret = "BURNED_DIRECT_MLS_RECOVERED_AFTER_HOOK_FIX";
-    let direct_payload = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+    let direct_payload = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
         body: direct_secret.to_string(),
         reply_to: None,
         quote: None,
@@ -728,8 +726,7 @@ async fn timed_out_post_decrypt_hook_and_unsupported_version_retain_recovery_for
         !dm_timeout_stdout.contains(direct_secret),
         "timed-out hook on direct dm read must not leak plaintext:\n{dm_timeout_stdout}"
     );
-    let pf_after_timeout =
-        preflight_mls_recovery(&rec_ctx_dm, &chn_id, None, None, true, false)?;
+    let pf_after_timeout = preflight_mls_recovery(&rec_ctx_dm, &chn_id, None, None, true, false)?;
     assert_eq!(
         pf_after_timeout.recovered_for_channel.len(),
         2,
@@ -809,26 +806,26 @@ async fn inspection_persists_shorter_duplicate_expiry_and_flag_without_resurrect
     bob_ks.agent_id = Some(bob_id.clone());
     bob_ks.device_id = Some(bob_dev.clone());
 
-    let make_opaque_mls = |event_id: &str,
-                           created_at_ms: u64,
-                           expires_at_ms: u64,
-                           burned_on_read: Option<bool>| SealedInboxItemDto {
-        event_id: event_id.to_string(),
-        lane: "dm".to_string(),
-        silent: false,
-        created_at_ms,
-        expires_at_ms,
-        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
-        encapsulated_key_b64: String::new(),
-        ciphertext_b64: b64_encode(b"opaque-mls-ciphertext-placeholder"),
-        device_seals: Vec::new(),
-        envelope_kind: Some("mls_group".to_string()),
-        context_id: Some(chn_id.clone()),
-        dm_initiator_agent_id: None,
-        dm_recipient_agent_id: None,
-        burned_on_read,
-        disappearing: None,
-    };
+    let make_opaque_mls =
+        |event_id: &str, created_at_ms: u64, expires_at_ms: u64, burned_on_read: Option<bool>| {
+            SealedInboxItemDto {
+                event_id: event_id.to_string(),
+                lane: "dm".to_string(),
+                silent: false,
+                created_at_ms,
+                expires_at_ms,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                encapsulated_key_b64: String::new(),
+                ciphertext_b64: b64_encode(b"opaque-mls-ciphertext-placeholder"),
+                device_seals: Vec::new(),
+                envelope_kind: Some("mls_group".to_string()),
+                context_id: Some(chn_id.clone()),
+                dm_initiator_agent_id: None,
+                dm_recipient_agent_id: None,
+                burned_on_read,
+                disappearing: None,
+            }
+        };
 
     // Bind listener & save keystore BEFORE starting the short 2.2 s timer so phase 1 inspection
     // runs well before the short deadline elapses.
@@ -925,7 +922,11 @@ async fn inspection_persists_shorter_duplicate_expiry_and_flag_without_resurrect
         ..rec_ctx
     };
     let on_disk = load_recovered_inbox_items_for_lane(&check_ctx, "dm", None)?;
-    assert_eq!(on_disk.len(), 2, "opaque JSON inspection must keep both entries until expiry");
+    assert_eq!(
+        on_disk.len(),
+        2,
+        "opaque JSON inspection must keep both entries until expiry"
+    );
     for entry in &on_disk {
         assert_eq!(
             entry.saved_at_ms, base_now,
@@ -1030,7 +1031,11 @@ async fn inspection_persists_shorter_duplicate_expiry_and_flag_without_resurrect
     )?;
     assert_eq!(tightened, 1, "only the still-retained inbox row may update");
     let after_tighten = load_recovered_inbox_items_for_lane(&later_ctx, "dm", None)?;
-    assert_eq!(after_tighten.len(), 1, "drained row MUST NOT be resurrected");
+    assert_eq!(
+        after_tighten.len(),
+        1,
+        "drained row MUST NOT be resurrected"
+    );
     assert_eq!(after_tighten[0].item.event_id, kept_id);
     assert_eq!(after_tighten[0].saved_at_ms, unit_now);
     assert_eq!(after_tighten[0].item.expires_at_ms, unit_now + 60_000);
@@ -1068,7 +1073,10 @@ async fn inspection_persists_shorter_duplicate_expiry_and_flag_without_resurrect
     };
     save_suppressed_mls_messages(
         &unit_ctx,
-        &[make_mls_entry(&mls_kept_id), make_mls_entry(&mls_drained_id)],
+        &[
+            make_mls_entry(&mls_kept_id),
+            make_mls_entry(&mls_drained_id),
+        ],
     )?;
     assert_eq!(
         drain_recovered_mls_messages(&unit_ctx, std::slice::from_ref(&mls_drained_id))?,
@@ -1077,7 +1085,12 @@ async fn inspection_persists_shorter_duplicate_expiry_and_flag_without_resurrect
     let tightened_mls = tighten_existing_recovered_mls_deadlines(
         &later_ctx,
         &[
-            (mls_kept_id.clone(), unit_now + 45_000, Some(45_000), Some(45_000)),
+            (
+                mls_kept_id.clone(),
+                unit_now + 45_000,
+                Some(45_000),
+                Some(45_000),
+            ),
             (
                 mls_drained_id.clone(),
                 unit_now + 45_000,
@@ -1086,7 +1099,10 @@ async fn inspection_persists_shorter_duplicate_expiry_and_flag_without_resurrect
             ),
         ],
     )?;
-    assert_eq!(tightened_mls, 1, "only the still-retained MLS row may update");
+    assert_eq!(
+        tightened_mls, 1,
+        "only the still-retained MLS row may update"
+    );
     let pf_mls = preflight_mls_recovery(&later_ctx, &chn_id, None, None, true, false)?;
     assert_eq!(pf_mls.recovered_for_channel.len(), 1);
     assert_eq!(pf_mls.recovered_for_channel[0].wire.msg_id, mls_kept_id);
@@ -1313,10 +1329,15 @@ async fn watch_dlq_callback_failure_clamps_disappearing_and_prunes_on_start_and_
         .expect("burned CallbackFailure must carry retain_until_ms");
     assert!(
         burned_deadline >= now.saturating_add(INBOX_RECOVERY_TTL_MS)
-            && burned_deadline <= burned_row.failed_at_ms.saturating_add(INBOX_RECOVERY_TTL_MS),
+            && burned_deadline
+                <= burned_row
+                    .failed_at_ms
+                    .saturating_add(INBOX_RECOVERY_TTL_MS),
         "burned CallbackFailure deadline must stay anchored to enqueue/failure + 15 min without extending: deadline={burned_deadline} start={} failed_at={}",
         now.saturating_add(INBOX_RECOVERY_TTL_MS),
-        burned_row.failed_at_ms.saturating_add(INBOX_RECOVERY_TTL_MS)
+        burned_row
+            .failed_at_ms
+            .saturating_add(INBOX_RECOVERY_TTL_MS)
     );
     assert_eq!(
         timed_row.retain_until_ms,
@@ -1338,8 +1359,7 @@ async fn watch_dlq_callback_failure_clamps_disappearing_and_prunes_on_start_and_
         .failed_at_ms
         .saturating_add(INBOX_RECOVERY_TTL_MS)
         .saturating_add(60_000);
-    let claim_far =
-        claim_watch_dlq_batch_at(&clock_dlq, &base_url, &bob_id, &bob_dev, far_future)?;
+    let claim_far = claim_watch_dlq_batch_at(&clock_dlq, &base_url, &bob_id, &bob_dev, far_future)?;
     assert_eq!(
         claim_far.pruned_expired_callback_failures, 2,
         "after 15 min both burned and timed CallbackFailure rows must be pruned"
@@ -1845,7 +1865,10 @@ async fn watch_deliver_once_after_processing_delay_and_no_expired_redisplay()
     assert_eq!(replay_expired.status.code(), Some(0));
     let replay_val: serde_json::Value = serde_json::from_slice(&replay_expired.stdout)?;
     assert_eq!(replay_val["replayed"].as_u64(), Some(0));
-    assert_eq!(replay_val["pruned_expired_callback_failures"].as_u64(), Some(1));
+    assert_eq!(
+        replay_val["pruned_expired_callback_failures"].as_u64(),
+        Some(1)
+    );
     assert!(
         !fs::read_to_string(&cb_log)?.contains("EXPIRED_DLQ_MUST_NOT_REPLAY"),
         "expired DLQ row MUST NOT be replayed after deadline"
@@ -2229,7 +2252,11 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
     save_suppressed_inbox_items_with_cursors(
         &rec_ctx,
         &[
-            (make_mls_env(&evt_default_id, long_exp), "muted_dm".to_string(), Vec::new()),
+            (
+                make_mls_env(&evt_default_id, long_exp),
+                "muted_dm".to_string(),
+                Vec::new(),
+            ),
             (
                 make_mls_env(&evt_cursor_id, long_exp),
                 "muted_dm".to_string(),
@@ -2237,7 +2264,7 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
             ),
         ],
     )?;
-    let direct_payload = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+    let direct_payload = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
         body: "DIRECT_UNMUTED_SHORTENED_SECRET".to_string(),
         reply_to: None,
         quote: None,
@@ -2326,8 +2353,7 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
     assert_eq!(pf_mls_mid.recovered_for_channel.len(), 1);
     assert_eq!(pf_mls_mid.recovered_for_channel[0].saved_at_ms, base_now);
     assert_eq!(
-        pf_mls_mid.recovered_for_channel[0].wire.expires_at_ms,
-        short_exp,
+        pf_mls_mid.recovered_for_channel[0].wire.expires_at_ms, short_exp,
         "default unmuted dm read must tighten stored direct MLS expiry"
     );
 
@@ -2503,23 +2529,24 @@ fn tightening_long_lived_expiry_promotes_irreplaceable_and_survives_tier0_fill()
     let t0 = 1_800_000_000_000u64;
     let long_ttl_ms = 48 * 3_600_000u64;
 
-    let make_item = |seq: u64, expires_at_ms: u64, burned_on_read: Option<bool>| SealedInboxItemDto {
-        event_id: format_typed_id(IdKind::Event, 97_000 + seq),
-        lane: "dm".to_string(),
-        silent: false,
-        created_at_ms: t0,
-        expires_at_ms,
-        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
-        encapsulated_key_b64: String::new(),
-        ciphertext_b64: format!("payload-{seq}"),
-        device_seals: Vec::new(),
-        envelope_kind: Some("mls_group".to_string()),
-        context_id: Some(format_typed_id(IdKind::Channel, 97_001)),
-        dm_initiator_agent_id: None,
-        dm_recipient_agent_id: None,
-        burned_on_read,
-        disappearing: None,
-    };
+    let make_item =
+        |seq: u64, expires_at_ms: u64, burned_on_read: Option<bool>| SealedInboxItemDto {
+            event_id: format_typed_id(IdKind::Event, 97_000 + seq),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: t0,
+            expires_at_ms,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: format!("payload-{seq}"),
+            device_seals: Vec::new(),
+            envelope_kind: Some("mls_group".to_string()),
+            context_id: Some(format_typed_id(IdKind::Channel, 97_001)),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read,
+            disappearing: None,
+        };
 
     // 1. Save a long-lived ordinary item (`+48h`) and a second long-lived item that will later
     //    be upgraded to `burned_on_read = Some(true)`. Both start as refetchable Tier-0 entries.
@@ -2588,7 +2615,8 @@ fn tightening_long_lived_expiry_promotes_irreplaceable_and_survives_tier0_fill()
         now_ms: t_fill,
         ..ctx_save
     };
-    let ordinary_batch: Vec<(SealedInboxItemDto, String)> = (0..MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS)
+    let ordinary_batch: Vec<(SealedInboxItemDto, String)> = (0
+        ..MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS)
         .map(|i| {
             (
                 make_item(100 + i as u64, t_fill + long_ttl_ms, Some(false)),

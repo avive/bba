@@ -1,0 +1,1254 @@
+//! Focused unit and mock-HTTP E2E tests for `docs/design/05-groups-private-communities-and-fees.md`
+//! §4.3 (device-wide dual-store budget ledger and single unified crash-safe group/DM decrypt step):
+//! - Two concurrent readers never reserve more than the device's 24 MiB kept cap or 12 MiB muted
+//!   cap; excess readers receive `NoSpace` (`retention_full`) without fetching any server page.
+//! - A dead-PID or expired-lease (`10m`) reservation is dropped by the next reader after recounting
+//!   from local files; a deleted or corrupted `.budget` ledger is rebuilt cleanly.
+//! - Set-aside future-epoch messages hold `oldest_set_aside_msg_id` until their commit arrives;
+//!   expired set-aside ciphertexts report `expired_undecrypted` with zero text.
+//! - Malformed messages (unparseable/unpadded payload or corrupt MLS ciphertext) drop immediately,
+//!   report `malformed` by `msg_id` with zero text/ciphertext, and do not hold position.
+//! - `[post_decrypt]` verdict quarantine prints only the notice and is not kept; a failing
+//!   `[post_decrypt]` hook leaves the message set aside (`hook_deferred`) and prints after repair.
+//! - Broken stdout pipe skips Step 4 so kept burn-on-read timer plaintexts remain persisted and
+//!   print first on the next read.
+//! - Failed Step 1 write (`0o500` dir after preflight) decrypts and prints fetched messages in
+//!   memory (including muted ones marked `filtered`), saves nothing (ratchet untouched), exits
+//!   non-zero, and the next read after restoring permissions decrypts later messages cleanly.
+
+use bba_cli::inbox_recovery::{
+    MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES, MAX_INBOX_RECOVERY_TIER1_BYTES_PER_SOURCE,
+};
+use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use bba_cli::mls_read_budget::{
+    BUDGET_LEASE_MS, BudgetReserveOutcome, BudgetReserveRequest, DeviceStoreUsageSnapshot,
+    GroupStoreUsage, budget_ledger_path, read_budget_ledger_for_inspection,
+    reserve_group_read_budget_with_liveness, settle_group_read_budget,
+};
+use bba_cli::mls_state::{
+    MAX_PENDING_UNDECRYPTED_TOTAL_BYTES, SERVER_MAX_MESSAGES_PAGE_BYTES,
+    WORST_CASE_PENDING_MSG_JSON_BYTES, acquire_mls_state_lock, load_or_init_mls_state,
+    save_mls_state_locked,
+};
+use bba_crypto::personal_state::{PersonalStateDeviceKey, seal_multi_device_personal_state};
+use bba_crypto::{
+    ExpectedMlsDeviceIdentity, MlsAgentClient, MlsCommitExtV2SignInput, RootIdentity,
+    WelcomeJoinOutcome, canonical_mls_commit_ext_v2_bytes, mls_group_info_bundle_digest_sha384,
+};
+use bba_proto::{
+    AgentDeviceKeysDto, ApiErrorBody, CipherSuiteId, EncryptedGroupMessageViewDto, ErrorCode,
+    IdKind, MlsAppPayloadV2, MlsCommitViewDto, MutedKeywordEntry, PersonalMutesStateV1,
+    PersonalStateViewDto, PublicDeviceKeyDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
+    format_typed_id,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
+
+fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "hgy-mls-unified-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    }
+    fs::canonicalize(&dir)
+}
+
+fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
+    fs::write(path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn hgy_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_hgy"))
+}
+
+#[test]
+fn budget_ledger_enforces_device_caps_drops_stale_leases_and_rebuilds_lost_ledger() {
+    let dir = temp_dir("budget-ledger").expect("temp dir");
+    let mls_path = dir.join("mls-state.enc");
+    let base_now = 1_780_000_000_000u64;
+    let empty_snap = DeviceStoreUsageSnapshot::default();
+    let all_alive = |_pid: u32| true;
+
+    // 1. Multiple concurrent group readers never reserve more than 24 MiB kept device-wide:
+    //    7 full-page reservations (7 * 3.25 MiB = 22.75 MiB) fit; the 8th gets only remaining
+    //    1.25 MiB (3 * 384 KiB = 1,179,648 B); the 9th gets NoSpace!
+    let mut handles = Vec::new();
+    let mut total_kept_reserved = 0usize;
+    for i in 0..9usize {
+        let grp = format_typed_id(IdKind::Channel, 100 + i as u64);
+        let req = BudgetReserveRequest {
+            group_id: &grp,
+            requested_limit: 50,
+            topic_filtered: false,
+            reserve_muted: false,
+            now_ms: base_now,
+            pid: 5000 + i as u32,
+            lease_ms: BUDGET_LEASE_MS,
+        };
+        match reserve_group_read_budget_with_liveness(&mls_path, &req, &empty_snap, &all_alive)
+            .expect("reserve")
+        {
+            BudgetReserveOutcome::Reserved(h) => {
+                total_kept_reserved += h.kept_reserved_bytes;
+                assert!(
+                    total_kept_reserved <= MAX_PENDING_UNDECRYPTED_TOTAL_BYTES,
+                    "device kept reservation exceeded 24 MiB: {total_kept_reserved}"
+                );
+                handles.push(h);
+            }
+            BudgetReserveOutcome::NoSpace { reason, .. } => {
+                assert_eq!(reason, "kept_store_full");
+                assert_eq!(i, 8, "expected 9th reader to hit 24 MiB cap");
+            }
+        }
+    }
+    assert_eq!(handles.len(), 8);
+    assert_eq!(
+        handles[0].kept_reserved_bytes,
+        SERVER_MAX_MESSAGES_PAGE_BYTES
+    );
+    assert_eq!(handles[7].allowed_msgs, 3);
+    assert_eq!(
+        handles[7].kept_reserved_bytes,
+        3 * WORST_CASE_PENDING_MSG_JSON_BYTES
+    );
+
+    // 2. Dead PID: mark PID 5000 dead -> next reader drops its 3.25 MiB reservation and succeeds!
+    let grp_new = format_typed_id(IdKind::Channel, 900);
+    let pid_5000_dead = |pid: u32| pid != 5000;
+    let req_reclaim = BudgetReserveRequest {
+        group_id: &grp_new,
+        requested_limit: 50,
+        topic_filtered: false,
+        reserve_muted: false,
+        now_ms: base_now + 1_000,
+        pid: 6001,
+        lease_ms: BUDGET_LEASE_MS,
+    };
+    let reclaimed = reserve_group_read_budget_with_liveness(
+        &mls_path,
+        &req_reclaim,
+        &empty_snap,
+        &pid_5000_dead,
+    )
+    .expect("reclaim dead pid");
+    let BudgetReserveOutcome::Reserved(h_reclaimed) = reclaimed else {
+        panic!("expected dead-PID reservation to be reclaimed");
+    };
+    assert_eq!(h_reclaimed.dropped_stale_reservations, 1);
+    assert_eq!(
+        h_reclaimed.kept_reserved_bytes,
+        SERVER_MAX_MESSAGES_PAGE_BYTES
+    );
+
+    // 3. Expired lease (> 10 minutes): all older reservations drop cleanly!
+    let grp_after_lease = format_typed_id(IdKind::Channel, 901);
+    let req_after_lease = BudgetReserveRequest {
+        group_id: &grp_after_lease,
+        requested_limit: 50,
+        topic_filtered: false,
+        reserve_muted: false,
+        now_ms: base_now + BUDGET_LEASE_MS + 5_000,
+        pid: 6002,
+        lease_ms: BUDGET_LEASE_MS,
+    };
+    let after_lease = reserve_group_read_budget_with_liveness(
+        &mls_path,
+        &req_after_lease,
+        &empty_snap,
+        &all_alive,
+    )
+    .expect("after lease");
+    let BudgetReserveOutcome::Reserved(h_lease) = after_lease else {
+        panic!("expected expired leases to drop");
+    };
+    assert_eq!(h_lease.dropped_stale_reservations, 8);
+    settle_group_read_budget(
+        &mls_path,
+        &h_lease,
+        &empty_snap,
+        base_now + BUDGET_LEASE_MS + 6_000,
+    )
+    .expect("settle");
+
+    // 4. Muted store device cap (12 MiB across concurrent readers with `reserve_muted: true`):
+    //    Each source caps at 2 MiB -> 5 * 384 KiB = 1.875 MiB; 6 sources take 11.25 MiB;
+    //    7th takes remaining 768 KiB (2 msgs); 8th gets NoSpace (`muted_store_full`)!
+    let mut muted_total = 0usize;
+    let mut muted_handles = Vec::new();
+    for i in 0..8usize {
+        let grp = format_typed_id(IdKind::Channel, 200 + i as u64);
+        let req = BudgetReserveRequest {
+            group_id: &grp,
+            requested_limit: 50,
+            topic_filtered: false,
+            reserve_muted: true,
+            now_ms: base_now + BUDGET_LEASE_MS + 10_000,
+            pid: 7000 + i as u32,
+            lease_ms: BUDGET_LEASE_MS,
+        };
+        match reserve_group_read_budget_with_liveness(&mls_path, &req, &empty_snap, &all_alive)
+            .expect("reserve muted")
+        {
+            BudgetReserveOutcome::Reserved(h) => {
+                assert!(h.muted_reserved_bytes <= MAX_INBOX_RECOVERY_TIER1_BYTES_PER_SOURCE);
+                muted_total += h.muted_reserved_bytes;
+                assert!(
+                    muted_total <= MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES,
+                    "device muted reservation exceeded 12 MiB: {muted_total}"
+                );
+                muted_handles.push(h);
+            }
+            BudgetReserveOutcome::NoSpace { reason, .. } => {
+                assert_eq!(reason, "muted_store_full");
+                assert_eq!(i, 7);
+            }
+        }
+    }
+    assert_eq!(muted_handles.len(), 7);
+    assert_eq!(muted_handles[6].allowed_msgs, 2);
+
+    // 5. Corrupt/lost `.budget` ledger is rebuilt cleanly from the live usage snapshot.
+    let ledger_file = budget_ledger_path(&mls_path);
+    fs::write(&ledger_file, b"{not valid json").expect("corrupt ledger");
+    let mut snap_with_usage = DeviceStoreUsageSnapshot::default();
+    let grp_busy = format_typed_id(IdKind::Channel, 300);
+    snap_with_usage.groups.insert(
+        grp_busy.clone(),
+        GroupStoreUsage {
+            kept_msgs: 2,
+            kept_bytes: 512 * 1024,
+            muted_msgs: 1,
+            muted_bytes: 256 * 1024,
+        },
+    );
+    let req_rebuild = BudgetReserveRequest {
+        group_id: &grp_busy,
+        requested_limit: 10,
+        topic_filtered: false,
+        reserve_muted: true,
+        now_ms: base_now + BUDGET_LEASE_MS + 20_000,
+        pid: 8001,
+        lease_ms: BUDGET_LEASE_MS,
+    };
+    let rebuilt = reserve_group_read_budget_with_liveness(
+        &mls_path,
+        &req_rebuild,
+        &snap_with_usage,
+        &all_alive,
+    )
+    .expect("rebuild corrupt ledger");
+    let BudgetReserveOutcome::Reserved(h_rebuilt) = rebuilt else {
+        panic!("expected rebuilt reservation");
+    };
+    assert!(h_rebuilt.rebuilt_ledger);
+    let inspected = read_budget_ledger_for_inspection(&mls_path).expect("ledger readable");
+    assert_eq!(
+        inspected.groups.get(&grp_busy),
+        snap_with_usage.groups.get(&grp_busy)
+    );
+    assert_eq!(inspected.reservations.len(), 1);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+struct MockGroupState {
+    messages_to_serve: Vec<EncryptedGroupMessageViewDto>,
+    commits_to_serve: Vec<MlsCommitViewDto>,
+    commits_503: bool,
+    messages_get_count: Arc<AtomicUsize>,
+    consume_messages_once: bool,
+    mutes_slot_json: Option<Value>,
+    chmod_dir_on_messages_get: Option<PathBuf>,
+    alice_device_keys_json: Value,
+}
+
+type MockUpdateFn = Box<dyn FnOnce(&mut MockGroupState) + Send>;
+
+async fn update_mock(
+    tx: &mpsc::Sender<MockUpdateFn>,
+    f: impl FnOnce(&mut MockGroupState) + Send + 'static,
+) {
+    let (ack_tx, ack_rx) = oneshot::channel();
+    let _ = tx
+        .send(Box::new(move |state| {
+            f(state);
+            let _ = ack_tx.send(());
+        }))
+        .await;
+    let _ = ack_rx.await;
+}
+
+async fn start_mock_group_server(
+    mut state: MockGroupState,
+    channel_id: String,
+    alice_agent_id: String,
+) -> std::io::Result<(
+    String,
+    mpsc::Sender<MockUpdateFn>,
+    oneshot::Sender<()>,
+    JoinSet<()>,
+)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let base_url = format!("http://127.0.0.1:{}", addr.port());
+    let (tx, mut rx) = oneshot::channel::<()>();
+    let (upd_tx, mut upd_rx) = mpsc::channel::<MockUpdateFn>(16);
+
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        loop {
+            tokio::select! {
+                _ = &mut rx => break,
+                Some(apply) = upd_rx.recv() => {
+                    apply(&mut state);
+                }
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else { break; };
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let mut content_len = 0usize;
+                    loop {
+                        let mut h = String::new();
+                        if reader.read_line(&mut h).await.unwrap_or(0) == 0 {
+                            break;
+                        }
+                        if h == "\r\n" || h == "\n" {
+                            break;
+                        }
+                        if let Some((k, v)) = h.split_once(':')
+                            && k.eq_ignore_ascii_case("content-length")
+                        {
+                            content_len = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    if content_len > 0 {
+                        let mut body = vec![0u8; content_len];
+                        let _ = tokio::io::AsyncReadExt::read_exact(&mut reader, &mut body).await;
+                    }
+                    let parts: Vec<&str> = req_line.split_whitespace().collect();
+                    let method = parts.first().copied().unwrap_or("GET");
+                    let path = parts.get(1).copied().unwrap_or("/");
+                    let path_no_q = path.split('?').next().unwrap_or(path);
+
+                    let (status, status_text, body_bytes): (u16, &str, Vec<u8>) =
+                        if method == "GET" && path_no_q == "/v1/state/mutes" {
+                            if let Some(ref slot) = state.mutes_slot_json {
+                                (200, "OK", serde_json::to_vec(slot).unwrap_or_default())
+                            } else {
+                                let err =
+                                    ApiErrorBody::new(ErrorCode::NotFound, "mutes slot not set");
+                                (404, "Not Found", serde_json::to_vec(&err).unwrap_or_default())
+                            }
+                        } else if method == "GET" && path_no_q == "/v1/mls/key-packages/mine" {
+                            (
+                                200,
+                                "OK",
+                                serde_json::to_vec(&json!({
+                                    "available_single_use": 10,
+                                    "has_last_resort": true
+                                }))
+                                .unwrap_or_default(),
+                            )
+                        } else if method == "GET" && path_no_q == "/v1/mls/welcomes" {
+                            (200, "OK", b"[]".to_vec())
+                        } else if method == "GET"
+                            && path_no_q == format!("/v1/agents/{alice_agent_id}/keys")
+                        {
+                            (
+                                200,
+                                "OK",
+                                serde_json::to_vec(&state.alice_device_keys_json)
+                                    .unwrap_or_default(),
+                            )
+                        } else if method == "GET"
+                            && path_no_q == format!("/v1/groups/{channel_id}/messages")
+                        {
+                            state.messages_get_count.fetch_add(1, Ordering::SeqCst);
+                            if let Some(ref dir_to_lock) = state.chmod_dir_on_messages_get {
+                                #[cfg(unix)]
+                                {
+                                    use std::os::unix::fs::PermissionsExt as _;
+                                    let _ = fs::set_permissions(
+                                        dir_to_lock,
+                                        fs::Permissions::from_mode(0o500),
+                                    );
+                                }
+                            }
+                            let msgs = if state.consume_messages_once {
+                                std::mem::take(&mut state.messages_to_serve)
+                            } else {
+                                state.messages_to_serve.clone()
+                            };
+                            (200, "OK", serde_json::to_vec(&msgs).unwrap_or_default())
+                        } else if method == "GET"
+                            && path_no_q == format!("/v1/groups/{channel_id}/mls/commits")
+                        {
+                            if state.commits_503 {
+                                let err = ApiErrorBody::new(
+                                    ErrorCode::ServiceUnavailable,
+                                    "commits endpoint transiently unavailable",
+                                );
+                                (
+                                    503,
+                                    "Service Unavailable",
+                                    serde_json::to_vec(&err).unwrap_or_default(),
+                                )
+                            } else {
+                                (
+                                    200,
+                                    "OK",
+                                    serde_json::to_vec(&state.commits_to_serve).unwrap_or_default(),
+                                )
+                            }
+                        } else if method == "GET"
+                            && path_no_q == format!("/v1/groups/{channel_id}/docs")
+                        {
+                            (200, "OK", b"[]".to_vec())
+                        } else {
+                            let err = ApiErrorBody::new(
+                                ErrorCode::NotFound,
+                                format!("unhandled mock route {method} {path_no_q}"),
+                            );
+                            (404, "Not Found", serde_json::to_vec(&err).unwrap_or_default())
+                        };
+
+                    let resp = format!(
+                        "HTTP/1.1 {status} {status_text}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body_bytes.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    let _ = stream.write_all(&body_bytes).await;
+                    let _ = stream.shutdown().await;
+                }
+            }
+        }
+    });
+    Ok((base_url, upd_tx, tx, tasks))
+}
+
+fn make_wire_msg(
+    msg_id: u64,
+    sender_agent_id: &str,
+    mls_epoch: u64,
+    ct: &[u8],
+    now_ms: u64,
+    dar_ms: Option<u64>,
+) -> EncryptedGroupMessageViewDto {
+    EncryptedGroupMessageViewDto {
+        protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
+        msg_id: format_typed_id(IdKind::Event, msg_id),
+        sender_agent_id: sender_agent_id.to_string(),
+        mls_epoch,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: b64_encode(ct),
+        author_signature_b64: b64_encode(&[0xAA; 64]),
+        silent: false,
+        created_at_ms: now_ms,
+        expires_at_ms: now_ms + 3_600_000,
+        expires_in_ms: None,
+        delete_after_read_ms: dar_ms,
+        signing_domain: None,
+        scheduled_id: None,
+        deliver_at_ms: None,
+        signed_at_ms: None,
+        client_nonce_b64: None,
+        topic: None,
+    }
+}
+
+#[tokio::test]
+async fn unified_mls_read_covers_no_space_set_aside_malformed_quarantine_broken_pipe_and_failed_write()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("unified-e2e")?;
+    let pass = "unified-pass-0123456789";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let alice_aid = 101u64;
+    let alice_did = 1001u64;
+    let bob_aid = 202u64;
+    let bob_did = 2002u64;
+    let chn_raw = 303u64;
+    let alice_aid_str = format_typed_id(IdKind::Agent, alice_aid);
+    let alice_did_str = format_typed_id(IdKind::Device, alice_did);
+    let bob_aid_str = format_typed_id(IdKind::Agent, bob_aid);
+    let bob_did_str = format_typed_id(IdKind::Device, bob_did);
+    let chn_id = format_typed_id(IdKind::Channel, chn_raw);
+
+    let mut alice_ks = LocalKeystoreState::generate("alice")?;
+    alice_ks.agent_id = Some(alice_aid_str.clone());
+    alice_ks.device_id = Some(alice_did_str.clone());
+    let alice_root = RootIdentity::from_seed(alice_ks.root_seed.expect("alice root seed"))?;
+    let alice_signer = alice_ks.device_signer()?;
+
+    let mut bob_ks = LocalKeystoreState::generate("bob")?;
+    bob_ks.agent_id = Some(bob_aid_str.clone());
+    bob_ks.device_id = Some(bob_did_str.clone());
+    let bob_signer = bob_ks.device_signer()?;
+
+    // Build real 2-party PQ-MLS group (epoch 1) and also stage an epoch 2 self-update commit.
+    let alice_mls = MlsAgentClient::new_bound(alice_aid, alice_did, &alice_signer)?;
+    let mut bob_mls = MlsAgentClient::new_bound(bob_aid, bob_did, &bob_signer)?;
+    let mut alice_group = alice_mls.create_group()?;
+    let bob_kp = bob_mls.create_key_package_bytes(false)?;
+    let expected_bob = ExpectedMlsDeviceIdentity {
+        agent_id: bob_aid,
+        device_id: bob_did,
+        device_signing_pubkey: bob_signer.public_key_bytes().to_vec(),
+    };
+    let staged_add = alice_mls
+        .stage_add_members_from_key_package_bytes(&mut alice_group, &[(&bob_kp, &expected_bob)])?;
+    alice_mls.merge_pending_commit(&mut alice_group)?;
+    let resolve_pk = |aid: u64, did: u64| -> Option<Vec<u8>> {
+        if aid == alice_aid && did == alice_did {
+            Some(alice_signer.public_key_bytes().to_vec())
+        } else if aid == bob_aid && did == bob_did {
+            Some(bob_signer.public_key_bytes().to_vec())
+        } else {
+            None
+        }
+    };
+    let bob_group = match bob_mls.join_from_welcome_bytes(
+        &staged_add.welcome_bytes,
+        Some(&staged_add.ratchet_tree_bytes),
+        resolve_pk,
+    )? {
+        WelcomeJoinOutcome::Joined(g) => g,
+        WelcomeJoinOutcome::AlreadyJoined { .. } => {
+            panic!("expected Joined, got AlreadyJoined")
+        }
+    };
+    assert_eq!(bob_group.epoch().as_u64(), 1);
+    assert_eq!(alice_group.epoch().as_u64(), 1);
+
+    let now_ms = now_unix_ms();
+    let alice_dev_keys_json = serde_json::to_value(AgentDeviceKeysDto {
+        agent_id: alice_aid_str.clone(),
+        root_pubkey_b64: b64_encode(alice_root.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: alice_did_str.clone(),
+            signing_pubkey_b64: b64_encode(alice_signer.public_key_bytes()),
+            hpke_suite: alice_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&alice_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    })?;
+
+    let msg_counter = Arc::new(AtomicUsize::new(0));
+    let mock_state = MockGroupState {
+        messages_to_serve: Vec::new(),
+        commits_to_serve: Vec::new(),
+        commits_503: false,
+        messages_get_count: Arc::clone(&msg_counter),
+        consume_messages_once: false,
+        mutes_slot_json: None,
+        chmod_dir_on_messages_get: None,
+        alice_device_keys_json: alice_dev_keys_json,
+    };
+    let (base_url, mock_tx, shutdown_tx, mut server_tasks) =
+        start_mock_group_server(mock_state, chn_id.clone(), alice_aid_str.clone()).await?;
+
+    let bob_home = dir.join("bob-home");
+    fs::create_dir_all(&bob_home)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&bob_home, fs::Permissions::from_mode(0o700))?;
+    }
+    let bob_ks_path = bob_home.join("keystore.enc");
+    let bob_mls_path = bob_home.join("mls-state.enc");
+    bob_ks.bind_trusted_origin(&base_url, true)?;
+    bob_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "a".repeat(64)),
+        now_ms + 3_600_000,
+    );
+    save_keystore(&bob_ks_path, pass.as_bytes(), &bob_ks)?;
+
+    // Persist Bob's joined epoch-1 group into `mls-state.enc` + per-group store.
+    {
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob_aid_str,
+            &bob_did_str,
+            &base_url,
+            &bob_signer,
+            now_ms,
+            &lock,
+        )?;
+        loaded.state.key_packages_uploaded = true;
+        let mut gmap = BTreeMap::new();
+        gmap.insert(chn_id.clone(), bob_group.group_id().as_slice().to_vec());
+        loaded.persist_groups_with_client_locked(
+            &bob_mls,
+            &gmap,
+            pass.as_bytes(),
+            now_ms,
+            &lock,
+        )?;
+    }
+
+    let run_hgy = |extra_args: &[&str], hooks_path: Option<&Path>| {
+        let mut cmd = Command::new(hgy_bin());
+        cmd.env("HOME", &bob_home)
+            .env("HGY_PASSPHRASE_FILE", &pass_file)
+            .env("HGY_ALLOW_INSECURE_HTTP", "1")
+            .arg("--server")
+            .arg(&base_url)
+            .arg("--keystore")
+            .arg(&bob_ks_path)
+            .arg("--mls-state")
+            .arg(&bob_mls_path);
+        if let Some(hp) = hooks_path {
+            cmd.arg("--hooks-config").arg(hp);
+        }
+        cmd.args(extra_args);
+        cmd
+    };
+
+    // -------------------------------------------------------------------------
+    // A. Full kept budget in `.budget` -> `no_space` / `retention_full` with 0 HTTP fetches!
+    // -------------------------------------------------------------------------
+    {
+        let empty_snap = DeviceStoreUsageSnapshot::default();
+        let live_pid = std::process::id();
+        let mut res_handles = Vec::new();
+        for i in 0..8usize {
+            let other_grp = format_typed_id(IdKind::Channel, 9000 + i as u64);
+            let req = BudgetReserveRequest {
+                group_id: &other_grp,
+                requested_limit: 50,
+                topic_filtered: false,
+                reserve_muted: false,
+                now_ms: now_unix_ms(),
+                pid: live_pid,
+                lease_ms: BUDGET_LEASE_MS,
+            };
+            if let BudgetReserveOutcome::Reserved(h) =
+                reserve_group_read_budget_with_liveness(&bob_mls_path, &req, &empty_snap, &|_| {
+                    true
+                })?
+            {
+                res_handles.push(h);
+            }
+        }
+        let before_count = msg_counter.load(Ordering::SeqCst);
+        let out = run_hgy(&["--json", "group", "read", &chn_id], None)
+            .output()
+            .await?;
+        assert!(
+            !out.status.success(),
+            "full budget must refuse read without fetching"
+        );
+        assert_eq!(
+            msg_counter.load(Ordering::SeqCst),
+            before_count,
+            "no_space MUST fetch zero messages from server"
+        );
+        let stderr_str = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr_str.contains("retention_full"),
+            "no_space error must carry retention_full hint: {stderr_str}"
+        );
+        // Settle the synthetic test reservations.
+        for h in &res_handles {
+            settle_group_read_budget(&bob_mls_path, h, &empty_snap, now_unix_ms())?;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // B. Set-aside future-epoch message + malformed message + expired set-aside
+    // -------------------------------------------------------------------------
+    let ct_e1_ok_1 = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "epoch1-first-ok".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    // Unpadded v2 payload (length != multiple of 256) with secret text that MUST NEVER leak.
+    let ct_e1_malformed = alice_mls.encrypt_application_bytes(
+        &mut alice_group,
+        br#"{"schema":"bba.mls.payload.v2","kind":"message","body":"MALFORMED-TEXT-MUST-NOT-LEAK","pad":""}"#,
+    )?;
+    let ct_e1_ok_2 = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "epoch1-second-ok".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+
+    // Advance Alice to epoch 2 via a signed self-update commit, and encrypt an epoch-2 message.
+    let staged_update = alice_mls.stage_remove_device_leaves_bytes(&mut alice_group, &[])?;
+    alice_mls.merge_pending_commit(&mut alice_group)?;
+    assert_eq!(alice_group.epoch().as_u64(), 2);
+    let commit_nonce = [0x42u8; 16];
+    let gi_sha = mls_group_info_bundle_digest_sha384(
+        &staged_update.group_info_bytes,
+        Some(&staged_update.ratchet_tree_bytes),
+    );
+    let commit_sign = canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        channel_id: chn_raw,
+        expected_epoch: 1,
+        add_agent_ids: &[],
+        remove_agent_ids: &[],
+        remove_device_id: None,
+        commit_ciphertext: &staged_update.commit_bytes,
+        new_group_info_sha384: Some(&gi_sha),
+        welcomes_digest_sha384: None,
+        signed_at_ms: now_ms,
+        client_nonce: &commit_nonce,
+    });
+    let commit_sig = alice_signer.sign_bytes(&commit_sign)?;
+    let commit_view = MlsCommitViewDto {
+        group_id: chn_id.clone(),
+        epoch: 2,
+        committer_agent_id: alice_aid_str.clone(),
+        committer_device_id: alice_did_str.clone(),
+        created_at_ms: now_ms,
+        commit_ciphertext_b64: b64_encode(&staged_update.commit_bytes),
+        signature_suite: CipherSuiteId::MlDsa87,
+        signing_domain: "bba-mls-commit-ext-v2".to_string(),
+        author_signature_b64: b64_encode(&commit_sig),
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        new_active_device_leaves: 2,
+        add_agent_ids: Vec::new(),
+        remove_agent_ids: Vec::new(),
+        remove_device_id: None,
+        signed_at_ms: Some(now_ms),
+        client_nonce_b64: Some(b64_encode(&commit_nonce)),
+        new_group_info_sha384_b64: Some(b64_encode(&gi_sha)),
+        welcomes_digest_sha384_b64: None,
+        remove_if_expired_only: false,
+    };
+    let ct_e2_future = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "epoch2-after-commit".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+
+    // Also seed one already-expired set-aside ciphertext in Bob's kept set to prove
+    // `expired_undecrypted` reporting.
+    let expired_evt_id = format_typed_id(IdKind::Event, 5);
+    {
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob_aid_str,
+            &bob_did_str,
+            &base_url,
+            &bob_signer,
+            now_ms,
+            &lock,
+        )?;
+        let expired_dto =
+            make_wire_msg(5, &alice_aid_str, 2, b"stale-ct", now_ms - 60_000, Some(0));
+        loaded
+            .state
+            .pending_undecrypted_messages
+            .entry(chn_id.clone())
+            .or_default()
+            .push(bba_cli::mls_state::PersistedPendingUndecryptedMessage {
+                msg_id: expired_evt_id.clone(),
+                channel_id: chn_id.clone(),
+                mls_epoch: 2,
+                created_at_ms: now_ms - 60_000,
+                retain_until_ms: now_ms - 1_000,
+                wire_dto_json: serde_json::to_vec(&expired_dto)?,
+                decrypted_plaintext: None,
+                decrypted_sender_device_id: None,
+                hook_deferred: false,
+            });
+        save_mls_state_locked(&bob_mls_path, pass.as_bytes(), &mut loaded.state, &lock)?;
+    }
+
+    let evt_10 = format_typed_id(IdKind::Event, 10);
+    let evt_11 = format_typed_id(IdKind::Event, 11);
+    let evt_12 = format_typed_id(IdKind::Event, 12);
+    let evt_13 = format_typed_id(IdKind::Event, 13);
+    let msgs_b1_batch = vec![
+        make_wire_msg(10, &alice_aid_str, 1, &ct_e1_ok_1, now_ms, None),
+        make_wire_msg(11, &alice_aid_str, 1, &ct_e1_malformed, now_ms + 1, None),
+        make_wire_msg(12, &alice_aid_str, 2, &ct_e2_future, now_ms + 2, Some(0)),
+        make_wire_msg(13, &alice_aid_str, 1, &ct_e1_ok_2, now_ms + 3, None),
+    ];
+    update_mock(&mock_tx, move |g| {
+        g.commits_503 = true;
+        g.consume_messages_once = true;
+        g.messages_to_serve = msgs_b1_batch;
+    })
+    .await;
+
+    let out_b1 = run_hgy(&["--json", "group", "read", &chn_id], None)
+        .output()
+        .await?;
+    // Exits non-zero due to 503 on `/mls/commits`, yet prints stdout losslessly!
+    let json_b1: Value = serde_json::from_slice(&out_b1.stdout)?;
+    let stdout_b1_str = String::from_utf8_lossy(&out_b1.stdout);
+    assert!(!stdout_b1_str.contains("MALFORMED-TEXT-MUST-NOT-LEAK"));
+    assert_eq!(
+        json_b1["oldest_set_aside_msg_id"].as_str(),
+        Some(evt_12.as_str()),
+        "position must hold below future-epoch set-aside evt_12 (not malformed evt_11): {json_b1}"
+    );
+    let msgs_b1 = json_b1["messages"].as_array().expect("messages");
+    fn find_msg<'a>(arr: &'a [Value], id: &str) -> Option<&'a Value> {
+        arr.iter().find(|m| m["msg_id"].as_str() == Some(id))
+    }
+    assert_eq!(
+        find_msg(msgs_b1, &expired_evt_id).expect("expired")["decrypt_status"].as_str(),
+        Some("expired_undecrypted")
+    );
+    let m11 = find_msg(msgs_b1, &evt_11).expect("malformed evt_11");
+    assert_eq!(m11["decrypt_status"].as_str(), Some("malformed"));
+    assert!(m11.get("body").is_none() && m11.get("ciphertext_b64").is_none());
+    assert!(
+        find_msg(msgs_b1, &evt_10).expect("evt_10")["body"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("epoch1-first-ok")
+    );
+    assert!(
+        find_msg(msgs_b1, &evt_13).expect("evt_13")["body"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("epoch1-second-ok")
+    );
+
+    // Now `/mls/commits` recovers and serves commit epoch 2; server has NO messages (evt_12 was
+    // burned on read!). Next read merges commit 2 and decrypts set-aside `evt_12` from kept set!
+    update_mock(&mock_tx, move |g| {
+        g.commits_503 = false;
+        g.commits_to_serve = vec![commit_view];
+        g.messages_to_serve.clear();
+    })
+    .await;
+    let out_b2 = run_hgy(&["--json", "group", "read", &chn_id], None)
+        .output()
+        .await?;
+    assert!(
+        out_b2.status.success(),
+        "retry after commit sync failed: {}",
+        String::from_utf8_lossy(&out_b2.stderr)
+    );
+    let json_b2: Value = serde_json::from_slice(&out_b2.stdout)?;
+    assert!(json_b2.get("oldest_set_aside_msg_id").is_none());
+    let msgs_b2 = json_b2["messages"].as_array().expect("messages");
+    assert!(
+        find_msg(msgs_b2, &evt_12).expect("evt_12 decrypted")["body"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("epoch2-after-commit")
+    );
+
+    // -------------------------------------------------------------------------
+    // C. `[post_decrypt]` verdict quarantine (not kept) vs hook failure (set aside & retries)
+    // -------------------------------------------------------------------------
+    let hook_script = dir.join("post-decrypt-hook.sh");
+    let hooks_toml = dir.join("hooks.toml");
+    write_mode(
+        &hooks_toml,
+        format!(
+            "[post_decrypt]\ncommand = [\"/bin/sh\", \"{}\"]\ntimeout_ms = 3000\n",
+            hook_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+
+    // Verdict quarantine: prints only notice, NEVER in clear, NOT kept in pending_undecrypted or cache.
+    write_mode(
+        &hook_script,
+        b"#!/bin/sh\nprintf '{\"allow\":false,\"quarantine\":true}\\n'\n",
+        0o700,
+    )?;
+    let ct_q = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "QUARANTINE-SECRET-NEVER-SHOWN".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    let evt_20 = format_typed_id(IdKind::Event, 20);
+    let evt_20_wire = make_wire_msg(20, &alice_aid_str, 2, &ct_q, now_ms + 10, Some(0));
+    update_mock(&mock_tx, move |g| {
+        g.consume_messages_once = true;
+        g.messages_to_serve = vec![evt_20_wire];
+    })
+    .await;
+    let out_q = run_hgy(&["--json", "group", "read", &chn_id], Some(&hooks_toml))
+        .output()
+        .await?;
+    assert!(
+        out_q.status.success(),
+        "quarantine read failed: {}",
+        String::from_utf8_lossy(&out_q.stderr)
+    );
+    let stdout_q = String::from_utf8_lossy(&out_q.stdout);
+    assert!(!stdout_q.contains("QUARANTINE-SECRET-NEVER-SHOWN"));
+    assert!(stdout_q.contains("[quarantined by post_decrypt hook]"));
+    {
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let loaded = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob_aid_str,
+            &bob_did_str,
+            &base_url,
+            &bob_signer,
+            now_unix_ms(),
+            &lock,
+        )?;
+        assert!(
+            loaded
+                .state
+                .pending_undecrypted_messages
+                .get(&chn_id)
+                .is_none_or(|l| !l.iter().any(|m| m.msg_id == evt_20)),
+            "verdict-quarantined message must NOT remain in kept set"
+        );
+        assert!(
+            !loaded.state.cached_messages.contains_key(&evt_20),
+            "verdict-quarantined message must NOT enter message cache"
+        );
+    }
+
+    // Failing hook (unparseable stdout -> FailClosed): keeps message set aside (`hook_deferred`),
+    // then prints once fixed!
+    write_mode(
+        &hook_script,
+        b"#!/bin/sh\nprintf 'not-valid-json\\n'\n",
+        0o700,
+    )?;
+    let ct_hf = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "HOOK-RETRY-RECOVERED-BODY".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    let evt_21 = format_typed_id(IdKind::Event, 21);
+    let evt_21_wire = make_wire_msg(21, &alice_aid_str, 2, &ct_hf, now_ms + 11, Some(0));
+    update_mock(&mock_tx, move |g| {
+        g.consume_messages_once = true;
+        g.messages_to_serve = vec![evt_21_wire];
+    })
+    .await;
+    let out_hf1 = run_hgy(&["--json", "group", "read", &chn_id], Some(&hooks_toml))
+        .output()
+        .await?;
+    assert!(
+        out_hf1.status.success(),
+        "hook failure read failed: {}",
+        String::from_utf8_lossy(&out_hf1.stderr)
+    );
+    let json_hf1: Value = serde_json::from_slice(&out_hf1.stdout)?;
+    assert!(!String::from_utf8_lossy(&out_hf1.stdout).contains("HOOK-RETRY-RECOVERED-BODY"));
+    assert_eq!(
+        json_hf1["oldest_set_aside_msg_id"].as_str(),
+        Some(evt_21.as_str()),
+        "hook failure must hold position below evt_21: {json_hf1}"
+    );
+    write_mode(
+        &hook_script,
+        b"#!/bin/sh\nprintf '{\"allow\":true,\"quarantine\":false}\\n'\n",
+        0o700,
+    )?;
+    let out_hf2 = run_hgy(&["--json", "group", "read", &chn_id], Some(&hooks_toml))
+        .output()
+        .await?;
+    assert!(
+        out_hf2.status.success(),
+        "repaired hook read failed: {}",
+        String::from_utf8_lossy(&out_hf2.stderr)
+    );
+    let json_hf2: Value = serde_json::from_slice(&out_hf2.stdout)?;
+    assert!(
+        String::from_utf8_lossy(&out_hf2.stdout).contains("HOOK-RETRY-RECOVERED-BODY"),
+        "repaired hook must print previously hook_deferred message: {json_hf2}"
+    );
+    assert!(json_hf2.get("oldest_set_aside_msg_id").is_none());
+
+    // -------------------------------------------------------------------------
+    // D. Broken stdout pipe skips Step 4; next reader prints kept burn-on-read message first!
+    // -------------------------------------------------------------------------
+    let ct_pipe = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "BROKEN-PIPE-SURVIVOR-BODY".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    let evt_30 = format_typed_id(IdKind::Event, 30);
+    let evt_30_wire = make_wire_msg(30, &alice_aid_str, 2, &ct_pipe, now_ms + 20, Some(0));
+    update_mock(&mock_tx, move |g| {
+        g.consume_messages_once = true;
+        g.messages_to_serve = vec![evt_30_wire];
+    })
+    .await;
+    let mut pipe_cmd = run_hgy(&["--json", "group", "read", &chn_id], None);
+    pipe_cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = pipe_cmd.spawn()?;
+    // Drop stdout reader immediately so `hgy`'s write hits EPIPE!
+    drop(child.stdout.take());
+    let pipe_out = child.wait_with_output().await?;
+    assert!(
+        !pipe_out.status.success(),
+        "broken stdout pipe must exit non-zero"
+    );
+    // Verify `evt_30` stayed in `pending_undecrypted` with plaintext (Step 4 skipped!).
+    {
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let loaded = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob_aid_str,
+            &bob_did_str,
+            &base_url,
+            &bob_signer,
+            now_unix_ms(),
+            &lock,
+        )?;
+        let kept_list = loaded
+            .state
+            .pending_undecrypted_messages
+            .get(&chn_id)
+            .expect("kept entry must survive broken pipe");
+        let entry = kept_list
+            .iter()
+            .find(|m| m.msg_id == evt_30)
+            .expect("evt_30 must remain in kept set");
+        assert!(
+            entry.decrypted_plaintext.is_some(),
+            "kept timer entry must hold plaintext after Step 2"
+        );
+    }
+    // Next read (server returns `[]` because burn-on-read was consumed!) prints `evt_30` first
+    // and drops it in Step 4!
+    let out_pipe_retry = run_hgy(&["--json", "group", "read", &chn_id], None)
+        .output()
+        .await?;
+    assert!(
+        out_pipe_retry.status.success(),
+        "retry after broken pipe failed: {}",
+        String::from_utf8_lossy(&out_pipe_retry.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_pipe_retry.stdout).contains("BROKEN-PIPE-SURVIVOR-BODY"),
+        "next reader must print kept burn-on-read message after broken pipe"
+    );
+    {
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let loaded = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob_aid_str,
+            &bob_did_str,
+            &base_url,
+            &bob_signer,
+            now_unix_ms(),
+            &lock,
+        )?;
+        assert!(
+            loaded
+                .state
+                .pending_undecrypted_messages
+                .get(&chn_id)
+                .is_none_or(|l| !l.iter().any(|m| m.msg_id == evt_30)),
+            "Step 4 must remove printed timer message after clean stdout flush"
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // E. Failed Step 1 write (`0o500` dir) decrypts & prints in memory (including muted marked
+    //    `filtered`), saves nothing (ratchet untouched), exits with local I/O error, and next
+    //    read after restoring `0o700` decrypts later messages cleanly!
+    // -------------------------------------------------------------------------
+    let mutes_state = PersonalMutesStateV1 {
+        muted_keywords: vec![MutedKeywordEntry {
+            phrase: "secret-muted-word".to_string(),
+            case_sensitive: false,
+            created_at_ms: now_ms,
+            expires_at_ms: None,
+        }],
+        ..PersonalMutesStateV1::default()
+    };
+    let mutes_plain = serde_json::to_vec(&mutes_state)?;
+    let sealed_mutes = seal_multi_device_personal_state(
+        &bob_aid_str,
+        "mutes",
+        1,
+        &bob_did_str,
+        &[PersonalStateDeviceKey {
+            device_id: bob_did_str.as_str(),
+            cipher_suite: bob_ks.device.hpke_suite,
+            hpke_pubkey: bob_ks.device.hpke_public_key.as_slice(),
+        }],
+        &mutes_plain,
+    )?;
+    let mutes_slot = PersonalStateViewDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        cipher_suite: sealed_mutes.cipher_suite,
+        encapsulated_key_b64: b64_encode(&sealed_mutes.encapsulated_key),
+        ciphertext_b64: b64_encode(&sealed_mutes.ciphertext),
+        version: 1,
+        expected_version: 1,
+    };
+
+    let ct_fw_normal = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "FAILED-WRITE-NORMAL".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    let ct_fw_muted = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "FAILED-WRITE-MUTED secret-muted-word".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    let ct_fw_later = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "AFTER-FAILED-WRITE-LATER".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+
+    let mls_bytes_before = fs::read(&bob_mls_path)?;
+    let mutes_slot_val = serde_json::to_value(&mutes_slot)?;
+    let bob_home_for_mock = bob_home.clone();
+    let fw_batch = vec![
+        make_wire_msg(40, &alice_aid_str, 2, &ct_fw_normal, now_ms + 30, Some(0)),
+        make_wire_msg(41, &alice_aid_str, 2, &ct_fw_muted, now_ms + 31, Some(0)),
+    ];
+    update_mock(&mock_tx, move |g| {
+        g.mutes_slot_json = Some(mutes_slot_val);
+        g.consume_messages_once = true;
+        g.chmod_dir_on_messages_get = Some(bob_home_for_mock);
+        g.messages_to_serve = fw_batch;
+    })
+    .await;
+    let out_fw = run_hgy(&["--json", "group", "read", &chn_id], None)
+        .output()
+        .await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&bob_home, fs::Permissions::from_mode(0o700))?;
+    }
+    assert!(
+        !out_fw.status.success(),
+        "failed Step 1 write must exit non-zero"
+    );
+    let json_fw: Value = serde_json::from_slice(&out_fw.stdout)?;
+    let msgs_fw = json_fw["messages"]
+        .as_array()
+        .expect("messages on failed write");
+    let evt_40 = format_typed_id(IdKind::Event, 40);
+    let evt_41 = format_typed_id(IdKind::Event, 41);
+    assert!(
+        find_msg(msgs_fw, &evt_40).expect("evt_40 printed")["body"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("FAILED-WRITE-NORMAL")
+    );
+    let m41 = find_msg(msgs_fw, &evt_41).expect("muted evt_41 printed on failed write");
+    assert_eq!(m41["filtered"].as_bool(), Some(true));
+    assert!(
+        m41["body"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("FAILED-WRITE-MUTED")
+    );
+    assert_eq!(
+        fs::read(&bob_mls_path)?,
+        mls_bytes_before,
+        "failed Step 1 write must save nothing to mls-state.enc"
+    );
+
+    // After restoring permissions, the next read decrypts later message `evt_42` cleanly from the
+    // untouched saved ratchet!
+    let evt_42_wire = make_wire_msg(42, &alice_aid_str, 2, &ct_fw_later, now_ms + 32, None);
+    update_mock(&mock_tx, move |g| {
+        g.chmod_dir_on_messages_get = None;
+        g.consume_messages_once = true;
+        g.messages_to_serve = vec![evt_42_wire];
+    })
+    .await;
+    let out_after_fw = run_hgy(&["--json", "group", "read", &chn_id], None)
+        .output()
+        .await?;
+    assert!(
+        out_after_fw.status.success(),
+        "next read after failed Step 1 write failed: {}",
+        String::from_utf8_lossy(&out_after_fw.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_after_fw.stdout).contains("AFTER-FAILED-WRITE-LATER"),
+        "next read must decrypt later message cleanly from untouched saved ratchet"
+    );
+
+    let _ = shutdown_tx.send(());
+    while server_tasks.join_next().await.is_some() {}
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

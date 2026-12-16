@@ -19,10 +19,10 @@ use bba_cli::hooks_state::{
     claim_watch_dlq_batch,
 };
 use bba_cli::inbox_recovery::{
-    INBOX_RECOVERY_TTL_MS, InboxRecoveryContext, RecoveredSuppressedMlsMessage, SaveRecoveryOutcome,
-    format_capacity_drop_stderr, load_recovered_inbox_items_for_lane, preflight_inbox_recovery,
-    preflight_mls_recovery, resolve_inbox_recovery_paths, save_suppressed_inbox_items,
-    save_suppressed_mls_messages,
+    INBOX_RECOVERY_TTL_MS, InboxRecoveryContext, RecoveredSuppressedMlsMessage,
+    SaveRecoveryOutcome, format_capacity_drop_stderr, load_recovered_inbox_items_for_lane,
+    preflight_inbox_recovery, preflight_mls_recovery, resolve_inbox_recovery_paths,
+    save_suppressed_inbox_items, save_suppressed_mls_messages,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state};
@@ -32,8 +32,8 @@ use bba_crypto::{
 };
 use bba_proto::{
     ApiErrorBody, CipherSuiteId, DmListResponseDto, DmStatus, DmViewDto,
-    EncryptedGroupMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1, SealedInboxItemDto,
-    b64_encode, encode_mls_app_payload_v1, format_typed_id,
+    EncryptedGroupMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV2, SealedInboxItemDto,
+    b64_encode, encode_mls_app_payload_v2, format_typed_id,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -188,8 +188,8 @@ async fn start_mock_server(
 }
 
 #[test]
-fn burned_on_read_retention_upgrade_and_dlq_self_eviction()
--> Result<(), Box<dyn std::error::Error>> {
+fn burned_on_read_retention_upgrade_and_dlq_self_eviction() -> Result<(), Box<dyn std::error::Error>>
+{
     let dir = temp_dir("three-way-dlq")?;
     let ks_path = dir.join("keystore.json");
     let pass = b"three-way-passphrase-123";
@@ -198,23 +198,24 @@ fn burned_on_read_retention_upgrade_and_dlq_self_eviction()
     let origin = "http://127.0.0.1:41001";
     let base_now = 1_797_300_000_000u64;
 
-    let make_item = |seq: u64, expires_at_ms: u64, burned_on_read: Option<bool>| SealedInboxItemDto {
-        event_id: format_typed_id(IdKind::Event, 50_000 + seq),
-        lane: "dm".to_string(),
-        silent: false,
-        created_at_ms: base_now,
-        expires_at_ms,
-        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
-        encapsulated_key_b64: String::new(),
-        ciphertext_b64: format!("payload-{seq}"),
-        device_seals: Vec::new(),
-        envelope_kind: Some("mls_group".to_string()),
-        context_id: Some(format_typed_id(IdKind::Channel, 901)),
-        dm_initiator_agent_id: None,
-        dm_recipient_agent_id: None,
-        burned_on_read,
-        disappearing: None,
-    };
+    let make_item =
+        |seq: u64, expires_at_ms: u64, burned_on_read: Option<bool>| SealedInboxItemDto {
+            event_id: format_typed_id(IdKind::Event, 50_000 + seq),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: base_now,
+            expires_at_ms,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: format!("payload-{seq}"),
+            device_seals: Vec::new(),
+            envelope_kind: Some("mls_group".to_string()),
+            context_id: Some(format_typed_id(IdKind::Channel, 901)),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read,
+            disappearing: None,
+        };
 
     // 1. Strict `burned_on_read` retention check:
     //    - `None` with `expires_at_ms = base_now - 50`: already expired at save time (pruned).
@@ -252,10 +253,7 @@ fn burned_on_read_retention_upgrade_and_dlq_self_eviction()
         ..ctx_save
     };
     let loaded_1s = load_recovered_inbox_items_for_lane(&ctx_1s, "dm", None)?;
-    let ids_1s: Vec<&str> = loaded_1s
-        .iter()
-        .map(|e| e.item.event_id.as_str())
-        .collect();
+    let ids_1s: Vec<&str> = loaded_1s.iter().map(|e| e.item.event_id.as_str()).collect();
     assert!(!ids_1s.contains(&absent_expired.event_id.as_str()));
     assert!(ids_1s.contains(&absent_3s.event_id.as_str()));
     assert!(ids_1s.contains(&explicit_false_3s.event_id.as_str()));
@@ -268,10 +266,7 @@ fn burned_on_read_retention_upgrade_and_dlq_self_eviction()
         ..ctx_save
     };
     let loaded_4s = load_recovered_inbox_items_for_lane(&ctx_4s, "dm", None)?;
-    let ids_4s: Vec<&str> = loaded_4s
-        .iter()
-        .map(|e| e.item.event_id.as_str())
-        .collect();
+    let ids_4s: Vec<&str> = loaded_4s.iter().map(|e| e.item.event_id.as_str()).collect();
     assert!(
         !ids_4s.contains(&absent_3s.event_id.as_str()),
         "absent burned_on_read +3 s item MUST expire strictly at +3 s: {ids_4s:?}"
@@ -653,10 +648,7 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         (200, serde_json::to_vec(&vec![srv_dup_item.clone()])?),
     );
     routes.insert("/v1/dms".to_string(), (200, dm_list_body));
-    routes.insert(
-        format!("/v1/dms/{dm_id}/messages"),
-        (200, b"[]".to_vec()),
-    );
+    routes.insert(format!("/v1/dms/{dm_id}/messages"), (200, b"[]".to_vec()));
     routes.insert(
         format!("/v1/groups/{chn_id}/mls/commits"),
         (200, b"[]".to_vec()),
@@ -665,10 +657,7 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         format!("/v1/groups/{chn_id}/mls/welcomes"),
         (200, b"[]".to_vec()),
     );
-    routes.insert(
-        format!("/v1/groups/{chn_id}/docs"),
-        (200, b"[]".to_vec()),
-    );
+    routes.insert(format!("/v1/groups/{chn_id}/docs"), (200, b"[]".to_vec()));
 
     let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
     let mut tasks = JoinSet::new();
@@ -796,12 +785,12 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
     let dm_now = now_unix_ms();
     let msg_short_id = format_typed_id(IdKind::Event, 82_001);
     let msg_ctrl_id = format_typed_id(IdKind::Event, 82_002);
-    let payload_short = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+    let payload_short = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
         body: "MLS_SHORT_EXPIRED_DURING_HOOK".to_string(),
         reply_to: None,
         quote: None,
     })?;
-    let payload_ctrl = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+    let payload_ctrl = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
         body: "MLS_CTRL_STILL_LIVE_AFTER_HOOK".to_string(),
         reply_to: None,
         quote: None,
@@ -1056,7 +1045,7 @@ async fn unsynced_plain_text_mls_inspection_retains_recovery_until_synced_retry_
         WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
     };
     let secret_text = "Unsynced MLS recovery copy must survive until decrypted";
-    let payload_bytes = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+    let payload_bytes = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
         body: secret_text.to_string(),
         reply_to: None,
         quote: None,

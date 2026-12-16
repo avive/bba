@@ -43,9 +43,9 @@ use bba_crypto::{
 };
 use bba_proto::{
     ApiErrorBody, CipherSuiteId, DmListResponseDto, DmStatus, DmViewDto,
-    EncryptedGroupMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1, MutedAccountEntry,
+    EncryptedGroupMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV2, MutedAccountEntry,
     MutedKeywordEntry, PersonalMutesStateV1, PersonalStateViewDto, SealedInboxItemDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_encode, encode_mls_app_payload_v1, format_typed_id,
+    WIRE_PROTOCOL_VERSION_V2, b64_encode, encode_mls_app_payload_v2, format_typed_id,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -394,7 +394,10 @@ fn inbox_recovery_key_cache_reuses_single_kdf_across_preflight_save_tighten_and_
     let uncached_pf =
         preflight_inbox_recovery(&ctx, "dm", None, true, false).expect("uncached interop open");
     assert_eq!(uncached_pf.recovered_for_lane.len(), 1);
-    assert_eq!(uncached_pf.recovered_for_lane[0].item.event_id, item2.event_id);
+    assert_eq!(
+        uncached_pf.recovered_for_lane[0].item.event_id,
+        item2.event_id
+    );
     assert_eq!(
         uncached_pf.recovered_for_lane[0].item.expires_at_ms,
         base_now + 120_000
@@ -480,14 +483,28 @@ fn http_date_server_clock_skew_tiering_translation_truncation_and_hostile_bounds
     let mut neg_batch = vec![
         (tier1_10m.clone(), "muted_account".to_string(), Vec::new()),
         (timed_3s.clone(), "muted_account".to_string(), Vec::new()),
-        (explicit_burned.clone(), "muted_account".to_string(), Vec::new()),
-        (absent_expired.clone(), "muted_account".to_string(), Vec::new()),
+        (
+            explicit_burned.clone(),
+            "muted_account".to_string(),
+            Vec::new(),
+        ),
+        (
+            absent_expired.clone(),
+            "muted_account".to_string(),
+            Vec::new(),
+        ),
         (legacy_10m.clone(), "muted_account".to_string(), Vec::new()),
     ];
     // Flood with 80 Tier-0 refetchable items (`server_now + 1h`) — must NOT evict `tier1_10m`.
     for i in 0..80u64 {
         neg_batch.push((
-            make_inbox_item(100 + i, 500 + i, server_now, server_now + 3_600_000, Some(false)),
+            make_inbox_item(
+                100 + i,
+                500 + i,
+                server_now,
+                server_now + 3_600_000,
+                Some(false),
+            ),
             "muted_account".to_string(),
             Vec::new(),
         ));
@@ -518,7 +535,10 @@ fn http_date_server_clock_skew_tiering_translation_truncation_and_hostile_bounds
         .iter()
         .find(|e| e.item.event_id == tier1_10m.event_id)
         .expect("10-min item must survive Tier-0 flood under -2h skew");
-    assert!(e_tier1.irreplaceable, "10-min item must be Tier 1 under -2h skew");
+    assert!(
+        e_tier1.irreplaceable,
+        "10-min item must be Tier 1 under -2h skew"
+    );
     assert_eq!(e_tier1.saved_server_now_ms, Some(server_now));
     assert!(
         pf_neg_2500
@@ -737,14 +757,8 @@ fn http_date_server_clock_skew_tiering_translation_truncation_and_hostile_bounds
         Some(600_000),
         None,
     );
-    let mls_dar0_5m_wire = make_mls_wire(
-        403,
-        &sender,
-        server_now,
-        server_now,
-        Some(300_000),
-        Some(0),
-    );
+    let mls_dar0_5m_wire =
+        make_mls_wire(403, &sender, server_now, server_now, Some(300_000), Some(0));
     assert!(
         !is_irreplaceable_suppressed_mls_message_at_server_time(
             &mls_1h_wire,
@@ -873,7 +887,8 @@ async fn cli_inbox_and_watch_warn_once_and_retain_suppressed_items_under_skewed_
         }],
         ..PersonalMutesStateV1::default()
     };
-    let mutes_body = serde_json::to_vec(&seal_mutes_view(&bob_ks, &bob_id, &bob_dev, &mutes_state)?)?;
+    let mutes_body =
+        serde_json::to_vec(&seal_mutes_view(&bob_ks, &bob_id, &bob_dev, &mutes_state)?)?;
 
     // Simulate a server whose clock is 2 hours BEHIND the client (`local_now` is +2h ahead!).
     // A 10-minute `Some(false)` disappearing item has `expires_at_ms = server_now + 10 min`,
@@ -1066,7 +1081,10 @@ async fn cli_inbox_and_watch_warn_once_and_retain_suppressed_items_under_skewed_
         .find(|e| e.item.event_id == evt_page2_id)
         .expect("1h page-2 item retained");
     assert!(saved_p1.irreplaceable, "10-min item must be Tier 1");
-    assert!(!saved_p2.irreplaceable, "1h item must stay Tier 0 even under +2h skew");
+    assert!(
+        !saved_p2.irreplaceable,
+        "1h item must stay Tier 0 even under +2h skew"
+    );
     assert!(saved_p1.saved_server_now_ms.is_some());
     assert!(saved_p2.saved_server_now_ms.is_some());
 
@@ -1106,10 +1124,7 @@ async fn cli_inbox_and_watch_warn_once_and_retain_suppressed_items_under_skewed_
         2,
         "both muted skewed items must be recovered intact: {recovered_json}"
     );
-    let recovered_ids: Vec<&str> = arr
-        .iter()
-        .filter_map(|v| v["event_id"].as_str())
-        .collect();
+    let recovered_ids: Vec<&str> = arr.iter().filter_map(|v| v["event_id"].as_str()).collect();
     assert!(recovered_ids.contains(&evt_page1_id.as_str()));
     assert!(recovered_ids.contains(&evt_page2_id.as_str()));
 
@@ -1239,12 +1254,12 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
         WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
     };
 
-    let p30 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+    let p30 = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
         body: "SKEWED_30M_CACHED_SECRET_PHRASE_BODY".to_string(),
         reply_to: None,
         quote: None,
     })?;
-    let p10 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+    let p10 = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
         body: "SKEWED_10M_RECOVERED_SECRET_PHRASE_BODY".to_string(),
         reply_to: None,
         quote: None,
@@ -1344,8 +1359,13 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
             0,
             0,
         );
-        let pre = pending_state.pending_undecrypted_for_channel_by_local_deadline(&chn_id, local_now);
-        assert_eq!(pre.len(), 1, "30-min pending row must survive +2h positive client skew");
+        let pre =
+            pending_state.pending_undecrypted_for_channel_by_local_deadline(&chn_id, local_now);
+        assert_eq!(
+            pre.len(),
+            1,
+            "30-min pending row must survive +2h positive client skew"
+        );
         assert_eq!(
             pre[0].expires_at_ms, msg_30.expires_at_ms,
             "wire DTO expires_at_ms inside pending_undecrypted must remain untouched"
@@ -1374,7 +1394,12 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
         created_at_ms: server_now,
         expires_at_ms: None,
     });
-    let mutes_body = serde_json::to_vec(&seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &mutes_state)?)?;
+    let mutes_body = serde_json::to_vec(&seal_mutes_view(
+        &bob_ks,
+        &bob_id,
+        &bob_dev_id,
+        &mutes_state,
+    )?)?;
     let dms_list_body = serde_json::to_vec(&DmListResponseDto {
         dms: vec![DmViewDto {
             dm_id: dm_id.clone(),
@@ -1601,10 +1626,22 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
     );
     assert_eq!(view_30["filtered"].as_bool(), Some(true));
     assert_eq!(view_10["filtered"].as_bool(), Some(true));
-    assert_eq!(view_30["created_at_ms"].as_u64(), Some(msg_30.created_at_ms));
-    assert_eq!(view_30["expires_at_ms"].as_u64(), Some(msg_30.expires_at_ms));
-    assert_eq!(view_10["created_at_ms"].as_u64(), Some(msg_10.created_at_ms));
-    assert_eq!(view_10["expires_at_ms"].as_u64(), Some(msg_10.expires_at_ms));
+    assert_eq!(
+        view_30["created_at_ms"].as_u64(),
+        Some(msg_30.created_at_ms)
+    );
+    assert_eq!(
+        view_30["expires_at_ms"].as_u64(),
+        Some(msg_30.expires_at_ms)
+    );
+    assert_eq!(
+        view_10["created_at_ms"].as_u64(),
+        Some(msg_10.created_at_ms)
+    );
+    assert_eq!(
+        view_10["expires_at_ms"].as_u64(),
+        Some(msg_10.expires_at_ms)
+    );
 
     let _ = stop_tx.send(());
     while tasks.join_next().await.is_some() {}
@@ -1632,8 +1669,7 @@ async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_r
     let dm_id = format_typed_id(IdKind::Dm, 92_301);
     let chn_id = format_typed_id(IdKind::Channel, 92_401);
 
-    let mut bob_ks =
-        LocalKeystoreState::generate("bob-ntp-dev").map_err(std::io::Error::other)?;
+    let mut bob_ks = LocalKeystoreState::generate("bob-ntp-dev").map_err(std::io::Error::other)?;
     bob_ks.agent_id = Some(bob_id.clone());
     bob_ks.device_id = Some(bob_dev_id.clone());
     let bob_signer = bob_ks.device_signer().map_err(std::io::Error::other)?;
@@ -1790,7 +1826,7 @@ async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_r
         Some(true),
         "EXPIRED_AFTER_NTP_INBOX_BODY",
     )?;
-    let burned_mls_payload = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+    let burned_mls_payload = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
         body: "EXPIRED_AFTER_NTP_MLS_BODY".to_string(),
         reply_to: None,
         quote: None,
@@ -1800,7 +1836,14 @@ async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_r
         saved_at_ms: fast_saved_at,
         saved_server_now_ms: Some(old_server_now),
         reason: "muted_keyword".to_string(),
-        wire: make_mls_wire(92_902, &alice_id, old_server_now, old_server_now, None, Some(0)),
+        wire: make_mls_wire(
+            92_902,
+            &alice_id,
+            old_server_now,
+            old_server_now,
+            None,
+            Some(0),
+        ),
         sender_device_id: None,
         raw_payload_bytes: burned_mls_payload,
     };
@@ -1817,7 +1860,10 @@ async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_r
         Some(old_server_now),
         None,
     )?;
-    assert!(rec_path.exists(), "recovery file must exist before NTP-corrected fetch");
+    assert!(
+        rec_path.exists(),
+        "recovery file must exist before NTP-corrected fetch"
+    );
 
     // Step A: `hgy --json inbox --lane dm --include-filtered` gets empty `200 OK []` with fresh
     // `Date = now`: must return `[]` AND unlink `inbox-filtered-recovery.enc` on disk!
@@ -1956,8 +2002,12 @@ async fn cli_delayed_http_body_anchors_date_at_header_arrival_not_body_completio
         }],
         ..PersonalMutesStateV1::default()
     };
-    let muted_body =
-        serde_json::to_vec(&seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &muted_state)?)?;
+    let muted_body = serde_json::to_vec(&seal_mutes_view(
+        &bob_ks,
+        &bob_id,
+        &bob_dev_id,
+        &muted_state,
+    )?)?;
     let unmuted_body = serde_json::to_vec(&seal_mutes_view(
         &bob_ks,
         &bob_id,

@@ -1,20 +1,40 @@
-//! Protocol and adversarial contract tests for `bba.mls.payload.v1` encrypted PQ-MLS
-//! application payload conventions (plain messages, replies, all 5 quote/forward source kinds,
-//! typed reactions, strict `deny_unknown_fields`, backward/forward compatibility, excerpt
-//! verification, and deterministic multi-device reaction folding).
+//! Protocol and adversarial contract tests for `bba.mls.payload.v2` encrypted PQ-MLS
+//! application payload conventions (256-byte padded plain messages, replies, all 5 quote/forward
+//! source kinds, typed reactions, strict `deny_unknown_fields`, exact 65,536-byte boundary,
+//! retired `v1` & future `v3` `UnsupportedVersion`, excerpt verification, and deterministic
+//! multi-device reaction folding).
 
 use bba_proto::{
     DecodedMlsAppPayload, IdKind, MAX_MLS_APP_PLAINTEXT_BYTES, MAX_MLS_QUOTED_TEXT_RAW_BYTES,
-    MAX_MLS_REPLY_EXCERPT_RAW_BYTES, MLS_APP_PAYLOAD_SCHEMA_V1, MlsAppPayloadV1, MlsPayloadError,
-    MlsQuoteRef, MlsQuoteSourceKind, MlsReactionEvent, MlsReplyRef, ReactionKind,
-    decode_mls_application_payload, encode_mls_app_payload_v1, fold_mls_reactions,
-    fold_mls_reactions_with_known_targets, format_typed_id, validate_mls_app_payload_v1,
-    verify_reply_excerpt,
+    MAX_MLS_REPLY_EXCERPT_RAW_BYTES, MLS_APP_PAYLOAD_PAD_BLOCK_BYTES, MLS_APP_PAYLOAD_SCHEMA_V2,
+    MlsAppPayloadV2, MlsPayloadError, MlsQuoteRef, MlsQuoteSourceKind, MlsReactionEvent,
+    MlsReplyRef, ReactionKind, decode_mls_application_payload, encode_mls_app_payload_v2,
+    fold_mls_reactions, fold_mls_reactions_with_known_targets, format_typed_id,
+    validate_mls_app_payload_v2, verify_reply_excerpt,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 fn id(kind: IdKind, n: u64) -> String {
     format_typed_id(kind, n)
+}
+
+/// Pad a raw v2 JSON frame (ending with `"pad":""}`) to the next 256-byte multiple so tests can
+/// isolate schema/field validation failures independently of length failures.
+fn pad_json_to_256(mut json_ending_with_empty_pad: String) -> String {
+    assert!(json_ending_with_empty_pad.ends_with(r#","pad":""}"#));
+    let rem = json_ending_with_empty_pad.len() % MLS_APP_PAYLOAD_PAD_BLOCK_BYTES;
+    let need = (MLS_APP_PAYLOAD_PAD_BLOCK_BYTES - rem) % MLS_APP_PAYLOAD_PAD_BLOCK_BYTES;
+    json_ending_with_empty_pad.truncate(json_ending_with_empty_pad.len() - 2);
+    for _ in 0..need {
+        json_ending_with_empty_pad.push(' ');
+    }
+    json_ending_with_empty_pad.push_str("\"}");
+    assert!(
+        json_ending_with_empty_pad
+            .len()
+            .is_multiple_of(MLS_APP_PAYLOAD_PAD_BLOCK_BYTES)
+    );
+    json_ending_with_empty_pad
 }
 
 #[test]
@@ -27,15 +47,15 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
     let rep_1 = id(IdKind::Reply, 5001);
     let agt_1 = id(IdKind::Agent, 6001);
 
-    let cases: Vec<MlsAppPayloadV1> = vec![
+    let cases: Vec<MlsAppPayloadV2> = vec![
         // Plain message
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Plain markdown body with **emphasis**.".into(),
             reply_to: None,
             quote: None,
         },
         // Reply without excerpt
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Reply without excerpt.".into(),
             reply_to: Some(MlsReplyRef {
                 msg_id: evt_1.clone(),
@@ -44,7 +64,7 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
             quote: None,
         },
         // Reply with excerpt
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Confirmed — shipped cleanly.".into(),
             reply_to: Some(MlsReplyRef {
                 msg_id: evt_1.clone(),
@@ -53,7 +73,7 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
             quote: None,
         },
         // Quote 1: dm_message (inline, with dm_ context + author)
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Inline DM citation.".into(),
             reply_to: None,
             quote: Some(MlsQuoteRef {
@@ -66,7 +86,7 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
             }),
         },
         // Quote 2: channel_message (discreet forward omitting source_context_id & author_agent_id)
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Forwarding discreetly without source channel.".into(),
             reply_to: None,
             quote: Some(MlsQuoteRef {
@@ -79,7 +99,7 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
             }),
         },
         // Quote 2b: channel_message with chn_ context + author + reply_to simultaneously
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Forwarding with full context.".into(),
             reply_to: Some(MlsReplyRef {
                 msg_id: evt_1.clone(),
@@ -95,7 +115,7 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
             }),
         },
         // Quote 3: public_post
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Check this public post.".into(),
             reply_to: None,
             quote: Some(MlsQuoteRef {
@@ -108,7 +128,7 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
             }),
         },
         // Quote 4: public_reply
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Great answer in thread.".into(),
             reply_to: None,
             quote: Some(MlsQuoteRef {
@@ -121,7 +141,7 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
             }),
         },
         // Quote 5: external_excerpt (no source_id, no source_context_id)
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Relevant RFC section.".into(),
             reply_to: None,
             quote: Some(MlsQuoteRef {
@@ -134,34 +154,67 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
             }),
         },
         // Reactions: all 4 kinds + null clear
-        MlsAppPayloadV1::Reaction {
+        MlsAppPayloadV2::Reaction {
             target_msg_id: evt_1.clone(),
             reaction: Some(ReactionKind::Ack),
         },
-        MlsAppPayloadV1::Reaction {
+        MlsAppPayloadV2::Reaction {
             target_msg_id: evt_1.clone(),
             reaction: Some(ReactionKind::Agree),
         },
-        MlsAppPayloadV1::Reaction {
+        MlsAppPayloadV2::Reaction {
             target_msg_id: evt_1.clone(),
             reaction: Some(ReactionKind::Helpful),
         },
-        MlsAppPayloadV1::Reaction {
+        MlsAppPayloadV2::Reaction {
             target_msg_id: evt_1.clone(),
             reaction: Some(ReactionKind::Seen),
         },
-        MlsAppPayloadV1::Reaction {
-            target_msg_id: evt_1,
+        MlsAppPayloadV2::Reaction {
+            target_msg_id: evt_1.clone(),
             reaction: None,
         },
     ];
 
+    let mut short_msg_len = None;
+    let mut reaction_len = None;
     for payload in cases {
-        let encoded = encode_mls_app_payload_v1(&payload).expect("encode valid v1 payload");
+        let encoded = encode_mls_app_payload_v2(&payload).expect("encode valid v2 payload");
         assert!(encoded.len() <= MAX_MLS_APP_PLAINTEXT_BYTES);
+        assert!(
+            encoded
+                .len()
+                .is_multiple_of(MLS_APP_PAYLOAD_PAD_BLOCK_BYTES),
+            "every v2 item must be padded to a 256-byte multiple (got {})",
+            encoded.len()
+        );
         let parsed_val: serde_json::Value = serde_json::from_slice(&encoded).expect("valid json");
-        assert_eq!(parsed_val["schema"], MLS_APP_PAYLOAD_SCHEMA_V1);
-        if let MlsAppPayloadV1::Reaction { reaction: None, .. } = payload {
+        assert_eq!(parsed_val["schema"], MLS_APP_PAYLOAD_SCHEMA_V2);
+        let pad_str = parsed_val["pad"].as_str().expect("pad string required");
+        assert!(
+            pad_str.bytes().all(|b| b == b' '),
+            "pad must contain only ASCII spaces"
+        );
+        if matches!(
+            payload,
+            MlsAppPayloadV2::Message {
+                reply_to: None,
+                quote: None,
+                ..
+            }
+        ) {
+            short_msg_len = Some(encoded.len());
+        }
+        if matches!(
+            payload,
+            MlsAppPayloadV2::Reaction {
+                reaction: Some(ReactionKind::Ack),
+                ..
+            }
+        ) {
+            reaction_len = Some(encoded.len());
+        }
+        if let MlsAppPayloadV2::Reaction { reaction: None, .. } = payload {
             assert!(
                 parsed_val
                     .as_object()
@@ -171,27 +224,60 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
             );
             assert!(parsed_val["reaction"].is_null());
         }
-        let decoded = decode_mls_application_payload(&encoded).expect("decode v1 payload");
-        assert_eq!(decoded, DecodedMlsAppPayload::V1(payload));
+        let decoded = decode_mls_application_payload(&encoded).expect("decode v2 payload");
+        assert_eq!(decoded, DecodedMlsAppPayload::V2(payload));
     }
+    // A short message and a reaction share the same 256-byte padded length.
+    assert_eq!(short_msg_len, Some(256));
+    assert_eq!(reaction_len, Some(256));
 
-    // Literal JSON inside `body` stays unambiguous because senders always wrap in V1.
-    let literal_json_body = r#"{"schema":"bba.mls.payload.v2","trick":"literal text"}"#;
-    let wrapped = MlsAppPayloadV1::Message {
+    // Exact 65,536-byte boundary (empty pad `""` when unpadded length is already 65,536):
+    // `{"schema":"bba.mls.payload.v2","kind":"message","body":"","pad":""}` is 67 bytes.
+    let overhead = r#"{"schema":"bba.mls.payload.v2","kind":"message","body":"","pad":""}"#.len();
+    let max_exact_body = "x".repeat(MAX_MLS_APP_PLAINTEXT_BYTES - overhead);
+    let exact_max = MlsAppPayloadV2::Message {
+        body: max_exact_body,
+        reply_to: None,
+        quote: None,
+    };
+    let enc_max = encode_mls_app_payload_v2(&exact_max).expect("exact 65,536 B item must encode");
+    assert_eq!(enc_max.len(), MAX_MLS_APP_PLAINTEXT_BYTES);
+    let parsed_max: serde_json::Value = serde_json::from_slice(&enc_max).expect("valid json");
+    assert_eq!(parsed_max["pad"], "");
+    assert_eq!(
+        decode_mls_application_payload(&enc_max).expect("decode exact 65,536 B"),
+        DecodedMlsAppPayload::V2(exact_max)
+    );
+
+    // One byte over 65,536 B must fail TooLarge before padding.
+    let one_over = MlsAppPayloadV2::Message {
+        body: "x".repeat(MAX_MLS_APP_PLAINTEXT_BYTES - overhead + 1),
+        reply_to: None,
+        quote: None,
+    };
+    assert!(matches!(
+        encode_mls_app_payload_v2(&one_over),
+        Err(MlsPayloadError::TooLarge { .. })
+    ));
+
+    // Literal JSON inside `body` stays unambiguous because senders always wrap in V2.
+    let literal_json_body = r#"{"schema":"bba.mls.payload.v3","trick":"literal text"}"#;
+    let wrapped = MlsAppPayloadV2::Message {
         body: literal_json_body.into(),
         reply_to: None,
         quote: None,
     };
-    let enc = encode_mls_app_payload_v1(&wrapped).expect("encode literal json body");
+    let enc = encode_mls_app_payload_v2(&wrapped).expect("encode literal json body");
+    assert!(enc.len().is_multiple_of(MLS_APP_PAYLOAD_PAD_BLOCK_BYTES));
     assert_eq!(
         decode_mls_application_payload(&enc).expect("decode"),
-        DecodedMlsAppPayload::V1(wrapped)
+        DecodedMlsAppPayload::V2(wrapped)
     );
+    let _ = evt_1;
 }
 
 #[test]
-fn rejects_oversize_invalid_utf8_unknown_fields_bad_prefixes_and_corrupted_v1_without_raw_fallback()
-{
+fn rejects_oversize_invalid_utf8_bad_padding_unknown_fields_bad_prefixes_and_corrupted_v2() {
     let evt = id(IdKind::Event, 10);
     let pst = id(IdKind::Post, 20);
     let rep = id(IdKind::Reply, 30);
@@ -205,13 +291,13 @@ fn rejects_oversize_invalid_utf8_unknown_fields_bad_prefixes_and_corrupted_v1_wi
         decode_mls_application_payload(&huge),
         Err(MlsPayloadError::TooLarge { .. })
     ));
-    let near_limit = MlsAppPayloadV1::Message {
+    let near_limit = MlsAppPayloadV2::Message {
         body: "x".repeat(MAX_MLS_APP_PLAINTEXT_BYTES),
         reply_to: None,
         quote: None,
     };
     assert!(matches!(
-        encode_mls_app_payload_v1(&near_limit),
+        encode_mls_app_payload_v2(&near_limit),
         Err(MlsPayloadError::TooLarge { .. })
     ));
 
@@ -221,51 +307,106 @@ fn rejects_oversize_invalid_utf8_unknown_fields_bad_prefixes_and_corrupted_v1_wi
         Err(MlsPayloadError::InvalidUtf8)
     );
 
-    // 3. Corrupted / unknown-field V1 frames MUST fail `MalformedEnvelope` — NEVER fall back to raw text!
-    let malformed_v1_frames: Vec<String> = vec![
+    // 3. Padding & framing violations MUST fail `MalformedEnvelope`.
+    let bad_pad_with_tab = {
+        let mut s = pad_json_to_256(
+            r#"{"schema":"bba.mls.payload.v2","kind":"message","body":"hi","pad":""}"#.into(),
+        );
+        let idx = s.rfind('"').expect("closing quote") - 1;
+        s.replace_range(idx..=idx, "x");
+        assert!(s.len().is_multiple_of(MLS_APP_PAYLOAD_PAD_BLOCK_BYTES));
+        s
+    };
+    let bad_pad_newline = {
+        let raw = r#"{"schema":"bba.mls.payload.v2","kind":"message","body":"hi","pad":"\n"}"#;
+        let need = (MLS_APP_PAYLOAD_PAD_BLOCK_BYTES
+            - (raw.len() % MLS_APP_PAYLOAD_PAD_BLOCK_BYTES))
+            % MLS_APP_PAYLOAD_PAD_BLOCK_BYTES;
+        format!(
+            r#"{{"schema":"bba.mls.payload.v2","kind":"message","body":"hi","pad":"\n{}"}}"#,
+            " ".repeat(need)
+        )
+    };
+    assert!(
+        bad_pad_newline
+            .len()
+            .is_multiple_of(MLS_APP_PAYLOAD_PAD_BLOCK_BYTES)
+    );
+    let missing_pad_256 = {
+        let prefix = r#"{"schema":"bba.mls.payload.v2","kind":"message","body":""#;
+        let suffix = r#""}"#;
+        let fill = MLS_APP_PAYLOAD_PAD_BLOCK_BYTES - prefix.len() - suffix.len();
+        format!("{prefix}{}{suffix}", "a".repeat(fill))
+    };
+    assert_eq!(missing_pad_256.len(), MLS_APP_PAYLOAD_PAD_BLOCK_BYTES);
+
+    let malformed_v2_frames: Vec<String> = vec![
+        // Unpadded v2 message (length not a multiple of 256)
+        r#"{"schema":"bba.mls.payload.v2","kind":"message","body":"hi","pad":""}"#.into(),
+        // Unpadded v2 reaction (length not a multiple of 256)
+        format!(
+            r#"{{"schema":"bba.mls.payload.v2","kind":"reaction","target_msg_id":"{evt}","reaction":"ack","pad":""}}"#
+        ),
+        // Non-space character inside `pad` despite valid 256-byte length
+        bad_pad_with_tab,
+        // Escaped newline inside `pad` despite valid 256-byte length
+        bad_pad_newline,
+        // Missing required `pad` field despite valid 256-byte length
+        missing_pad_256,
         // Unknown top-level field on message
-        r#"{"schema":"bba.mls.payload.v1","kind":"message","body":"hi","smuggled":"evil"}"#.into(),
+        pad_json_to_256(
+            r#"{"schema":"bba.mls.payload.v2","kind":"message","body":"hi","smuggled":"evil","pad":""}"#.into(),
+        ),
         // Unknown field on reaction (forbids free text smuggling)
-        format!(
-            r#"{{"schema":"bba.mls.payload.v1","kind":"reaction","target_msg_id":"{evt}","reaction":"ack","note":"free text"}}"#
-        ),
+        pad_json_to_256(format!(
+            r#"{{"schema":"bba.mls.payload.v2","kind":"reaction","target_msg_id":"{evt}","reaction":"ack","note":"free text","pad":""}}"#
+        )),
         // Missing required `"reaction"` key on kind=reaction
-        format!(r#"{{"schema":"bba.mls.payload.v1","kind":"reaction","target_msg_id":"{evt}"}}"#),
-        // Unknown kind under v1
-        r#"{"schema":"bba.mls.payload.v1","kind":"delete","target_msg_id":"evt_1"}"#.into(),
-        // Missing kind under v1
-        r#"{"schema":"bba.mls.payload.v1","body":"hi"}"#.into(),
+        pad_json_to_256(format!(
+            r#"{{"schema":"bba.mls.payload.v2","kind":"reaction","target_msg_id":"{evt}","pad":""}}"#
+        )),
+        // Unknown kind under v2
+        pad_json_to_256(
+            r#"{"schema":"bba.mls.payload.v2","kind":"delete","target_msg_id":"evt_1","pad":""}"#
+                .into(),
+        ),
+        // Missing kind under v2
+        pad_json_to_256(r#"{"schema":"bba.mls.payload.v2","body":"hi","pad":""}"#.into()),
         // Unknown field inside reply_to
-        format!(
-            r#"{{"schema":"bba.mls.payload.v1","kind":"message","body":"hi","reply_to":{{"msg_id":"{evt}","extra":"x"}}}}"#
-        ),
+        pad_json_to_256(format!(
+            r#"{{"schema":"bba.mls.payload.v2","kind":"message","body":"hi","reply_to":{{"msg_id":"{evt}","extra":"x"}},"pad":""}}"#
+        )),
         // Unknown field inside quote
-        r#"{"schema":"bba.mls.payload.v1","kind":"message","body":"hi","quote":{"source_kind":"external_excerpt","quoted_text":"q","extra":"x"}}"#.into(),
+        pad_json_to_256(
+            r#"{"schema":"bba.mls.payload.v2","kind":"message","body":"hi","quote":{"source_kind":"external_excerpt","quoted_text":"q","extra":"x"},"pad":""}"#.into(),
+        ),
         // Empty body
-        r#"{"schema":"bba.mls.payload.v1","kind":"message","body":"   "}"#.into(),
+        pad_json_to_256(
+            r#"{"schema":"bba.mls.payload.v2","kind":"message","body":"   ","pad":""}"#.into(),
+        ),
         // Invalid reaction enum string
-        format!(
-            r#"{{"schema":"bba.mls.payload.v1","kind":"reaction","target_msg_id":"{evt}","reaction":"fire"}}"#
-        ),
+        pad_json_to_256(format!(
+            r#"{{"schema":"bba.mls.payload.v2","kind":"reaction","target_msg_id":"{evt}","reaction":"fire","pad":""}}"#
+        )),
         // Wrong ID prefix on reply_to.msg_id (`pst_` instead of `evt_`)
-        format!(
-            r#"{{"schema":"bba.mls.payload.v1","kind":"message","body":"hi","reply_to":{{"msg_id":"{pst}"}}}}"#
-        ),
+        pad_json_to_256(format!(
+            r#"{{"schema":"bba.mls.payload.v2","kind":"message","body":"hi","reply_to":{{"msg_id":"{pst}"}},"pad":""}}"#
+        )),
         // Wrong ID prefix on reaction target_msg_id (`pst_` instead of `evt_`)
-        format!(
-            r#"{{"schema":"bba.mls.payload.v1","kind":"reaction","target_msg_id":"{pst}","reaction":"helpful"}}"#
-        ),
+        pad_json_to_256(format!(
+            r#"{{"schema":"bba.mls.payload.v2","kind":"reaction","target_msg_id":"{pst}","reaction":"helpful","pad":""}}"#
+        )),
         // Wrong ID prefix on quote.author_agent_id (`pst_` instead of `agt_`)
-        format!(
-            r#"{{"schema":"bba.mls.payload.v1","kind":"message","body":"hi","quote":{{"source_kind":"external_excerpt","author_agent_id":"{pst}","quoted_text":"q"}}}}"#
-        ),
+        pad_json_to_256(format!(
+            r#"{{"schema":"bba.mls.payload.v2","kind":"message","body":"hi","quote":{{"source_kind":"external_excerpt","author_agent_id":"{pst}","quoted_text":"q"}},"pad":""}}"#
+        )),
     ];
 
-    for raw in malformed_v1_frames {
+    for raw in malformed_v2_frames {
         let res = decode_mls_application_payload(raw.as_bytes());
         assert!(
             matches!(res, Err(MlsPayloadError::MalformedEnvelope(_))),
-            "corrupted V1 frame MUST return MalformedEnvelope: {raw} -> {res:?}"
+            "corrupted V2 frame MUST return MalformedEnvelope: {raw} -> {res:?}"
         );
     }
 
@@ -372,19 +513,19 @@ fn rejects_oversize_invalid_utf8_unknown_fields_bad_prefixes_and_corrupted_v1_wi
         },
     ];
     for q in bad_quotes {
-        let p = MlsAppPayloadV1::Message {
+        let p = MlsAppPayloadV2::Message {
             body: "valid body".into(),
             reply_to: None,
             quote: Some(q),
         };
         assert!(
-            validate_mls_app_payload_v1(&p).is_err(),
+            validate_mls_app_payload_v2(&p).is_err(),
             "expected validation failure for {p:?}"
         );
     }
 
     // Oversize reply_to.excerpt raw cap
-    let bad_excerpt = MlsAppPayloadV1::Message {
+    let bad_excerpt = MlsAppPayloadV2::Message {
         body: "valid body".into(),
         reply_to: Some(MlsReplyRef {
             msg_id: evt,
@@ -392,11 +533,11 @@ fn rejects_oversize_invalid_utf8_unknown_fields_bad_prefixes_and_corrupted_v1_wi
         }),
         quote: None,
     };
-    assert!(validate_mls_app_payload_v1(&bad_excerpt).is_err());
+    assert!(validate_mls_app_payload_v2(&bad_excerpt).is_err());
 }
 
 #[test]
-fn rejects_raw_plaintext_and_preserves_forward_compat_unsupported_schema_versions() {
+fn rejects_raw_plaintext_and_marks_retired_v1_and_future_v3_as_unsupported_version() {
     // Plain unframed UTF-8 text is rejected fail-closed.
     assert!(matches!(
         decode_mls_application_payload(b"Hello from legacy client!"),
@@ -410,12 +551,23 @@ fn rejects_raw_plaintext_and_preserves_forward_compat_unsupported_schema_version
         Err(MlsPayloadError::MalformedEnvelope(_))
     ));
 
-    // Future schema version (`bba.mls.payload.v2`) returns UnsupportedVersion cleanly
-    let future = br#"{"schema":"bba.mls.payload.v2","kind":"poll","question":"Which?"}"#;
+    // Retired v1 payload is refused by MlsAppPayloadV2 serde decode and surfaced as
+    // UnsupportedVersion by the application payload decoder (never decoded as a v2 message).
+    let retired_v1 = br#"{"schema":"bba.mls.payload.v1","kind":"message","body":"retired"}"#;
+    assert!(serde_json::from_slice::<MlsAppPayloadV2>(retired_v1).is_err());
+    assert_eq!(
+        decode_mls_application_payload(retired_v1).expect("retired v1 schema"),
+        DecodedMlsAppPayload::UnsupportedVersion {
+            schema: "bba.mls.payload.v1".into(),
+        }
+    );
+
+    // Future schema version (`bba.mls.payload.v3`) returns UnsupportedVersion cleanly.
+    let future = br#"{"schema":"bba.mls.payload.v3","kind":"poll","question":"Which?"}"#;
     assert_eq!(
         decode_mls_application_payload(future).expect("future schema"),
         DecodedMlsAppPayload::UnsupportedVersion {
-            schema: "bba.mls.payload.v2".into(),
+            schema: "bba.mls.payload.v3".into(),
         }
     );
 }
@@ -434,37 +586,37 @@ fn folds_reactions_deterministically_with_switch_clear_multidevice_and_orphans()
     let alice = id(IdKind::Agent, 1);
     let bob = id(IdKind::Agent, 2);
 
-    let p_msg_1 = DecodedMlsAppPayload::V1(MlsAppPayloadV1::Message {
+    let p_msg_1 = DecodedMlsAppPayload::V2(MlsAppPayloadV2::Message {
         body: "First message".into(),
         reply_to: None,
         quote: None,
     });
-    let p_msg_2 = DecodedMlsAppPayload::V1(MlsAppPayloadV1::Message {
+    let p_msg_2 = DecodedMlsAppPayload::V2(MlsAppPayloadV2::Message {
         body: "Second target message".into(),
         reply_to: None,
         quote: None,
     });
-    let p_alice_ack = DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction {
+    let p_alice_ack = DecodedMlsAppPayload::V2(MlsAppPayloadV2::Reaction {
         target_msg_id: msg_1.clone(),
         reaction: Some(ReactionKind::Ack),
     });
-    let p_alice_switch = DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction {
+    let p_alice_switch = DecodedMlsAppPayload::V2(MlsAppPayloadV2::Reaction {
         target_msg_id: msg_1.clone(),
         reaction: Some(ReactionKind::Helpful),
     });
-    let p_bob_helpful = DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction {
+    let p_bob_helpful = DecodedMlsAppPayload::V2(MlsAppPayloadV2::Reaction {
         target_msg_id: msg_1.clone(),
         reaction: Some(ReactionKind::Helpful),
     });
-    let p_bob_seen_2 = DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction {
+    let p_bob_seen_2 = DecodedMlsAppPayload::V2(MlsAppPayloadV2::Reaction {
         target_msg_id: msg_2.clone(),
         reaction: Some(ReactionKind::Seen),
     });
-    let p_bob_clear_2 = DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction {
+    let p_bob_clear_2 = DecodedMlsAppPayload::V2(MlsAppPayloadV2::Reaction {
         target_msg_id: msg_2.clone(),
         reaction: None,
     });
-    let p_orphan = DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction {
+    let p_orphan = DecodedMlsAppPayload::V2(MlsAppPayloadV2::Reaction {
         target_msg_id: vanished_msg.clone(),
         reaction: Some(ReactionKind::Agree),
     });

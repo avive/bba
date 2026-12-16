@@ -3835,12 +3835,11 @@ async fn dm_deferred_sync_hint_and_channel_read_preserves_burned_scheduled_dm_e2
         let deliver_at_ms = 1_770_000_005_000u64;
         let signed_at_ms = 1_770_000_001_000u64;
         let nonce = [0x5Au8; 16];
-        let payload_json = json!({
-            "schema": "bba.mls.payload.v1",
-            "kind": "message",
-            "body": sched_plain_text,
-        })
-        .to_string();
+        let payload_json = serde_json::to_string(&bba_proto::MlsAppPayloadV2::Message {
+            body: sched_plain_text.to_string(),
+            reply_to: None,
+            quote: None,
+        })?;
         let ct = alice_mls.seal_scheduled_dm_bytes(
             &grp,
             ScheduledDmCryptoContext {
@@ -6374,12 +6373,11 @@ async fn scheduled_dm_large_page_retention_and_bare_sync_welcome_503_e2e()
         let deliver_at_ms = 1_770_000_005_000u64;
         let signed_at_ms = 1_770_000_001_000u64;
         let nonce = [0x6Bu8; 16];
-        let payload_json = json!({
-            "schema": "bba.mls.payload.v1",
-            "kind": "message",
-            "body": sched_plain,
-        })
-        .to_string();
+        let payload_json = serde_json::to_string(&bba_proto::MlsAppPayloadV2::Message {
+            body: sched_plain.to_string(),
+            reply_to: None,
+            quote: None,
+        })?;
         let ct = alice_mls.seal_scheduled_dm_bytes(
             &grp,
             ScheduledDmCryptoContext {
@@ -6468,12 +6466,11 @@ async fn scheduled_dm_large_page_retention_and_bare_sync_welcome_503_e2e()
         let a2_mls = &a2_loaded.client;
         let mut ep2_msgs = Vec::with_capacity(260);
         for i in 0..260u64 {
-            let body_json = json!({
-                "schema": "bba.mls.payload.v1",
-                "kind": "message",
-                "body": format!("ordinary-ep2-msg-{i}"),
-            })
-            .to_string();
+            let body_json = serde_json::to_string(&bba_proto::MlsAppPayloadV2::Message {
+                body: format!("ordinary-ep2-msg-{i}"),
+                reply_to: None,
+                quote: None,
+            })?;
             let ct = a2_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
             let ts = 1_770_000_100_000 + i;
             let mut nonce = [0u8; 16];
@@ -7104,12 +7101,11 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
         let a2_mls = &a2_loaded.client;
         let mut alpha_msgs = Vec::with_capacity(160);
         for i in 0..160u64 {
-            let body_json = json!({
-                "schema": "bba.mls.payload.v1",
-                "kind": "message",
-                "body": format!("alpha-ep2-{i:03}"),
-            })
-            .to_string();
+            let body_json = serde_json::to_string(&bba_proto::MlsAppPayloadV2::Message {
+                body: format!("alpha-ep2-{i:03}"),
+                reply_to: None,
+                quote: None,
+            })?;
             let ct = a2_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
             let ts = now_ms + i;
             let mut nonce = [0x11u8; 16];
@@ -7354,12 +7350,11 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
         let pad_60k = "Z".repeat(60_000);
         let mut big_msgs = Vec::with_capacity(26);
         for i in 0..26u64 {
-            let body_json = json!({
-                "schema": "bba.mls.payload.v1",
-                "kind": "message",
-                "body": format!("BIG60K-MSG-{i:02}:{pad_60k}"),
-            })
-            .to_string();
+            let body_json = serde_json::to_string(&bba_proto::MlsAppPayloadV2::Message {
+                body: format!("BIG60K-MSG-{i:02}:{pad_60k}"),
+                reply_to: None,
+                quote: None,
+            })?;
             let ct = c_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
             let ts = now_ms + 1_000 + i;
             let mut nonce = [0x22u8; 16];
@@ -7715,12 +7710,11 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
         )?
         .state;
         for i in 0..256u64 {
-            let body_json = json!({
-                "schema": "bba.mls.payload.v1",
-                "kind": "message",
-                "body": format!("dm-drain-ep2-{i:03}"),
-            })
-            .to_string();
+            let body_json = serde_json::to_string(&bba_proto::MlsAppPayloadV2::Message {
+                body: format!("dm-drain-ep2-{i:03}"),
+                reply_to: None,
+                quote: None,
+            })?;
             let ct = a2_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
             let ts = now_ms + 3_000 + i;
             let mut nonce = [0x44u8; 16];
@@ -8256,12 +8250,11 @@ async fn paginated_same_epoch_ratchet_and_drain_only_epoch_watermark_e2e()
             } else {
                 ("alpha", Some(0), "same-ep2-alpha-burned-13".to_string())
             };
-            let body_json = json!({
-                "schema": "bba.mls.payload.v1",
-                "kind": "message",
-                "body": body,
-            })
-            .to_string();
+            let body_json = serde_json::to_string(&bba_proto::MlsAppPayloadV2::Message {
+                body,
+                reply_to: None,
+                quote: None,
+            })?;
             let ct = a2_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
             let ts = now_ms + i;
             let mut nonce = [0x51u8; 16];
@@ -8475,12 +8468,11 @@ async fn paginated_same_epoch_ratchet_and_drain_only_epoch_watermark_e2e()
             } else {
                 (None, "wm-ep2-beta-101-ordinary-survivor".to_string())
             };
-            let body_json = json!({
-                "schema": "bba.mls.payload.v1",
-                "kind": "message",
-                "body": body,
-            })
-            .to_string();
+            let body_json = serde_json::to_string(&bba_proto::MlsAppPayloadV2::Message {
+                body,
+                reply_to: None,
+                quote: None,
+            })?;
             let ct = a2_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
             let ts = now_ms + 100 + i;
             let mut nonce = [0x61u8; 16];
@@ -8552,12 +8544,11 @@ async fn paginated_same_epoch_ratchet_and_drain_only_epoch_watermark_e2e()
             .ok_or("missing carol wm group")?;
         let c_mls = &c_loaded.client;
         for i in 0..156u64 {
-            let body_json = json!({
-                "schema": "bba.mls.payload.v1",
-                "kind": "message",
-                "body": format!("wm-ep3-alpha-{i:03}"),
-            })
-            .to_string();
+            let body_json = serde_json::to_string(&bba_proto::MlsAppPayloadV2::Message {
+                body: format!("wm-ep3-alpha-{i:03}"),
+                reply_to: None,
+                quote: None,
+            })?;
             let ct = c_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
             let ts = now_ms + 500 + i;
             let mut nonce = [0x62u8; 16];
@@ -9151,12 +9142,11 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             } else {
                 ("alpha", Some(0), "gap-ep1-alpha-burned-1050".to_string())
             };
-            let body_json = json!({
-                "schema": "bba.mls.payload.v1",
-                "kind": "message",
-                "body": body,
-            })
-            .to_string();
+            let body_json = serde_json::to_string(&bba_proto::MlsAppPayloadV2::Message {
+                body,
+                reply_to: None,
+                quote: None,
+            })?;
             let ct = a_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
             let ts = now_ms + i;
             let mut nonce = [0x71u8; 16];
@@ -9276,8 +9266,8 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     );
     assert_eq!(
         gap_msgs_arr[1]["decrypt_status"].as_str(),
-        Some("decryption_failed"),
-        "corrupted garbage row must still report decryption_failed: {gap_topic_json}"
+        Some("malformed"),
+        "corrupted garbage row must report malformed with zero text: {gap_topic_json}"
     );
     {
         let bob_st = load_mls_state_for_test(
@@ -9487,8 +9477,8 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     for m in forged_arr {
         assert_eq!(
             m["decrypt_status"].as_str(),
-            Some("decryption_failed"),
-            "unfiltered read must NOT mark forged high-gen rows as deferred: {m}"
+            Some("malformed"),
+            "unfiltered read must mark forged high-gen rows as malformed (not deferred): {m}"
         );
     }
     {
@@ -9586,7 +9576,11 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         )?
         .state;
         for i in 0..256u64 {
-            let body_json = json!({"schema":"bba.mls.payload.v1","kind":"message","body":format!("back-e1-{i:03}")}).to_string();
+            let body_json = serde_json::to_string(&bba_proto::MlsAppPayloadV2::Message {
+                body: format!("back-e1-{i:03}"),
+                reply_to: None,
+                quote: None,
+            })?;
             let ct = a_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
             let ts = now_ms + 6_000 + i;
             let mut nonce = [0x78u8; 16];

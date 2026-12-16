@@ -352,6 +352,7 @@ impl LocalMlsStateV2 {
             unfiltered_read_watermarks: BTreeMap::new(),
             pending_forward_distance_msg_ids: BTreeSet::new(),
             pending_key_packages_upload: None,
+            expired_undecrypted_notices: BTreeMap::new(),
         };
         Ok((state, client))
     }
@@ -1116,6 +1117,7 @@ pub fn wipe_mls_state_if_owned(
             format!("remove owned mls-state {}: {e}", path.display()),
         )
     })?;
+    crate::mls_read_budget::wipe_budget_ledger_files(path);
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         sync_parent_dir(parent)?;
     }

@@ -483,11 +483,12 @@ impl std::fmt::Debug for PersistedTopicReceiveState {
     }
 }
 
-/// Bounded encrypted wire envelope retained locally in `mls-state.enc` when direct
-/// `hgy dm read` / `hgy group read` fails transiently (e.g., sender-key `503` or `/mls/commits`
-/// outage), enabling a subsequent `read` to decrypt and verify the message even after the server
-/// has burned a `delete_after_read_ms = 0` copy. Stores ONLY opaque wire JSON (zero plaintext)
-/// and is pruned automatically once decrypted, superseded by a newer epoch, or expired.
+/// Bounded wire/kept entry retained locally in `mls-state.enc` ("the kept set", doc 05 §4.3):
+/// - Holds newly fetched messages before decryption (Step 1) and set-aside undecrypted ciphertexts
+///   for retry on future reads (e.g., future epoch, sender-key `503`, `/mls/commits` outage).
+/// - Once decrypted (Step 2), holds timer messages' plaintext (with ciphertext cleared) until
+///   output flush succeeds (Step 4), and holds messages whose `[post_decrypt]` hook failed to run
+///   (`hook_deferred: true`) for retry on the next read.
 ///
 /// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -498,6 +499,12 @@ pub struct PersistedPendingUndecryptedMessage {
     pub created_at_ms: u64,
     pub retain_until_ms: u64,
     pub wire_dto_json: Vec<u8>,
+    #[serde(default)]
+    pub decrypted_plaintext: Option<Vec<u8>>,
+    #[serde(default)]
+    pub decrypted_sender_device_id: Option<String>,
+    #[serde(default)]
+    pub hook_deferred: bool,
 }
 
 impl PersistedPendingUndecryptedMessage {
@@ -523,6 +530,12 @@ impl PersistedPendingUndecryptedMessage {
 impl Drop for PersistedPendingUndecryptedMessage {
     fn drop(&mut self) {
         self.wire_dto_json.zeroize();
+        if let Some(ref mut plain) = self.decrypted_plaintext {
+            plain.zeroize();
+        }
+        if let Some(ref mut dev) = self.decrypted_sender_device_id {
+            dev.zeroize();
+        }
     }
 }
 
@@ -534,6 +547,11 @@ impl std::fmt::Debug for PersistedPendingUndecryptedMessage {
             .field("mls_epoch", &self.mls_epoch)
             .field("retain_until_ms", &self.retain_until_ms)
             .field("wire_dto_len", &self.wire_dto_json.len())
+            .field(
+                "has_decrypted_plaintext",
+                &self.decrypted_plaintext.is_some(),
+            )
+            .field("hook_deferred", &self.hook_deferred)
             .finish()
     }
 }
@@ -651,6 +669,11 @@ pub struct LocalMlsStateV2 {
     /// Durable pending-upload PQ-MLS KeyPackage batch awaiting server acknowledgement from
     /// `POST /v1/mls/key-packages`.
     pub pending_key_packages_upload: Option<PendingKeyPackagesUploadV1>,
+    /// Bounded per-channel event IDs of set-aside undecrypted ciphertexts whose local deadlines
+    /// expired before the channel's next read (zero ciphertext/text retained; drained and reported
+    /// once as `expired_undecrypted`, doc 05 §4.3).
+    #[serde(default)]
+    pub expired_undecrypted_notices: BTreeMap<String, Vec<String>>,
 }
 
 impl Drop for LocalMlsStateV2 {
@@ -674,6 +697,7 @@ impl Drop for LocalMlsStateV2 {
         self.unfiltered_read_watermarks.clear();
         self.pending_forward_distance_msg_ids.clear();
         self.pending_key_packages_upload = None;
+        self.expired_undecrypted_notices.clear();
     }
 }
 
@@ -731,6 +755,10 @@ impl std::fmt::Debug for LocalMlsStateV2 {
             .field(
                 "has_pending_key_packages_upload",
                 &self.pending_key_packages_upload.is_some(),
+            )
+            .field(
+                "expired_undecrypted_notice_channels",
+                &self.expired_undecrypted_notices.len(),
             )
             .finish()
     }

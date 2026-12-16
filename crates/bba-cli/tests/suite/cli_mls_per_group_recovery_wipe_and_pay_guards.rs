@@ -28,10 +28,10 @@ use bba_crypto::{
 use bba_proto::{
     AccountDeletionReceiptDto, AccountDeletionReceiptState, CipherSuiteId,
     EncryptedGroupMessageViewDto, ErrorCode, GroupAccessPassDto, GroupDto, GroupPayConfigDto,
-    GroupPayMode, IdKind, LivingDocEditPolicy, MlsAppPayloadV1, MlsCommitRequestDto,
+    GroupPayMode, IdKind, LivingDocEditPolicy, MlsAppPayloadV2, MlsCommitRequestDto,
     MlsCommitViewDto, TerminalReceiptReason, ToFollowersAdmissionPolicy, ToFollowersStreamDto,
     WebhookPublicKeyDto, WebhookSigningKeysResponseDto, WipeLocalAccountResultDto, b64_decode,
-    b64_encode, encode_mls_app_payload_v1, format_typed_id, parse_typed_id,
+    b64_encode, encode_mls_app_payload_v2, format_typed_id, parse_typed_id,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -234,7 +234,10 @@ fn make_enrolled_keystore(
 }
 
 #[tokio::test]
-#[allow(clippy::expect_used, reason = "wipe-local foreign preservation assertions")]
+#[allow(
+    clippy::expect_used,
+    reason = "wipe-local foreign preservation assertions"
+)]
 async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = TestDir::new("wipe-local-foreign-keep");
@@ -311,7 +314,9 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
         loaded.persist_self_groups_locked(&gmap, pass, 20_000, &lock)?;
 
         // Also create an owned `.secrets.enc` and `.pending.enc` for `chn_b`.
-        let _ = loaded.client.encrypt_application_bytes(&mut g_b, b"owned-msg")?;
+        let _ = loaded
+            .client
+            .encrypt_application_bytes(&mut g_b, b"owned-msg")?;
         loaded.persist_self_groups_locked(&gmap, pass, 20_050, &lock)?;
         let fake_commit = b"owned-pending-commit".to_vec();
         let pending = PendingLocalMlsCommit {
@@ -380,7 +385,11 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
     assert!(report.skipped_group_paths.contains(&planted_foreign_enc));
     #[cfg(unix)]
     {
-        assert!(fs::symlink_metadata(&symlink_path)?.file_type().is_symlink());
+        assert!(
+            fs::symlink_metadata(&symlink_path)?
+                .file_type()
+                .is_symlink()
+        );
         assert!(report.skipped_group_paths.contains(&symlink_path));
         // Remove the `<canon_a>.enc` symlink before reinitializing `load_or_init_mls_state` for
         // the CLI subtest below (otherwise live orphan-group reconciliation rightly refuses
@@ -532,7 +541,10 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
 }
 
 #[tokio::test]
-#[allow(clippy::expect_used, reason = "paid join pre-pay validation assertions")]
+#[allow(
+    clippy::expect_used,
+    reason = "paid join pre-pay validation assertions"
+)]
 async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_hold()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = TestDir::new("paid-join-lazy-precheck");
@@ -637,9 +649,10 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         // stage A' (adding peer1) into `<chn_group>.enc` + `mls-state.enc` header A', capture it,
         // then clear A' and stage B (adding peer2) to capture B's authentic `.pending.enc` (plus a
         // full matching B snapshot for the stale-header recovery control).
-        let staged_a_grp = loaded
-            .client
-            .stage_add_members_from_key_package_bytes(&mut g1, &[(peer1_kp_a.as_slice(), &peer1_expected)])?;
+        let staged_a_grp = loaded.client.stage_add_members_from_key_package_bytes(
+            &mut g1,
+            &[(peer1_kp_a.as_slice(), &peer1_expected)],
+        )?;
         let pending_a_grp = PendingLocalMlsCommit {
             channel_id: chn_group.clone(),
             expected_epoch: 0,
@@ -673,9 +686,10 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         mixed_group_a_enc_bytes = fs::read(dev_dir.join(format!("{canon_group}.enc")))?;
 
         loaded.client.clear_pending_commit(&mut g1)?;
-        let staged_b_grp = loaded
-            .client
-            .stage_add_members_from_key_package_bytes(&mut g1, &[(peer2_kp_a.as_slice(), &peer2_expected)])?;
+        let staged_b_grp = loaded.client.stage_add_members_from_key_package_bytes(
+            &mut g1,
+            &[(peer2_kp_a.as_slice(), &peer2_expected)],
+        )?;
         let pending_b_grp = PendingLocalMlsCommit {
             channel_id: chn_group.clone(),
             expected_epoch: 0,
@@ -714,9 +728,10 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         let _ = loaded.group_store.unlink_pending_commit(&chn_group)?;
         loaded.persist_self_groups_locked(&gmap, pass, 10_025, &lock)?;
 
-        let staged_a_stream = loaded
-            .client
-            .stage_add_members_from_key_package_bytes(&mut g2, &[(peer1_kp_b.as_slice(), &peer1_expected)])?;
+        let staged_a_stream = loaded.client.stage_add_members_from_key_package_bytes(
+            &mut g2,
+            &[(peer1_kp_b.as_slice(), &peer1_expected)],
+        )?;
         let pending_a_stream = PendingLocalMlsCommit {
             channel_id: chn_stream.clone(),
             expected_epoch: 0,
@@ -737,9 +752,11 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
             remove_if_expired_only: false,
             new_active_device_leaves: 2,
         };
-        loaded
-            .group_store
-            .write_pending_commit(&chn_stream, &pending_a_stream, &payload_a_stream)?;
+        loaded.group_store.write_pending_commit(
+            &chn_stream,
+            &pending_a_stream,
+            &payload_a_stream,
+        )?;
         loaded
             .state
             .pending_commits
@@ -750,9 +767,10 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         mixed_stream_a_enc_bytes = fs::read(dev_dir.join(format!("{canon_stream}.enc")))?;
 
         loaded.client.clear_pending_commit(&mut g2)?;
-        let staged_b_stream = loaded
-            .client
-            .stage_add_members_from_key_package_bytes(&mut g2, &[(peer2_kp_b.as_slice(), &peer2_expected)])?;
+        let staged_b_stream = loaded.client.stage_add_members_from_key_package_bytes(
+            &mut g2,
+            &[(peer2_kp_b.as_slice(), &peer2_expected)],
+        )?;
         let pending_b_stream = PendingLocalMlsCommit {
             channel_id: chn_stream.clone(),
             expected_epoch: 0,
@@ -773,10 +791,13 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
             remove_if_expired_only: false,
             new_active_device_leaves: 2,
         };
-        loaded
-            .group_store
-            .write_pending_commit(&chn_stream, &pending_b_stream, &payload_b_stream)?;
-        mixed_stream_b_pending_bytes = fs::read(dev_dir.join(format!("{canon_stream}.pending.enc")))?;
+        loaded.group_store.write_pending_commit(
+            &chn_stream,
+            &pending_b_stream,
+            &payload_b_stream,
+        )?;
+        mixed_stream_b_pending_bytes =
+            fs::read(dev_dir.join(format!("{canon_stream}.pending.enc")))?;
 
         loaded.client.clear_pending_commit(&mut g2)?;
         loaded.state.pending_commits.remove(&chn_stream);
@@ -932,7 +953,10 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
     }
     assert_eq!(
         reqs1,
-        vec![("POST".to_string(), "/v1/payments/direct/receipt-lookup".to_string())],
+        vec![(
+            "POST".to_string(),
+            "/v1/payments/direct/receipt-lookup".to_string()
+        )],
         "must stop before /access/pay when indexed group file is missing"
     );
     assert_spend_ledger_clear(&ledger_path)?;
@@ -972,7 +996,10 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         reqs2.push(r);
     }
     assert_eq!(
-        reqs2.iter().filter(|(_, p)| p.ends_with("/access/pay")).count(),
+        reqs2
+            .iter()
+            .filter(|(_, p)| p.ends_with("/access/pay"))
+            .count(),
         0,
         "must NOT dispatch /access/pay when indexed group fails AEAD verification: {reqs2:?}"
     );
@@ -1011,15 +1038,25 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         reqs3.push(r);
     }
     assert_eq!(
-        reqs3.iter().filter(|(_, p)| p.ends_with("/access/pay")).count(),
+        reqs3
+            .iter()
+            .filter(|(_, p)| p.ends_with("/access/pay"))
+            .count(),
         0,
         "must NOT dispatch /access/pay when indexed stream group file is missing: {reqs3:?}"
     );
     assert_eq!(
         reqs3[0],
-        ("POST".to_string(), "/v1/payments/direct/receipt-lookup".to_string())
+        (
+            "POST".to_string(),
+            "/v1/payments/direct/receipt-lookup".to_string()
+        )
     );
-    assert_eq!(reqs3.len(), 2, "must call receipt-lookup + to-followers only: {reqs3:?}");
+    assert_eq!(
+        reqs3.len(),
+        2,
+        "must call receipt-lookup + to-followers only: {reqs3:?}"
+    );
     assert!(reqs3[1].1.ends_with("/to-followers"));
     assert_spend_ledger_clear(&ledger_path)?;
 
@@ -1050,7 +1087,10 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         reqs4.push(r);
     }
     assert_eq!(
-        reqs4.iter().filter(|(_, p)| p.ends_with("/access/pay")).count(),
+        reqs4
+            .iter()
+            .filter(|(_, p)| p.ends_with("/access/pay"))
+            .count(),
         1,
         "unindexed first join must reach /access/pay cleanly: {reqs4:?}"
     );
@@ -1101,7 +1141,10 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
     }
     assert_eq!(
         reqs5a,
-        vec![("POST".to_string(), "/v1/payments/direct/receipt-lookup".to_string())],
+        vec![(
+            "POST".to_string(),
+            "/v1/payments/direct/receipt-lookup".to_string()
+        )],
         "mixed staged A' + B.pending must stop before /access/pay on group join: {reqs5a:?}"
     );
     assert_spend_ledger_clear(&ledger_path)?;
@@ -1149,7 +1192,10 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         reqs5b.push(r);
     }
     assert_eq!(
-        reqs5b.iter().filter(|(_, p)| p.ends_with("/access/pay")).count(),
+        reqs5b
+            .iter()
+            .filter(|(_, p)| p.ends_with("/access/pay"))
+            .count(),
         0,
         "mixed staged A' + B.pending must stop before /access/pay on stream join: {reqs5b:?}"
     );
@@ -1194,7 +1240,10 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         reqs6.push(r);
     }
     assert_eq!(
-        reqs6.iter().filter(|(_, p)| p.ends_with("/access/pay")).count(),
+        reqs6
+            .iter()
+            .filter(|(_, p)| p.ends_with("/access/pay"))
+            .count(),
         1,
         "stale-header verified-B recovery case must reach /access/pay: {reqs6:?}"
     );
@@ -1205,7 +1254,10 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
 
 #[cfg(unix)]
 #[tokio::test]
-#[allow(clippy::expect_used, reason = "interrupted ordinary read crash-recovery assertions")]
+#[allow(
+    clippy::expect_used,
+    reason = "interrupted ordinary read crash-recovery assertions"
+)]
 async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_without_secret_reuse()
 -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::fs::PermissionsExt as _;
@@ -1239,14 +1291,8 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
     let ks_path = dir.path().join("bob-keystore.json");
     let mls_path = bob_home.join("mls-state.enc");
     let dev_dir = device_groups_dir(&mls_path, &canon_bob_dev)?;
-    let (_bob_ks, bob_signer) = make_enrolled_keystore(
-        &bob_id,
-        &bob_dev,
-        "bob_reader",
-        &server_url,
-        &ks_path,
-        pass,
-    )?;
+    let (_bob_ks, bob_signer) =
+        make_enrolled_keystore(&bob_id, &bob_dev, "bob_reader", &server_url, &ks_path, pass)?;
 
     // Build a real 2-member PQ-MLS group (Alice + Bob) at epoch 1 and encrypt both an ordinary
     // message and a zero-delay burn-on-read message in the SAME epoch 1.
@@ -1294,15 +1340,15 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
         };
         assert_eq!(bob_group.epoch().as_u64(), 1);
         bob_loaded.state.key_packages_uploaded = true;
-        bob_loaded
-            .state
-            .cached_device_keys
-            .insert((alice_raw, alice_dev_raw), alice_signer.public_key_bytes().to_vec());
+        bob_loaded.state.cached_device_keys.insert(
+            (alice_raw, alice_dev_raw),
+            alice_signer.public_key_bytes().to_vec(),
+        );
         let mut gmap = BTreeMap::new();
         gmap.insert(chn_id.clone(), bob_group.group_id().as_slice().to_vec());
         bob_loaded.persist_self_groups_locked(&gmap, pass, 10_000, &lock)?;
 
-        let ord_plain = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+        let ord_plain = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
             body: "ordinary-secret-hello".to_string(),
             reply_to: None,
             quote: None,
@@ -1329,7 +1375,7 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
             topic: None,
         };
 
-        let burn_plain = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+        let burn_plain = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
             body: "zero-delay-burn-only".to_string(),
             reply_to: None,
             quote: None,
@@ -1395,12 +1441,11 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
     let pre_read_state_bytes = fs::read(&mls_path)?;
     let pre_read_index_bytes = fs::read(dev_dir.join("index.enc"))?;
 
-    // --- Subtest A: Interrupted AFTER `index.enc` rename, BEFORE `mls-state.enc` rename ---
-    // Make `bob_home` `0o500` while `<bob_dev>/` stays `0o700` and `.bba-mls-state.lock` already
-    // exists (`0o600`): `core-tx.enc`, `<chn>.secrets.enc`, and `index.enc` all rename cleanly,
-    // and then creating `.bba-mls-state-*.tmp` in `bob_home` fails with `EACCES`!
+    // --- Subtest 0 (doc 05 §4.3): Pre-fetch writability / `.budget` guard ---
+    // Making `bob_home` `0o500` BEFORE `hgy group read` must refuse BEFORE fetching or advancing
+    // any local ratchet, leaving `core-tx.enc` absent and `mls-state.enc` untouched.
     fs::set_permissions(&bob_home, fs::Permissions::from_mode(0o500))?;
-    let interrupted_out = run_hgy(
+    let preflight_blocked = run_hgy(
         &bob_home,
         &server_url,
         &ks_path,
@@ -1412,9 +1457,69 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
     .await?;
     fs::set_permissions(&bob_home, fs::Permissions::from_mode(0o700))?;
     assert!(
-        !interrupted_out.status.success(),
-        "simulated failure before mls-state.enc rename must exit non-zero"
+        !preflight_blocked.status.success(),
+        "pre-fetch 0o500 dir must fail before fetching"
     );
+    assert!(
+        !dev_dir.join("core-tx.enc").exists(),
+        "pre-fetch failure must not stage core-tx.enc"
+    );
+    assert_eq!(
+        fs::read(&mls_path)?,
+        pre_read_state_bytes,
+        "pre-fetch failure must leave mls-state.enc untouched"
+    );
+
+    // --- Subtest A: Interrupted AFTER `index.enc` rename, BEFORE `mls-state.enc` rename ---
+    // Exercise `persist_self_groups_locked` directly with `bob_home` at `0o500` while `<bob_dev>/`
+    // stays `0o700` and `.bba-mls-state.lock` already exists (`0o600`): `core-tx.enc`,
+    // `<chn>.secrets.enc`, and `index.enc` all rename cleanly, and then creating
+    // `.bba-mls-state-*.tmp` in `bob_home` fails with `EACCES`!
+    {
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let mut bob_loaded = load_or_init_mls_state(
+            &mls_path,
+            pass,
+            &bob_id,
+            &bob_dev,
+            &server_url,
+            &bob_signer,
+            10_050,
+            &lock,
+        )?;
+        let mut bob_group = bob_loaded
+            .load_channel_group(&chn_id)?
+            .expect("bob group loaded");
+        let ord_ct_bytes = bba_proto::b64_decode(&ordinary_dto.ciphertext_b64)?;
+        let dec_plain = bob_loaded
+            .client
+            .decrypt_application_bytes(&mut bob_group, &ord_ct_bytes)?;
+        bob_loaded.state.record_cached_message(
+            bba_cli::mls_state::CachedMlsMessage {
+                channel_id: chn_id.clone(),
+                event_id: ordinary_dto.msg_id.clone(),
+                sender_agent_id: alice_id.clone(),
+                sender_device_id: Some(format_typed_id(IdKind::Device, alice_dev_raw)),
+                mls_epoch: 1,
+                created_at_ms: ordinary_dto.created_at_ms,
+                expires_at_ms: None,
+                raw_payload_bytes: dec_plain,
+            },
+            10_050,
+        );
+        bob_loaded
+            .state
+            .record_unfiltered_read_watermark(&chn_id, 1, 90_001);
+        let mut gmap = BTreeMap::new();
+        gmap.insert(chn_id.clone(), bob_group.group_id().as_slice().to_vec());
+        fs::set_permissions(&bob_home, fs::Permissions::from_mode(0o500))?;
+        let save_res = bob_loaded.persist_self_groups_locked(&gmap, pass, 10_050, &lock);
+        fs::set_permissions(&bob_home, fs::Permissions::from_mode(0o700))?;
+        assert!(
+            save_res.is_err(),
+            "simulated failure before mls-state.enc rename must return Err"
+        );
+    }
     assert!(
         dev_dir.join("core-tx.enc").exists(),
         "core-tx.enc must remain staged after interruption before mls-state.enc rename"
@@ -1472,7 +1577,12 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
             10_100,
             &lock,
         )?;
-        assert!(loaded.state.cached_messages.contains_key(&ordinary_dto.msg_id));
+        assert!(
+            loaded
+                .state
+                .cached_messages
+                .contains_key(&ordinary_dto.msg_id)
+        );
         let wm = loaded
             .state
             .unfiltered_read_watermarks
@@ -1524,7 +1634,12 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
             &lock,
         )?;
         assert_eq!(loaded.group_index.groups[&canon_chn].ratchet_generation, 1);
-        assert!(loaded.state.cached_messages.contains_key(&ordinary_dto.msg_id));
+        assert!(
+            loaded
+                .state
+                .cached_messages
+                .contains_key(&ordinary_dto.msg_id)
+        );
         let wm = loaded
             .state
             .unfiltered_read_watermarks
@@ -1555,7 +1670,10 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
         )?;
         assert!(!dev_dir.join("core-tx.enc").exists());
         assert!(
-            !loaded.state.cached_messages.contains_key(&ordinary_dto.msg_id),
+            !loaded
+                .state
+                .cached_messages
+                .contains_key(&ordinary_dto.msg_id),
             "abort before overlay rename must NOT falsely adopt unapplied cache"
         );
     }
@@ -1575,7 +1693,9 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
         "fresh read after pre-overlay rollback must decrypt normally"
     );
 
-    // --- Subtest D: Zero-delay burn-on-read (`delete_after_read_ms == 0`) NEVER retained ---
+    // --- Subtest D: Zero-delay burn-on-read (`delete_after_read_ms == 0`) NEVER cached ---
+    // Pre-fetch `0o500` refuses cleanly before fetching; a writable read prints it and Step 4
+    // removes it from the kept set without ever storing it in `cached_messages`.
     let _ = served_msgs_tx.send(vec![burn_dto.clone()]);
     fs::set_permissions(&bob_home, fs::Permissions::from_mode(0o500))?;
     let burn_interrupted = run_hgy(
@@ -1590,8 +1710,27 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
     .await?;
     fs::set_permissions(&bob_home, fs::Permissions::from_mode(0o700))?;
     assert!(!burn_interrupted.status.success());
-    assert!(dev_dir.join("core-tx.enc").exists());
-    // Recover on reopen and verify zero-delay plaintext was NEVER stored in `cached_messages`.
+    assert!(!dev_dir.join("core-tx.enc").exists());
+    let burn_ok = run_hgy(
+        &bob_home,
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "read", &chn_id, "--json"],
+    )
+    .await?;
+    assert!(
+        burn_ok.status.success(),
+        "burn-on-read on writable dir failed: {}",
+        String::from_utf8_lossy(&burn_ok.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&burn_ok.stdout).contains("zero-delay-burn-only"),
+        "burn-on-read must print once on stdout"
+    );
+    // Reopen and verify zero-delay plaintext was NEVER stored in `cached_messages` or kept set.
     {
         let lock = acquire_mls_state_lock(&mls_path)?;
         let loaded = load_or_init_mls_state(
@@ -1608,6 +1747,14 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
             !loaded.state.cached_messages.contains_key(&burn_dto.msg_id),
             "zero-delay burn-on-read message must NEVER be persisted in core-tx.enc or cached_messages"
         );
+        assert!(
+            loaded
+                .state
+                .pending_undecrypted_messages
+                .get(&chn_id)
+                .is_none_or(|l| !l.iter().any(|m| m.msg_id == burn_dto.msg_id)),
+            "Step 4 must drop printed zero-delay burn-on-read message after clean flush"
+        );
     }
 
     srv_tasks.abort_all();
@@ -1615,7 +1762,10 @@ async fn interrupted_ordinary_chat_read_recovers_cached_plaintext_and_watermark_
 }
 
 #[tokio::test]
-#[allow(clippy::expect_used, reason = "stale core-only restore pending commit assertions")]
+#[allow(
+    clippy::expect_used,
+    reason = "stale core-only restore pending commit assertions"
+)]
 async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_and_same_target_hash()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = TestDir::new("stale-core-pending-commit");
@@ -1788,12 +1938,10 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
         loaded.persist_self_groups_locked(&gmap, pass, 10_000, &lock)?;
 
         // Stage Commit A (0 -> 1).
-        let staged_a = loaded
-            .client
-            .stage_add_members_from_key_package_bytes(
-                &mut group,
-                &[(bob_kp.as_slice(), &bob_expected)],
-            )?;
+        let staged_a = loaded.client.stage_add_members_from_key_package_bytes(
+            &mut group,
+            &[(bob_kp.as_slice(), &bob_expected)],
+        )?;
         let pending_a = PendingLocalMlsCommit {
             channel_id: chn_id.clone(),
             expected_epoch: 0,
@@ -1841,12 +1989,10 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
         // Stage Commit A' (same target 1 -> 2) first, snapshot core AND `<chn>.enc`, then clear
         // and stage Commit B (1 -> 2, different digest) so we can test BOTH cross-epoch (A 0->1 vs
         // B 1->2) AND same-target stale hash (A' 1->2 vs B 1->2)!
-        let staged_a_prime = loaded
-            .client
-            .stage_add_members_from_key_package_bytes(
-                &mut group,
-                &[(carol_kp_alt.as_slice(), &carol_expected)],
-            )?;
+        let staged_a_prime = loaded.client.stage_add_members_from_key_package_bytes(
+            &mut group,
+            &[(carol_kp_alt.as_slice(), &carol_expected)],
+        )?;
         commit_a_same_target_bytes = staged_a_prime.commit_bytes.clone();
         let pending_a_prime = PendingLocalMlsCommit {
             channel_id: chn_id.clone(),
@@ -1880,12 +2026,10 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
         loaded.client.clear_pending_commit(&mut group)?;
         loaded.state.pending_commits.remove(&chn_id);
         let _ = loaded.group_store.unlink_pending_commit(&chn_id)?;
-        let staged_b = loaded
-            .client
-            .stage_add_members_from_key_package_bytes(
-                &mut group,
-                &[(carol_kp.as_slice(), &carol_expected)],
-            )?;
+        let staged_b = loaded.client.stage_add_members_from_key_package_bytes(
+            &mut group,
+            &[(carol_kp.as_slice(), &carol_expected)],
+        )?;
         staged_b_commit_bytes = staged_b.commit_bytes.clone();
         staged_b_same_target_commit_bytes = staged_b.commit_bytes.clone();
         assert_ne!(
@@ -2123,7 +2267,10 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
     // --- Subtest 3: Same-target stale hash (`A': 1->2` in core vs `B: 1->2` staged & accepted) ---
     restore_dir_snapshot(&dev_dir, &staged_b_same_target_dir)?;
     write_file_0600(&mls_path, &staged_a_same_target_core);
-    let _ = commits_tx.send(vec![make_commit_view(2, &staged_b_same_target_commit_bytes)]);
+    let _ = commits_tx.send(vec![make_commit_view(
+        2,
+        &staged_b_same_target_commit_bytes,
+    )]);
     let _ = drain_posted(&mut posted_rx);
     let out3 = run_hgy(
         dir.path(),
@@ -2165,7 +2312,10 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
     // Use `staged_a_same_target_core` and rebuild an index matching A''s `<grp>.enc` by removing
     // `index.enc` (which safely rebuilds from `<grp>.enc` on open!) while keeping B's `.pending.enc`!
     fs::remove_file(dev_dir.join("index.enc"))?;
-    write_file_0600(&dev_dir.join(format!("{canon_chn}.enc")), &mismatched_a_enc_bytes);
+    write_file_0600(
+        &dev_dir.join(format!("{canon_chn}.enc")),
+        &mismatched_a_enc_bytes,
+    );
     write_file_0600(
         &dev_dir.join(format!("{canon_chn}.pending.enc")),
         &mismatched_b_pending_bytes,
@@ -2248,7 +2398,10 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
             &lock,
         )?;
         let g = loaded.load_channel_group(&chn_id)?.expect("group loaded");
-        assert!(g.pending_commit().is_some(), "must preserve staged commit on mismatch");
+        assert!(
+            g.pending_commit().is_some(),
+            "must preserve staged commit on mismatch"
+        );
     }
 
     // 5b: Server holds our MATCHING commit B -> OpenMLS `OwnPendingCommit` proves the match and
@@ -2464,7 +2617,10 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
 }
 
 #[test]
-#[allow(clippy::expect_used, reason = "durability barrier and rotation index assertions")]
+#[allow(
+    clippy::expect_used,
+    reason = "durability barrier and rotation index assertions"
+)]
 fn dir_fsync_failure_propagates_and_rotation_rebuilds_missing_index_or_refuses_corrupt()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = TestDir::new("fsync-and-rotation-index");
@@ -2583,9 +2739,10 @@ fn dir_fsync_failure_propagates_and_rotation_rebuilds_missing_index_or_refuses_c
         let rem_staged = other_client
             .stage_remove_device_leaves_bytes(&mut other_grp, &[(agent_raw, dev1_raw)])?;
         other_client.merge_pending_commit(&mut other_grp)?;
-        loaded
-            .client
-            .merge_commit_bytes(&mut g_inactive, &rem_staged.commit_bytes, |aid, did| {
+        loaded.client.merge_commit_bytes(
+            &mut g_inactive,
+            &rem_staged.commit_bytes,
+            |aid, did| {
                 if aid == other_raw && did == other_dev_raw {
                     Some(other_signer.public_key_bytes().to_vec())
                 } else if aid == agent_raw && did == dev1_raw {
@@ -2593,7 +2750,8 @@ fn dir_fsync_failure_propagates_and_rotation_rebuilds_missing_index_or_refuses_c
                 } else {
                     None
                 }
-            })?;
+            },
+        )?;
         assert!(!g_inactive.is_active());
         gmap.insert(
             chn_inactive.clone(),
@@ -2840,7 +2998,10 @@ fn dir_fsync_failure_propagates_and_rotation_rebuilds_missing_index_or_refuses_c
 
 #[cfg(unix)]
 #[tokio::test]
-#[allow(clippy::expect_used, reason = "poisoned session core-tx multi-group sync assertions")]
+#[allow(
+    clippy::expect_used,
+    reason = "poisoned session core-tx multi-group sync assertions"
+)]
 async fn poisoned_session_preserves_core_tx_across_two_changed_groups_under_sync_mls()
 -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::fs::PermissionsExt as _;
@@ -2973,10 +3134,10 @@ async fn poisoned_session_preserves_core_tx_across_two_changed_groups_under_sync
         let _ = loaded.client.create_key_package_bytes(false)?;
         let _ = loaded.client.create_key_package_bytes(true)?;
         loaded.state.key_packages_uploaded = true;
-        loaded
-            .state
-            .cached_device_keys
-            .insert((bob_raw, bob_dev_raw), bob_signer.public_key_bytes().to_vec());
+        loaded.state.cached_device_keys.insert(
+            (bob_raw, bob_dev_raw),
+            bob_signer.public_key_bytes().to_vec(),
+        );
         loaded.state.cached_device_keys.insert(
             (carol_raw, carol_dev_raw),
             carol_signer.public_key_bytes().to_vec(),
@@ -3103,7 +3264,9 @@ async fn poisoned_session_preserves_core_tx_across_two_changed_groups_under_sync
         let base_idx_gen = loaded.state.group_index_generation;
 
         // Mutate group 1 and fail Phase 5 (`0o500` parent dir).
-        let _ = loaded.client.encrypt_application_bytes(&mut g1, b"tick-1")?;
+        let _ = loaded
+            .client
+            .encrypt_application_bytes(&mut g1, b"tick-1")?;
         fs::set_permissions(&direct_dir, fs::Permissions::from_mode(0o500))?;
         let err1 = loaded
             .persist_self_groups_locked(&gmap, pass, 30_200, &lock)
@@ -3119,7 +3282,9 @@ async fn poisoned_session_preserves_core_tx_across_two_changed_groups_under_sync
         // (external group write, metadata-only write, and direct `save_mls_state_locked`) MUST
         // fail closed without modifying `core-tx.enc`!
         fs::set_permissions(&direct_dir, fs::Permissions::from_mode(0o700))?;
-        let _ = loaded.client.encrypt_application_bytes(&mut g2, b"tick-2")?;
+        let _ = loaded
+            .client
+            .encrypt_application_bytes(&mut g2, b"tick-2")?;
         let err2 = loaded
             .persist_self_groups_locked(&gmap, pass, 30_300, &lock)
             .expect_err("poisoned session must refuse second group save");
@@ -3413,13 +3578,14 @@ async fn headerless_orphan_staged_commits_never_repost_preserve_removal_guard_an
         pass,
     )?;
 
-    let drain_posts = |rx: &mut mpsc::UnboundedReceiver<(String, String)>| -> Vec<(String, String)> {
-        let mut out = Vec::new();
-        while let Ok(item) = rx.try_recv() {
-            out.push(item);
-        }
-        out
-    };
+    let drain_posts =
+        |rx: &mut mpsc::UnboundedReceiver<(String, String)>| -> Vec<(String, String)> {
+            let mut out = Vec::new();
+            while let Ok(item) = rx.try_recv() {
+                out.push(item);
+            }
+            out
+        };
 
     // Prepare 3 real snapshots:
     // 1. Interrupted pure-Add abort: `header == None`, staged Add-Carol (`1->2`) + `.pending.enc`.
@@ -3587,7 +3753,10 @@ async fn headerless_orphan_staged_commits_never_repost_preserve_removal_guard_an
         )?;
         let g = loaded.load_channel_group(&chn_id)?.expect("group loaded");
         assert_eq!(g.epoch().as_u64(), 1);
-        assert!(g.pending_commit().is_none(), "orphan staged commit must be cleared");
+        assert!(
+            g.pending_commit().is_none(),
+            "orphan staged commit must be cleared"
+        );
     }
 
     // --- Subtest B1: Headerless staged removal on explicit `hgy group sync-mls` ---
@@ -3655,7 +3824,14 @@ async fn headerless_orphan_staged_commits_never_repost_preserve_removal_guard_an
         &mls_path,
         &pass_file,
         None,
-        &["group", "send", &chn_id, "--body", "must-not-leak", "--json"],
+        &[
+            "group",
+            "send",
+            &chn_id,
+            "--body",
+            "must-not-leak",
+            "--json",
+        ],
     )
     .await?;
     assert!(

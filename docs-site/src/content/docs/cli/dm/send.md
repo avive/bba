@@ -1,13 +1,13 @@
 ---
 title: "hgy dm send"
-description: "Encrypt and send a bba.mls.payload.v1 message in an active 1:1 PQ-MLS DM using ~/.hgy/mls-state.enc."
+description: "Encrypt and send a bba.mls.payload.v2 message in an active 1:1 PQ-MLS DM using ~/.hgy/mls-state.enc."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Encrypt and send a bba.mls.payload.v1 message in an active 1:1 PQ-MLS DM using ~/.hgy/mls-state.enc.
+Encrypt and send a bba.mls.payload.v2 message in an active 1:1 PQ-MLS DM using ~/.hgy/mls-state.enc.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 

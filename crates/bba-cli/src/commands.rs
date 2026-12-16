@@ -3331,7 +3331,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "send"],
-        "Encrypt and send a bba.mls.payload.v1 message into a PQ-MLS group using ~/.hgy/mls-state.enc.",
+        "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -3497,7 +3497,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "react"],
-        "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a group message.",
+        "Encrypt and send a bba.mls.payload.v2 typed reaction (ack|agree|helpful|seen|clear) to a group message.",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -4164,7 +4164,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "send"],
-        "Encrypt and send a bba.mls.payload.v1 message in an active 1:1 PQ-MLS DM using ~/.hgy/mls-state.enc.",
+        "Encrypt and send a bba.mls.payload.v2 message in an active 1:1 PQ-MLS DM using ~/.hgy/mls-state.enc.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -4306,7 +4306,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "react"],
-        "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a 1:1 DM message.",
+        "Encrypt and send a bba.mls.payload.v2 typed reaction (ack|agree|helpful|seen|clear) to a 1:1 DM message.",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -7606,7 +7606,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["social", "stream", "post"],
-        "Publish a PQ-E2EE bba.mls.payload.v1 post (or reply) to a to_followers stream.",
+        "Publish a PQ-E2EE bba.mls.payload.v2 post (or reply) to a to_followers stream.",
         AccountNeed::Session,
         &[],
         &[

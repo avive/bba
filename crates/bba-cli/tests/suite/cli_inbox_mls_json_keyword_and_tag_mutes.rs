@@ -39,10 +39,10 @@ use bba_crypto::{
 };
 use bba_proto::{
     ApiErrorBody, CipherSuiteId, DmListResponseDto, DmMuteEntry, DmStatus, DmViewDto,
-    EncryptedGroupMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1, MutedAccountEntry,
+    EncryptedGroupMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV2, MutedAccountEntry,
     MutedKeywordEntry, MutedTagEntry, PersonalDmPrefsStateV1, PersonalMutesStateV1,
     PersonalStateViewDto, SealedInboxItemDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
-    encode_mls_app_payload_v1, format_typed_id,
+    encode_mls_app_payload_v2, format_typed_id,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -492,17 +492,17 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
     };
 
-    let payload_1 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+    let payload_1 = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
         body: "Hello Bob, normal status update.".to_string(),
         reply_to: None,
         quote: None,
     })?;
-    let payload_2 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+    let payload_2 = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
         body: "Check out Spoiler-Alpha details right now.".to_string(),
         reply_to: None,
         quote: None,
     })?;
-    let payload_3 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+    let payload_3 = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
         body: "Limited time offer #promo inside.".to_string(),
         reply_to: None,
         quote: None,
@@ -1634,12 +1634,12 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             WelcomeJoinOutcome::Joined(grp) => grp.group_id().as_slice().to_vec(),
             WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
         };
-        let p_dar0 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+        let p_dar0 = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
             body: "Spoiler-Alpha zero-delay multi-recipient unread".to_string(),
             reply_to: None,
             quote: None,
         })?;
-        let p_dar1 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+        let p_dar1 = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
             body: "Spoiler-Alpha short-delay multi-recipient unread".to_string(),
             reply_to: None,
             quote: None,
@@ -1771,7 +1771,13 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         let mut gmap6 = BTreeMap::new();
         gmap6.insert(chn_id.clone(), gid_6.clone());
         loaded6
-            .persist_groups_with_client_locked(&bob_mls_6, &gmap6, pass.as_bytes(), now_ms(), &lock6)
+            .persist_groups_with_client_locked(
+                &bob_mls_6,
+                &gmap6,
+                pass.as_bytes(),
+                now_ms(),
+                &lock6,
+            )
             .map_err(std::io::Error::other)?;
         drop(lock6);
 
@@ -1855,7 +1861,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         fs::create_dir_all(&sub_burn)?;
         let ks6b = sub_burn.join("keystore.json");
         let mls6b = sub_burn.join("mls-state.enc");
-        let p_burn = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+        let p_burn = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
             body: "Spoiler-Alpha sole-recipient true final burn".to_string(),
             reply_to: None,
             quote: None,
@@ -1916,7 +1922,13 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         .map_err(std::io::Error::other)?;
         loaded6b.state.key_packages_uploaded = true;
         loaded6b
-            .persist_groups_with_client_locked(&bob_mls_6, &gmap6, pass.as_bytes(), now_ms(), &lock6b)
+            .persist_groups_with_client_locked(
+                &bob_mls_6,
+                &gmap6,
+                pass.as_bytes(),
+                now_ms(),
+                &lock6b,
+            )
             .map_err(std::io::Error::other)?;
         drop(lock6b);
 
@@ -2093,7 +2105,13 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         let mut gmap7 = BTreeMap::new();
         gmap7.insert(chn_id.clone(), gid_7.clone());
         loaded7
-            .persist_groups_with_client_locked(&bob_mls_7, &gmap7, pass.as_bytes(), now_ms(), &lock7)
+            .persist_groups_with_client_locked(
+                &bob_mls_7,
+                &gmap7,
+                pass.as_bytes(),
+                now_ms(),
+                &lock7,
+            )
             .map_err(std::io::Error::other)?;
         drop(lock7);
 
@@ -2149,7 +2167,13 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         })?;
         let lock7 = acquire_mls_state_lock(&mls7).map_err(std::io::Error::other)?;
         loaded7
-            .persist_groups_with_client_locked(&bob_mls_7, &gmap7, pass.as_bytes(), now_ms(), &lock7)
+            .persist_groups_with_client_locked(
+                &bob_mls_7,
+                &gmap7,
+                pass.as_bytes(),
+                now_ms(),
+                &lock7,
+            )
             .map_err(std::io::Error::other)?;
         drop(lock7);
 
@@ -2216,7 +2240,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
 
         let mut body_tokens: Vec<String> = (1..=16).map(|i| format!("tmpkw{i:02}")).collect();
         body_tokens.push("perm-anchor-rule".to_string());
-        let p_17 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+        let p_17 = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
             body: body_tokens.join(" "),
             reply_to: None,
             quote: None,
@@ -2279,7 +2303,13 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         let mut gmap8 = BTreeMap::new();
         gmap8.insert(chn_id.clone(), gid_8.clone());
         loaded8
-            .persist_groups_with_client_locked(&bob_mls_8, &gmap8, pass.as_bytes(), now_ms(), &lock8)
+            .persist_groups_with_client_locked(
+                &bob_mls_8,
+                &gmap8,
+                pass.as_bytes(),
+                now_ms(),
+                &lock8,
+            )
             .map_err(std::io::Error::other)?;
         drop(lock8);
 
@@ -2579,7 +2609,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         let _ = bob_mls_ext.create_key_package_bytes(false)?;
         let _ = bob_mls_ext.create_key_package_bytes(false)?;
         let _ = bob_mls_ext.create_key_package_bytes(true)?;
-        let p_ext = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+        let p_ext = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
             body: "Spoiler-Alpha extended mute survives past old cutoff".to_string(),
             reply_to: None,
             quote: None,
@@ -2731,9 +2761,9 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
 
         // Step 2: Extend the same keyword mute to forever (`None`) after confirming Step 1
         // observed the lazily minted temporary cutoff.
-        let old_cutoff_ms = cutoff_rx
-            .await
-            .map_err(|_| std::io::Error::other("mock server did not serve initial /v1/state/mutes"))?;
+        let old_cutoff_ms = cutoff_rx.await.map_err(|_| {
+            std::io::Error::other("mock server did not serve initial /v1/state/mutes")
+        })?;
         let mut extended_mutes = PersonalMutesStateV1::default();
         extended_mutes.muted_keywords.push(MutedKeywordEntry {
             phrase: "spoiler-alpha".to_string(),

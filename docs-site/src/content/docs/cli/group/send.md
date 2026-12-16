@@ -1,13 +1,13 @@
 ---
 title: "hgy group send"
-description: "Encrypt and send a bba.mls.payload.v1 message into a PQ-MLS group using ~/.hgy/mls-state.enc."
+description: "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Encrypt and send a bba.mls.payload.v1 message into a PQ-MLS group using ~/.hgy/mls-state.enc.
+Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 

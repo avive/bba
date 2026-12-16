@@ -1,13 +1,13 @@
 //! Shared client-side outbound sanitization / DLP / bounds codec and inbound
 //! prompt-injection scanning, excerpt verification, and 128-bit `NonceFence` framing
-//! for `bba.mls.payload.v1` encrypted PQ-MLS DM and Private-Channel messages.
+//! for `bba.mls.payload.v2` encrypted PQ-MLS DM, group, and followers-only stream messages.
 
 use bba_proto::{
     DecodedMlsAppPayload, ErrorCode, IdKind, MAX_MLS_APP_PLAINTEXT_BYTES,
     MAX_MLS_QUOTED_TEXT_BYTES, MAX_MLS_QUOTED_TEXT_RAW_BYTES, MAX_MLS_REPLY_EXCERPT_BYTES,
-    MAX_MLS_REPLY_EXCERPT_RAW_BYTES, MlsAppPayloadV1, MlsPayloadError, MlsQuoteRef,
+    MAX_MLS_REPLY_EXCERPT_RAW_BYTES, MlsAppPayloadV2, MlsPayloadError, MlsQuoteRef,
     MlsQuoteSourceKind, MlsReplyRef, ReactionKind, decode_mls_application_payload,
-    encode_mls_app_payload_v1, parse_typed_id, verify_reply_excerpt,
+    encode_mls_app_payload_v2, parse_typed_id, verify_reply_excerpt,
 };
 use bba_safety::{
     NonceFence, SafetyError, sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp,
@@ -93,7 +93,7 @@ pub struct OutboundMlsQuoteInput {
     pub forwarded: bool,
 }
 
-/// Outbound encrypted MLS message inputs prior to Stage-0 sanitization, DLP, and V1 encoding.
+/// Outbound encrypted MLS message inputs prior to Stage-0 sanitization, DLP, and V2 encoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutboundMlsMessageInput {
     pub body: String,
@@ -142,13 +142,13 @@ fn sanitize_and_dlp_outbound_field(
 }
 
 /// Validate, Stage-0 sanitize, DLP-scan across ALL text fields (`body`, `reply_to.excerpt`,
-/// `quote.quoted_text`), and encode an outbound `bba.mls.payload.v1` `"message"` payload.
+/// `quote.quoted_text`), and encode an outbound `bba.mls.payload.v2` `"message"` payload.
 ///
 /// Callers MUST additionally run `enforce_pre_send_hook` using [`mls_payload_pre_send_hook_fields`]
 /// before PQ-MLS encrypting and transmitting the returned UTF-8 JSON bytes.
 pub fn prepare_outbound_mls_message(
     input: &OutboundMlsMessageInput,
-) -> Result<(MlsAppPayloadV1, Vec<u8>), MlsCodecError> {
+) -> Result<(MlsAppPayloadV2, Vec<u8>), MlsCodecError> {
     let clean_body = sanitize_and_dlp_outbound_field(
         "body",
         &input.body,
@@ -282,41 +282,41 @@ pub fn prepare_outbound_mls_message(
         None => None,
     };
 
-    let payload = MlsAppPayloadV1::Message {
+    let payload = MlsAppPayloadV2::Message {
         body: clean_body,
         reply_to,
         quote,
     };
-    let bytes = encode_mls_app_payload_v1(&payload)?;
+    let bytes = encode_mls_app_payload_v2(&payload)?;
     Ok((payload, bytes))
 }
 
-/// Validate and encode an outbound `bba.mls.payload.v1` zero-free-text `"reaction"` payload
+/// Validate and encode an outbound `bba.mls.payload.v2` zero-free-text `"reaction"` payload
 /// (`Some(kind)` to set/switch or `None` to clear).
 pub fn prepare_outbound_mls_reaction(
     target_msg_id: &str,
     reaction: Option<ReactionKind>,
-) -> Result<(MlsAppPayloadV1, Vec<u8>), MlsCodecError> {
+) -> Result<(MlsAppPayloadV2, Vec<u8>), MlsCodecError> {
     parse_typed_id(IdKind::Event, target_msg_id).map_err(|e| {
         MlsCodecError::new(
             ErrorCode::InvalidIdPrefix,
             format!("invalid target_msg_id: {e}"),
         )
     })?;
-    let payload = MlsAppPayloadV1::Reaction {
+    let payload = MlsAppPayloadV2::Reaction {
         target_msg_id: target_msg_id.to_string(),
         reaction,
     };
-    let bytes = encode_mls_app_payload_v1(&payload)?;
+    let bytes = encode_mls_app_payload_v2(&payload)?;
     Ok((payload, bytes))
 }
 
 /// Build the sanitized JSON fields payload handed to owner `[pre_send]` guardrail hooks so every
 /// outbound text field (`body`, `reply_to_excerpt`, `quoted_text`) is inspectable before signing.
 #[must_use]
-pub fn mls_payload_pre_send_hook_fields(payload: &MlsAppPayloadV1) -> Value {
+pub fn mls_payload_pre_send_hook_fields(payload: &MlsAppPayloadV2) -> Value {
     match payload {
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body,
             reply_to,
             quote,
@@ -337,7 +337,7 @@ pub fn mls_payload_pre_send_hook_fields(payload: &MlsAppPayloadV1) -> Value {
             }
             Value::Object(obj)
         }
-        MlsAppPayloadV1::Reaction {
+        MlsAppPayloadV2::Reaction {
             target_msg_id,
             reaction,
         } => json!({
@@ -475,7 +475,7 @@ pub fn render_inbound_mls_payload(
     let mut pi_warnings: Vec<&'static str> = Vec::new();
 
     match &decoded {
-        DecodedMlsAppPayload::V1(MlsAppPayloadV1::Message {
+        DecodedMlsAppPayload::V2(MlsAppPayloadV2::Message {
             body,
             reply_to,
             quote,
@@ -549,7 +549,7 @@ pub fn render_inbound_mls_payload(
                 sanitized_quoted_text,
             })
         }
-        DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction {
+        DecodedMlsAppPayload::V2(MlsAppPayloadV2::Reaction {
             target_msg_id,
             reaction,
         }) => Ok(RenderedMlsMessage {

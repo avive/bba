@@ -258,6 +258,12 @@ pub struct MlsRecoveryPreflight {
     pub retained_irreplaceable_bytes: usize,
     pub remaining_irreplaceable_items: usize,
     pub remaining_irreplaceable_bytes: usize,
+    /// Per-group Tier-1 irreplaceable muted usage `(count, bytes)` for the device-wide budget
+    /// ledger (doc 05 §4.3).
+    pub muted_usage_by_channel: std::collections::BTreeMap<String, (usize, usize)>,
+    /// Non-group Tier-1 irreplaceable muted inbox items sharing the 256-item / 12 MiB cap.
+    pub other_muted_items: usize,
+    pub other_muted_bytes: usize,
 }
 
 /// Result of persisting suppressed items into bounded encrypted local recovery.
@@ -2144,6 +2150,52 @@ pub fn preflight_mls_recovery(
     )
 }
 
+fn collect_muted_usage_from_state(
+    state: &LocalInboxRecoveryV1,
+) -> (
+    std::collections::BTreeMap<String, (usize, usize)>,
+    usize,
+    usize,
+) {
+    let mut by_channel: std::collections::BTreeMap<String, (usize, usize)> =
+        std::collections::BTreeMap::new();
+    for entry in &state.mls_entries {
+        let sz = serialized_json_bytes(entry);
+        let slot = by_channel.entry(entry.channel_id.clone()).or_insert((0, 0));
+        slot.0 = slot.0.saturating_add(1);
+        slot.1 = slot.1.saturating_add(sz);
+    }
+    let mut other_items = 0usize;
+    let mut other_bytes = 0usize;
+    for entry in &state.entries {
+        if entry.irreplaceable {
+            other_items = other_items.saturating_add(1);
+            other_bytes = other_bytes.saturating_add(serialized_json_bytes(entry));
+        }
+    }
+    (by_channel, other_items, other_bytes)
+}
+
+/// Live Tier-1 muted-store usage snapshot: `(per_channel_counts_and_bytes, other_items, other_bytes)`.
+pub type MutedUsageSnapshot = (
+    std::collections::BTreeMap<String, (usize, usize)>,
+    usize,
+    usize,
+);
+
+/// Read-only snapshot of live Tier-1 muted-store usage for settling the device-wide budget ledger
+/// (`<mls-state-filename>.budget`, doc 05 §4.3).
+pub fn snapshot_muted_usage_cached(
+    ctx: &InboxRecoveryContext<'_>,
+    key_cache: Option<&mut InboxRecoveryKeyCache>,
+) -> Result<MutedUsageSnapshot, CliError> {
+    let (state_opt, _, _, _, _) = load_and_preflight_state(ctx, false, key_cache)?;
+    Ok(state_opt
+        .as_ref()
+        .map(collect_muted_usage_from_state)
+        .unwrap_or_default())
+}
+
 /// Variant of [`preflight_mls_recovery`] reusing an optional per-process [`InboxRecoveryKeyCache`].
 pub fn preflight_mls_recovery_cached(
     ctx: &InboxRecoveryContext<'_>,
@@ -2161,6 +2213,11 @@ pub fn preflight_mls_recovery_cached(
         remaining_irreplaceable_items,
         remaining_irreplaceable_bytes,
     ) = load_and_preflight_state(ctx, require_write_capacity, key_cache)?;
+
+    let (muted_usage_by_channel, other_muted_items, other_muted_bytes) = state_opt
+        .as_ref()
+        .map(collect_muted_usage_from_state)
+        .unwrap_or_default();
 
     let retained_mls_deadlines: HashMap<String, (u64, Option<u64>, Option<u64>)> = state_opt
         .as_ref()
@@ -2213,6 +2270,9 @@ pub fn preflight_mls_recovery_cached(
         retained_irreplaceable_bytes,
         remaining_irreplaceable_items,
         remaining_irreplaceable_bytes,
+        muted_usage_by_channel,
+        other_muted_items,
+        other_muted_bytes,
     })
 }
 

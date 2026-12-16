@@ -1523,6 +1523,8 @@ impl LocalMlsStateV2 {
             .retain(|k, _| canonical_channel_cache_id(k) != canon);
         let _ = self.pending_undecrypted_messages.remove(channel_id);
         let _ = self.pending_undecrypted_messages.remove(&canon);
+        let _ = self.expired_undecrypted_notices.remove(channel_id);
+        let _ = self.expired_undecrypted_notices.remove(&canon);
         self.prune_stale_forward_distance_ids();
         self.prune_topic_receive_states_for_channel(channel_id, None);
         if canon != channel_id {
@@ -1546,8 +1548,9 @@ impl LocalMlsStateV2 {
     /// Return `true` when `m` is a genuinely irreplaceable disappearing delivery (never a
     /// `--topic`-deferred forward-distance row, which stays bounded and evictable so forged
     /// far-generation rows can never exhaust topic read allowances).
-    fn is_irreplaceable_pending(&self, m: &PersistedPendingUndecryptedMessage) -> bool {
-        !self.is_forward_distance_pending(&m.msg_id) && m.retention_priority() > 0
+    pub(crate) fn is_irreplaceable_pending(&self, m: &PersistedPendingUndecryptedMessage) -> bool {
+        !self.is_forward_distance_pending(&m.msg_id)
+            && (m.retention_priority() > 0 || m.decrypted_plaintext.is_some())
     }
 
     /// Eviction ordering rank for pending undecrypted rows:
@@ -1615,7 +1618,10 @@ impl LocalMlsStateV2 {
                 list.iter()
                     .filter(|m| m.retain_until_ms > now_ms && self.is_irreplaceable_pending(m))
                     .fold((0usize, 0usize), |(c, b), m| {
-                        (c + 1, b.saturating_add(m.wire_dto_json.len()))
+                        (
+                            c + 1,
+                            b.saturating_add(crate::mls_read_budget::pending_entry_kept_bytes(m)),
+                        )
                     })
             })
             .unwrap_or((0, 0));
@@ -1624,7 +1630,7 @@ impl LocalMlsStateV2 {
             .values()
             .flat_map(|v| v.iter())
             .filter(|m| m.retain_until_ms > now_ms && self.is_irreplaceable_pending(m))
-            .map(|m| m.wire_dto_json.len())
+            .map(crate::mls_read_budget::pending_entry_kept_bytes)
             .sum();
         let avail_channel_slots =
             MAX_PENDING_UNDECRYPTED_PER_CHANNEL.saturating_sub(used_channel_slots);
@@ -1908,9 +1914,31 @@ impl LocalMlsStateV2 {
     /// Drop ONLY expired retained undecrypted encrypted wire envelopes (`retain_until_ms <= now_ms`)
     /// without evicting any live irreplaceable rows (used on `mls-state.enc` load so loaded states
     /// never lose live retained burn-on-read deliveries before recovery).
+    ///
+    /// Expired set-aside ciphertexts (`decrypted_plaintext.is_none()`, excluding `--topic`
+    /// forward-distance deferrals) have their ciphertext discarded immediately and ONLY their
+    /// `msg_id` recorded in `expired_undecrypted_notices` so the group's next read still reports
+    /// `expired_undecrypted` (doc 05 §4.3).
     pub fn prune_expired_pending_undecrypted_messages(&mut self, now_ms: u64) {
-        for list in self.pending_undecrypted_messages.values_mut() {
-            list.retain(|m| m.retain_until_ms > now_ms);
+        let fd_ids = &self.pending_forward_distance_msg_ids;
+        let notices = &mut self.expired_undecrypted_notices;
+        for (chn, list) in &mut self.pending_undecrypted_messages {
+            list.retain(|m| {
+                if m.retain_until_ms > now_ms {
+                    true
+                } else {
+                    if m.decrypted_plaintext.is_none() && !fd_ids.contains(&m.msg_id) {
+                        let entry = notices.entry(chn.clone()).or_default();
+                        if !entry.iter().any(|id| id == &m.msg_id) {
+                            if entry.len() >= MAX_PENDING_UNDECRYPTED_PER_CHANNEL {
+                                let _ = entry.remove(0);
+                            }
+                            entry.push(m.msg_id.clone());
+                        }
+                    }
+                    false
+                }
+            });
         }
         self.pending_undecrypted_messages
             .retain(|_, list| !list.is_empty());
@@ -2241,7 +2269,9 @@ impl LocalMlsStateV2 {
             // NEVER extend an existing retry deadline on subsequent failed attempts: keep the
             // original first-receipt grace (or tighter server expiry) strictly monotonic downward.
             existing.retain_until_ms = existing.retain_until_ms.min(retain_until_ms);
-            existing.wire_dto_json = wire_dto_json;
+            if existing.decrypted_plaintext.is_none() {
+                existing.wire_dto_json = wire_dto_json;
+            }
         } else {
             list.push(PersistedPendingUndecryptedMessage {
                 msg_id: dto.msg_id.clone(),
@@ -2250,6 +2280,9 @@ impl LocalMlsStateV2 {
                 created_at_ms: dto.created_at_ms,
                 retain_until_ms,
                 wire_dto_json,
+                decrypted_plaintext: None,
+                decrypted_sender_device_id: None,
+                hook_deferred: false,
             });
         }
         self.prune_pending_undecrypted_messages_with_headroom(
@@ -2258,6 +2291,191 @@ impl LocalMlsStateV2 {
             extra_slots,
             extra_bytes,
         );
+    }
+
+    /// Replace a kept entry's ciphertext with its decrypted plaintext (Step 2 of doc 05 §4.3) so
+    /// timer messages waiting for stdout flush (or messages whose `[post_decrypt]` hook failed to
+    /// run) survive crashes and broken output pipes after the ratchet advances in Step 3.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "stores kept decrypted timer/hook-deferred entry with server-clock deadline translation"
+    )]
+    pub fn store_decrypted_kept_message(
+        &mut self,
+        channel_id: &str,
+        dto: &EncryptedGroupMessageViewDto,
+        plaintext: Vec<u8>,
+        sender_device_id: Option<String>,
+        hook_deferred: bool,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+    ) {
+        let mut stripped = dto.clone();
+        stripped.ciphertext_b64.clear();
+        let Ok(wire_dto_json) = serde_json::to_vec(&stripped) else {
+            return;
+        };
+        let max_retain = now_ms.saturating_add(PENDING_SCHEDULED_DM_TTL_MS);
+        let local_dto_exp = (dto.expires_at_ms > 0).then(|| match server_now_ms {
+            Some(srv_now) => crate::inbox_recovery::translate_server_deadline_to_local(
+                dto.expires_at_ms,
+                srv_now,
+                now_ms,
+            ),
+            None => dto.expires_at_ms,
+        });
+        let retain_until_ms = if dto.delete_after_read_ms == Some(0) {
+            now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS)
+        } else {
+            let mut effective_exp = local_dto_exp
+                .unwrap_or_else(|| now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS));
+            if let Some(dar_ms) = dto.delete_after_read_ms {
+                effective_exp = effective_exp.min(now_ms.saturating_add(dar_ms));
+            }
+            effective_exp = effective_exp.min(max_retain);
+            if effective_exp <= now_ms {
+                let _ = self.remove_pending_undecrypted_message(channel_id, &dto.msg_id);
+                return;
+            }
+            effective_exp
+        };
+        let _ = self.pending_forward_distance_msg_ids.remove(&dto.msg_id);
+        let list = self
+            .pending_undecrypted_messages
+            .entry(channel_id.to_string())
+            .or_default();
+        if let Some(existing) = list.iter_mut().find(|m| m.msg_id == dto.msg_id) {
+            existing.mls_epoch = dto.mls_epoch;
+            existing.retain_until_ms = existing.retain_until_ms.min(retain_until_ms);
+            existing.wire_dto_json = wire_dto_json;
+            existing.decrypted_plaintext = Some(plaintext);
+            existing.decrypted_sender_device_id = sender_device_id;
+            existing.hook_deferred = hook_deferred;
+        } else {
+            list.push(PersistedPendingUndecryptedMessage {
+                msg_id: dto.msg_id.clone(),
+                channel_id: channel_id.to_string(),
+                mls_epoch: dto.mls_epoch,
+                created_at_ms: dto.created_at_ms,
+                retain_until_ms,
+                wire_dto_json,
+                decrypted_plaintext: Some(plaintext),
+                decrypted_sender_device_id: sender_device_id,
+                hook_deferred,
+            });
+        }
+        self.prune_pending_undecrypted_messages_with_headroom(Some(channel_id), now_ms, 0, 0);
+    }
+
+    /// Return all non-expired kept messages for `channel_id` that already carry decrypted
+    /// plaintext (waiting for stdout flush after a broken pipe, or awaiting `[post_decrypt]` hook
+    /// retry).
+    #[must_use]
+    pub fn kept_decrypted_messages_for_channel(
+        &self,
+        channel_id: &str,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+    ) -> Vec<(EncryptedGroupMessageViewDto, Vec<u8>, Option<String>, bool)> {
+        let Some(list) = self.pending_undecrypted_messages.get(channel_id) else {
+            return Vec::new();
+        };
+        let server_check_now = server_now_ms.unwrap_or(now_ms);
+        list.iter()
+            .filter(|m| m.retain_until_ms > now_ms && m.decrypted_plaintext.is_some())
+            .filter_map(|m| {
+                let dto: EncryptedGroupMessageViewDto =
+                    serde_json::from_slice(&m.wire_dto_json).ok()?;
+                if dto.delete_after_read_ms != Some(0)
+                    && dto.expires_at_ms > 0
+                    && dto.expires_at_ms <= server_check_now
+                {
+                    return None;
+                }
+                Some((
+                    dto,
+                    m.decrypted_plaintext.clone()?,
+                    m.decrypted_sender_device_id.clone(),
+                    m.hook_deferred,
+                ))
+            })
+            .collect()
+    }
+
+    /// Prune expired kept entries for `channel_id` and return the `msg_id`s of expired set-aside
+    /// ciphertexts (`decrypted_plaintext.is_none()`) so callers can report `expired_undecrypted`
+    /// while silently dropping expired decrypted timer messages unprinted.
+    pub fn prune_expired_kept_for_channel_reporting(
+        &mut self,
+        channel_id: &str,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+    ) -> Vec<String> {
+        let canon = canonical_channel_cache_id(channel_id);
+        let mut expired_undecrypted = self
+            .expired_undecrypted_notices
+            .remove(channel_id)
+            .unwrap_or_default();
+        if canon != channel_id
+            && let Some(more) = self.expired_undecrypted_notices.remove(&canon)
+        {
+            for id in more {
+                if !expired_undecrypted.iter().any(|existing| existing == &id) {
+                    expired_undecrypted.push(id);
+                }
+            }
+        }
+        let Some(list) = self.pending_undecrypted_messages.get_mut(channel_id) else {
+            return expired_undecrypted;
+        };
+        let server_check_now = server_now_ms.unwrap_or(now_ms);
+        let fd_ids = &self.pending_forward_distance_msg_ids;
+        list.retain(|m| {
+            let mut expired = m.retain_until_ms <= now_ms;
+            if !expired
+                && let Ok(dto) =
+                    serde_json::from_slice::<EncryptedGroupMessageViewDto>(&m.wire_dto_json)
+                && dto.delete_after_read_ms != Some(0)
+                && dto.expires_at_ms > 0
+                && dto.expires_at_ms <= server_check_now
+            {
+                expired = true;
+            }
+            if expired {
+                if m.decrypted_plaintext.is_none()
+                    && !fd_ids.contains(&m.msg_id)
+                    && !expired_undecrypted
+                        .iter()
+                        .any(|existing| existing == &m.msg_id)
+                {
+                    expired_undecrypted.push(m.msg_id.clone());
+                }
+                false
+            } else {
+                true
+            }
+        });
+        if list.is_empty() {
+            let _ = self.pending_undecrypted_messages.remove(channel_id);
+        }
+        self.prune_stale_forward_distance_ids();
+        expired_undecrypted
+    }
+
+    /// Return the oldest non-expired set-aside `msg_id` (either undecrypted ciphertext or
+    /// `hook_deferred` plaintext) for `channel_id`, used by readers to hold positions strictly
+    /// below any unresolved message (doc 05 §4.3).
+    #[must_use]
+    pub fn oldest_set_aside_msg_id(&self, channel_id: &str, now_ms: u64) -> Option<String> {
+        let list = self.pending_undecrypted_messages.get(channel_id)?;
+        list.iter()
+            .filter(|m| {
+                m.retain_until_ms > now_ms && (m.decrypted_plaintext.is_none() || m.hook_deferred)
+            })
+            .min_by_key(|m| {
+                bba_proto::parse_typed_id(bba_proto::IdKind::Event, &m.msg_id).unwrap_or(u64::MAX)
+            })
+            .map(|m| m.msg_id.clone())
     }
 
     /// Remove a retained undecrypted message once it has been decrypted cleanly.
@@ -2275,11 +2493,12 @@ impl LocalMlsStateV2 {
         removed
     }
 
-    /// Drop any retained undecrypted envelopes for `channel_id` from past epochs (`< current_epoch`)
-    /// that can never be decrypted under `max_past_epochs(0)`.
+    /// Drop any retained undecrypted ciphertext envelopes for `channel_id` from past epochs
+    /// (`< current_epoch`) that can never be decrypted under `max_past_epochs(0)`, preserving any
+    /// entry that already holds decrypted plaintext waiting for flush or hook retry.
     pub fn prune_pending_undecrypted_below_epoch(&mut self, channel_id: &str, current_epoch: u64) {
         if let Some(list) = self.pending_undecrypted_messages.get_mut(channel_id) {
-            list.retain(|m| m.mls_epoch >= current_epoch);
+            list.retain(|m| m.mls_epoch >= current_epoch || m.decrypted_plaintext.is_some());
             if list.is_empty() {
                 let _ = self.pending_undecrypted_messages.remove(channel_id);
             }

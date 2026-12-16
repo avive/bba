@@ -375,21 +375,21 @@ impl MlsAgentClient {
         let mut total_stored = 0usize;
         let mut live_single_use = 0usize;
         let mut live_last_resort = 0usize;
-        self.provider
-            .storage()
-            .visit_key_package_values(|raw| {
-                if let Ok(bundle) = crate::mls_storage::decode_tagged_storage_value::<KeyPackageBundle>(raw) {
-                    total_stored = total_stored.saturating_add(1);
-                    let kp = bundle.key_package();
-                    if kp.life_time().validate_with_time(check_time).is_ok() {
-                        if kp.last_resort() {
-                            live_last_resort = live_last_resort.saturating_add(1);
-                        } else {
-                            live_single_use = live_single_use.saturating_add(1);
-                        }
+        self.provider.storage().visit_key_package_values(|raw| {
+            if let Ok(bundle) =
+                crate::mls_storage::decode_tagged_storage_value::<KeyPackageBundle>(raw)
+            {
+                total_stored = total_stored.saturating_add(1);
+                let kp = bundle.key_package();
+                if kp.life_time().validate_with_time(check_time).is_ok() {
+                    if kp.last_resort() {
+                        live_last_resort = live_last_resort.saturating_add(1);
+                    } else {
+                        live_single_use = live_single_use.saturating_add(1);
                     }
                 }
-            });
+            }
+        });
         (total_stored, live_single_use, live_last_resort)
     }
 
@@ -899,9 +899,8 @@ impl MlsAgentClient {
         // always ships ratchet trees out-of-band), and skip historical leaf-node KeyPackage
         // lifetime validation so an 84-day-old member leaf in the existing tree never freezes
         // future Welcome joins (fresh KeyPackage lifetimes remain enforced at upload/claim/Add).
-        let mut join_builder =
-            StagedWelcome::build_from_welcome(&grp_provider, &join_cfg, welcome)
-                .map_err(|e| CryptoError::Mls(format!("process Welcome failed: {e:?}")))?;
+        let mut join_builder = StagedWelcome::build_from_welcome(&grp_provider, &join_cfg, welcome)
+            .map_err(|e| CryptoError::Mls(format!("process Welcome failed: {e:?}")))?;
         if join_builder
             .processed_welcome()
             .unverified_group_info()
@@ -1097,9 +1096,12 @@ impl MlsAgentClient {
         .map(|c| (c.agent_id, c.device_id));
         let my_sig_key = self.credential_with_key.signature_key.as_slice();
         if let Some((my_agent_id, my_device_id)) = my_bba_identity {
-            let tree_ref: Option<&RatchetTreeIn> = parsed_external_tree
-                .as_ref()
-                .or_else(|| verifiable_gi.extensions().ratchet_tree().map(|ext| ext.ratchet_tree()));
+            let tree_ref: Option<&RatchetTreeIn> = parsed_external_tree.as_ref().or_else(|| {
+                verifiable_gi
+                    .extensions()
+                    .ratchet_tree()
+                    .map(|ext| ext.ratchet_tree())
+            });
             if let Some(tree) = tree_ref {
                 for (_leaf_idx, leaf) in tree.full_leaves() {
                     if leaf.signature_key().as_slice() == my_sig_key {
@@ -1756,20 +1758,21 @@ impl MlsAgentClient {
             .plaintext)
     }
 
-    /// Validate, encode, and PQ-MLS encrypt a structured [`bba_proto::MlsAppPayloadV1`]
-    /// application payload (`bba.mls.payload.v1`, max 64 KiB plaintext) at the group's current epoch.
-    pub fn encrypt_mls_app_payload_v1(
+    /// Validate, encode, and PQ-MLS encrypt a structured [`bba_proto::MlsAppPayloadV2`]
+    /// application payload (`bba.mls.payload.v2`, 256-byte padded, max 64 KiB plaintext) at the
+    /// group's current epoch.
+    pub fn encrypt_mls_app_payload_v2(
         &self,
         group: &mut MlsGroup,
-        payload: &bba_proto::MlsAppPayloadV1,
+        payload: &bba_proto::MlsAppPayloadV2,
     ) -> Result<Vec<u8>, CryptoError> {
-        let plaintext = bba_proto::encode_mls_app_payload_v1(payload)
+        let plaintext = bba_proto::encode_mls_app_payload_v2(payload)
             .map_err(|e| CryptoError::Mls(format!("encode MLS app payload failed: {e}")))?;
         self.encrypt_application_bytes(group, &plaintext)
     }
 
     /// Decrypt TLS-serialized PQ-MLS application bytes and deterministically decode them into
-    /// [`bba_proto::DecodedMlsAppPayload`] (`V1` or `UnsupportedVersion`).
+    /// [`bba_proto::DecodedMlsAppPayload`] (`V2` or `UnsupportedVersion`).
     pub fn decrypt_mls_application_payload(
         &self,
         group: &mut MlsGroup,

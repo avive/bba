@@ -2,29 +2,28 @@
 //! prompt-injection scanning, fail-closed `[post_decrypt]` hook execution, and 128-bit
 //! `NonceFence` framing used by both `hgy inbox` (including `--run-hooks`) and `hgy watch`.
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::GlobalOpts;
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::hooks_config::PostDecryptHookConfig;
 use crate::hooks_runtime::{apply_post_decrypt_hook, now_unix_ms, resolve_watch_route_name};
 use crate::inbox_filter::{MatchedMlsMute, mls_ciphertext_fingerprint_hex};
-use crate::keystore::{update_keystore_if_changed, LocalKeystoreState};
+use crate::keystore::{LocalKeystoreState, update_keystore_if_changed};
 use crate::mls_payload_codec::{
     RenderedMlsMessage, RenderedMlsPayload, render_inbound_mls_payload,
 };
 use crate::mls_sync::ReadOnlyMlsSnapshot;
-use crate::GlobalOpts;
 use bba_crypto::{
+    CryptoError, HpkePrivateKey, MlsGroup, PqHpkeBox, SCHEDULED_DM_EXPORTER_MAGIC_V2,
     canonical_inner_market_payload_bytes, id_hash32, inspect_private_application_message_header,
     open_dm_request, open_sealed_inbox_alert, saved_message_aead_aad, verify_ml_dsa_87,
-    CryptoError, HpkePrivateKey, MlsGroup, PqHpkeBox, SCHEDULED_DM_EXPORTER_MAGIC_V2,
 };
 use bba_proto::{
-    b64_decode, format_typed_id, parse_typed_id, AgentDeviceKeysDto, CipherSuiteId,
-    DecodedMlsAppPayload, DmListResponseDto, ErrorCode, IdKind, MlsAppPayloadV1, RfqViewDto,
-    SealedInboxItemDto,
+    AgentDeviceKeysDto, CipherSuiteId, DecodedMlsAppPayload, DmListResponseDto, ErrorCode, IdKind,
+    MlsAppPayloadV2, RfqViewDto, SealedInboxItemDto, b64_decode, format_typed_id, parse_typed_id,
 };
-use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, NonceFence};
+use bba_safety::{NonceFence, sanitize_pure_text, scan_local_prompt_injection};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use zeroize::{Zeroize as _, Zeroizing};
@@ -266,10 +265,8 @@ impl InboxDecryptContext {
                                 {
                                     let promote_id = rfq_id.to_string();
                                     let promote_exp = rfq_view.expires_at_ms;
-                                    if let Ok((updated, ())) = update_keystore_if_changed(
-                                        ks_path,
-                                        pass,
-                                        |latest| {
+                                    if let Ok((updated, ())) =
+                                        update_keystore_if_changed(ks_path, pass, |latest| {
                                             let changed = latest.promote_pending_rfq_key(
                                                 &fp_hex,
                                                 promote_id,
@@ -279,8 +276,8 @@ impl InboxDecryptContext {
                                                 now_ms,
                                             );
                                             Ok((changed, ()))
-                                        },
-                                    ) {
+                                        })
+                                    {
                                         *ks = updated;
                                     }
                                     let verify_pk = if p_pk.is_empty() { rfq_pk } else { p_pk };
@@ -396,7 +393,10 @@ impl InboxDecryptContext {
                     }
                 }
                 _ => {
-                    let aad = format!("bba:inbox:{}:{}:{}", self.agent_id, item.lane, item.event_id);
+                    let aad = format!(
+                        "bba:inbox:{}:{}:{}",
+                        self.agent_id, item.lane, item.event_id
+                    );
                     open_sealed_inbox_alert(
                         suite,
                         &ks.device.hpke_private_key,
@@ -411,7 +411,8 @@ impl InboxDecryptContext {
                     let body_to_sanitize = if let (Some(kind), Some(ctx_id)) =
                         (item.envelope_kind.as_deref(), item.context_id.as_deref())
                         && matches!(kind, "rfq_quote" | "listing_relay")
-                        && let Ok(inner) = serde_json::from_slice::<SignedInnerMarketPayload>(&plain)
+                        && let Ok(inner) =
+                            serde_json::from_slice::<SignedInnerMarketPayload>(&plain)
                     {
                         let verification = verify_inner_market_sender(
                             client,
@@ -501,7 +502,10 @@ impl InboxDecryptContext {
                 &pi_warnings,
             )
             .await?;
-            (outcome.fenced_body, outcome.quarantined || outcome.hook_failed)
+            (
+                outcome.fenced_body,
+                outcome.quarantined || outcome.hook_failed,
+            )
         } else {
             let opaque_json = serde_json::to_string(item).unwrap_or_else(|_| "{}".into());
             let fence = NonceFence::generate()?;
@@ -583,6 +587,74 @@ impl InboxDecryptContext {
             .cloned()
     }
 
+    /// Enrich an opaque `mls_group` `hgy inbox --json` item with the user-facing `dm_id` (when
+    /// the inbox lane is `dm` and `context_id` is a backing `grp_...` ID), `next_command`, and a
+    /// concise `hint` directing agents to `hgy dm read <dm_id>` or `hgy group read <grp_id>`
+    /// without advancing local MLS ratchets or dropping lossless ciphertext fields.
+    #[allow(
+        dead_code,
+        reason = "wired from cli_app::cmd_inbox as soon as agy-3cdd finishes interim inbox edits"
+    )]
+    pub async fn enrich_mls_inbox_json(
+        &mut self,
+        item: &SealedInboxItemDto,
+        view: &mut Value,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+    ) {
+        let is_mls = item.envelope_kind.as_deref() == Some("mls_group")
+            || item.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5;
+        if !is_mls {
+            return;
+        }
+        let Some(obj) = view.as_object_mut() else {
+            return;
+        };
+        match item.context_id.as_deref() {
+            Some(ctx) if parse_typed_id(IdKind::Dm, ctx).is_ok() => {
+                let cmd = format!("hgy dm read {ctx}");
+                obj.insert("dm_id".to_string(), json!(ctx));
+                obj.insert("next_command".to_string(), json!(cmd));
+                obj.insert(
+                    "hint".to_string(),
+                    json!(format!(
+                        "DM message is end-to-end encrypted; read and decrypt with `{cmd}`"
+                    )),
+                );
+            }
+            Some(ctx) if parse_typed_id(IdKind::Channel, ctx).is_ok() => {
+                if item.lane == "dm"
+                    && let Some(dm_id) = self
+                        .resolve_dm_id_for_channel(ctx, client, ks, ks_path, pass)
+                        .await
+                    && parse_typed_id(IdKind::Dm, &dm_id).is_ok()
+                {
+                    let cmd = format!("hgy dm read {dm_id}");
+                    obj.insert("dm_id".to_string(), json!(dm_id));
+                    obj.insert("next_command".to_string(), json!(cmd));
+                    obj.insert(
+                        "hint".to_string(),
+                        json!(format!(
+                            "DM message is end-to-end encrypted; read and decrypt with `{cmd}`"
+                        )),
+                    );
+                } else {
+                    let cmd = format!("hgy group read {ctx}");
+                    obj.insert("next_command".to_string(), json!(cmd));
+                    obj.insert(
+                        "hint".to_string(),
+                        json!(format!(
+                            "Group message is end-to-end encrypted; read and decrypt with `{cmd}`"
+                        )),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Format a concise single-line plain-text summary for a non-MLS opaque inbox item so
     /// `hgy inbox` without `--json` avoids flooding stdout with base64 ciphertext while directing
     /// the caller to the right read or JSON inspect command. MLS envelopes (`mls_channel` /
@@ -603,7 +675,9 @@ impl InboxDecryptContext {
 
         match item.context_id.as_deref() {
             Some(ctx) if parse_typed_id(IdKind::Dm, ctx).is_ok() => {
-                format!("[{kind}] dm={ctx} event={event_id} ts={ts} — read with `hgy dm read {ctx}`")
+                format!(
+                    "[{kind}] dm={ctx} event={event_id} ts={ts} — read with `hgy dm read {ctx}`"
+                )
             }
             Some(ctx) if parse_typed_id(IdKind::Channel, ctx).is_ok() => {
                 if item.lane == "dm"
@@ -711,9 +785,9 @@ impl InboxDecryptContext {
                         "[dm_request] context={} event={event_id} {sender_part}ts={ts}{pi_suffix}",
                         sanitize_summary_token(ctx)
                     ),
-                    None => format!(
-                        "[dm_request] event={event_id} {sender_part}ts={ts}{pi_suffix}"
-                    ),
+                    None => {
+                        format!("[dm_request] event={event_id} {sender_part}ts={ts}{pi_suffix}")
+                    }
                 }
             }
             _ if item.lane == "market" => {
@@ -1117,7 +1191,7 @@ fn zeroize_rendered_mls_message(ren: &mut RenderedMlsMessage) {
         }
     }
     match &mut ren.decoded {
-        DecodedMlsAppPayload::V1(MlsAppPayloadV1::Message {
+        DecodedMlsAppPayload::V2(MlsAppPayloadV2::Message {
             body,
             reply_to,
             quote,
@@ -1142,7 +1216,7 @@ fn zeroize_rendered_mls_message(ren: &mut RenderedMlsMessage) {
                 }
             }
         }
-        DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction { target_msg_id, .. }) => {
+        DecodedMlsAppPayload::V2(MlsAppPayloadV2::Reaction { target_msg_id, .. }) => {
             target_msg_id.zeroize();
         }
         DecodedMlsAppPayload::UnsupportedVersion { schema } => {
@@ -1217,12 +1291,7 @@ fn try_decrypt_mls_channel_read_only(
                 .sender_device
                 .map(|(aid, _)| format_typed_id(IdKind::Agent, aid));
             let fingerprint_hex = mls_ciphertext_fingerprint_hex(chn_id, &ct_bytes);
-            match render_inbound_mls_payload(
-                &item.event_id,
-                &plaintext,
-                &BTreeMap::new(),
-                false,
-            ) {
+            match render_inbound_mls_payload(&item.event_id, &plaintext, &BTreeMap::new(), false) {
                 Ok(rendered) => ReadOnlyMlsDecryptOutcome::Decrypted {
                     sender_agent_id,
                     rendered: Box::new(rendered),

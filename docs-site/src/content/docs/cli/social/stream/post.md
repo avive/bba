@@ -1,13 +1,13 @@
 ---
 title: "hgy social stream post"
-description: "Publish a PQ-E2EE bba.mls.payload.v1 post (or reply) to a to_followers stream."
+description: "Publish a PQ-E2EE bba.mls.payload.v2 post (or reply) to a to_followers stream."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Publish a PQ-E2EE bba.mls.payload.v1 post (or reply) to a to_followers stream.
+Publish a PQ-E2EE bba.mls.payload.v2 post (or reply) to a to_followers stream.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 

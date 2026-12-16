@@ -1,16 +1,17 @@
-//! Real CNSA 2.0 Level-5 OpenMLS encrypt/decrypt round-trip for `bba.mls.payload.v1`
-//! application payloads (plain message, `reply_to`, all 5 `MlsQuoteSourceKind` variants with
-//! `forwarded: false|true`, `reaction` set & clear, legacy UTF-8 text, and forward-compat `v2`).
+//! Real CNSA 2.0 Level-5 OpenMLS encrypt/decrypt round-trip for `bba.mls.payload.v2`
+//! application payloads (256-byte padded plain message, `reply_to`, all 5 `MlsQuoteSourceKind`
+//! variants with `forwarded: false|true`, `reaction` set & clear, retired `v1` and future `v3`
+//! `UnsupportedVersion`, and raw UTF-8 rejection).
 
 use bba_crypto::MlsAgentClient;
 use bba_proto::{
-    DecodedMlsAppPayload, IdKind, MlsAppPayloadV1, MlsQuoteRef, MlsQuoteSourceKind, MlsReplyRef,
-    ReactionKind, format_typed_id,
+    DecodedMlsAppPayload, IdKind, MLS_APP_PAYLOAD_PAD_BLOCK_BYTES, MlsAppPayloadV2, MlsQuoteRef,
+    MlsQuoteSourceKind, MlsReplyRef, ReactionKind, format_typed_id,
 };
 use openmls::prelude::*;
 
 #[test]
-fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
+fn mls_app_payload_v2_roundtrips_through_real_cnsa2_pq_mls_group() {
     let alice = MlsAgentClient::new("@alice").expect("alice client");
     let bob = MlsAgentClient::new("@bob").expect("bob client");
 
@@ -50,12 +51,12 @@ fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
     let agt_1 = format_typed_id(IdKind::Agent, 61);
 
     let payloads = vec![
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Hello over CNSA 2.0 Level-5 PQ-MLS.".into(),
             reply_to: None,
             quote: None,
         },
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Replying directly.".into(),
             reply_to: Some(MlsReplyRef {
                 msg_id: evt_1.clone(),
@@ -63,7 +64,7 @@ fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
             }),
             quote: None,
         },
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Quote DM".into(),
             reply_to: None,
             quote: Some(MlsQuoteRef {
@@ -75,7 +76,7 @@ fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
                 forwarded: false,
             }),
         },
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Forward Channel".into(),
             reply_to: None,
             quote: Some(MlsQuoteRef {
@@ -87,7 +88,7 @@ fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
                 forwarded: true,
             }),
         },
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Quote Post".into(),
             reply_to: None,
             quote: Some(MlsQuoteRef {
@@ -99,7 +100,7 @@ fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
                 forwarded: false,
             }),
         },
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "Forward Reply".into(),
             reply_to: None,
             quote: Some(MlsQuoteRef {
@@ -111,7 +112,7 @@ fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
                 forwarded: true,
             }),
         },
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body: "External citation".into(),
             reply_to: None,
             quote: Some(MlsQuoteRef {
@@ -123,11 +124,11 @@ fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
                 forwarded: false,
             }),
         },
-        MlsAppPayloadV1::Reaction {
+        MlsAppPayloadV2::Reaction {
             target_msg_id: evt_1.clone(),
             reaction: Some(ReactionKind::Helpful),
         },
-        MlsAppPayloadV1::Reaction {
+        MlsAppPayloadV2::Reaction {
             target_msg_id: evt_1,
             reaction: None,
         },
@@ -135,13 +136,31 @@ fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
 
     for p in payloads {
         let ct = alice
-            .encrypt_mls_app_payload_v1(&mut alice_group, &p)
-            .expect("alice encrypt v1");
+            .encrypt_mls_app_payload_v2(&mut alice_group, &p)
+            .expect("alice encrypt v2");
         let dec = bob
             .decrypt_mls_application_payload(&mut bob_group, &ct)
-            .expect("bob decrypt v1");
-        assert_eq!(dec, DecodedMlsAppPayload::V1(p));
+            .expect("bob decrypt v2");
+        assert_eq!(dec, DecodedMlsAppPayload::V2(p));
     }
+
+    // Verify wire plaintext length is always a 256-byte multiple on decrypt.
+    let short_msg = MlsAppPayloadV2::Message {
+        body: "hi".into(),
+        reply_to: None,
+        quote: None,
+    };
+    let ct_short = alice
+        .encrypt_mls_app_payload_v2(&mut alice_group, &short_msg)
+        .expect("encrypt short v2");
+    let raw_short = bob
+        .decrypt_application_bytes(&mut bob_group, &ct_short)
+        .expect("decrypt raw short v2");
+    assert!(
+        raw_short
+            .len()
+            .is_multiple_of(MLS_APP_PAYLOAD_PAD_BLOCK_BYTES)
+    );
 
     // Unframed raw UTF-8 text fails closed as a malformed envelope.
     let ct_raw = alice
@@ -153,20 +172,36 @@ fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
         "unframed raw UTF-8 payload must fail closed, got {dec_raw:?}"
     );
 
-    // Unknown future schema version decrypts as UnsupportedVersion cleanly.
-    let ct_v2 = alice
+    // Retired v1 schema and future v3 schema decrypt as UnsupportedVersion cleanly.
+    let ct_v1 = alice
         .encrypt_application_bytes(
             &mut alice_group,
-            br#"{"schema":"bba.mls.payload.v2","kind":"poll"}"#,
+            br#"{"schema":"bba.mls.payload.v1","kind":"message","body":"retired"}"#,
         )
-        .expect("encrypt v2");
-    let dec_v2 = bob
-        .decrypt_mls_application_payload(&mut bob_group, &ct_v2)
-        .expect("decrypt v2");
+        .expect("encrypt v1");
+    let dec_v1 = bob
+        .decrypt_mls_application_payload(&mut bob_group, &ct_v1)
+        .expect("decrypt v1");
     assert_eq!(
-        dec_v2,
+        dec_v1,
         DecodedMlsAppPayload::UnsupportedVersion {
-            schema: "bba.mls.payload.v2".into(),
+            schema: "bba.mls.payload.v1".into(),
+        }
+    );
+
+    let ct_v3 = alice
+        .encrypt_application_bytes(
+            &mut alice_group,
+            br#"{"schema":"bba.mls.payload.v3","kind":"poll"}"#,
+        )
+        .expect("encrypt v3");
+    let dec_v3 = bob
+        .decrypt_mls_application_payload(&mut bob_group, &ct_v3)
+        .expect("decrypt v3");
+    assert_eq!(
+        dec_v3,
+        DecodedMlsAppPayload::UnsupportedVersion {
+            schema: "bba.mls.payload.v3".into(),
         }
     );
 }

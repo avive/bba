@@ -1,8 +1,10 @@
-//! Client-side encrypted PQ-MLS application payload conventions (`bba.mls.payload.v1`)
-//! for 1:1 Direct Messages and Private PQ-MLS Channels.
+//! Client-side encrypted PQ-MLS application payload conventions (`bba.mls.payload.v2`)
+//! for 1:1 Direct Messages, groups, and followers-only streams.
 //!
 //! `bba-server` never parses, inspects, or learns whether an encrypted OpenMLS `PrivateMessage`
 //! carries a plain message, a `reply_to`, a `quote`/forward, or a typed `reaction`.
+//! Every `bba.mls.payload.v2` item carries a required ASCII-space `pad` field rounding the
+//! serialized JSON byte length up to a multiple of 256 bytes (at most 65,536 bytes).
 //! Authenticated sender `(agent_id, device_id)` is NEVER read from inside this JSON payload;
 //! it comes exclusively from the verified OpenMLS sender leaf credential and outer server view.
 
@@ -13,14 +15,21 @@ use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Exact schema discriminator for v1 encrypted PQ-MLS application payloads.
-pub const MLS_APP_PAYLOAD_SCHEMA_V1: &str = "bba.mls.payload.v1";
+/// Exact schema discriminator for v2 encrypted PQ-MLS application payloads.
+pub const MLS_APP_PAYLOAD_SCHEMA_V2: &str = "bba.mls.payload.v2";
 
 /// Schema prefix identifying BBA structured MLS application payload envelopes across versions.
 pub const MLS_APP_PAYLOAD_SCHEMA_PREFIX: &str = "bba.mls.payload.";
 
-/// Hard plaintext byte ceiling enforced before JSON decoding and before PQ-MLS encryption.
+/// Padding block size in bytes for `bba.mls.payload.v2` serialized JSON plaintexts.
+pub const MLS_APP_PAYLOAD_PAD_BLOCK_BYTES: usize = 256;
+
+/// Hard plaintext byte ceiling enforced before JSON decoding and before PQ-MLS encryption
+/// (itself an exact multiple of [`MLS_APP_PAYLOAD_PAD_BLOCK_BYTES`]).
 pub const MAX_MLS_APP_PLAINTEXT_BYTES: usize = 65_536;
+
+/// Static 255-byte ASCII space buffer used to slice exact 256-byte padding without heap allocation.
+const SPACE_PAD_255: &str = "                                                                                                                                                                                                                                                               ";
 
 /// Raw UTF-8 byte ceiling for `reply_to.excerpt` before NFKC normalization (post-NFKC cap is 280 B).
 pub const MAX_MLS_REPLY_EXCERPT_RAW_BYTES: usize = 1_024;
@@ -73,7 +82,7 @@ impl MlsQuoteSourceKind {
     }
 }
 
-/// Optional in-thread reply reference inside a `bba.mls.payload.v1` `"message"` payload.
+/// Optional in-thread reply reference inside a `bba.mls.payload.v2` `"message"` payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -86,7 +95,7 @@ pub struct MlsReplyRef {
 }
 
 /// Optional inline citation (`forwarded: false`) or explicit forward (`forwarded: true`)
-/// carried inside a `bba.mls.payload.v1` `"message"` payload.
+/// carried inside a `bba.mls.payload.v2` `"message"` payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -111,10 +120,13 @@ pub struct MlsQuoteRef {
     pub forwarded: bool,
 }
 
-/// Strict v1 structured application payload (`"schema": "bba.mls.payload.v1"`).
+/// Strict v2 structured application payload (`"schema": "bba.mls.payload.v2"`).
+///
+/// Serializing computes the required ASCII-space `pad` field so the emitted UTF-8 JSON length is
+/// always an exact multiple of [`MLS_APP_PAYLOAD_PAD_BLOCK_BYTES`] (256 bytes).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub enum MlsAppPayloadV1 {
+pub enum MlsAppPayloadV2 {
     Message {
         body: String,
         reply_to: Option<MlsReplyRef>,
@@ -126,8 +138,33 @@ pub enum MlsAppPayloadV1 {
     },
 }
 
+struct JsonLenWriter(usize);
+
+impl std::io::Write for JsonLenWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn measure_json_len<T: Serialize>(val: &T) -> Result<usize, serde_json::Error> {
+    let mut counter = JsonLenWriter(0);
+    serde_json::to_writer(&mut counter, val)?;
+    Ok(counter.0)
+}
+
+#[inline]
+const fn pad_len_for_unpadded(unpadded_len: usize) -> usize {
+    (MLS_APP_PAYLOAD_PAD_BLOCK_BYTES - (unpadded_len % MLS_APP_PAYLOAD_PAD_BLOCK_BYTES))
+        % MLS_APP_PAYLOAD_PAD_BLOCK_BYTES
+}
+
 #[derive(Serialize)]
-struct MlsMessageEnvelopeV1<'a> {
+struct MlsMessageEnvelopeV2<'a> {
     schema: &'a str,
     kind: &'a str,
     body: &'a str,
@@ -135,11 +172,12 @@ struct MlsMessageEnvelopeV1<'a> {
     reply_to: Option<&'a MlsReplyRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quote: Option<&'a MlsQuoteRef>,
+    pad: &'a str,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct MlsMessageEnvelopeV1Owned {
+struct MlsMessageEnvelopeV2Owned {
     #[allow(
         dead_code,
         reason = "validated during envelope dispatch before serde decode"
@@ -155,20 +193,22 @@ struct MlsMessageEnvelopeV1Owned {
     reply_to: Option<MlsReplyRef>,
     #[serde(default)]
     quote: Option<MlsQuoteRef>,
+    pad: String,
 }
 
 #[derive(Serialize)]
 #[serde(deny_unknown_fields)]
-struct MlsReactionEnvelopeV1<'a> {
+struct MlsReactionEnvelopeV2<'a> {
     schema: &'a str,
     kind: &'a str,
     target_msg_id: &'a str,
     reaction: Option<ReactionKind>,
+    pad: &'a str,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct MlsReactionEnvelopeV1Owned {
+struct MlsReactionEnvelopeV2Owned {
     #[allow(
         dead_code,
         reason = "validated during envelope dispatch before serde decode"
@@ -181,52 +221,82 @@ struct MlsReactionEnvelopeV1Owned {
     kind: String,
     target_msg_id: String,
     reaction: Option<ReactionKind>,
+    pad: String,
 }
 
-impl Serialize for MlsAppPayloadV1 {
+impl Serialize for MlsAppPayloadV2 {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Message {
                 body,
                 reply_to,
                 quote,
-            } => MlsMessageEnvelopeV1 {
-                schema: MLS_APP_PAYLOAD_SCHEMA_V1,
-                kind: "message",
-                body: body.as_str(),
-                reply_to: reply_to.as_ref(),
-                quote: quote.as_ref(),
+            } => {
+                let unpadded = MlsMessageEnvelopeV2 {
+                    schema: MLS_APP_PAYLOAD_SCHEMA_V2,
+                    kind: "message",
+                    body: body.as_str(),
+                    reply_to: reply_to.as_ref(),
+                    quote: quote.as_ref(),
+                    pad: "",
+                };
+                let unpadded_len =
+                    measure_json_len(&unpadded).map_err(serde::ser::Error::custom)?;
+                let pad_len = pad_len_for_unpadded(unpadded_len);
+                MlsMessageEnvelopeV2 {
+                    pad: &SPACE_PAD_255[..pad_len],
+                    ..unpadded
+                }
+                .serialize(serializer)
             }
-            .serialize(serializer),
             Self::Reaction {
                 target_msg_id,
                 reaction,
-            } => MlsReactionEnvelopeV1 {
-                schema: MLS_APP_PAYLOAD_SCHEMA_V1,
-                kind: "reaction",
-                target_msg_id: target_msg_id.as_str(),
-                reaction: *reaction,
+            } => {
+                let unpadded = MlsReactionEnvelopeV2 {
+                    schema: MLS_APP_PAYLOAD_SCHEMA_V2,
+                    kind: "reaction",
+                    target_msg_id: target_msg_id.as_str(),
+                    reaction: *reaction,
+                    pad: "",
+                };
+                let unpadded_len =
+                    measure_json_len(&unpadded).map_err(serde::ser::Error::custom)?;
+                let pad_len = pad_len_for_unpadded(unpadded_len);
+                MlsReactionEnvelopeV2 {
+                    pad: &SPACE_PAD_255[..pad_len],
+                    ..unpadded
+                }
+                .serialize(serializer)
             }
-            .serialize(serializer),
         }
     }
 }
 
-impl<'de> Deserialize<'de> for MlsAppPayloadV1 {
+fn validate_pad_ascii_spaces<E: de::Error>(pad: &str) -> Result<(), E> {
+    if !pad.bytes().all(|b| b == b' ') {
+        return Err(E::custom(
+            "bba.mls.payload.v2 `pad` must contain only ASCII spaces",
+        ));
+    }
+    Ok(())
+}
+
+impl<'de> Deserialize<'de> for MlsAppPayloadV2 {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let val = serde_json::Value::deserialize(deserializer)?;
         let serde_json::Value::Object(ref obj) = val else {
             return Err(de::Error::custom(
-                "bba.mls.payload.v1 payload must be a JSON object",
+                "bba.mls.payload.v2 payload must be a JSON object",
             ));
         };
         let schema = obj
             .get("schema")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| de::Error::missing_field("schema"))?;
-        if schema != MLS_APP_PAYLOAD_SCHEMA_V1 {
+        if schema != MLS_APP_PAYLOAD_SCHEMA_V2 {
             return Err(de::Error::custom(format!(
-                "unexpected schema `{schema}` (expected `{MLS_APP_PAYLOAD_SCHEMA_V1}`)"
+                "unexpected schema `{schema}` (expected `{MLS_APP_PAYLOAD_SCHEMA_V2}`)"
             )));
         }
         let kind = obj
@@ -235,8 +305,9 @@ impl<'de> Deserialize<'de> for MlsAppPayloadV1 {
             .ok_or_else(|| de::Error::missing_field("kind"))?;
         match kind {
             "message" => {
-                let env: MlsMessageEnvelopeV1Owned =
+                let env: MlsMessageEnvelopeV2Owned =
                     serde_json::from_value(val).map_err(de::Error::custom)?;
+                validate_pad_ascii_spaces(&env.pad)?;
                 Ok(Self::Message {
                     body: env.body,
                     reply_to: env.reply_to,
@@ -249,15 +320,16 @@ impl<'de> Deserialize<'de> for MlsAppPayloadV1 {
                 if !obj.contains_key("reaction") {
                     return Err(de::Error::missing_field("reaction"));
                 }
-                let env: MlsReactionEnvelopeV1Owned =
+                let env: MlsReactionEnvelopeV2Owned =
                     serde_json::from_value(val).map_err(de::Error::custom)?;
+                validate_pad_ascii_spaces(&env.pad)?;
                 Ok(Self::Reaction {
                     target_msg_id: env.target_msg_id,
                     reaction: env.reaction,
                 })
             }
             other => Err(de::Error::custom(format!(
-                "unknown bba.mls.payload.v1 kind `{other}` (expected `message` or `reaction`)"
+                "unknown bba.mls.payload.v2 kind `{other}` (expected `message` or `reaction`)"
             ))),
         }
     }
@@ -266,7 +338,7 @@ impl<'de> Deserialize<'de> for MlsAppPayloadV1 {
 /// Deterministic decode outcome for decrypted OpenMLS application bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodedMlsAppPayload {
-    V1(MlsAppPayloadV1),
+    V2(MlsAppPayloadV2),
     UnsupportedVersion { schema: String },
 }
 
@@ -277,18 +349,18 @@ pub enum MlsPayloadError {
     TooLarge { size: usize, max: usize },
     #[error("MLS application payload is not valid UTF-8")]
     InvalidUtf8,
-    #[error("malformed bba.mls.payload.v1 envelope: {0}")]
+    #[error("malformed bba.mls.payload.v2 envelope: {0}")]
     MalformedEnvelope(String),
     #[error("invalid MLS application payload: {0}")]
     Validation(String),
 }
 
-/// Validate every structural invariant of a [`MlsAppPayloadV1`] value (non-empty text fields,
+/// Validate every structural invariant of a [`MlsAppPayloadV2`] value (non-empty text fields,
 /// raw byte ceilings, strict typed ID prefixes, and `quote.source_kind` <-> `source_id` /
 /// `source_context_id` matrix).
-pub fn validate_mls_app_payload_v1(payload: &MlsAppPayloadV1) -> Result<(), MlsPayloadError> {
+pub fn validate_mls_app_payload_v2(payload: &MlsAppPayloadV2) -> Result<(), MlsPayloadError> {
     match payload {
-        MlsAppPayloadV1::Message {
+        MlsAppPayloadV2::Message {
             body,
             reply_to,
             quote,
@@ -347,8 +419,7 @@ pub fn validate_mls_app_payload_v1(payload: &MlsAppPayloadV1) -> Result<(), MlsP
                     MlsQuoteSourceKind::GroupMessage => {
                         let Some(ref sid) = q.source_id else {
                             return Err(MlsPayloadError::Validation(
-                                "quote.source_id (`evt_...`) is required for group_message"
-                                    .into(),
+                                "quote.source_id (`evt_...`) is required for group_message".into(),
                             ));
                         };
                         parse_typed_id(IdKind::Event, sid).map_err(|e| {
@@ -432,7 +503,7 @@ pub fn validate_mls_app_payload_v1(payload: &MlsAppPayloadV1) -> Result<(), MlsP
             }
             Ok(())
         }
-        MlsAppPayloadV1::Reaction {
+        MlsAppPayloadV2::Reaction {
             target_msg_id,
             reaction: _,
         } => {
@@ -443,12 +514,44 @@ pub fn validate_mls_app_payload_v1(payload: &MlsAppPayloadV1) -> Result<(), MlsP
     }
 }
 
-/// Validate and serialize a [`MlsAppPayloadV1`] envelope into UTF-8 JSON plaintext bytes ready
-/// for PQ-MLS `PrivateMessage` encryption, enforcing the 64 KiB plaintext ceiling.
-pub fn encode_mls_app_payload_v1(payload: &MlsAppPayloadV1) -> Result<Vec<u8>, MlsPayloadError> {
-    validate_mls_app_payload_v1(payload)?;
+/// Validate and serialize a [`MlsAppPayloadV2`] envelope into 256-byte-padded UTF-8 JSON plaintext
+/// bytes ready for PQ-MLS `PrivateMessage` encryption, enforcing the 64 KiB plaintext ceiling.
+pub fn encode_mls_app_payload_v2(payload: &MlsAppPayloadV2) -> Result<Vec<u8>, MlsPayloadError> {
+    validate_mls_app_payload_v2(payload)?;
+    let unpadded_len = match payload {
+        MlsAppPayloadV2::Message {
+            body,
+            reply_to,
+            quote,
+        } => measure_json_len(&MlsMessageEnvelopeV2 {
+            schema: MLS_APP_PAYLOAD_SCHEMA_V2,
+            kind: "message",
+            body: body.as_str(),
+            reply_to: reply_to.as_ref(),
+            quote: quote.as_ref(),
+            pad: "",
+        }),
+        MlsAppPayloadV2::Reaction {
+            target_msg_id,
+            reaction,
+        } => measure_json_len(&MlsReactionEnvelopeV2 {
+            schema: MLS_APP_PAYLOAD_SCHEMA_V2,
+            kind: "reaction",
+            target_msg_id: target_msg_id.as_str(),
+            reaction: *reaction,
+            pad: "",
+        }),
+    }
+    .map_err(|e| MlsPayloadError::Validation(format!("serialize payload failed: {e}")))?;
+    if unpadded_len > MAX_MLS_APP_PLAINTEXT_BYTES {
+        return Err(MlsPayloadError::TooLarge {
+            size: unpadded_len,
+            max: MAX_MLS_APP_PLAINTEXT_BYTES,
+        });
+    }
     let bytes = serde_json::to_vec(payload)
         .map_err(|e| MlsPayloadError::Validation(format!("serialize payload failed: {e}")))?;
+    debug_assert!(bytes.len().is_multiple_of(MLS_APP_PAYLOAD_PAD_BLOCK_BYTES));
     if bytes.len() > MAX_MLS_APP_PLAINTEXT_BYTES {
         return Err(MlsPayloadError::TooLarge {
             size: bytes.len(),
@@ -463,9 +566,11 @@ pub fn encode_mls_app_payload_v1(payload: &MlsAppPayloadV1) -> Result<Vec<u8>, M
 /// 2. Require valid UTF-8 (`InvalidUtf8`).
 /// 3. Require a JSON object whose `"schema"` string starts with `"bba.mls.payload."`
 ///    (otherwise `MalformedEnvelope`):
-///    - `"bba.mls.payload.v1"`: strictly deserialize with `deny_unknown_fields` and validate
-///      (`MalformedEnvelope` on any schema or validation failure).
-///    - Any other `"bba.mls.payload.*"`: return `UnsupportedVersion { schema }`.
+///    - `"bba.mls.payload.v2"`: require exact 256-byte multiple length, strictly deserialize with
+///      `deny_unknown_fields` and ASCII-space-only `pad`, and validate (`MalformedEnvelope` on any
+///      framing, schema, or validation failure).
+///    - Any other `"bba.mls.payload.*"` (including retired `"bba.mls.payload.v1"` and future
+///      versions): return `UnsupportedVersion { schema }`.
 pub fn decode_mls_application_payload(
     bytes: &[u8],
 ) -> Result<DecodedMlsAppPayload, MlsPayloadError> {
@@ -482,17 +587,24 @@ pub fn decode_mls_application_payload(
         && let Some(serde_json::Value::String(schema)) = map.get("schema")
         && schema.starts_with(MLS_APP_PAYLOAD_SCHEMA_PREFIX)
     {
-        if schema == MLS_APP_PAYLOAD_SCHEMA_V1 {
-            let v1: MlsAppPayloadV1 = serde_json::from_str(text)
+        if schema == MLS_APP_PAYLOAD_SCHEMA_V2 {
+            if !bytes.len().is_multiple_of(MLS_APP_PAYLOAD_PAD_BLOCK_BYTES) {
+                return Err(MlsPayloadError::MalformedEnvelope(format!(
+                    "bba.mls.payload.v2 length ({} bytes) must be a multiple of {} bytes",
+                    bytes.len(),
+                    MLS_APP_PAYLOAD_PAD_BLOCK_BYTES
+                )));
+            }
+            let v2: MlsAppPayloadV2 = serde_json::from_str(text)
                 .map_err(|e| MlsPayloadError::MalformedEnvelope(e.to_string()))?;
-            validate_mls_app_payload_v1(&v1).map_err(|e| match e {
+            validate_mls_app_payload_v2(&v2).map_err(|e| match e {
                 MlsPayloadError::Validation(msg) => MlsPayloadError::MalformedEnvelope(msg),
                 MlsPayloadError::TooLarge { size, max } => MlsPayloadError::MalformedEnvelope(
                     format!("payload field exceeds limit ({size} > {max} bytes)"),
                 ),
                 other => other,
             })?;
-            return Ok(DecodedMlsAppPayload::V1(v1));
+            return Ok(DecodedMlsAppPayload::V2(v2));
         }
         return Ok(DecodedMlsAppPayload::UnsupportedVersion {
             schema: schema.clone(),
@@ -595,10 +707,10 @@ pub fn fold_mls_reactions_with_known_targets(
 
     for (idx, ev) in events.iter().enumerate() {
         match ev.payload {
-            DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction { .. }) => {
+            DecodedMlsAppPayload::V2(MlsAppPayloadV2::Reaction { .. }) => {
                 reaction_indices.push(idx);
             }
-            DecodedMlsAppPayload::V1(MlsAppPayloadV1::Message { .. })
+            DecodedMlsAppPayload::V2(MlsAppPayloadV2::Message { .. })
             | DecodedMlsAppPayload::UnsupportedVersion { .. } => {
                 known_targets.insert(ev.msg_id);
             }
@@ -616,7 +728,7 @@ pub fn fold_mls_reactions_with_known_targets(
 
     for idx in reaction_indices {
         let ev = &events[idx];
-        let DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction {
+        let DecodedMlsAppPayload::V2(MlsAppPayloadV2::Reaction {
             target_msg_id,
             reaction,
         }) = ev.payload

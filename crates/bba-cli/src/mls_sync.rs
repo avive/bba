@@ -651,6 +651,24 @@ impl MlsSession {
         }
     }
 
+    /// Return the on-disk path of `mls-state.enc` (used to locate sibling `<mls-state>.budget`).
+    #[must_use]
+    pub fn state_path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    /// Persist ONLY `mls-state.enc` core state (kept set `pending_undecrypted_messages`,
+    /// `cached_messages`, and watermarks) WITHOUT touching per-group OpenMLS ratchet files
+    /// (`<grp>.enc` / `<grp>.secrets.enc`). Used by Steps 1, 2, and 4 of doc 05 §4.3 so the
+    /// group's ratchet is ALWAYS written last (Step 3).
+    pub fn save_core_only(&mut self, passphrase: &[u8]) -> Result<(), CliError> {
+        let now = now_unix_ms();
+        self.state.prune_cached_messages(now);
+        self.state.prune_pending_scheduled_dm_requests(now);
+        save_mls_state_locked(&self.path, passphrase, &mut self.state, &self._lock)?;
+        Ok(())
+    }
+
     /// Synchronize dirty per-group files (`<grp>.secrets.enc` fast path or full `<grp>.enc`),
     /// `index.enc`, and `mls-state.enc` in strict crash-safe order while holding
     /// `.bba-mls-state.lock`. Untouched groups are never opened or rewritten.
