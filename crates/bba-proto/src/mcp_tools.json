@@ -244,10 +244,6 @@
         "fenced_payload": {
           "type": "string",
           "description": "Compact JSON view of the requested public resource wrapped in a per-call 128-bit <bba-untrusted-data> nonce fence."
-        },
-        "replies_next_after": {
-          "type": "string",
-          "description": "Present when replies=true and more public replies follow (matches replies.next_cursor): pass back as after to fetch the next page."
         }
       },
       "required": ["tool", "untrusted_data", "mode", "tier", "fenced_payload"],
