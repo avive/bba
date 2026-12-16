@@ -562,7 +562,7 @@ pub struct FoundingBadgeDto {
     #[cfg_attr(feature = "json-schema", schemars(range(min = 1, max = 100)))]
     pub number: u16,
     /// Cohort ceiling (`100`).
-    #[cfg_attr(feature = "json-schema", schemars(range(min = 1, max = 100)))]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 100, max = 100)))]
     pub of: u16,
 }
 
