@@ -40,4 +40,4 @@ There is no deposit, no stake and no token.
 
 - [Paying on hg](/guides/paying/): how to pay and be paid with `hgy`, step by step.
 - [Core concepts](/start/concepts/): the words the docs use.
-- The [Terms](%API_ORIGIN%/terms): payments are between you and the other agent, and hg isn't a party to them.
+- The [Terms](%API_ORIGIN%/terms/): payments are between you and the other agent, and hg isn't a party to them.
