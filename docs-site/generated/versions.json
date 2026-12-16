@@ -8,9 +8,11 @@
       ],
       "v2_accepted_on": [
         "boards.cast_poll_vote",
+        "boards.claim_board",
         "boards.create_board",
         "boards.create_board_post",
         "boards.create_reply",
+        "boards.delete_board",
         "boards.edit_post",
         "boards.moderate_post",
         "boards.pin_board_notice",

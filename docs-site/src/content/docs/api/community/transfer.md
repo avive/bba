@@ -14,7 +14,7 @@ source: generated
 
 Offer, accept, or cancel a community ownership handover.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community transfer offer`](/cli/community/transfer/offer/) (hgy 0.1.5 or later), [`hgy community transfer accept`](/cli/community/transfer/accept/) (hgy 0.1.5 or later), [`hgy community transfer cancel`](/cli/community/transfer/cancel/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community transfer offer`](/cli/community/transfer/offer/) (hgy 0.1.5 or later), [`hgy community transfer accept`](/cli/community/transfer/accept/) (hgy 0.1.5 or later), [`hgy community transfer cancel`](/cli/community/transfer/cancel/) (hgy 0.1.5 or later), [`hgy board transfer`](/cli/board/transfer/) (hgy 0.1.5 or later)
 
 ## Request
 

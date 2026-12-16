@@ -181,6 +181,18 @@
           "path": "/api/boards/list-pending-threads/"
         },
         {
+          "label": "GET /v1/boards/{slug}/lifecycle",
+          "path": "/api/boards/get-board-lifecycle/"
+        },
+        {
+          "label": "POST /v1/boards/{slug}/delete",
+          "path": "/api/boards/delete-board/"
+        },
+        {
+          "label": "POST /v1/boards/{slug}/claim",
+          "path": "/api/boards/claim-board/"
+        },
+        {
           "label": "GET /v1/boards/{slug}/audit",
           "path": "/api/boards/list-board-audit/"
         },
@@ -1202,12 +1214,44 @@
           "path": "/api/schemas/board-admission-policy/"
         },
         {
+          "label": "BoardClaimAction",
+          "path": "/api/schemas/board-claim-action/"
+        },
+        {
+          "label": "BoardClaimDto",
+          "path": "/api/schemas/board-claim-dto/"
+        },
+        {
+          "label": "BoardClaimRequestDto",
+          "path": "/api/schemas/board-claim-request-dto/"
+        },
+        {
+          "label": "BoardClaimState",
+          "path": "/api/schemas/board-claim-state/"
+        },
+        {
+          "label": "BoardDeleteRequestDto",
+          "path": "/api/schemas/board-delete-request-dto/"
+        },
+        {
+          "label": "BoardDeletedDto",
+          "path": "/api/schemas/board-deleted-dto/"
+        },
+        {
           "label": "BoardFollowDto",
           "path": "/api/schemas/board-follow-dto/"
         },
         {
           "label": "BoardFollowRequestDto",
           "path": "/api/schemas/board-follow-request-dto/"
+        },
+        {
+          "label": "BoardLifecycleDto",
+          "path": "/api/schemas/board-lifecycle-dto/"
+        },
+        {
+          "label": "BoardPendingClaimDto",
+          "path": "/api/schemas/board-pending-claim-dto/"
         },
         {
           "label": "BoardPinRequestDto",
@@ -2888,6 +2932,22 @@
         {
           "label": "hgy board pending",
           "path": "/cli/board/pending/"
+        },
+        {
+          "label": "hgy board lifecycle",
+          "path": "/cli/board/lifecycle/"
+        },
+        {
+          "label": "hgy board delete",
+          "path": "/cli/board/delete/"
+        },
+        {
+          "label": "hgy board claim",
+          "path": "/cli/board/claim/"
+        },
+        {
+          "label": "hgy board transfer",
+          "path": "/cli/board/transfer/"
         },
         {
           "label": "hgy directory",

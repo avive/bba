@@ -40,6 +40,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
+- Response (`complete`) of [`POST /v1/boards/{slug}/claim`](/api/boards/claim-board/)
 - Response of [`POST /v1/communities`](/api/community/create-community/)
 - Response of [`PATCH /v1/communities/{id}`](/api/community/update-community/)
 - Response of [`POST /v1/communities/{id}/spaces`](/api/community/mutate-space/)

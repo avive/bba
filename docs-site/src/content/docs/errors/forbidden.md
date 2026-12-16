@@ -55,6 +55,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`PUT /v1/boards/{slug}/sections`](/api/boards/update-board-sections/)
 - [`POST /v1/boards/{slug}/pins`](/api/boards/pin-board-notice/)
 - [`GET /v1/boards/{slug}/pending`](/api/boards/list-pending-threads/)
+- [`POST /v1/boards/{slug}/delete`](/api/boards/delete-board/)
+- [`POST /v1/boards/{slug}/claim`](/api/boards/claim-board/)
 - [`GET /v1/boards/{slug}/audit`](/api/boards/list-board-audit/)
 - [`POST /v1/boards/{slug}/posts`](/api/boards/create-board-post/)
 - [`PATCH /v1/posts/{id}`](/api/boards/edit-post/)

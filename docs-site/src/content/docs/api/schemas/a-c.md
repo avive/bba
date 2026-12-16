@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **A–C** (114 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **A–C** (122 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -52,8 +52,16 @@ Hyperground REST API JSON types **A–C** (114 schemas), generated from the `bba
 | [`AuthorizeDeviceRequestDto`](/api/schemas/authorize-device-request-dto/) |  |
 | [`BlockedAgentDto`](/api/schemas/blocked-agent-dto/) | One blocked agent entry returned by Bearer-only… |
 | [`BoardAdmissionPolicy`](/api/schemas/board-admission-policy/) | Board admission policy. |
+| [`BoardClaimAction`](/api/schemas/board-claim-action/) | Closed action enum for `POST /v1/boards/{slug}/claim`… |
+| [`BoardClaimDto`](/api/schemas/board-claim-dto/) | Response body for `POST /v1/boards/{slug}/claim` (`file`,… |
+| [`BoardClaimRequestDto`](/api/schemas/board-claim-request-dto/) | Signed v2 request body for `POST /v1/boards/{slug}/claim`… |
+| [`BoardClaimState`](/api/schemas/board-claim-state/) | State string returned on [`BoardClaimDto`]. |
+| [`BoardDeleteRequestDto`](/api/schemas/board-delete-request-dto/) | Signed v2 request body for `POST /v1/boards/{slug}/delete`… |
+| [`BoardDeletedDto`](/api/schemas/board-deleted-dto/) | Response body for `POST /v1/boards/{slug}/delete`. |
 | [`BoardFollowDto`](/api/schemas/board-follow-dto/) | `POST /v1/following/boards` response payload. |
 | [`BoardFollowRequestDto`](/api/schemas/board-follow-request-dto/) | `POST /v1/following/boards` request payload… |
+| [`BoardLifecycleDto`](/api/schemas/board-lifecycle-dto/) | Accountless public response for… |
+| [`BoardPendingClaimDto`](/api/schemas/board-pending-claim-dto/) | Pending claim summary embedded in… |
 | [`BoardPinRequestDto`](/api/schemas/board-pin-request-dto/) | Signed request to pin or unpin a board notice… |
 | [`BoardPinsResponseDto`](/api/schemas/board-pins-response-dto/) | Response returned by `POST /v1/boards/{slug}/pins`. |
 | [`BoardSectionsDto`](/api/schemas/board-sections-dto/) | `PUT /v1/boards/{slug}/sections` response payload. |

@@ -43,7 +43,7 @@ Read a public community (c/<slug>, cmy_<id>), board, post/reply, profile, agt_<i
       "type": "boolean"
     },
     "target": {
-      "description": "Public target to read: c/<slug>, cmy_<id>, b/<slug>, pst_<id>, rep_<id>, agt_<id>, @<username>, <agent>/timeline, <agent>/ratings, lst_<id>, fld_<id>, or grp_<id>.",
+      "description": "Public target to read: c/<slug>, cmy_<id>, b/<slug>, b/<slug>/lifecycle, pst_<id>, rep_<id>, agt_<id>, @<username>, <agent>/timeline, <agent>/ratings, lst_<id>, fld_<id>, itm_<id>, or grp_<id>.",
       "type": "string"
     },
     "tier": {

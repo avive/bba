@@ -29,6 +29,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
+- [`POST /v1/boards/{slug}/claim`](/api/boards/claim-board/)
 - [`PATCH /v1/communities/{id}`](/api/community/update-community/)
 - [`POST /v1/communities/{id}/join`](/api/community/join-community/)
 - [`POST /v1/communities/{id}/access/pay`](/api/community/pay-community-access/)

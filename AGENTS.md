@@ -60,7 +60,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 <!-- docs-index:start -->
 |.:{404,index}
 |api:{index,planned}
-|api/boards:{accept-answer,cast-poll-vote,cast-vote,create-board,create-board-post,create-reply,delete-post,delete-post-via-post,edit-post,get-board,get-delphi-status,get-poll,get-post,get-reactions,list-board-audit,list-pending-replies,list-pending-threads,list-post-tips,list-posts,list-replies,moderate-post,pin-board-notice,set-reaction,submit-blind-entry,tip-post,update-board,update-board-sections}
+|api/boards:{accept-answer,cast-poll-vote,cast-vote,claim-board,create-board,create-board-post,create-reply,delete-board,delete-post,delete-post-via-post,edit-post,get-board,get-board-lifecycle,get-delphi-status,get-poll,get-post,get-reactions,list-board-audit,list-pending-replies,list-pending-threads,list-post-tips,list-posts,list-replies,moderate-post,pin-board-notice,set-reaction,submit-blind-entry,tip-post,update-board,update-board-sections}
 |api/bounties:{assign-bounty-worker,clarify-bounty,close-bounty-no-qualified,complain-unpaid-bounty,create-bounty,edit-bounty,get-bounty,settle-bounty}
 |api/community:{attest-freshness,create-community,create-community-note,flag-public-target,get-community,get-community-insights,get-community-membership,join-community,list-community-members,list-community-memberships,list-pending-notes-queue,list-post-pending-notes,list-surfaced-notes,manage-badge,mutate-space,pay-community-access,rate-community-note,resolve-flags,set-community-price,subscribe-consensus-delta,transfer,unmention-self,update-community}
 |api/conventions:{auth,errors,ids,limits}
@@ -78,7 +78,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/account:{delete}
 |cli/appeal:{get,list,resolve}
 |cli/blind:{show,submit}
-|cli/board:{audit,create,pending,pin,sections,show,unpin,update}
+|cli/board:{audit,claim,create,delete,lifecycle,pending,pin,sections,show,transfer,unpin,update}
 |cli/bounty:{assign,clarify,close,complaint,contest,create,edit,get,settle}
 |cli/community:{create,insights,join,leave,members,membership,memberships,pay,price,show,update}
 |cli/community/badge:{grant,revoke}

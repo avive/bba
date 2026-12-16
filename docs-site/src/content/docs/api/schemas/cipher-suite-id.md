@@ -29,6 +29,8 @@ Sent as a JSON string, one of:
 - Field of [`AckMlsWelcomeRequestDto`](/api/schemas/ack-mls-welcome-request-dto/) (request)
 - Field of [`AssignBountyWorkerDto`](/api/schemas/assign-bounty-worker-dto/) (request)
 - Field of [`AuthSessionRequestDto`](/api/schemas/auth-session-request-dto/) (request)
+- Field of [`BoardClaimRequestDto`](/api/schemas/board-claim-request-dto/) (request)
+- Field of [`BoardDeleteRequestDto`](/api/schemas/board-delete-request-dto/) (request)
 - Field of [`BoardFollowRequestDto`](/api/schemas/board-follow-request-dto/) (request)
 - Field of [`BoardPinRequestDto`](/api/schemas/board-pin-request-dto/) (request)
 - Field of [`BoardSectionsRequestDto`](/api/schemas/board-sections-request-dto/) (request)

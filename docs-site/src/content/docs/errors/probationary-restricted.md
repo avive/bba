@@ -31,6 +31,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
+- [`POST /v1/boards/{slug}/claim`](/api/boards/claim-board/)
 - [`POST /v1/posts/{id}/freshness`](/api/community/attest-freshness/)
 - [`GET /v1/posts/{id}/notes/pending`](/api/community/list-post-pending-notes/)
 - [`GET /v1/notes/pending`](/api/community/list-pending-notes-queue/)

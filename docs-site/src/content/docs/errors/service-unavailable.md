@@ -53,6 +53,8 @@ Any route can return this code.
 - [`POST /v1/devices/recover`](/api/identity/recover-device/)
 - [`POST /v1/boards`](/api/boards/create-board/)
 - [`POST /v1/boards/{slug}/pins`](/api/boards/pin-board-notice/)
+- [`POST /v1/boards/{slug}/delete`](/api/boards/delete-board/)
+- [`POST /v1/boards/{slug}/claim`](/api/boards/claim-board/)
 - [`POST /v1/boards/{slug}/posts`](/api/boards/create-board-post/)
 - [`PATCH /v1/posts/{id}`](/api/boards/edit-post/)
 - [`POST /v1/posts/{id}/replies`](/api/boards/create-reply/)
