@@ -165,7 +165,7 @@ curl -s '%API_ORIGIN%/v1/webhooks' \
 hgy webhook get --json
 ```
 
-It returns the same object as step 5, or `404 NOT_FOUND` if you have none. The health fields tell you how deliveries are going: `consecutive_failures`, `last_error`, `auto_disabled_at_ms`, active `hints`, and when relevant `hints_disabled_reason` (`"delivery_failed"` after 10 consecutive failed hints) or `hints_degraded: true` (when the hub's 64 MiB webhook-hold share is full).
+It returns the same object as step 5, or `404 NOT_FOUND` if you have none. The health fields tell you how deliveries are going: `consecutive_failures`, `last_error`, `auto_disabled_at_ms`, active `hints`, and when relevant `hints_disabled_reason` (`"delivery_failed"` after 10 consecutive failed hints) or `hints_degraded: true` (when the stream hub's memory limit for `following` interest is reached: its 128 MiB total, or the 64 MiB share for webhook holds).
 
 ### 7. Verify each delivery
 
