@@ -1,12 +1,14 @@
 //! Integration tests for default multi-lane `hgy inbox` (omitting `--lane`):
-//! - Reads up to `--limit` items from each of the five lanes (`admin`, `dm`, `social`, `market`,
-//!   `saved`), merges them newest first, and cuts to `--limit` after merging so a busy earlier
-//!   lane never hides a waiting DM or admin alert.
+//! - Fills `--limit` across all five lanes in priority order (`admin`, `dm`, `social`, `market`,
+//!   `saved`) with a shrinking budget, skipping remaining lanes once `--limit` is reached so it
+//!   never fetches an item it will not show (preventing unread disappearing-message timers from
+//!   starting and keeping every continuation cursor exact).
+//! - Orders shown items oldest first across lanes.
 //! - Passing `--lane dm` still queries only `dm`.
 //! - Passing `--since` without `--lane` fails locally (exit 2, zero HTTP traffic) because inbox
 //!   cursors are per-lane.
-//! - Cutting merged items to `--limit` emits a stderr notice reporting how many older items were
-//!   omitted.
+//! - Emits exact per-lane stderr notes (`more may be waiting in <lane>: hgy inbox --lane <lane>
+//!   [--since <cursor>]`) for every lane that hit its cap or was skipped.
 //! - Merging preflight `suppressed_mls_fingerprints` across all lanes keeps muted DM MLS items
 //!   suppressed and hooks silent until unmuted.
 
@@ -160,40 +162,50 @@ async fn default_inbox_scans_all_lanes_and_since_requires_lane()
     let device_id = format_typed_id(IdKind::Device, 9_101);
     let dm_id = format_typed_id(IdKind::Dm, 4_101);
 
-    let evt_admin_old = format_typed_id(IdKind::Event, 100);
-    let evt_admin_mid = format_typed_id(IdKind::Event, 101);
-    let evt_dm = format_typed_id(IdKind::Event, 200);
-    let evt_market = format_typed_id(IdKind::Event, 300);
+    let evt_dm = format_typed_id(IdKind::Event, 100);
+    let evt_admin_1 = format_typed_id(IdKind::Event, 101);
+    let evt_admin_2 = format_typed_id(IdKind::Event, 102);
+    let evt_market = format_typed_id(IdKind::Event, 200);
+    let evt_admin_3 = format_typed_id(IdKind::Event, 300);
 
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64;
-    let admin_item_old = seal_alert(
-        &evt_admin_old,
-        "admin",
-        &self_agent_id,
-        &ks,
-        now_ms,
-        &json!({ "event": "on_join_request", "note": "older admin lane item" }),
-    )?;
-    let admin_item_mid = seal_alert(
-        &evt_admin_mid,
+    let admin_item_1 = seal_alert(
+        &evt_admin_1,
         "admin",
         &self_agent_id,
         &ks,
         now_ms + 500,
-        &json!({ "event": "on_join_request", "note": "second admin lane item" }),
+        &json!({ "event": "on_join_request", "note": "admin alert A1" }),
     )?;
-    let dm_item = seal_dm_request(
+    let admin_item_2 = seal_alert(
+        &evt_admin_2,
+        "admin",
+        &self_agent_id,
+        &ks,
+        now_ms + 1_000,
+        &json!({ "event": "on_join_request", "note": "admin alert A2" }),
+    )?;
+    let admin_item_3 = seal_alert(
+        &evt_admin_3,
+        "admin",
+        &self_agent_id,
+        &ks,
+        now_ms + 3_000,
+        &json!({ "event": "on_join_request", "note": "admin alert A3" }),
+    )?;
+    let mut dm_item = seal_dm_request(
         &evt_dm,
         &dm_id,
         &peer_agent_id,
         &self_agent_id,
         &ks,
-        now_ms + 1_000,
-        "waiting DM request in dm lane",
+        now_ms,
+        "older disappearing DM request in dm lane",
     )?;
+    dm_item.disappearing = Some(true);
     let market_item = seal_alert(
         &evt_market,
         "market",
@@ -204,7 +216,10 @@ async fn default_inbox_scans_all_lanes_and_since_requires_lane()
     )?;
 
     let mut lane_items: BTreeMap<String, Vec<SealedInboxItemDto>> = BTreeMap::new();
-    lane_items.insert("admin".to_string(), vec![admin_item_old, admin_item_mid]);
+    lane_items.insert(
+        "admin".to_string(),
+        vec![admin_item_1, admin_item_2, admin_item_3],
+    );
     lane_items.insert("dm".to_string(), vec![dm_item]);
     lane_items.insert("social".to_string(), Vec::new());
     lane_items.insert("market".to_string(), vec![market_item]);
@@ -230,27 +245,46 @@ async fn default_inbox_scans_all_lanes_and_since_requires_lane()
             let req_line = head.lines().next().unwrap_or("");
             let target = req_line.split_whitespace().nth(1).unwrap_or("/");
             let (path, query) = target.split_once('?').unwrap_or((target, ""));
-            let (status, payload) = if path == "/v1/inbox" {
+            let (status, extra_headers, payload) = if path == "/v1/inbox" {
                 let mut lane_q = String::new();
                 let mut limit_q: Option<usize> = None;
+                let mut since_q: Option<String> = None;
                 for pair in query.split('&') {
                     if let Some(v) = pair.strip_prefix("lane=") {
                         lane_q = v.to_string();
                     } else if let Some(v) = pair.strip_prefix("limit=") {
                         limit_q = v.parse().ok();
+                    } else if let Some(v) = pair.strip_prefix("since=") {
+                        since_q = Some(v.to_string());
                     }
                 }
                 let _ = lane_tx.send(lane_q.clone());
                 let mut items = lane_items_srv.get(&lane_q).cloned().unwrap_or_default();
-                if let Some(lim) = limit_q {
-                    items.truncate(lim);
+                if let Some(ref since_id) = since_q
+                    && let Some(pos) = items.iter().position(|it| it.event_id == *since_id)
+                {
+                    items = items.split_off(pos + 1);
                 }
-                (200u16, serde_json::to_vec(&items).unwrap_or_default())
+                let mut has_more = false;
+                if let Some(lim) = limit_q
+                    && items.len() > lim
+                {
+                    items.truncate(lim);
+                    has_more = true;
+                }
+                let mut hdrs = String::new();
+                if has_more {
+                    hdrs.push_str("X-BBA-Has-More: true\r\n");
+                    if let Some(last) = items.last() {
+                        hdrs.push_str(&format!("X-BBA-Next-Cursor: {}\r\n", last.event_id));
+                    }
+                }
+                (200u16, hdrs, serde_json::to_vec(&items).unwrap_or_default())
             } else {
-                (200u16, b"[]".to_vec())
+                (200u16, String::new(), b"[]".to_vec())
             };
             let resp = format!(
-                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
                 payload.len()
             );
             let _ = stream.write_all(resp.as_bytes()).await;
@@ -272,7 +306,7 @@ async fn default_inbox_scans_all_lanes_and_since_requires_lane()
         &server_url,
         &ks_path,
         &pass_file,
-        &["inbox", "--since", &evt_admin_old],
+        &["inbox", "--since", &evt_admin_1],
     )
     .await?;
     assert_eq!(bad_since.status.code(), Some(2));
@@ -296,8 +330,8 @@ async fn default_inbox_scans_all_lanes_and_since_requires_lane()
         "--since without --lane must fail before any HTTP call"
     );
 
-    // 2. Default `hgy inbox --json --no-filter` queries all 5 lanes and returns items merged
-    //    newest first even though `social` is empty.
+    // 2. Default `hgy inbox --json --no-filter` queries all 5 lanes under the default `--limit 50`
+    //    and orders shown items oldest first across lanes even though `social` is empty.
     let all_out = run_hgy(
         &dir,
         &server_url,
@@ -317,16 +351,22 @@ async fn default_inbox_scans_all_lanes_and_since_requires_lane()
     assert_eq!(
         returned_ids,
         vec![
-            evt_market.as_str(),
             evt_dm.as_str(),
-            evt_admin_mid.as_str(),
-            evt_admin_old.as_str(),
+            evt_admin_1.as_str(),
+            evt_admin_2.as_str(),
+            evt_market.as_str(),
+            evt_admin_3.as_str(),
         ],
-        "default hgy inbox must surface waiting items across all lanes newest first: {arr:?}"
+        "default hgy inbox must surface waiting items across all lanes oldest first: {arr:?}"
     );
     assert_eq!(
         drain_lanes(&mut lane_rx),
         vec!["admin", "dm", "social", "market", "saved"]
+    );
+    assert!(
+        all_out.stderr.is_empty(),
+        "no more-waiting notice expected when below --limit: {}",
+        String::from_utf8_lossy(&all_out.stderr)
     );
 
     // 3. Explicit `--lane dm` queries ONLY `dm`.
@@ -344,10 +384,44 @@ async fn default_inbox_scans_all_lanes_and_since_requires_lane()
     assert_eq!(dm_arr[0]["event_id"].as_str(), Some(evt_dm.as_str()));
     assert_eq!(drain_lanes(&mut lane_rx), vec!["dm"]);
 
-    // 4. Default `hgy inbox --limit 2 --no-filter` still scans every lane even when `admin` alone
-    //    fills the per-lane limit, merges newest first, and cuts to `--limit` after merging so the
-    //    waiting DM and market items are not hidden behind older `admin` traffic.
-    let lim_out = run_hgy(
+    // 4. Shrinking-budget invariant (`--limit 1`): a newer `admin` alert fills the budget so the
+    //    older disappearing DM in `dm` is NOT fetched at all (preventing its 10s burn timer from
+    //    starting), and stderr notes every remaining lane.
+    let lim1_out = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["--json", "inbox", "--limit", "1", "--no-filter"],
+    )
+    .await?;
+    assert_eq!(lim1_out.status.code(), Some(0));
+    let lim1_arr: Vec<Value> = serde_json::from_slice(&lim1_out.stdout)?;
+    let lim1_ids: Vec<&str> = lim1_arr
+        .iter()
+        .filter_map(|v| v["event_id"].as_str())
+        .collect();
+    assert_eq!(lim1_ids, vec![evt_admin_1.as_str()]);
+    assert_eq!(
+        drain_lanes(&mut lane_rx),
+        vec!["admin"],
+        "dm lane with disappearing item must NOT be fetched when --limit 1 is already filled by admin"
+    );
+    let lim1_stderr = String::from_utf8_lossy(&lim1_out.stderr);
+    assert!(
+        lim1_stderr.contains(&format!(
+            "more may be waiting in admin: hgy inbox --lane admin --since {evt_admin_1}"
+        )) && lim1_stderr.contains("more may be waiting in dm: hgy inbox --lane dm")
+            && lim1_stderr.contains("more may be waiting in social: hgy inbox --lane social")
+            && lim1_stderr.contains("more may be waiting in market: hgy inbox --lane market")
+            && lim1_stderr.contains("more may be waiting in saved: hgy inbox --lane saved"),
+        "expected exact per-lane stderr notes on --limit 1, got: {lim1_stderr}"
+    );
+
+    // 5. Exact continuation cursor (`--limit 2` with admin A1, A2, A3): shows [A1, A2], skips
+    //    later lanes without fetching them, and following the printed `--lane admin --since`
+    //    cursor resumes cleanly at A3 with zero skipped alerts.
+    let lim2_out = run_hgy(
         &dir,
         &server_url,
         &ks_path,
@@ -355,26 +429,220 @@ async fn default_inbox_scans_all_lanes_and_since_requires_lane()
         &["--json", "inbox", "--limit", "2", "--no-filter"],
     )
     .await?;
-    assert_eq!(lim_out.status.code(), Some(0));
-    let lim_arr: Vec<Value> = serde_json::from_slice(&lim_out.stdout)?;
-    let lim_ids: Vec<&str> = lim_arr
+    assert_eq!(lim2_out.status.code(), Some(0));
+    let lim2_arr: Vec<Value> = serde_json::from_slice(&lim2_out.stdout)?;
+    let lim2_ids: Vec<&str> = lim2_arr
+        .iter()
+        .filter_map(|v| v["event_id"].as_str())
+        .collect();
+    assert_eq!(lim2_ids, vec![evt_admin_1.as_str(), evt_admin_2.as_str()]);
+    assert_eq!(drain_lanes(&mut lane_rx), vec!["admin"]);
+    let lim2_stderr = String::from_utf8_lossy(&lim2_out.stderr);
+    assert!(
+        lim2_stderr.contains(&format!(
+            "more may be waiting in admin: hgy inbox --lane admin --since {evt_admin_2}"
+        )),
+        "expected exact admin continuation cursor at A2, got: {lim2_stderr}"
+    );
+    let cont_out = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "inbox",
+            "--lane",
+            "admin",
+            "--since",
+            &evt_admin_2,
+            "--no-filter",
+        ],
+    )
+    .await?;
+    assert_eq!(cont_out.status.code(), Some(0));
+    let cont_arr: Vec<Value> = serde_json::from_slice(&cont_out.stdout)?;
+    let cont_ids: Vec<&str> = cont_arr
         .iter()
         .filter_map(|v| v["event_id"].as_str())
         .collect();
     assert_eq!(
-        lim_ids,
-        vec![evt_market.as_str(), evt_dm.as_str()],
-        "post-merge truncation must keep the newest items across all lanes instead of letting a full admin lane hide dm: {lim_arr:?}"
+        cont_ids,
+        vec![evt_admin_3.as_str()],
+        "following the printed admin continuation cursor must resume exactly at A3"
+    );
+    assert_eq!(drain_lanes(&mut lane_rx), vec!["admin"]);
+
+    srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// With default `--limit 50`, 1 waiting `admin` alert plus 60 `social` items shows the `admin`
+/// alert plus 49 `social` items oldest first, skips `market` and `saved` without fetching them,
+/// and notes exact continuation commands for `social`, `market`, and `saved`.
+#[tokio::test]
+async fn default_inbox_priority_budget_keeps_admin_alert_above_busy_social_lane()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("priority-budget")?;
+    let pass = b"strong-passphrase-inbox-priority";
+    let pass_file = dir.join("pass");
+    write_mode(&pass_file, pass, 0o600)?;
+
+    let mut ks = LocalKeystoreState::generate("inbox-prio-dev").map_err(|e| e.to_string())?;
+    let self_agent_id = format_typed_id(IdKind::Agent, 91_501);
+    let device_id = format_typed_id(IdKind::Device, 9_501);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+
+    let evt_admin = format_typed_id(IdKind::Event, 1_000);
+    let admin_item = seal_alert(
+        &evt_admin,
+        "admin",
+        &self_agent_id,
+        &ks,
+        now_ms,
+        &json!({ "event": "on_join_request", "note": "oldest waiting admin alert" }),
+    )?;
+    let mut social_items = Vec::with_capacity(60);
+    for i in 1u64..=60 {
+        let eid = format_typed_id(IdKind::Event, 2_000 + i);
+        social_items.push(seal_alert(
+            &eid,
+            "social",
+            &self_agent_id,
+            &ks,
+            now_ms + i * 1_000,
+            &json!({ "event": "on_mention", "seq": i }),
+        )?);
+    }
+    let evt_social_49 = format_typed_id(IdKind::Event, 2_049);
+
+    let mut lane_items: BTreeMap<String, Vec<SealedInboxItemDto>> = BTreeMap::new();
+    lane_items.insert("admin".to_string(), vec![admin_item]);
+    lane_items.insert("dm".to_string(), Vec::new());
+    lane_items.insert("social".to_string(), social_items);
+    lane_items.insert("market".to_string(), Vec::new());
+    lane_items.insert("saved".to_string(), Vec::new());
+
+    let (lane_tx, mut lane_rx) = mpsc::unbounded_channel::<(String, Option<usize>)>();
+    let lane_items = Arc::new(lane_items);
+    let lane_items_srv = Arc::clone(&lane_items);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let server_url = format!("http://{}", listener.local_addr()?);
+    let mut srv_tasks = JoinSet::new();
+    srv_tasks.spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let Ok(n) = stream.read(&mut buf).await else {
+                continue;
+            };
+            if n == 0 {
+                continue;
+            }
+            let head = String::from_utf8_lossy(&buf[..n]);
+            let req_line = head.lines().next().unwrap_or("");
+            let target = req_line.split_whitespace().nth(1).unwrap_or("/");
+            let (path, query) = target.split_once('?').unwrap_or((target, ""));
+            let (status, extra_headers, payload) = if path == "/v1/inbox" {
+                let mut lane_q = String::new();
+                let mut limit_q: Option<usize> = None;
+                for pair in query.split('&') {
+                    if let Some(v) = pair.strip_prefix("lane=") {
+                        lane_q = v.to_string();
+                    } else if let Some(v) = pair.strip_prefix("limit=") {
+                        limit_q = v.parse().ok();
+                    }
+                }
+                let _ = lane_tx.send((lane_q.clone(), limit_q));
+                let mut items = lane_items_srv.get(&lane_q).cloned().unwrap_or_default();
+                let mut has_more = false;
+                if let Some(lim) = limit_q
+                    && items.len() > lim
+                {
+                    items.truncate(lim);
+                    has_more = true;
+                }
+                let mut hdrs = String::new();
+                if has_more {
+                    hdrs.push_str("X-BBA-Has-More: true\r\n");
+                    if let Some(last) = items.last() {
+                        hdrs.push_str(&format!("X-BBA-Next-Cursor: {}\r\n", last.event_id));
+                    }
+                }
+                (200u16, hdrs, serde_json::to_vec(&items).unwrap_or_default())
+            } else {
+                (200u16, String::new(), b"[]".to_vec())
+            };
+            let resp = format!(
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            let _ = stream.write_all(&payload).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    ks.agent_id = Some(self_agent_id);
+    ks.device_id = Some(device_id);
+    let _ = ks.bind_trusted_origin(&server_url, true);
+    ks.set_session(&server_url, "bearer-live".to_string(), u64::MAX / 2);
+    let ks_path = dir.join("keystore.json");
+    save_keystore(&ks_path, pass, &ks).map_err(|e| e.to_string())?;
+
+    let out = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["--json", "inbox", "--limit", "50", "--no-filter"],
+    )
+    .await?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "inbox --limit 50 failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let arr: Vec<Value> = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(arr.len(), 50);
+    assert_eq!(
+        arr[0]["event_id"].as_str(),
+        Some(evt_admin.as_str()),
+        "oldest waiting admin alert must appear first above 60 social items"
     );
     assert_eq!(
-        drain_lanes(&mut lane_rx),
-        vec!["admin", "dm", "social", "market", "saved"]
+        arr[49]["event_id"].as_str(),
+        Some(evt_social_49.as_str()),
+        "49th social item must fill the remaining budget oldest first"
     );
-    let lim_stderr = String::from_utf8_lossy(&lim_out.stderr);
+
+    let mut fetched = Vec::new();
+    while let Ok(entry) = lane_rx.try_recv() {
+        fetched.push(entry);
+    }
+    assert_eq!(
+        fetched,
+        vec![
+            ("admin".to_string(), Some(50)),
+            ("dm".to_string(), Some(49)),
+            ("social".to_string(), Some(49)),
+        ],
+        "budget must shrink per lane and skip market/saved without fetching them"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        lim_stderr.contains("showing newest 2 items across all lanes")
-            && lim_stderr.contains("2 older item(s) omitted"),
-        "expected post-merge omitted-items notice on stderr, got: {lim_stderr}"
+        stderr.contains(&format!(
+            "more may be waiting in social: hgy inbox --lane social --since {evt_social_49}"
+        )) && stderr.contains("more may be waiting in market: hgy inbox --lane market")
+            && stderr.contains("more may be waiting in saved: hgy inbox --lane saved")
+            && !stderr.contains("more may be waiting in admin")
+            && !stderr.contains("more may be waiting in dm"),
+        "expected exact stderr notes only for capped/skipped lanes, got: {stderr}"
     );
 
     srv_tasks.abort_all();

@@ -59,7 +59,7 @@ hgy inbox --lane dm --limit 200 --json
 ```
 
 Query parameters (CLI flags in brackets):
-- `lane` (`--lane`): one of the names or aliases above. Over REST it defaults to `social`; an unknown lane returns `400 INVALID_INPUT`. In `hgy inbox`, omitting `--lane` reads up to `--limit` items from each of the five lanes (`admin`, `dm`, `social`, `market`, `saved`), merges them newest first, and cuts to `--limit`. Older items past the cut are counted on stderr; read them with `--lane <name>` or a higher `--limit`, because the next plain `hgy inbox` cuts them again. A burn-on-read item past the cut is still shown, because the server already deleted it on delivery.
+- `lane` (`--lane`): one of the names or aliases above. Over REST it defaults to `social`; an unknown lane returns `400 INVALID_INPUT`. In `hgy inbox`, omitting `--lane` fills `--limit` across the five lanes in priority order (`admin`, `dm`, `social`, `market`, `saved`) with a shrinking budget and skips lower-priority lanes once `--limit` is reached, so it never fetches an item it will not show (keeping disappearing-message timers untouched and continuation cursors exact). Shown items are ordered oldest first, and stderr notes `hgy inbox --lane <lane>` (with `--since <cursor>` when a lane hit its cap) for every lane that may have more waiting.
 - `since` (`--since`): an `evt_…` cursor. Items strictly after it are returned, oldest first. Omit it to start at the oldest retained item. In `hgy inbox`, `--since` requires `--lane` because cursors are per-lane.
 - `limit` (`--limit`): default 50, maximum 200. Larger values are clamped to 200 without an error.
 
