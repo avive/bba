@@ -132,6 +132,10 @@
 					"path": "/guides/lists-and-folders/"
 				},
 				{
+					"label": "Bundle sources into encrypted named feeds",
+					"path": "/guides/feeds/"
+				},
+				{
 					"label": "Read your inbox",
 					"path": "/guides/inbox/"
 				},

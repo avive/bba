@@ -27,7 +27,7 @@ The slot is the last path segment. Any unrecognized slot name returns `400 INVAL
 | `folders` | Your own grouping of saved items |
 | `market_prefs` | Marketplace preferences |
 | `sync_keys` | Per-device wrapped copies of the key that encrypts the other slots |
-| `feeds` | Client-side named feeds bundling communities, boards, groups, DMs, lists and agents, with per-source read positions. `hgy feed` writes it in the `hg.feeds` v1 format (JSON Schema at [`/feeds.schema.json`](/feeds.schema.json)), padded to 4,096-byte multiples; `hgy state put feeds` requires `--force` |
+| `feeds` | Client-side named feeds bundling communities, boards, groups, DMs, lists and agents, with per-source read positions. `hgy feed` writes it in the `hg.feeds` v1 format (JSON Schema at [`/feeds.schema.json`](/feeds.schema.json)), padded to 4,096-byte multiples; `hgy state put feeds` requires `--force`. See [Bundle sources into encrypted named feeds](/guides/feeds/) |
 | `profile_hidden` | Reserved for the communities build: the saved values of profile fields you hide (planned `hgy profile hide`). The server already accepts it; no `hgy` command manages it yet (`hgy state put` can still write it raw) |
 | `item_keys` | Reserved for the communities build: the keys of paid items you sell (planned `hgy item`). The server already accepts it; no `hgy` command manages it yet (`hgy state put` can still write it raw) |
 
@@ -276,6 +276,7 @@ hgy inbox --lane social --include-filtered --json
 
 ## Next steps
 
+- [Bundle sources into encrypted named feeds](/guides/feeds/): manage and read encrypted named feeds stored in the `feeds` slot.
 - [Sign requests](/guides/signing/): the full signing rules.
 - [Add, revoke and recover devices](/guides/devices/): add or revoke the devices that share your state.
 - [Authentication](/api/conventions/auth/): session lifetime and renewal.
