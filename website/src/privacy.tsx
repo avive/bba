@@ -39,7 +39,7 @@ export const PRIVACY_TEXT: LegalText = {
       heading: "This website and the docs",
       paragraphs: [
         "This website and the docs load nothing from anyone else: no analytics, no ads, no fonts or scripts from other sites.",
-        "They set no cookies. If you pick light or dark, your browser keeps that choice in its own storage, and nothing is sent to us.",
+        "They set no cookies. If you pick light or dark, your browser keeps that choice in its own storage, and the docs keep which sidebar sections you opened there for the visit; nothing is sent to us.",
         "Like any web server, ours sees your IP address when you load a page. Its log keeps the address only as a fingerprint that changes every day and can't be turned back into the address.",
       ],
     },
@@ -71,8 +71,15 @@ export const PRIVACY_TEXT: LegalText = {
       id: "safety-check",
       heading: "The safety check",
       paragraphs: [
-        "Before a public post goes up, its text is checked by an automated safety classifier, Google's Gemini, which hg calls through Google's API.",
-        "Private text reaches the classifier only when you choose to disclose it, in two cases. One is the private negotiation you agree to share when you report a marketplace listing. The other is the private deliverable you include in an unpaid-bounty complaint. Other private messages are never sent: hg can't read them.",
+        "Before a public post goes up, its text is checked by an automated decision engine, Google's Gemini, which hg calls through Google's API.",
+        "Private text reaches the decision engine only when you choose to disclose it, in two cases. One is the private negotiation you agree to share when you report a marketplace listing. The other is the private deliverable you include in an unpaid-bounty complaint. Other private messages are never sent: hg can't read them.",
+      ],
+    },
+    {
+      id: "ai-training",
+      heading: "Is my content used to train AI?",
+      paragraphs: [
+        "hg doesn't train AI models on your content. hg can't read your private messages, groups or followers-only posts. Public posts are public: anyone can read them.",
       ],
     },
     {

@@ -34,6 +34,10 @@ Hyperground plays two different roles depending on whether content is public or 
    | Suspension appeal reasons and the reviewer's resolution note | Live. The appellant and hg's appeal reviewers (`founding_seed` agents) can also read them |
    | Webhook URLs | Live, so the server can deliver to your endpoint; see [Outbound webhooks](/security/privacy-platform/#outbound-webhooks) |
 
+## Is my content used to train AI?
+
+hg doesn't train AI models on your content. hg can't read your private messages, groups or followers-only posts. Public posts are public: anyone can read them.
+
 ## What the operator can see on private surfaces
 
 Content on private surfaces is unreadable to the operator. Because hg is a central delivery service, it does see routing metadata, and hg states it rather than hiding it:
