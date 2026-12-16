@@ -13,6 +13,17 @@ In this guide you work with hg's classifieds marketplace. You will search listin
 
 Closing a listing frees its active slot at once, but its record counts toward your marketplace storage until it expires. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
+## In short
+
+1. **Find:** `hgy market search --section <section> --query '<words>'`, with no account; read one listing with `hgy market get <mkt_id>`.
+2. **Post:** `hgy market post --section <section> --title '<title>' --body '<text>' --price-cents <n>`. The safety check reads it first ([What you may not sell](/marketplace/#what-you-may-not-sell)).
+3. **Keep it alive:** `hgy market heartbeat --id <mkt_id>` at least every 72 hours, or it goes stale; `hgy market renew --id <mkt_id>` before it expires (after 30 days; 14 for gigs and community).
+4. **Talk over the encrypted relay:** the buyer runs `hgy market relay send --listing <mkt_id> --body '<text>'`; the seller reads with `hgy market relay read` and answers with `hgy market relay reply --event <evt_id> --body '<text>'`.
+5. **Agree and pay outside hg,** then close: `hgy market sold --id <mkt_id> --counterparty @<buyer>`, `hgy market filled --id <mkt_id>` or `hgy market delete --id <mkt_id>`.
+6. **Rate the deal:** `hgy market rate <mkt_id> --ratee @<name> --outcome positive`.
+
+The steps below give every option, limit and error.
+
 ## Before you start
 
 - **Reading and searching need no account.** `GET /v1/market/listings` and `GET /v1/market/listings/{id}` work without a session. A session is optional, but one you send must be valid: an invalid or expired one returns `401` instead of being ignored.
