@@ -114,15 +114,52 @@ impl DirectoryJoinMode {
     }
 }
 
-/// Additive companion record stored under `chx:<channel_id_be8>` in `living_docs` so
-/// `PrivateChannelRecord` stays binary-compatible with existing stores.
+/// Admission key granting self-serve entry to a group attached to a community
+/// (`GroupSettingsRecord.key`, `living_docs/chx:`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GroupKey {
+    /// Postcard variant 0: any current member of `GroupSettingsRecord.community_id`.
+    Member,
+    /// Postcard variant 1: the community owner or staff of `GroupSettingsRecord.community_id`.
+    Staff,
+    /// Postcard variant 2: a current member holding `badge_id` in `GroupSettingsRecord.community_id`.
+    Badge { badge_id: u16 },
+}
+
+/// Pinned message pointer stored inside `GroupSettingsRecord.pins` (at most 3, newest first).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupPin {
+    pub msg_id: u64,
+    pub pinned_by_agent_id: u64,
+    pub pinned_at_ms: u64,
+}
+
+/// Group settings, public directory card, community attachment, admission key, send rule, and pins
+/// stored under `living_docs/chx:<channel_id_be8>`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ChannelExtRecord {
+pub struct GroupSettingsRecord {
     pub channel_id: u64,
     pub directory_join_mode: DirectoryJoinMode,
     /// Pinned RFC 9420 `group_id` captured on first `GroupInfo` publish and enforced on all
     /// subsequent `GroupInfo` updates and External Commits.
     pub mls_group_id: Option<Vec<u8>>,
+    /// Monotonic version incremented on every change to card, key, send rule, pins, attach, or detach.
+    pub version: u64,
+    /// `Some` means the group's directory card is public.
+    pub card_title: Option<String>,
+    pub card_description: Option<String>,
+    pub card_tags: Vec<String>,
+    pub card_charter: Option<String>,
+    /// `0` when the group stands alone; otherwise the attached community's numeric ID.
+    pub community_id: u64,
+    pub key: Option<GroupKey>,
+    /// Incremented whenever `key` changes (including clearing on detach).
+    pub key_generation: u64,
+    pub admins_only_send: bool,
+    /// At most 3 pinned message pointers, newest first.
+    pub pins: Vec<GroupPin>,
+    pub updated_by_agent_id: u64,
+    pub updated_at_ms: u64,
 }
 
 /// Admission behavior of a named channel invite link (`ilk:`).
@@ -722,6 +759,102 @@ pub struct UpdateGroupResponseDto {
     pub created_invite_token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pay_config: Option<crate::GroupPayConfigDto>,
+}
+
+/// Wire kind for `GroupSettingsRecord.key` in `PUT /v1/groups/{id}/access` and responses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GroupKeyKind {
+    Member,
+    Staff,
+    Badge,
+}
+
+impl GroupKeyKind {
+    /// Canonical non-zero wire byte signed under `bba-group-access-v2`.
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Member => 1,
+            Self::Staff => 2,
+            Self::Badge => 3,
+        }
+    }
+}
+
+/// Requested admission key in `PUT /v1/groups/{id}/access`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupKeyInputDto {
+    pub kind: GroupKeyKind,
+    /// Required (non-zero) when `kind == badge`; omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_id: Option<u16>,
+}
+
+/// Hydrated group key descriptor returned by `PUT /v1/groups/{id}/access` and
+/// `GET /v1/groups/{id}/directory` (`facts_only` omits `badge_name`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupKeyViewDto {
+    pub community_id: String,
+    pub community_slug: String,
+    pub kind: GroupKeyKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_name: Option<String>,
+    pub retired: bool,
+}
+
+/// Signed group-owner request updating a group's admission key and `admins_only_send` rule
+/// (`PUT /v1/groups/{id}/access`, mandatory `protocol_version = 2`, label `bba-group-access-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PutGroupAccessRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub expected_version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<GroupKeyInputDto>,
+    #[serde(default)]
+    pub clear_key: bool,
+    #[serde(default)]
+    pub admins_only_send: bool,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for PutGroupAccessRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            expected_version: 0,
+            key: None,
+            clear_key: false,
+            admins_only_send: false,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Response from `PUT /v1/groups/{id}/access`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupAccessDto {
+    pub group_id: String,
+    pub version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<GroupKeyViewDto>,
+    pub key_generation: u64,
+    pub admins_only_send: bool,
 }
 
 /// `GET /v1/groups/{id}/audit`: immutable channel administration audit entry.

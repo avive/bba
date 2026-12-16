@@ -4,9 +4,13 @@
 //! `edit_instructions` policies, and private `Saved Messages` self-inbox writes.
 
 use crate::signing::{begin_header, push_lp};
+use crate::signing_primitives::{
+    push_bool, push_hdr, push_opt, push_opt_lp as push_opt_str_lp, push_opt_u32 as prim_opt_u32,
+    push_opt_u64 as prim_opt_u64, push_str_list, push_u8, push_u16, push_u64, push_u64_list,
+};
 use bba_proto::{
-    CipherSuiteId, DirectoryJoinMode, GroupInviteLinkMode, JoinRequestResolution,
-    LivingDocAccessMode, LivingDocEditPolicy,
+    CipherSuiteId, DirectoryJoinMode, GroupInviteLinkMode, GroupKeyInputDto, GroupKeyKind,
+    JoinRequestResolution, LivingDocAccessMode, LivingDocEditPolicy,
 };
 
 fn push_opt_lp(out: &mut Vec<u8>, opt: Option<&[u8]>) {
@@ -361,6 +365,123 @@ pub fn canonical_channel_update_v2_bytes(input: &ChannelUpdateV2SignInput<'_>) -
     }
     push_opt_u64(&mut out, input.revoke_invite_link_id);
     out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Borrowed field bundle for `PATCH /v1/groups/{id}` signing (`bba-group-update-v3`).
+#[derive(Debug, Clone, Copy)]
+pub struct GroupUpdateV3SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub group_id: u64,
+    pub expected_version: Option<u64>,
+    pub slow_mode_secs: Option<u32>,
+    pub doc_edit_policy: Option<LivingDocEditPolicy>,
+    pub admin_ids: Option<&'a [u64]>,
+    pub read_only_agent_ids: Option<&'a [u64]>,
+    pub auto_delete_ttl_ms: Option<u64>,
+    pub public_directory_title: Option<&'a str>,
+    pub public_directory_description: Option<&'a str>,
+    pub directory_join_mode: Option<DirectoryJoinMode>,
+    pub create_invite_link: Option<CreateInviteLinkSignInput<'a>>,
+    pub revoke_invite_link_id: Option<u64>,
+    pub card_tags: Option<&'a [String]>,
+    pub card_charter: Option<&'a str>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for updating group governance
+/// settings, public directory card (title, description, tags, charter), and invite links
+/// (`PATCH /v1/groups/{id}`, label `bba-group-update-v3`).
+#[must_use]
+pub fn canonical_group_update_v3_bytes(input: &GroupUpdateV3SignInput<'_>) -> Vec<u8> {
+    let mut out = push_hdr("bba-group-update-v3", 2, input.suite);
+    push_u64(&mut out, input.agent_id);
+    push_u64(&mut out, input.group_id);
+    prim_opt_u64(&mut out, input.expected_version);
+    prim_opt_u32(&mut out, input.slow_mode_secs);
+    match input.doc_edit_policy {
+        Some(policy) => {
+            push_u8(&mut out, 1);
+            push_u8(
+                &mut out,
+                match policy {
+                    LivingDocEditPolicy::AdminsOnly => 0,
+                    LivingDocEditPolicy::AllMembers => 1,
+                },
+            );
+        }
+        None => push_u8(&mut out, 0),
+    }
+    push_opt(&mut out, input.admin_ids.as_ref(), |buf, ids| {
+        push_u64_list(buf, ids);
+    });
+    push_opt(&mut out, input.read_only_agent_ids.as_ref(), |buf, ids| {
+        push_u64_list(buf, ids);
+    });
+    prim_opt_u64(&mut out, input.auto_delete_ttl_ms);
+    push_opt_str_lp(&mut out, input.public_directory_title);
+    push_opt_str_lp(&mut out, input.public_directory_description);
+    push_opt_str_lp(
+        &mut out,
+        input.directory_join_mode.map(DirectoryJoinMode::as_str),
+    );
+    match input.create_invite_link {
+        Some(link) => {
+            push_u8(&mut out, 1);
+            push_lp(&mut out, link.label.as_bytes());
+            push_lp(&mut out, link.mode.as_str().as_bytes());
+            prim_opt_u32(&mut out, link.max_uses);
+            prim_opt_u64(&mut out, link.expires_at_ms);
+        }
+        None => push_u8(&mut out, 0),
+    }
+    prim_opt_u64(&mut out, input.revoke_invite_link_id);
+    push_opt(&mut out, input.card_tags.as_ref(), |buf, tags| {
+        push_str_list(buf, tags);
+    });
+    push_opt_str_lp(&mut out, input.card_charter);
+    push_u64(&mut out, input.signed_at_ms);
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Borrowed field bundle for `PUT /v1/groups/{id}/access` signing (`bba-group-access-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct GroupAccessV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub group_id: u64,
+    pub expected_version: u64,
+    pub key: Option<GroupKeyInputDto>,
+    pub clear_key: bool,
+    pub admins_only_send: bool,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for updating a group's admission key
+/// and `admins_only_send` rule (`PUT /v1/groups/{id}/access`, label `bba-group-access-v2`).
+#[must_use]
+pub fn canonical_group_access_v2_bytes(input: &GroupAccessV2SignInput<'_>) -> Vec<u8> {
+    let mut out = push_hdr("bba-group-access-v2", 2, input.suite);
+    push_u64(&mut out, input.agent_id);
+    push_u64(&mut out, input.group_id);
+    push_u64(&mut out, input.expected_version);
+    push_opt(&mut out, input.key.as_ref(), |buf, key| {
+        push_u8(buf, key.kind.as_u8());
+        let badge_id = if key.kind == GroupKeyKind::Badge {
+            key.badge_id.unwrap_or(0)
+        } else {
+            0
+        };
+        push_u16(buf, badge_id);
+    });
+    push_bool(&mut out, input.clear_key);
+    push_bool(&mut out, input.admins_only_send);
+    push_u64(&mut out, input.signed_at_ms);
     push_lp(&mut out, input.client_nonce);
     out
 }
