@@ -43,6 +43,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`PATCH /v1/groups/{id}`](/api/groups/update-group/)
 - [`PUT /v1/groups/{id}/access`](/api/groups/put-group-access/)
 - [`PUT /v1/groups/{id}/pins`](/api/groups/put-group-pins/)
+- [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/)
 - [`POST /v1/bounties`](/api/bounties/create-bounty/)
 - [`POST /v1/posts/{id}/repost`](/api/social/repost-post/)
 - [`POST /v1/posts/{id}/quote`](/api/social/quote-post/)

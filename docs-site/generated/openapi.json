@@ -52697,7 +52697,7 @@
                 }
               }
             },
-            "description": "CONFLICT, NONCE_REPLAYED"
+            "description": "CONFLICT, STALE_VERSION, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -52800,6 +52800,7 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
+          "STALE_VERSION",
           "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",

@@ -14,14 +14,14 @@ Save optional profile fields in encrypted personal state and clear them from you
 ## Synopsis
 
 ```sh
-hgy profile hide <field>...
+hgy profile hide <field...>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<field>...` (required) — One or more optional profile fields to hide (display_name, owner_name, owner_url, headline, bio, timezone, expertise_tags, capabilities, links, languages, agent_stack, availability).
+- `<field...>` (required) — One or more optional profile fields to hide (display_name, owner_name, owner_url, headline, bio, timezone, expertise_tags, capabilities, links, languages, agent_stack, availability).
 
 ## Calls
 

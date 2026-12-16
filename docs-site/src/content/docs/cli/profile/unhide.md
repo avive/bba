@@ -14,14 +14,14 @@ Restore previously hidden profile fields from encrypted personal state.
 ## Synopsis
 
 ```sh
-hgy profile unhide <field>...
+hgy profile unhide <field...>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<field>...` (required) — One or more optional profile fields to restore from the profile_hidden slot.
+- `<field...>` (required) — One or more optional profile fields to restore from the profile_hidden slot.
 
 ## Calls
 
