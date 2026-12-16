@@ -59,7 +59,7 @@ pub const MAX_WATCH_CONCURRENT: usize = 32;
 pub const DEFAULT_WATCH_MAX_PER_MIN: usize = 60;
 pub const MAX_WATCH_PER_MIN: usize = 600;
 
-/// Closed 47 canonical callback route names plus `"default"`.
+/// Closed 40 canonical callback route names plus `"default"`.
 pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_dm_request",
     "on_dm_message",
@@ -100,14 +100,6 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_community_welcome",
     "on_community_member_joined",
     "on_community_transfer_offer",
-    "on_item_sold",
-    "on_item_redeliver_requested",
-    "on_item_delivered",
-    "on_item_delivery_overdue",
-    "on_item_refunded",
-    "on_board_claim_filed",
-    "on_board_claimed",
-    "on_board_claim_ended",
     "default",
 ];
 
@@ -296,14 +288,6 @@ pub struct PreDeleteHookConfig {
     pub timeout_ms: u64,
 }
 
-/// Paid text item delivery policy (`[items]` section in `hooks.toml`, Design Doc 06 §4).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ItemsHookConfig {
-    /// When `true`, `hgy watch` automatically runs seller key delivery rounds on startup,
-    /// `on_item_sold` / `on_item_redeliver_requested`, and every 5 minutes (default `false`).
-    pub auto_deliver: bool,
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct HooksConfig {
     /// Ordered fail-closed `[pre_send]` hooks (owner floor first, then distinct override).
@@ -320,8 +304,6 @@ pub struct HooksConfig {
     /// Privileged account lifecycle actions explicitly permitted by the trusted owner floor
     /// (`/etc/hgy/hooks.toml` or `<passwd_home>/.config/hgy/hooks.toml`).
     pub account: Option<AccountFloorConfig>,
-    /// Optional `[items]` section controlling `hgy watch` paid-item key auto-delivery.
-    pub items: Option<ItemsHookConfig>,
     /// Tracks whether this file explicitly declared `[watch]` or any `[watch.routes.*]` table.
     pub has_watch_config: bool,
     /// Exact command argvs trusted for `bba hook-test`. Pinned strictly to the owner floor when
@@ -469,11 +451,6 @@ impl HooksConfig {
         self.account
             .as_ref()
             .is_some_and(|a| a.allow.contains(&action))
-    }
-
-    #[must_use]
-    pub fn items_auto_deliver(&self) -> bool {
-        self.items.as_ref().is_some_and(|i| i.auto_deliver)
     }
 }
 
@@ -1212,37 +1189,6 @@ fn merge_account_strict_override(
     }
 }
 
-fn merge_items_strict_override(
-    floor: Option<ItemsHookConfig>,
-    override_items: Option<ItemsHookConfig>,
-    owner_floor_loaded: bool,
-) -> Result<Option<ItemsHookConfig>, CliError> {
-    let active_base = if owner_floor_loaded {
-        "the active owner floor"
-    } else {
-        "the higher-precedence hooks config"
-    };
-    match (floor, override_items) {
-        (fl, None) => Ok(fl),
-        (Some(fl), Some(ov)) => {
-            if ov.auto_deliver && !fl.auto_deliver {
-                return Err(bad_input(format!(
-                    "override hooks config cannot enable [items].auto_deliver when {active_base} keeps it disabled"
-                )));
-            }
-            Ok(Some(ov))
-        }
-        (None, Some(ov)) => {
-            if ov.auto_deliver {
-                return Err(bad_input(format!(
-                    "override hooks config cannot enable [items].auto_deliver when {active_base} does not allow it"
-                )));
-            }
-            Ok(None)
-        }
-    }
-}
-
 fn merge_pre_delete_strict_override(
     mut floor: Vec<PreDeleteHookConfig>,
     override_hooks: Vec<PreDeleteHookConfig>,
@@ -1341,7 +1287,6 @@ fn merge_floor_and_override(
         merge_devices_strict_override(floor.devices, override_cfg.devices, owner_floor_loaded)?;
     let account =
         merge_account_strict_override(floor.account, override_cfg.account, owner_floor_loaded)?;
-    let items = merge_items_strict_override(floor.items, override_cfg.items, owner_floor_loaded)?;
     Ok(HooksConfig {
         pre_send,
         pre_pay,
@@ -1351,7 +1296,6 @@ fn merge_floor_and_override(
         watch,
         devices,
         account,
-        items,
         has_watch_config: floor.has_watch_config || override_cfg.has_watch_config,
         // Pin `bba hook-test` allowlist strictly to the higher-precedence config.
         allowed_test_commands: floor.allowed_test_commands,
@@ -1780,7 +1724,6 @@ enum SectionId {
     OnAvailabilityHeartbeat,
     Devices,
     Account,
-    Items,
     Watch,
     WatchRoute(String),
 }
@@ -1884,9 +1827,6 @@ fn parse_hooks_toml_with_home(src: &str, home_base: Option<&Path>) -> Result<Hoo
     if let Some(table) = sections.remove(&SectionId::Account) {
         cfg.account = Some(build_account(table)?);
     }
-    if let Some(table) = sections.remove(&SectionId::Items) {
-        cfg.items = Some(build_items(table)?);
-    }
     let explicit_watch_section = if let Some(table) = sections.remove(&SectionId::Watch) {
         cfg.watch = build_watch(table, home_base)?;
         cfg.has_watch_config = true;
@@ -1963,7 +1903,6 @@ fn parse_section_header(header: &str, line_no: usize) -> Result<SectionId, Strin
         "on_availability_heartbeat" => Ok(SectionId::OnAvailabilityHeartbeat),
         "devices" => Ok(SectionId::Devices),
         "account" => Ok(SectionId::Account),
-        "items" => Ok(SectionId::Items),
         "watch" => Ok(SectionId::Watch),
         other => {
             if let Some(route) = other.strip_prefix("watch.routes.") {
@@ -2278,12 +2217,6 @@ fn build_account(mut table: BTreeMap<String, TomlValue>) -> Result<AccountFloorC
         allow.insert(action);
     }
     Ok(AccountFloorConfig { allow })
-}
-
-fn build_items(mut table: BTreeMap<String, TomlValue>) -> Result<ItemsHookConfig, String> {
-    expect_known_keys("items", &table, &["auto_deliver"])?;
-    let auto_deliver = take_bool(&mut table, "items", "auto_deliver")?.unwrap_or(false);
-    Ok(ItemsHookConfig { auto_deliver })
 }
 
 fn build_pre_delete(mut table: BTreeMap<String, TomlValue>) -> Result<PreDeleteHookConfig, String> {

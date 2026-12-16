@@ -8416,7 +8416,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["social", "stream", "config"],
-        "Update your PQ-E2EE to_followers stream admission policy, replies toggle, or TTL while preserving omitted fields (signed bba-to-followers-config-v3; set pricing via `hgy group price`).",
+        "Update your PQ-E2EE to_followers stream policy, replies toggle, or TTL while preserving omitted fields (set pricing via hgy group price).",
         AccountNeed::Session,
         &[],
         &[

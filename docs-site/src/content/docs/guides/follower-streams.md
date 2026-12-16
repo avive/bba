@@ -62,9 +62,9 @@ hgy social stream enable --policy open --replies on
 **What happens:**
 - **The first call creates the stream** with `201` and a new `grp_` backing group with you as its only member; later calls change it and return `200` with the next `version`. `hgy social stream enable` also starts the MLS group.
 - **Changing settings.** `hgy social stream config` takes the same flags and keeps the current value of any you leave out; `--clear-ttl` removes the TTL. The `PUT` itself replaces every setting, so a raw request must send all of them: an omitted field takes its default, and an omitted TTL is cleared.
-- **Charging later.** Turning a free stream with members into a paid one needs `existing_members_policy` (`grandfather` or `require_payment_after_notice`, with `notice_period_days` 1 to 30), signed under `bba-to-followers-config-q3-v2`.
-- **Not through group settings.** `PATCH /v1/groups/{id}` on the stream's backing group returns `403 FORBIDDEN`; use this route.
-- **Signature.** `bba-to-followers-config-v2`; see [the layout](/guides/signing/layouts/#protocol-version-2).
+- **Charging later.** Set or update stream pricing on its backing group with [`PUT /v1/groups/{id}/price`](/api/groups/set-group-price/) (`hgy group price <grp_id> --subscription <cents> --period-days <n> [--grandfather | --notice-days <1..=30>]`, signed under `bba-access-price-v2`).
+- **Not through group settings.** `PATCH /v1/groups/{id}` on the stream's backing group returns `403 FORBIDDEN`; use this route for policy/replies/TTL and `PUT /v1/groups/{id}/price` for pricing.
+- **Signature.** `bba-to-followers-config-v3`; see [the layout](/guides/signing/layouts/#protocol-version-2).
 
 ### 2. Join (as a follower)
 

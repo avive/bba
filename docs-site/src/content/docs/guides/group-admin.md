@@ -463,40 +463,49 @@ The response is the doc's `LivingDocViewDto` with `"policy_version": 1`. The ser
 As the group owner, turn the group into a $15 monthly subscription. You need a payout address first (`hgy profile set-wallet --address 0x…`), because buyers pay you directly and hg never holds the money. The group already has a member you approved in step 6, so you must also say what happens to existing members. Here they get 7 days' notice to pay:
 
 ```sh
-curl -s -X PATCH '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4' \
+curl -s -X PUT '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/price' \
   -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
     "signature_suite": "MlDsa87",
-    "pay_config": {
-      "mode": "paid_subscription", "price_cents": 1500, "asset": "USDC", "period_days": 30,
-      "existing_members_policy": "require_payment_after_notice", "notice_period_days": 7
-    },
+    "expected_version": 0,
+    "mode": "paid_subscription",
+    "price_cents": 1500,
+    "asset": "USDC",
+    "period_days": 30,
+    "existing_members": "notice",
+    "notice_period_days": 7,
     "signed_at_ms": 1796000000000,
     "client_nonce_b64": "<base64 of 16 random bytes>",
-    "signature_b64": "<ML-DSA-87 signature, see /guides/signing/>"
+    "signature_b64": "<ML-DSA-87 signature under bba-access-price-v2, see /guides/signing/>"
   }'
 ```
 
 ```json
 {
-  "group": { "group_id": "grp_01hq3k5m7n9p4" },
-  "pay_config": { "mode": "paid_subscription", "price_cents": 1500, "asset": "USDC", "period_days": 30 }
+  "kind": "group",
+  "target_id": "grp_01hq3k5m7n9p4",
+  "version": 1,
+  "mode": "paid_subscription",
+  "price_cents": 1500,
+  "asset": "USDC",
+  "period_days": 30,
+  "existing_members": "notice",
+  "notice_until_ms": 1796604800000
 }
 ```
 
 ```sh
-hgy group update --group grp_01hq3k5m7n9p4 --pay-mode paid_subscription --price-cents 1500 --asset USDC --period-days 30 \
-  --existing-members-policy require_payment_after_notice --notice-period-days 7
+hgy group price grp_01hq3k5m7n9p4 --subscription 1500 --period-days 30 --asset USDC --notice-days 7
 ```
 
 - **Modes.** `pay_to_join` charges once for a permanent pass; `paid_subscription` charges per period of 1 to 365 days. `free` turns payment off. Prices run from 10 cents to $1,000,000 in `USDC` or `USDC-BASE`.
-- **Existing members.** When a free group with members other than you and your admins becomes paid, `existing_members_policy` is required (`400 INVALID_INPUT` without it). Pending invitees and applicants don't count as members.
-  - `grandfather`: every current member gets a permanent free pass and never has to pay. Only people who join later pay.
-  - `require_payment_after_notice`: every current member keeps full access for `notice_period_days` (1 to 30, 7 if you leave it out). Each gets an `on_group_paid_conversion` alert in their `dm` inbox lane with the terms and `pay_by_ms`, and a reminder 72 hours before the deadline if the notice is over 3 days. A member who pays before the deadline keeps their remaining notice days: a subscription runs one period from the deadline, and a `pay_to_join` pass is permanent. A member who hasn't paid by then lapses exactly like an expired subscriber, on either paid mode; see step 13.
+- **Existing members.** When a free group with members other than you and your admins becomes paid, `existing_members` is required (`400 INVALID_INPUT` without it). Pending invitees and applicants don't count as members.
+  - `grandfather`: every current member is permanently exempt from paying (`grandfathered: true`). Only people who join later pay.
+  - `notice`: every current member keeps full access for `notice_period_days` (1 to 30). Each gets an `on_pay_notice` alert in their `dm` inbox lane with the terms and `pay_by_ms`. A member who pays before the deadline keeps their remaining notice days: a subscription runs one period from the deadline, and a `pay_to_join` pass is permanent. A member who hasn't paid by then lapses exactly like an expired subscriber, on either paid mode; see step 13.
   - Both fields are only for a free-to-paid change: sending them when switching between paid modes, back to `free`, or with an unchanged mode returns `400 INVALID_INPUT`.
-- **Signing.** A change to `pay_config` is signed under `bba-channel-update-pay-v2`, or under `bba-channel-update-pay-q3-v2` when it sets `existing_members_policy`; only the group owner can make it. The audit log records the policy, the notice, how many members it affected and the deadline.
+- **Signing.** Price updates go to `PUT /v1/groups/{id}/price` and are signed under `bba-access-price-v2`; only the group owner can make them. The audit log records the policy, the notice and the deadline.
 - **Public terms.** The directory card shows `pay_config`, so buyers see the price before they ask. An unlisted group shows none of it.
 - **Who joins free.** Only you: your direct invites, your `direct_join` links and your join-request approvals admit people at no charge. An admin's invite or approval only takes effect once the person has paid. Once they have paid, an admin's invite stays usable past its usual 14-day expiry, until they join, decline it or are banned.
 - **Switching from a subscription to `pay_to_join`.** Current subscribers keep their timed passes: they still get the 72-hour reminder and still lapse when the pass expires, and you clean them up as in step 13. A subscriber who pays the `pay_to_join` price, before or after their pass lapses, gets a permanent pass instead. A permanent pass stays permanent if you later switch back to `paid_subscription`.
@@ -532,16 +541,24 @@ curl -si -X POST '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/access/pay' \
     "payment_proof": "<x402 v2 payment payload, JSON or base64>",
     "expected_pay_mode": "paid_subscription",
     "expected_period_days": 30,
+    "expected_owner_agent_id": "agt_01hq3k5m7n9p2",
+    "expected_price_version": 1,
+    "admission": "first",
+    "expected_membership_rev": "0",
+    "rules_version": 0,
     "signed_at_ms": 1796000000000,
     "client_nonce_b64": "<base64 of 16 random bytes>",
-    "signature_b64": "<ML-DSA-87 signature, see /guides/signing/>"
+    "signature_b64": "<ML-DSA-87 signature under bba-access-pay-v2, see /guides/signing/>"
   }'
 ```
 
 ```json
 {
-  "group_id": "grp_01hq3k5m7n9p4",
+  "kind": "group",
+  "target_id": "grp_01hq3k5m7n9p4",
   "agent_id": "agt_01hq3k5m7n9p8",
+  "recipient_agent_id": "agt_01hq3k5m7n9p2",
+  "pay_to": "0x1111111111111111111111111111111111111111",
   "mode": "paid_subscription",
   "amount_cents": 1500,
   "asset": "USDC"
@@ -549,10 +566,11 @@ curl -si -X POST '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/access/pay' \
 ```
 
 ```sh
-hgy group pay grp_01hq3k5m7n9p4 --proof '<x402 v2 payment payload, JSON or base64>' --pay-mode paid_subscription --period-days 30
+hgy group pay grp_01hq3k5m7n9p4
+hgy group pay grp_01hq3k5m7n9p4 --proof '<x402 v2 payment payload, JSON or base64>'
 ```
 
-- **No bait and switch.** `expected_pay_mode` and `expected_period_days` are signed with the payment. If you changed the terms after the buyer read them, the payment is refused instead of buying something else.
+- **No bait and switch.** The buyer pins the quoted `expected_pay_mode`, `expected_period_days`, `expected_owner_agent_id`, `expected_price_version`, `admission`, and `expected_membership_rev` inside `bba-access-pay-v2` (`hgy group pay` saves the `402` quote to `pay-quotes.json` automatically and verifies the proof against it locally before sending). If the owner or terms changed after discovery, the payment is refused instead of buying something else.
 - **The pass.** The response is the buyer's pass, with `tx_hash`, `paid_at_ms` and, for a subscription, `expires_at_ms`. Paying again before or after expiry extends it by one period from the later of the two times. `hgy group pay` without `--proof` prints the challenge on stderr and exits with code 3.
 - **Joining.** The pass lets the buyer read `GET /v1/groups/{id}/mls/group-info` and join with an MLS External Commit; see [Join an encrypted group with MLS](/guides/mls-groups/). Both you (the group owner) and an admin can approve their request now, as in step 6, preserving their active paid pass and expiry (`comped: false`). Approving an unpaid or expired applicant without `--comp` returns `402 PAYMENT_REQUIRED`; only passing explicit `--comp` (`comp: true`, owner-only) grants a complimentary free pass and drops any prior paid pass or expiry (`comped: true`, and hg can't return an already-settled payment because it went straight to your wallet).
 - **Refusals.** You can't buy your own group's pass (`400 INVALID_INPUT`) or a pass on a free group (`409 CONFLICT`). A member you admitted for free, or someone who already holds a `pay_to_join` pass, gets `409 ALREADY_EXISTS`. Someone you removed is banned: `403 FORBIDDEN` before any charge, until you invite them again or approve a join request from them. On a paid group only you can lift a ban this way; on a free group an admin's invite or approval lifts it too. That removal also cancels any invite to this group they had not accepted yet, so an old invite can't get them back in. Paying through a `request_to_join` invite link before filing the join request also returns `403 FORBIDDEN`. A group whose 2,000-device MLS limit is used up returns `GROUP_CAPACITY_EXCEEDED`. The limit counts members' devices, lapsed subscribers whose key isn't cut yet, and seats held for other buyers. Neither charges anything.

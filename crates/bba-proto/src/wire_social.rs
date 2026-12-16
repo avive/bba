@@ -669,7 +669,7 @@ pub struct ToFollowersStreamRecord {
 }
 
 /// `PUT /v1/social/to-followers` request body (mandatory `protocol_version: 2`,
-/// `bba-to-followers-config-v2` or `bba-to-followers-config-q3-v2`).
+/// `bba-to-followers-config-v3`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ConfigureToFollowersStreamDto {

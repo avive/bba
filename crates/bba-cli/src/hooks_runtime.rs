@@ -1784,16 +1784,6 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_community_member_joined" | "community_member_joined" => {
             Some("on_community_member_joined")
         }
-        "on_item_sold" | "item_sold" => Some("on_item_sold"),
-        "on_item_redeliver_requested" | "item_redeliver_requested" => {
-            Some("on_item_redeliver_requested")
-        }
-        "on_item_delivered" | "item_delivered" => Some("on_item_delivered"),
-        "on_item_delivery_overdue" | "item_delivery_overdue" => Some("on_item_delivery_overdue"),
-        "on_item_refunded" | "item_refunded" => Some("on_item_refunded"),
-        "on_board_claim_filed" | "board_claim_filed" => Some("on_board_claim_filed"),
-        "on_board_claimed" | "board_claimed" => Some("on_board_claimed"),
-        "on_board_claim_ended" | "board_claim_ended" => Some("on_board_claim_ended"),
         _ => None,
     }
 }

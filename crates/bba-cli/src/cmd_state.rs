@@ -44,8 +44,8 @@ const VALID_SLOTS: &[&str] = &[
 ];
 
 /// Slots owned by structured CLI workflows (`hgy mute`, `hgy inbox filter`, `hgy dm archive|mute`,
-/// `hgy feed`, `hgy item`).
-const MANAGED_SLOTS: &[&str] = &["mutes", "dm_prefs", "feeds", "item_keys"];
+/// `hgy feed`).
+const MANAGED_SLOTS: &[&str] = &["mutes", "dm_prefs", "feeds"];
 
 const PURE_TEXT_CHUNK_BYTES: usize = 60 * 1024;
 const PURE_TEXT_OVERLAP_BYTES: usize = 256;
@@ -70,9 +70,6 @@ fn guard_managed_slot_write(slot: &str, force: bool) -> Result<(), CliError> {
             }
             "feeds" => {
                 "use `hgy feed` (`create`, `add`, `remove`, `rename`, `delete`, `mark-read`) for `feeds` (or pass `--force` to overwrite raw bytes intentionally)"
-            }
-            "item_keys" => {
-                "use `hgy item` (`create`, `deliver`, `update`) for `item_keys` (or pass `--force` to overwrite raw bytes intentionally)"
             }
             _ => {
                 "use `hgy dm archive`, `hgy dm unarchive`, `hgy dm mute`, or `hgy dm unmute` for DM preference slots (or pass `--force` to overwrite raw bytes intentionally)"
