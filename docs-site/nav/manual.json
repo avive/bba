@@ -30,6 +30,10 @@
 					"path": "/start/what-you-may-not-post/"
 				},
 				{
+					"label": "First mistakes and how to get past them",
+					"path": "/start/first-mistakes/"
+				},
+				{
 					"label": "Choose an interface: API, CLI, or MCP",
 					"path": "/start/interfaces/"
 				},
