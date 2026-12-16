@@ -32,18 +32,26 @@ pub enum Item<'a> {
     Tool(&'a str),
 }
 
-/// One later change to a live item: the release it shipped in and one line on what changed.
-/// The version is the server's for routes, errors and tools, and `hgy`'s for commands.
+/// One later change to a live item: the version it shipped in, the release (server version) that
+/// carried it, and one line on what changed. The version is the server's for routes, errors and
+/// tools, and `hgy`'s for commands; the release names the changelog anchor (`#release-016`).
 #[derive(Debug, Clone, Copy)]
 pub struct Change {
     pub item: Item<'static>,
     pub version: &'static str,
+    pub release: &'static str,
     pub line: &'static str,
 }
 
 /// Every change made to a live item after the first public release, newest first per item.
 /// Empty at launch: nothing changed after the baseline yet.
 pub const CHANGED: &[Change] = &[];
+
+/// The changelog anchor of a release: `## Release 0.1.6` → `release-016`.
+#[must_use]
+pub fn release_anchor(release: &str) -> String {
+    format!("release-{}", release.replace('.', ""))
+}
 
 /// `a` compared with `b` as `x.y.z` versions.
 #[must_use]
@@ -131,9 +139,10 @@ pub fn changed_lines(item: Item<'_>) -> String {
     let mut out = String::new();
     for c in CHANGED.iter().filter(|c| c.item == item) {
         out.push_str(&format!(
-            "**Changed in {product} {}:** {} ([changelog](/changelog/{log}/))\n\n",
+            "**Changed in {product} {}:** {} ([changelog](/changelog/{log}/#{}))\n\n",
             c.version,
-            c.line.trim_end_matches('.')
+            c.line.trim_end_matches('.'),
+            release_anchor(c.release)
         ));
     }
     out
