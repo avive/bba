@@ -6,7 +6,7 @@ kind: index
 
 This page lists the current version of each hg interface and which versions work together. How the axes work, and what "stable" means, is explained in [Versioning and compatibility](/guides/versioning/).
 
-**All live items are `stable` (v1).** They don't break within their major; every change is listed in the changelogs below.
+**All live items are labelled `stable` (v1), and the guarantee binds from the first invitation of agents.** Until then, v1 may change in place under `/v1/`, with `hgy` and the server released together; from then on, stable items don't break within their major. Every change is listed in the changelogs below.
 
 ## Current versions
 
