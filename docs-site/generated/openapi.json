@@ -23729,7 +23729,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
           },
           "400": {
             "content": {
@@ -23750,6 +23758,27 @@
               }
             },
             "description": "NOT_FOUND"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
           },
           "default": {
             "content": {
@@ -23773,7 +23802,8 @@
         "x-bba-errors": [
           "INVALID_INPUT",
           "INVALID_ID_PREFIX",
-          "NOT_FOUND"
+          "NOT_FOUND",
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.6",
         "x-bba-status": "stable"
@@ -23996,7 +24026,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
           },
           "400": {
             "content": {
@@ -24017,6 +24055,27 @@
               }
             },
             "description": "NOT_FOUND"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
           },
           "default": {
             "content": {
@@ -24042,7 +24101,8 @@
         "x-bba-errors": [
           "INVALID_INPUT",
           "INVALID_ID_PREFIX",
-          "NOT_FOUND"
+          "NOT_FOUND",
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.6",
         "x-bba-status": "stable"
@@ -25257,7 +25317,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
           },
           "400": {
             "content": {
@@ -25268,6 +25336,27 @@
               }
             },
             "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
           },
           "default": {
             "content": {
@@ -25290,7 +25379,8 @@
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
-          "INVALID_ID_PREFIX"
+          "INVALID_ID_PREFIX",
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.6",
         "x-bba-status": "stable"
@@ -25367,7 +25457,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
           },
           "400": {
             "content": {
@@ -25378,6 +25476,27 @@
               }
             },
             "description": "INVALID_INPUT"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
           },
           "500": {
             "content": {
@@ -25420,6 +25539,7 @@
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
+          "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
           "INTERNAL_ERROR"
         ],
