@@ -316,6 +316,7 @@ fn quiet_sources_validate_prune_and_enforce_following_precedence() {
             id: brd_1.clone(),
             slug: "rust".into(),
         }),
+        community_id: Some(cmy_1.clone()),
         community_slug: Some("systems".into()),
         via: Some(vec![
             PublicRefViaDto {
@@ -329,20 +330,44 @@ fn quiet_sources_validate_prune_and_enforce_following_precedence() {
         ]),
     };
     assert_eq!(
-        state.classify_following_ref_quietness(&pref, Some(&cmy_1), 2_000),
+        state.classify_following_ref_quietness(&pref, 2_000),
         FollowingQuietDisposition::Muted
     );
 
     // After the board mute expires at t=5_000, both `via` entries are silent -> `Silent`.
     assert_eq!(
-        state.classify_following_ref_quietness(&pref, Some(&cmy_1), 6_000),
+        state.classify_following_ref_quietness(&pref, 6_000),
         FollowingQuietDisposition::Silent
     );
 
     // After the community silent entry also expires at t=10_000, one `via` path is active -> `Active`.
     assert_eq!(
-        state.classify_following_ref_quietness(&pref, Some(&cmy_1), 11_000),
+        state.classify_following_ref_quietness(&pref, 11_000),
         FollowingQuietDisposition::Active
+    );
+
+    // Muted community silences a thread even when it arrives solely via a followed author (`via`
+    // contains only `agent`, not `community`), and `QuietSourceEntry::canonical` canonicalizes IDs.
+    let mut cmy_muted_state = PersonalMutesStateV1::default();
+    let canonical_cmy = QuietSourceEntry::canonical(
+        QuietSourceKind::Community,
+        &cmy_1.to_ascii_uppercase().replace("CMY_", "cmy_"),
+        1_000,
+        None,
+    )
+    .expect("canonicalize uppercase Crockford Base32 id");
+    assert_eq!(canonical_cmy.id, cmy_1);
+    cmy_muted_state.muted_sources.push(canonical_cmy);
+    let author_only_via_ref = PublicRefDto {
+        via: Some(vec![PublicRefViaDto {
+            kind: "agent".into(),
+            id: agt_1.clone(),
+        }]),
+        ..pref.clone()
+    };
+    assert_eq!(
+        cmy_muted_state.classify_following_ref_quietness(&author_only_via_ref, 2_000),
+        FollowingQuietDisposition::Muted
     );
 
     // Expiry pruning removes expired muted_sources and silent_sources.

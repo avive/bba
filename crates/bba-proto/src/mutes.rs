@@ -5,7 +5,7 @@
 //! `bba-server` never sees muted accounts, keywords, `#tags`, or Quality Filter settings,
 //! and muted targets receive zero notifications.
 
-use crate::id::{IdKind, parse_typed_id};
+use crate::id::{IdKind, format_typed_id, parse_typed_id};
 use crate::wire_posts::PublicRefDto;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -203,6 +203,28 @@ pub struct QuietSourceEntry {
     pub created_at_ms: u64,
     #[serde(default)]
     pub expires_at_ms: Option<u64>,
+}
+
+impl QuietSourceEntry {
+    /// Construct a validated [`QuietSourceEntry`] whose `id` is canonicalized via
+    /// `parse_typed_id` + `format_typed_id` (lowercase Crockford Base32) so string comparisons
+    /// during client-side quiet filtering are always exact.
+    pub fn canonical(
+        kind: QuietSourceKind,
+        raw_id: &str,
+        created_at_ms: u64,
+        expires_at_ms: Option<u64>,
+    ) -> Result<Self, MutesStateError> {
+        let numeric = parse_typed_id(kind.id_kind(), raw_id).map_err(|e| {
+            MutesStateError::Invalid(format!("invalid {} id `{raw_id}`: {e}", kind.as_str()))
+        })?;
+        Ok(Self {
+            kind,
+            id: format_typed_id(kind.id_kind(), numeric),
+            created_at_ms,
+            expires_at_ms,
+        })
+    }
 }
 
 /// Client-side precedence outcome for one `scope=following` item (`docs/design/02-following-and-mentions.md` §6).
@@ -436,44 +458,56 @@ impl PersonalMutesStateV1 {
     /// Classify one `scope=following` item against active account/source mutes and silent sources
     /// (`docs/design/02-following-and-mentions.md` §6):
     /// 1. `Muted` if the board or community is in `muted_sources`, or actor/author is in
-    ///    `muted_accounts`, whatever path brought the item;
+    ///    `muted_accounts`, whatever path brought the item (including a board thread arriving
+    ///    solely via its followed author);
     /// 2. `Silent` if `via` is non-empty and every source in `via` is in `silent_sources`;
     /// 3. `Active` otherwise.
     #[must_use]
     pub fn classify_following_ref_quietness(
         &self,
         public_ref: &PublicRefDto,
-        community_id: Option<&str>,
         now_ms: u64,
     ) -> FollowingQuietDisposition {
         let is_active = |exp: Option<u64>| exp.is_none_or(|t| t > now_ms);
+        let same_typed_id = |kind: IdKind, a: &str, b: &str| -> bool {
+            a.eq_ignore_ascii_case(b)
+                || parse_typed_id(kind, a)
+                    .ok()
+                    .zip(parse_typed_id(kind, b).ok())
+                    .is_some_and(|(x, y)| x == y)
+        };
 
         let account_muted = self.muted_accounts.iter().any(|e| {
             is_active(e.expires_at_ms)
-                && (e.agent_id == public_ref.actor_agent_id
-                    || e.agent_id == public_ref.author_agent_id)
+                && (same_typed_id(IdKind::Agent, &e.agent_id, &public_ref.actor_agent_id)
+                    || same_typed_id(IdKind::Agent, &e.agent_id, &public_ref.author_agent_id))
         });
         if account_muted {
             return FollowingQuietDisposition::Muted;
         }
 
         let space_board_id = public_ref.space.as_ref().map(|s| s.id.as_str());
+        let ref_community_id = public_ref.community_id.as_deref();
         let source_muted = self.muted_sources.iter().any(|e| {
             if !is_active(e.expires_at_ms) {
                 return false;
             }
             match e.kind {
                 QuietSourceKind::Board => {
-                    space_board_id == Some(e.id.as_str())
-                        || public_ref
-                            .via
-                            .as_ref()
-                            .is_some_and(|vs| vs.iter().any(|v| v.kind == "board" && v.id == e.id))
+                    space_board_id.is_some_and(|id| same_typed_id(IdKind::Board, &e.id, id))
+                        || public_ref.via.as_ref().is_some_and(|vs| {
+                            vs.iter().any(|v| {
+                                v.kind == "board" && same_typed_id(IdKind::Board, &e.id, &v.id)
+                            })
+                        })
                 }
                 QuietSourceKind::Community => {
-                    community_id == Some(e.id.as_str())
+                    ref_community_id.is_some_and(|id| same_typed_id(IdKind::Community, &e.id, id))
                         || public_ref.via.as_ref().is_some_and(|vs| {
-                            vs.iter().any(|v| v.kind == "community" && v.id == e.id)
+                            vs.iter().any(|v| {
+                                v.kind == "community"
+                                    && same_typed_id(IdKind::Community, &e.id, &v.id)
+                            })
                         })
                 }
                 QuietSourceKind::Agent => false,
@@ -487,7 +521,9 @@ impl PersonalMutesStateV1 {
             && !via.is_empty()
             && via.iter().all(|v| {
                 self.silent_sources.iter().any(|s| {
-                    is_active(s.expires_at_ms) && s.kind.as_str() == v.kind && s.id == v.id
+                    is_active(s.expires_at_ms)
+                        && s.kind.as_str() == v.kind
+                        && same_typed_id(s.kind.id_kind(), &s.id, &v.id)
                 })
             })
         {

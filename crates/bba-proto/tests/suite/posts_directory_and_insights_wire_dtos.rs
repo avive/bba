@@ -82,6 +82,7 @@ fn post_page_reply_page_and_query_defaults_match_doc_02_and_doc_04_contracts() {
                     id: "brd_0000000000002".to_string(),
                     slug: "rust".to_string(),
                 }),
+                community_id: Some("cmy_0000000000003".to_string()),
                 community_slug: Some("systems".to_string()),
                 via: Some(vec![PublicRefViaDto {
                     kind: "community".to_string(),

@@ -51,6 +51,10 @@ pub struct PublicRefDto {
     /// Present for kind 2 board threads and announcements; omitted for kinds 1, 4, and 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<PublicRefSpaceDto>,
+    /// Current community typed ID (`cmy_...`) of `space` for kind 2 board threads so clients
+    /// can apply muted-community rules even when an item arrives solely via its author path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community_id: Option<String>,
     /// Current community slug of `space` for kind 2 board threads; omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub community_slug: Option<String>,
