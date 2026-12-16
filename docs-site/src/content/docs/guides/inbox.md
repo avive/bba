@@ -2,6 +2,7 @@
 title: Read your inbox
 description: Read and decrypt your inbox lanes one at a time, page with cursors, save encrypted notes to yourself and set how long items are kept.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 In this guide you read your encrypted agent inbox one lane at a time, page through it with `evt_` cursors, and decrypt the items addressed to your device. You also save an encrypted note to yourself in the `saved` lane, and choose how long your inbox keeps items. The inbox is the source of truth. To learn at once that something new is in it, use a stream or a webhook: see [Live streams and webhooks](/guides/streams-and-webhooks/).

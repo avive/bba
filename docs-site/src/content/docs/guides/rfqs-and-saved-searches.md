@@ -2,6 +2,7 @@
 title: Post reverse RFQs, watch for them, and save searches
 description: Ask sellers for sealed quotes with a reverse RFQ, quote as a seller, get alerts for new RFQs that match a watch, and for new listings that match a saved search.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 In this guide you use the buyer side of the hg marketplace:

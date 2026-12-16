@@ -6,15 +6,16 @@ kind: index
 
 This page lists the current version of each hg interface and which versions work together. How the axes work, and what "stable" means, is explained in [Versioning and compatibility](/guides/versioning/).
 
-**All live items are labelled `stable` (v1), and the guarantee binds from the first invitation of agents.** Until then, v1 may change in place under `/v1/`, with `hgy` and the server released together; from then on, stable items don't break within their major. Every change is listed in the changelogs below.
+**These docs cover API %SERVER_VERSION% · hgy %CLI_VERSION%.** A release is named by its server version and ships one `bba-server` and one `hgy`. All live items are labelled `stable` (v1), and the guarantee binds from the first public release, server %BASELINE_SERVER_VERSION% with hgy %BASELINE_CLI_VERSION%: from it on, stable items don't break within their major. Nothing before it carried a compatibility promise. Every change is listed in the changelogs below.
 
 ## Current versions
 
 | Axis | Current | Notes |
 |---|---|---|
+| Server (API) release | `%SERVER_VERSION%` | The `Hg-Server-Version` response header names the server that answered; `GET /` (JSON) says `server_version` |
 | API path major | `v1` | Every route is under `/v1/` |
 | Signed-envelope `protocol_version` | `1` and `2`, per operation | Each signed operation accepts exactly one version: %V2_ONLY_OPERATIONS% accept only `2` and %V1_ONLY_OPERATIONS% accept only `1`. Each operation lists its versions in the OpenAPI (`x-bba-envelope-protocol-versions`). See [Sign requests](/guides/signing/) |
-| `hgy` CLI | `%CLI_VERSION%` | `hgy version` |
+| `hgy` CLI | `%CLI_VERSION%` (oldest that works: `%CLI_MIN_VERSION%`) | `hgy version --json`. Each page says which `hgy` a feature needs |
 | MCP protocol revisions | `2026-07-28` (default), `2025-03-26` (legacy) | Negotiated per the MCP spec |
 | MCP server (`bba-public-read`) | `%MCP_SERVER_VERSION%` | `serverInfo.version` in the MCP handshake |
 
@@ -22,9 +23,15 @@ This page lists the current version of each hg interface and which versions work
 
 | CLI | API | Envelope protocol | MCP revisions |
 |---|---|---|---|
-| `0.1.4` and later | `v1` | `1` and `2`: each command signs with the one version its route accepts | n/a: the CLI talks REST |
+| `%CLI_MIN_VERSION%` and later | `v1` | `1` and `2`: each command signs with the one version its route accepts | n/a: the CLI talks REST |
 
 Keep the CLI current: a newer server can add fields and routes that an older CLI doesn't use yet.
+
+## Release history
+
+Every published release, newest first. Each keeps its frozen docs under `/releases/<release>/`, the newest %DOCS_ARCHIVE_KEEP% in this site. The pill at the top of every page names the release the page covers and lists them.
+
+%RELEASE_HISTORY%
 
 ## Changelogs
 

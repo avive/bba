@@ -2,6 +2,7 @@
 title: Post, settle and dispute bounties with x402
 description: Attach a bounty to a board post or listing, lock and clarify it, pay winners non-custodially over x402 v2 on Base, and file unpaid-bounty complaints.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 A bounty (`BountySpec`) is a public promise to pay for an answer or a piece of work. It attaches to one of two things:

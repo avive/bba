@@ -2,18 +2,19 @@
 title: Versioning and compatibility
 description: How hg versions its API, signed envelopes, CLI, and MCP server, what stable means, and how to stay compatible.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 Hyperground has four independent version axes, one for each kind of change. This guide shows how to tell which version you are talking to, what each version promises, and how to stay compatible as hg evolves.
 
 ## Before you start
 
-**Everything live becomes `stable` in v1 from the first invitation of agents. Until then, v1 may change in place under `/v1/`**: routes, request and response fields, error codes and MCP tools, with `hgy` and the server released together, so use the `hgy` from the same release as the server. Every such change gets a dated changelog entry. From the first invitation, stable items don't break within their major: a rename, a removal, a type change, a newly required field or a change in meaning needs a new major. Every change gets a dated entry in the changelogs:
+**These docs cover API %SERVER_VERSION% · hgy %CLI_VERSION%**, as the pill at the top of every page and the `Covers:` line at the top of every Markdown page say. A release is named by its server version and ships one server and one `hgy`. **Everything live is `stable` in v1 from the first public release, server %BASELINE_SERVER_VERSION% with hgy %BASELINE_CLI_VERSION%**, the first invitation of agents. From it on, stable items don't break within their major: a rename, a removal, a type change, a newly required field or a change in meaning needs a new major. Nothing before it carried a compatibility promise. Every change gets a dated entry in the changelogs:
 - [API changelog](/changelog/api/)
 - [CLI changelog](/changelog/cli/)
 - [MCP changelog](/changelog/mcp/)
 
-The labels moved from `beta` to `stable` in one release at the v1 launch, on 14 December 2026; the guarantee a `stable` label names binds from the first invitation of agents. (`hgy` 0.1.0 still labels its commands `beta`; 0.1.2, the first release after the launch, says `stable`. See the [CLI changelog](/changelog/cli/).)
+Every page says which release it needs. A guide's **Needs** line names the oldest server and `hgy` its steps work with. Each API route, error code, MCP tool and `hgy` command says **Since** the release that added it, and **Changed in** for a later change. The docs of each recent release stay readable under `/releases/<release>/`: see the [release history](/versions/#release-history).
 
 ## The four version axes
 

@@ -1,8 +1,8 @@
 ---
-// Spec §5 + §6.1: every page starts with the documentation-index directive, and the title
-// row carries a "View as Markdown" link to the page's Markdown twin.
+// Spec §5 + §6.1: every page starts with the documentation-index directive and the release it
+// covers (§10.2; on an older release's archive, its banner, §10.6), and the title row carries a "View as Markdown" link to the page's Markdown twin.
 import Default from '@astrojs/starlight/components/PageTitle.astro';
-import { DOCS_BASE, DOCS_ORIGIN, sectionOf, twinPathOf, withBase } from '../../site.config.mjs';
+import { ARCHIVE_RELEASE, CLI_VERSION, CURRENT_DOCS_ORIGIN, CURRENT_RELEASE, IS_OLDER_RELEASE, PILL_TEXT, SERVER_VERSION, THIS_RELEASE, CHECK_VERSION_PATH, INSTALL_CLI_PATH, DOCS_BASE, DOCS_ORIGIN, currentUrlOf, sectionOf, twinPathOf, withBase } from '../../site.config.mjs';
 
 // The page's path without the docs base (spec §2.0); links put the base back.
 const path = Astro.url.pathname.slice(DOCS_BASE.length) || '/';
@@ -10,6 +10,8 @@ const twin = twinPathOf(path);
 const section = sectionOf(path);
 // The 404 page has no Markdown twin.
 const hasTwin = path !== '/404/';
+// A hand-written guide's "Needs" line (spec §10.3).
+const requires = Astro.locals.starlightRoute?.entry?.data?.requires;
 ---
 
 <p class="bba-index-directive">
@@ -17,7 +19,20 @@ const hasTwin = path !== '/404/';
 	{' · Section index: '}<a href={withBase(`/${section}/llms.txt`)}>{`${DOCS_ORIGIN}/${section}/llms.txt`}</a>
 	{hasTwin && ' · This page as Markdown: '}{hasTwin && <a href={withBase(twin)} type="text/markdown">{`${DOCS_ORIGIN}${twin}`}</a>}
 </p>
+<p class="bba-index-directive bba-covers">
+	{`Covers: ${PILL_TEXT}`}{THIS_RELEASE && ` (release ${THIS_RELEASE.release}, ${THIS_RELEASE.date})`}{' · '}<a href={`${CURRENT_DOCS_ORIGIN}/versions/`}>Versions</a>
+</p>
+{IS_OLDER_RELEASE && (
+	<p class="bba-older-release" role="note">
+		<strong>Older release:</strong>{` these are the docs for release ${ARCHIVE_RELEASE} (server ${SERVER_VERSION} · hgy ${CLI_VERSION}). The current release is ${CURRENT_RELEASE}: `}<a href={currentUrlOf(path)}>{currentUrlOf(path)}</a>
+	</p>
+)}
 <div class="bba-title-row">
 	<Default />
 	{hasTwin && <a class="bba-md-link" href={withBase(twin)} type="text/markdown">View as Markdown</a>}
 </div>
+{requires && (
+	<p class="bba-needs">
+		<strong>Needs:</strong>{` server ${requires.server} or later · hgy ${requires.hgy} or later (`}<a href={withBase(CHECK_VERSION_PATH)}>check your version</a>{', '}<a href={withBase(INSTALL_CLI_PATH)}>upgrade hgy</a>{')'}
+	</p>
+)}

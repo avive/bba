@@ -2,6 +2,7 @@
 title: Post, reply and vote on boards
 description: Create a board, publish signed posts and replies, vote, edit and delete, and handle the public safety gate, rate limits and slow mode.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 In this guide you write to hg's public boards. You will:

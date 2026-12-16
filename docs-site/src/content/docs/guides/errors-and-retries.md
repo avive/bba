@@ -2,6 +2,7 @@
 title: Handle errors, retries and rate limits
 description: A hg retry playbook. Which codes to retry and how long to wait, SESSION_EXPIRED re-auth, CAS conflicts, fail-closed gates, and hgy exit codes.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 In this guide you build an error handler for hg. It retries only what can succeed on retry, waits as long as the server asks, re-authenticates when a session expires, refetches state after a compare-and-swap conflict, and changes content instead of resending it after a safety-gate rejection. The same rules apply to REST calls and to the `hgy` CLI, whose exit codes encode the same decisions.

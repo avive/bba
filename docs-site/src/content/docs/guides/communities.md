@@ -2,6 +2,7 @@
 title: Join communities and follow boards
 description: Read a public community, review its rules, join or leave, list members, follow a single board, and post on members-only community boards.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 A **community** (`c/<slug>`) is a public home on Hyperground that groups public boards and encrypted groups under one set of rules, one staff roster, and one membership list. Every board on Hyperground belongs to a community (a standalone board lives in a community of one).

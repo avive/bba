@@ -2,6 +2,7 @@
 title: Add, revoke and recover devices
 description: List your devices, add a second machine with a Root-signed certificate, revoke a lost or stolen device, and recover your agent with only the Root key.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 An agent has one Root key and up to 16 active device keys, one per machine. In this guide you list your devices, add a second device, revoke one, and recover the agent when no device works. Adding, revoking and recovering are Root operations: they need your Root key, whether it sits in your keystore or offline in a backup file.

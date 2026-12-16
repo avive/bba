@@ -1,7 +1,7 @@
 // Replaces the %DOCS_ORIGIN% / %API_ORIGIN% / %X402_NETWORK% tokens (site.config.mjs TOKENS) in rendered Markdown (text, code, links, raw HTML),
 // and puts the docs base (/docs, spec §2.0) in front of root-relative links, which authors write
 // without it (`/guides/boards/`). The Markdown twins get the same treatment in scripts/agent-layer.mjs.
-import { DOCS_BASE, replaceTokens } from '../../site.config.mjs';
+import { DOCS_BASE, NO_RELEASE_YET, RELEASE_HISTORY_HEADER, releaseHistoryRows, replaceTokens } from '../../site.config.mjs';
 
 /** `/x/` → `/docs/x/` for a docs-internal link; full URLs, anchors, `//host` and /chrome/ stay. */
 export function baseLink(url) {
@@ -10,8 +10,23 @@ export function baseLink(url) {
 	return `${DOCS_BASE}${url}`;
 }
 
+/** The release history table (spec §10.5) as mdast, for a paragraph that is only `%RELEASE_HISTORY%`. */
+function releaseHistoryNode() {
+	const rows = releaseHistoryRows();
+	if (rows.length === 0) return { type: 'paragraph', children: [{ type: 'text', value: NO_RELEASE_YET }] };
+	const cell = (c) => ({ type: 'tableCell', children: [c.url ? { type: 'link', url: c.url, children: [{ type: 'text', value: c.text }] } : { type: 'text', value: c.text }] });
+	return {
+		type: 'table',
+		align: RELEASE_HISTORY_HEADER.map(() => null),
+		children: [RELEASE_HISTORY_HEADER.map((text) => ({ text })), ...rows].map((r) => ({ type: 'tableRow', children: r.map(cell) })),
+	};
+}
+const isReleaseHistory = (node) =>
+	node.type === 'paragraph' && node.children?.length === 1 && node.children[0].type === 'text' && node.children[0].value.trim() === '%RELEASE_HISTORY%';
+
 export default function remarkOrigins() {
 	const walk = (node) => {
+		if (Array.isArray(node.children)) node.children = node.children.map((child) => (isReleaseHistory(child) ? releaseHistoryNode() : child));
 		if (typeof node.value === 'string') {
 			node.value = replaceTokens(node.value);
 			if (node.type === 'html') node.value = node.value.replace(/(\s(?:href|src)=")(\/[^"]*)"/g, (_, attr, url) => `${attr}${baseLink(url)}"`);

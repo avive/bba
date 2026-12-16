@@ -9,7 +9,8 @@
 //     <!-- hg-chrome-head -->  the theme script that runs before the first paint, the shared icons,
 //                              chrome.css and chrome.js; on a public page also its canonical, twin,
 //                              share card and agent:* tags (headFor)
-//     <!-- hg-header -->       the header, with the menu button when the page has contents
+//     <!-- hg-header -->       the header, with the menu button when the page has contents and the
+//                              version pill (spec §10.2)
 //     <!-- hg-contents -->     the contents, from each <section id="…"> and its first <h2>
 //     <!-- hg-footer -->       the footer
 // A page with a marker left over, or with contents but no sections, stops the build.
@@ -22,7 +23,7 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, PRIVATE_PREFIX, twinPathOf, withBase } from '../site.config.mjs';
+import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, PRIVATE_PREFIX, twinPathOf, withBase, withVersionPill } from '../site.config.mjs';
 import { baseLink } from '../src/plugins/remark-origins.mjs';
 import { DIST_DIR, listFiles } from './lib.mjs';
 import { docsStructuredData, jsonInHtml } from './structured-data.mjs';
@@ -164,7 +165,7 @@ for (const relPath of listFiles(DIST_DIR).filter((path) => path.endsWith('.html'
 	html = html.replace('<!-- hg-chrome-head -->', () => headFor(html, pagePath));
 	html = html.replace(
 		'<!-- hg-header -->',
-		drawTheHeader(NAV, ORIGINS, 'docs', { menu: hasContents ? 'ours' : 'none', current: currentItem(pagePath) }),
+		withVersionPill(drawTheHeader(NAV, ORIGINS, 'docs', { menu: hasContents ? 'ours' : 'none', current: currentItem(pagePath) }), pagePath),
 	);
 	html = html.replace('<!-- hg-footer -->', drawTheFooter(NAV, ORIGINS, 'docs'));
 	if (hasContents) {

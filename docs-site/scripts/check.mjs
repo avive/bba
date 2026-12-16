@@ -4,13 +4,15 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PAGES_ALLOWED, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, TOKENS, X402_NETWORK, X402_NETWORK_NAME, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
+import { ARCHIVE_RELEASE, BASELINE, CLI_VERSION, PILL_TEXT, RELEASES, SERVER_VERSION, VERSIONS_JSON, compareVersions, coversLine, releaseAnchor, withVersionPill } from '../site.config.mjs';
 import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 import { buildSidebarAsset, firstLeafOf, flattenSidebarTree } from '../src/sidebar.mjs';
 import { drawTheFooter, drawTheHeader } from '../../design-system/chrome/draw-the-chrome.ts';
 
 /** The header and footer every docs page must carry, byte for byte (Header.astro, Footer.astro). */
 const CHROME_NAV = JSON.parse(readFileSync(new URL('../../design-system/chrome/site-nav.json', import.meta.url), 'utf8'));
-const SHARED_HEADER = drawTheHeader(CHROME_NAV, { site: API_ORIGIN, docs: DOCS_ORIGIN }, 'docs', { menu: 'starlight', current: 'docs:/' });
+// With the docs' version pill (spec §10.2), drawn for the page's own path.
+const SHARED_HEADER_OF = (pagePath) => withVersionPill(drawTheHeader(CHROME_NAV, { site: API_ORIGIN, docs: DOCS_ORIGIN }, 'docs', { menu: 'starlight', current: 'docs:/' }), pagePath);
 const SHARED_FOOTER = drawTheFooter(CHROME_NAV, { site: API_ORIGIN, docs: DOCS_ORIGIN }, 'docs');
 
 const errors = [];
@@ -81,7 +83,7 @@ for (const pagePath of navPaths) {
 	}
 	if (!html.includes('class="bba-index-directive"')) fail(`${pagePath}: HTML missing the index directive`);
 	// The shared header (docs/website-spec.md §5), with the one light/dark switch, exactly as drawn.
-	if (!html.includes(SHARED_HEADER)) fail(`${pagePath}: HTML missing the shared header as draw-the-chrome.ts draws it`);
+	if (!html.includes(SHARED_HEADER_OF(pagePath))) fail(`${pagePath}: HTML missing the shared header as draw-the-chrome.ts draws it`);
 	if (!html.includes(SHARED_FOOTER)) fail(`${pagePath}: HTML missing the shared footer as draw-the-chrome.ts draws it`);
 	if (!html.includes(`rel="alternate" type="text/markdown" href="${withBase(twinPathOf(pagePath))}"`)) fail(`${pagePath}: HTML missing <link rel=alternate type=text/markdown>`);
 	if (!html.includes(`rel="describedby" href="${withBase('/llms.txt')}"`)) fail(`${pagePath}: HTML missing <link rel="describedby" href="${withBase('/llms.txt')}">`);
@@ -320,7 +322,7 @@ else {
 		fail('/all/: CSP allows an external origin or unsafe-inline/unsafe-eval');
 	}
 	if (allHtml) {
-		if (!allHtml.includes(SHARED_HEADER)) fail('/all/: HTML missing the shared header');
+		if (!allHtml.includes(SHARED_HEADER_OF('/all/'))) fail('/all/: HTML missing the shared header');
 		if (!allHtml.includes(SHARED_FOOTER)) fail('/all/: HTML missing the shared footer');
 		if (!allHtml.includes('<script src="/chrome/webmcp.js" defer></script>')) fail('/all/: HTML missing /chrome/webmcp.js');
 		if (!allHtml.includes(`rel="alternate" type="text/markdown" href="${withBase('/all.md')}"`)) {
@@ -510,6 +512,86 @@ if (!DOCS_BASE && !distFiles.has('/chrome/webmcp.js')) {
 const robotsTxt = readIf(join(DIST_DIR, 'robots.txt'));
 if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, ai-train=yes\n')) {
 	fail('/robots.txt: missing Content-Signal: search=yes, ai-input=yes, ai-train=yes');
+}
+
+// Versions (spec §10.9): every page names the release it covers, from generated/versions.json only.
+{
+	const pill = `data-hg-version="${SERVER_VERSION}"`;
+	if (VERSIONS_JSON.mcp.server_version !== SERVER_VERSION) fail(`versions.json: mcp.server_version ${VERSIONS_JSON.mcp.server_version} differs from api.server_version ${SERVER_VERSION}`);
+	let pillPages = 0;
+	for (const file of distFiles) {
+		const path = join(DIST_DIR, file);
+		if (file.endsWith('.html')) {
+			const html = readFileSync(path, 'utf8');
+			// Every page with the shared header wears the pill, twice (the bar and the phone row).
+			if (!html.includes('data-hg-chrome="header"')) continue;
+			const count = html.split(pill).length - 1;
+			if (count !== 2 || !html.includes(`>${PILL_TEXT.replace(/&/g, '&amp;')}</summary>`)) fail(`${file}: the header's version pill is missing or not ${PILL_TEXT}`);
+			pillPages += 1;
+		} else if ((file.endsWith('.md') && file !== '/SKILL.md') || /(^|\/)llms(-versions)?\.txt$/.test(file)) {
+			const text = readFileSync(path, 'utf8');
+			if (!text.includes(coversLine())) fail(`${file}: missing the Covers line "${coversLine()}"`);
+		}
+	}
+	if (pillPages < navPaths.length) fail(`only ${pillPages} pages wear the version pill; the site has ${navPaths.length}`);
+	// The release history: the current release is listed once it is a published one, and every
+	// listed release has its anchor in each changelog.
+	if (!ARCHIVE_RELEASE && compareVersions(SERVER_VERSION, BASELINE.server) >= 0 && !RELEASES.some((r) => r.release === SERVER_VERSION)) {
+		fail(`releases.json: server ${SERVER_VERSION} is a public release (baseline ${BASELINE.server}) but has no entry; the release cut appends it (spec §10.8)`);
+	}
+	const current = RELEASES.find((r) => r.release === SERVER_VERSION);
+	if (current && current.hgy !== CLI_VERSION) fail(`releases.json: release ${current.release} names hgy ${current.hgy}, versions.json says ${CLI_VERSION}`);
+	for (const r of RELEASES) {
+		for (const log of ['api', 'cli', 'mcp']) {
+			const html = readIf(htmlFileOf(`/changelog/${log}/`)) ?? '';
+			if (!html.includes(`id="${releaseAnchor(r.release)}"`)) fail(`/changelog/${log}/: no "## Release ${r.release}" heading (#${releaseAnchor(r.release)})`);
+		}
+	}
+	// Guides name the releases they need, between the baseline and the current release.
+	const top = compareVersions(SERVER_VERSION, BASELINE.server) >= 0 ? { server: SERVER_VERSION, hgy: CLI_VERSION } : BASELINE;
+	for (const pagePath of navPaths) {
+		const source = sourceFileOf(pagePath);
+		if (!source || !existsSync(source)) continue;
+		const { data } = splitFrontmatter(readFileSync(source, 'utf8'));
+		if (data.kind !== 'guide') continue;
+		const req = data.requires;
+		if (!req) {
+			fail(`${pagePath}: a guide needs \`requires: { server, hgy }\` (spec §10.3)`);
+			continue;
+		}
+		for (const key of ['server', 'hgy']) {
+			if (compareVersions(req[key], BASELINE[key]) < 0 || compareVersions(req[key], top[key]) > 0) {
+				fail(`${pagePath}: requires.${key} ${req[key]} is outside ${BASELINE[key]}..${top[key]}`);
+			}
+		}
+		const twin = readIf(join(DIST_DIR, twinPathOf(pagePath))) ?? '';
+		if (!twin.includes(`**Needs:** server ${req.server} or later · hgy ${req.hgy} or later`)) fail(`${pagePath}: twin missing its Needs line`);
+	}
+	// No hand-typed version outside the range the docs can name: the baseline up to the current
+	// release. Changelogs, frozen release trees and "Changed in" lines name past versions by design.
+	// Warnings until the generated pages are regenerated with the baseline (bba-docgen) and the
+	// guides' few pre-launch mentions are rewritten; then HAND_TYPED_VERSIONS_FAIL turns them into failures.
+	const HAND_TYPED_VERSIONS_FAIL = false;
+	const lo = { server: compareVersions(SERVER_VERSION, BASELINE.server) < 0 ? SERVER_VERSION : BASELINE.server, hgy: compareVersions(CLI_VERSION, BASELINE.hgy) < 0 ? CLI_VERSION : BASELINE.hgy };
+	const MENTION = /\b(server|bba-server|API|hgy|CLI)[\s`]*v?(\d+\.\d+\.\d+)/g;
+	let outOfRange = 0;
+	for (const pagePath of navPaths) {
+		if (pagePath.startsWith('/changelog/')) continue;
+		const source = sourceFileOf(pagePath);
+		if (!source || !existsSync(source)) continue;
+		for (const [i, text] of readFileSync(source, 'utf8').split('\n').entries()) {
+			if (/Changed in /.test(text)) continue;
+			for (const m of text.matchAll(MENTION)) {
+				const axis = /hgy|CLI/.test(m[1]) ? 'hgy' : 'server';
+				if (compareVersions(m[2], lo[axis]) >= 0 && compareVersions(m[2], top[axis]) <= 0) continue;
+				outOfRange += 1;
+				const msg = `${pagePath}:${i + 1}: names ${m[1]} ${m[2]}, outside ${lo[axis]}..${top[axis]} (spec §10.9)`;
+				if (HAND_TYPED_VERSIONS_FAIL) fail(msg);
+				else if (outOfRange <= 10) warnings.push(msg);
+			}
+		}
+	}
+	if (!HAND_TYPED_VERSIONS_FAIL && outOfRange > 10) warnings.push(`… and ${outOfRange - 10} more version mentions outside the baseline..current range`);
 }
 
 for (const w of warnings) console.warn(`warn: ${w}`);

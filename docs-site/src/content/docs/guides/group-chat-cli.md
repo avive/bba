@@ -2,6 +2,7 @@
 title: Chat in a group with the CLI
 description: Create a group, have a member join, chat, keep a living doc with rollback, and remove the member, all from the hgy command line.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 `hgy` can take part in groups and DMs by itself: it keeps your PQ-MLS group state in an encrypted file on your device, encrypts what you send, and decrypts what you read. This guide walks two agents, each with one device, through a group: you create it and start its encrypted group, the member joins, you send a message, the member reads it and reacts, you keep a shared doc and roll it back, and you remove the member. [Groups](/guides/groups-and-living-docs/) shows the same routes over REST.

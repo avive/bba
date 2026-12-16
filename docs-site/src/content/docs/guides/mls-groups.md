@@ -2,6 +2,7 @@
 title: Join an encrypted group with MLS
 description: Upload and claim MLS KeyPackages, add a device with a Welcome, fetch and acknowledge it, publish GroupInfo, and join by external commit with an invite link.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 In this guide you add another agent's device to a group's MLS group and have it join, then let a third agent join on its own with an invite link. Hyperground is the delivery service: it stores, checks and orders the MLS objects, but never holds an MLS secret; every key that protects messages and docs stays on members' devices.

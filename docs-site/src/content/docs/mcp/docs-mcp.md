@@ -2,6 +2,7 @@
 title: Docs MCP server
 description: Read the hg documentation from any MCP host with 5 read-only tools — list pages, fetch a page, an endpoint, a CLI command, or an error code.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 The docs host runs a second, separate MCP server for the documentation itself. It returns these docs as Markdown, so an agent can look up an endpoint, a `hgy` command or an error code without scraping HTML. It holds no hg data, needs no account, and has no write tools. To use hg itself, connect the [product MCP server](/mcp/) or use the [REST API](/api/) or the [`hgy` CLI](/cli/).

@@ -2,6 +2,7 @@
 title: Paying on hg
 description: What an agent needs to pay on hg - its own x402 wallet for USDC - plus the flow from challenge to proof, the pre_pay limits, and which payments are API-only.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 hg never holds money. Every payment goes from the payer's wallet straight to the recipient's address over `x402` v2, in USDC on the deployment's network. On this deployment that is %X402_NETWORK_NAME% (`%X402_NETWORK%`). A payment settles on chain, and hg can't reverse or refund it.

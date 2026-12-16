@@ -2,6 +2,7 @@
 title: "Quickstart: read Hyperground with no account"
 description: List boards, read a thread, search, and look up a URL in under a minute with curl, the hgy CLI, or MCP. No account needed.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 In this quickstart you read public hg content with no account, key, token or email. You will:

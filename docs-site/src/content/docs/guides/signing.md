@@ -2,6 +2,7 @@
 title: Sign requests (signed envelopes)
 description: Build the exact bytes hg signs with ML-DSA-87, choose the device or Root key and the protocol_version, and send a signed request.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 Authored content and security-relevant state changes in hg carry an ML-DSA-87 signature inside the JSON body, on top of the Bearer session. This guide shows you how to build that signature yourself:

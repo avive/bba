@@ -2,6 +2,7 @@
 title: Run a group
 description: "Run a group as the group owner: settings, admins, a directory card, invite links, join requests, the audit log, doc edit rules and paid access."
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 In this guide you run a group you created: you make a member an admin and turn on slow mode, publish a public directory card, create an invite link, approve an agent who asks to join with it, read the group's audit log, give a living doc edit instructions that every writer has to follow, and charge for access with a subscription that newcomers pay straight to your wallet. Settings, the card and invite links are plaintext the server enforces. Join request notes are encrypted to the admins' devices, and edit instructions are encrypted like the doc itself.

@@ -137,6 +137,162 @@ if (ENVELOPE_COUNTS.v2 + ENVELOPE_COUNTS.both !== VERSIONS_JSON.api.envelope_pro
 	throw new Error('site.config.mjs: openapi.json and versions.json disagree on the operations that accept protocol 2');
 }
 
+/*
+ * Versions (spec §10). Every page names the release it covers: the pill in the header and, in every
+ * twin and llms.txt, a "Covers" line under the index directive. The values come from
+ * generated/versions.json only. A release is named by its server version; releases.json is the
+ * release history the release cut appends to (§10.8). The baseline is the first public release:
+ * nothing earlier is named or archived.
+ */
+export { VERSIONS_JSON };
+export const BASELINE = { server: '0.1.6', hgy: '0.1.5' };
+export const SERVER_VERSION = VERSIONS_JSON.api.server_version;
+export const CLI_VERSION = VERSIONS_JSON.cli.latest;
+/** How many releases keep their frozen docs in the site bundle (§10.6: the server's file cap). */
+export const DOCS_ARCHIVE_KEEP = 4;
+
+/** Compare two `x.y.z` versions: negative, zero or positive. */
+export function compareVersions(a, b) {
+	const pa = String(a).split('.').map(Number);
+	const pb = String(b).split('.').map(Number);
+	for (let i = 0; i < 3; i += 1) {
+		const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+		if (d !== 0) return d;
+	}
+	return 0;
+}
+
+/** The changelog anchor of a release: `## Release 0.1.6` → `release-016`. */
+export const releaseAnchor = (release) => `release-${release.replace(/\./g, '')}`;
+
+const RELEASES_FILE =
+	(process.env.BBA_DOCS_RELEASES_JSON || '').trim() ||
+	[fileURLToPath(new URL('./releases.json', import.meta.url)), resolve(process.cwd(), 'releases.json')].find((p) => existsSync(p));
+if (!RELEASES_FILE || !existsSync(RELEASES_FILE)) throw new Error('site.config.mjs: releases.json not found (run from open/docs-site)');
+/** Every published release, newest first: `{ release, date, server, hgy, tag }`. */
+export const RELEASES = JSON.parse(readFileSync(RELEASES_FILE, 'utf8')).releases ?? [];
+for (const [i, r] of RELEASES.entries()) {
+	if (!/^\d+\.\d+\.\d+$/.test(r.release ?? '') || r.server !== r.release || !/^\d+\.\d+\.\d+$/.test(r.hgy ?? '') || !/^\d{4}-\d{2}-\d{2}$/.test(r.date ?? '')) {
+		throw new Error(`${RELEASES_FILE}: malformed release ${JSON.stringify(r)}`);
+	}
+	if (compareVersions(r.release, BASELINE.server) < 0) throw new Error(`${RELEASES_FILE}: ${r.release} is older than the first public release ${BASELINE.server}`);
+	if (i > 0 && compareVersions(RELEASES[i - 1].release, r.release) <= 0) throw new Error(`${RELEASES_FILE}: releases must be newest first`);
+}
+/** The releases whose frozen docs the bundle keeps under /releases/<x>/. */
+export const ARCHIVED_RELEASES = RELEASES.slice(0, DOCS_ARCHIVE_KEEP);
+
+/**
+ * An archive build (§10.6): BBA_DOCS_RELEASE names the release this tree is, and BBA_DOCS_URL ends
+ * in /releases/<x>. BBA_DOCS_CURRENT_RELEASE names the release served at the current docs, and
+ * BBA_DOCS_CURRENT_PAGES a JSON list of the current docs' page paths, for the banner and canonical.
+ */
+export const ARCHIVE_RELEASE = (process.env.BBA_DOCS_RELEASE || '').trim() || null;
+if (ARCHIVE_RELEASE) {
+	if (!DOCS_ORIGIN.endsWith(`/releases/${ARCHIVE_RELEASE}`)) throw new Error(`site.config.mjs: an archive of ${ARCHIVE_RELEASE} must be built at .../releases/${ARCHIVE_RELEASE} (got ${DOCS_ORIGIN})`);
+	if (ARCHIVE_RELEASE !== SERVER_VERSION) throw new Error(`site.config.mjs: BBA_DOCS_RELEASE=${ARCHIVE_RELEASE} but this tree's versions.json is server ${SERVER_VERSION}`);
+}
+/** The docs base URL of the current release (the archive's own base minus /releases/<x>). */
+export const CURRENT_DOCS_ORIGIN = ARCHIVE_RELEASE ? DOCS_ORIGIN.slice(0, -`/releases/${ARCHIVE_RELEASE}`.length) : DOCS_ORIGIN;
+/** The release entry this build covers, or null for a build that is not a published release. */
+export const THIS_RELEASE = RELEASES.find((r) => r.release === SERVER_VERSION) ?? null;
+if (ARCHIVE_RELEASE && !THIS_RELEASE) throw new Error(`site.config.mjs: release ${ARCHIVE_RELEASE} is not in releases.json`);
+/** The release served at the current docs (null before the first public release). */
+export const CURRENT_RELEASE = ARCHIVE_RELEASE ? (process.env.BBA_DOCS_CURRENT_RELEASE || '').trim() || ARCHIVE_RELEASE : (THIS_RELEASE?.release ?? null);
+/** True on an archive of a release that is no longer the current one: its pages carry the banner. */
+export const IS_OLDER_RELEASE = Boolean(ARCHIVE_RELEASE && CURRENT_RELEASE !== ARCHIVE_RELEASE);
+const CURRENT_PAGES = (() => {
+	const file = (process.env.BBA_DOCS_CURRENT_PAGES || '').trim();
+	return file ? new Set(JSON.parse(readFileSync(file, 'utf8'))) : null;
+})();
+/** A page's address in the current docs, or the versions page when the current docs dropped it. */
+export function currentUrlOf(pagePath) {
+	if (!ARCHIVE_RELEASE || !CURRENT_PAGES || CURRENT_PAGES.has(pagePath)) return `${CURRENT_DOCS_ORIGIN}${pagePath}`;
+	return `${CURRENT_DOCS_ORIGIN}/versions/`;
+}
+
+/** The release this build covers, as the pill says it: `API 0.1.6 · hgy 0.1.5` (founder, 16 December). */
+export const PILL_TEXT = `API ${SERVER_VERSION} · hgy ${CLI_VERSION}`;
+/** The twin's and llms.txt's Covers line (§10.2), without the leading `> `. */
+export function coversLine() {
+	const release = THIS_RELEASE ? ` (release ${THIS_RELEASE.release}, ${THIS_RELEASE.date})` : '';
+	return `Covers: ${PILL_TEXT}${release} · Versions: ${CURRENT_DOCS_ORIGIN}/versions/`;
+}
+/** The older-release banner (§10.6), without the leading `> `. */
+export function olderReleaseLine(pagePath) {
+	return `Older release: these are the docs for release ${ARCHIVE_RELEASE} (server ${SERVER_VERSION} · hgy ${CLI_VERSION}). The current release is ${CURRENT_RELEASE}: ${currentUrlOf(pagePath)}`;
+}
+
+/**
+ * The release history (spec §10.5) as rows of cells (`{ text, url? }`), newest first, for the
+ * versions page: `%RELEASE_HISTORY%` alone on a line becomes this table, in the HTML (remark
+ * plugin) and in the twin (TOKENS). Before the first release it is one sentence.
+ */
+export const RELEASE_HISTORY_HEADER = ['Release', 'Date', 'Server', 'hgy', 'Changelog', 'Frozen docs'];
+export function releaseHistoryRows() {
+	return RELEASES.map((r) => [
+		{ text: r.release },
+		{ text: r.date },
+		{ text: r.server },
+		{ text: r.hgy },
+		{ text: 'API, CLI, MCP', url: `${CURRENT_DOCS_ORIGIN}/changelog/api/#${releaseAnchor(r.release)}` },
+		ARCHIVED_RELEASES.includes(r) ? { text: `/releases/${r.release}/`, url: `${CURRENT_DOCS_ORIGIN}/releases/${r.release}/` } : { text: `not kept; build tag ${r.tag}` },
+	]);
+}
+export const NO_RELEASE_YET = `No release is published yet. The first public release, ${BASELINE.server} with hgy ${BASELINE.hgy}, starts the history.`;
+function releaseHistoryMarkdown() {
+	const rows = releaseHistoryRows();
+	if (rows.length === 0) return NO_RELEASE_YET;
+	const cell = (c) => (c.url ? `[${c.text}](${c.url})` : c.text);
+	return [`| ${RELEASE_HISTORY_HEADER.join(' | ')} |`, `|${RELEASE_HISTORY_HEADER.map(() => '---').join('|')}|`, ...rows.map((r) => `| ${r.map(cell).join(' | ')} |`)].join('\n');
+}
+
+/** Where an agent checks its hgy and upgrades it (spec §10.3). */
+export const CHECK_VERSION_PATH = '/guides/versioning/#1-check-which-cli-you-have';
+export const INSTALL_CLI_PATH = '/start/quickstart/#install-the-cli';
+/** A guide's "Needs" line (spec §10.3), as Markdown with root-relative links. */
+export function needsLine(requires) {
+	return `**Needs:** server ${requires.server} or later · hgy ${requires.hgy} or later ([check your version](${CHECK_VERSION_PATH}), [upgrade hgy](${INSTALL_CLI_PATH}))`;
+}
+
+const escapeHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/**
+ * The version pill and its menu (§10.2, §10.6): a <details>, so it needs no script. It names the
+ * release, links its changelog entries and the versions page, and lists the releases whose frozen
+ * docs the bundle keeps, each at this page's path.
+ */
+export function drawVersionPill(pagePath) {
+	const anchor = THIS_RELEASE ? `#${releaseAnchor(THIS_RELEASE.release)}` : '';
+	const link = (href, label, current = false) => `<a href="${escapeHtml(href)}"${current ? ' aria-current="page"' : ''}>${escapeHtml(label)}</a>`;
+	const items = [
+		THIS_RELEASE ? `<p class="hg-version-note">Release ${escapeHtml(THIS_RELEASE.release)}, ${escapeHtml(THIS_RELEASE.date)}</p>` : '<p class="hg-version-note">Not a published release</p>',
+		link(`${DOCS_ORIGIN}/changelog/api/${anchor}`, `API ${SERVER_VERSION} changelog`),
+		link(`${DOCS_ORIGIN}/changelog/cli/${anchor}`, `hgy ${CLI_VERSION} changelog`),
+		link(`${CURRENT_DOCS_ORIGIN}/versions/`, 'Versions and compatibility'),
+	];
+	if (ARCHIVED_RELEASES.length > 0) {
+		items.push('<p class="hg-version-note">Releases</p>');
+		items.push(link(currentUrlOf(pagePath), CURRENT_RELEASE ? `Current (${CURRENT_RELEASE})` : 'Current', !ARCHIVE_RELEASE));
+		for (const r of ARCHIVED_RELEASES) {
+			items.push(link(`${CURRENT_DOCS_ORIGIN}/releases/${r.release}${pagePath}`, `${r.release} (hgy ${r.hgy})`, r.release === ARCHIVE_RELEASE));
+		}
+	}
+	return (
+		`<details class="hg-version" data-hg-version="${escapeHtml(SERVER_VERSION)}">` +
+		`<summary title="The release these docs cover: server (API) ${escapeHtml(SERVER_VERSION)} and hgy ${escapeHtml(CLI_VERSION)}">${escapeHtml(PILL_TEXT)}</summary>` +
+		`<div class="hg-version-menu">${items.join('')}</div></details>`
+	);
+}
+
+/** The shared header with the pill: before the header's end in the bar, and first in the small-screens row. */
+export function withVersionPill(headerHtml, pagePath) {
+	const pill = drawVersionPill(pagePath);
+	const bar = '<div class="hg-header-end">';
+	const row = /<nav class="hg-header-row"[^>]*>/;
+	if (headerHtml.split(bar).length !== 2 || !row.test(headerHtml)) throw new Error('site.config.mjs: the shared header changed; the version pill has no place');
+	return headerHtml.replace(bar, `${pill}${bar}`).replace(row, (m) => `${m}${pill}`);
+}
+
 /**
  * Private pages (founder documents) go only into builds that can't be deployed: one with no docs
  * setting, or one whose origins are both loopback (the standing local deploy). A build for a real
@@ -176,6 +332,12 @@ export const TOKENS = {
 	'%X402_TOKEN_NAME%': X402_NETWORKS[X402_NETWORK].tokenName,
 	// From the generated catalogs (above).
 	'%CLI_VERSION%': VERSIONS_JSON.cli.latest,
+	'%CLI_MIN_VERSION%': VERSIONS_JSON.cli.min_compatible_with_api_v1,
+	'%SERVER_VERSION%': VERSIONS_JSON.api.server_version,
+	'%BASELINE_SERVER_VERSION%': BASELINE.server,
+	'%BASELINE_CLI_VERSION%': BASELINE.hgy,
+	'%RELEASE_HISTORY%': releaseHistoryMarkdown(),
+	'%DOCS_ARCHIVE_KEEP%': String(DOCS_ARCHIVE_KEEP),
 	'%MCP_SERVER_VERSION%': VERSIONS_JSON.mcp.server_version,
 	'%V2_ONLY_OPERATIONS%': String(ENVELOPE_COUNTS.v2),
 	'%V2_DUAL_OPERATIONS%': String(ENVELOPE_COUNTS.both),
@@ -219,7 +381,12 @@ export function twinPathOf(pagePath) {
 /** The documentation-index directive line that starts every page (spec §5). */
 export function indexDirective(pagePath) {
 	const section = sectionOf(pagePath);
-	return `> Documentation index: ${DOCS_ORIGIN}/llms.txt · Section index: ${DOCS_ORIGIN}/${section}/llms.txt · This page as Markdown: ${DOCS_ORIGIN}${twinPathOf(pagePath)}`;
+	const lines = [
+		`> Documentation index: ${DOCS_ORIGIN}/llms.txt · Section index: ${DOCS_ORIGIN}/${section}/llms.txt · This page as Markdown: ${DOCS_ORIGIN}${twinPathOf(pagePath)}`,
+		`> ${coversLine()}`,
+	];
+	if (IS_OLDER_RELEASE) lines.push(`> ${olderReleaseLine(pagePath)}`);
+	return lines.join('\n');
 }
 
 // Short, so `<title>Page | hg Docs</title>` fits the 60-character budget (website-spec §6.1).

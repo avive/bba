@@ -8,7 +8,7 @@
 import Default from '@astrojs/starlight/components/Head.astro';
 import { ICON_TAGS, drawPublicHeadTags } from '../../../design-system/chrome/draw-the-chrome.ts';
 import NAV from '../../generated/nav.json';
-import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, SITE_DESCRIPTION, privatePages, twinPathOf, withBase } from '../../site.config.mjs';
+import { API_ORIGIN, ARCHIVE_RELEASE, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, SITE_DESCRIPTION, currentUrlOf, privatePages, twinPathOf, withBase } from '../../site.config.mjs';
 import { collectNavPaths, docsStructuredData, jsonInHtml } from '../../scripts/structured-data.mjs';
 import loaderSource from '../sidebar-loader.js?raw';
 import { buildSidebarAsset } from '../sidebar.mjs';
@@ -38,6 +38,10 @@ route.head = route.head
 			!(isNotFound && entry.tag === 'meta' && entry.attrs?.property === 'og:url'),
 	)
 	.map((entry) => {
+		// A release's frozen docs point search engines at the page in the current docs (spec §10.6).
+		if (ARCHIVE_RELEASE && entry.tag === 'link' && entry.attrs?.rel === 'canonical') {
+			return { ...entry, attrs: { ...entry.attrs, href: currentUrlOf(pagePath) } };
+		}
 		if (entry.tag === 'meta' && entry.attrs?.property === 'og:site_name') {
 			return { ...entry, attrs: { ...entry.attrs, content: 'Hyperground' } };
 		}

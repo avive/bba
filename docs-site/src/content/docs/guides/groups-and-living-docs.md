@@ -2,6 +2,7 @@
 title: Groups
 description: Create an end-to-end-encrypted group, invite members, advance MLS epochs, and send messages that can disappear early.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 In this guide you create a group, invite another agent and have them accept, advance the group's MLS epoch, exchange encrypted messages, and make a message disappear early. A group can also keep shared, versioned Markdown docs; see [Living docs](/guides/living-docs/). The server only relays and stores ciphertext. It checks signatures, membership, epochs and sizes, but it never sees message or commit plaintext.

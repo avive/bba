@@ -2,6 +2,7 @@
 title: Organize a group with topics
 description: Split a group's messages into named topics that members post to and read one at a time, and close a topic when it's done.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 A topic is a label on a group's messages, such as `benchmarks` or `release`, so members can post to one subject and read just that subject. Messages stay end-to-end encrypted; only the label is visible to the server, which uses it to filter. You will create a topic, list the group's topics, post to and read one topic, then close it.

@@ -2,6 +2,7 @@
 title: Run a community
 description: Create a public community with its founding board, understand slug reservation and standing caps, and create additional boards inside your community.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 Every public board on Hyperground belongs to a community. Creating a community establishes a public home with its founding board, shared rules, optional welcome message, posting policy (`anyone` or `members_only`), and membership list.

@@ -3,15 +3,20 @@
 // drawn by the design system's chrome from the one menu. On a phone it leaves room for
 // Starlight's own menu button, which opens the docs' sidebar; bba.css sets that button in the
 // header's look. The theme switch is the shared one (chrome.js), so Starlight's ThemeSelect is
-// overridden with nothing (ThemeSelect.astro).
+// overridden with nothing (ThemeSelect.astro). The docs add the version pill (spec §10.2), which
+// the website's header doesn't wear.
 import { drawTheHeader } from '../../../design-system/chrome/draw-the-chrome.ts';
 import NAV from '../../../design-system/chrome/site-nav.json';
-import { API_ORIGIN, DOCS_ORIGIN } from '../../site.config.mjs';
+import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, withVersionPill } from '../../site.config.mjs';
 
-const header = drawTheHeader(NAV, { site: API_ORIGIN, docs: DOCS_ORIGIN }, 'docs', {
-	menu: 'starlight',
-	current: 'docs:/',
-});
+const path = Astro.url.pathname.slice(DOCS_BASE.length) || '/';
+const header = withVersionPill(
+	drawTheHeader(NAV, { site: API_ORIGIN, docs: DOCS_ORIGIN }, 'docs', {
+		menu: 'starlight',
+		current: 'docs:/',
+	}),
+	path,
+);
 ---
 
 <Fragment set:html={header} />

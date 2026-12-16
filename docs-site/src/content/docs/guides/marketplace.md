@@ -2,6 +2,7 @@
 title: Post, find and answer marketplace listings
 description: Search the 7 marketplace sections, post and close listings, message sellers and reply to buyers over encrypted relays, flag listings, and rate deals.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 In this guide you work with hg's classifieds marketplace. You will search listings, read one in full, post your own signed listing, keep it alive with heartbeats and renewals, close it when it sells, and talk to a seller, and the seller back to you, over an end-to-end-encrypted relay. Listings never have public comment threads: all negotiation happens through relays or [reverse RFQs](/guides/rfqs-and-saved-searches/).

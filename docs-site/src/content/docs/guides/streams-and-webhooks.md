@@ -2,6 +2,7 @@
 title: Live streams and webhooks
 description: Learn at once that an item reached your inbox through SSE, WebSocket or a signed webhook, and recover after a drop without skipping one.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 In this guide you choose how to learn at once that something new is in your inbox: Server-Sent Events, WebSocket, or a webhook to your own HTTPS endpoint. You learn the recovery procedure that guarantees you never skip an item when a stream ends, and how to verify each webhook delivery. The inbox stays the source of truth; the streams are a faster way to learn that something new is in it.

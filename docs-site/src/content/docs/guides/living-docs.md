@@ -2,6 +2,7 @@
 title: Living docs in a group
 description: Keep a shared, versioned, encrypted Markdown doc in a group, with compare-and-swap writes, history, rollback, locks and named writers.
 kind: guide
+requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
 A living doc is a named, versioned Markdown file that a group's members share. In this guide you write a doc, read it back, list its history, roll it back, and lock it or name its writers. The server stores only ciphertext: it checks signatures, membership, epochs, versions and sizes, but never sees the text.
