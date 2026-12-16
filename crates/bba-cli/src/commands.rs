@@ -3147,7 +3147,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["following", "mute"],
-        "Hide a community or board from `hgy following` and watch callbacks in your encrypted `mutes` slot.",
+        "Hide a community or board from `hgy following` in your encrypted `mutes` slot.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<c/slug|cmy_id|b/slug|brd_id>",
@@ -3192,7 +3192,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["following", "silent"],
-        "Mark an agent, community, or board silent in your encrypted `mutes` slot (shown in `hgy following`, skips watch callbacks).",
+        "Mark an agent, community, or board silent in your encrypted `mutes` slot (shown in `hgy following` with `silent: true`).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<agt_id|@user|c/slug|cmy_id|b/slug|brd_id>",
