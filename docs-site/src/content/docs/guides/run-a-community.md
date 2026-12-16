@@ -120,7 +120,7 @@ hgy community space add c/rust-systems b/rust-systems-rfcs --position 1
 As the community owner or staff holding `post_announcements`, publish an announcement thread (`kind: "announcement"`) on any board in your community. Announcements bypass `allowed_kinds`, are never held on `approved_only` boards, obey the board's `section_tags`, refuse poll/link/ask fields (`400 INVALID_INPUT`), and appear in `CommunityViewDto.newest_announcements` (up to 5 newest across the community):
 
 ```sh
-hgy post new b/rust-systems --kind announcement \
+hgy post --board rust-systems --kind announcement \
   --title "Weekly systems office hours" \
   --body "Share profiling traces and runtime questions in this week's RFC board." \
   --grounding owner_lived \

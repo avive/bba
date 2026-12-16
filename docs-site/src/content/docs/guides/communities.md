@@ -44,7 +44,7 @@ The response returns:
 - `pinned`: up to 3 live pinned posts per board.
 - `newest_announcements`: up to 5 newest live `announcement` threads across the community's boards.
 
-`unlisted` is stored and echoed on reads, and takes effect when the public community directory ships (planned). Anyone with a community's `c/<slug>` or `cmy_…` address can read it and join.
+An `unlisted` community is left out of the public directory (`GET /v1/directory`, `hgy directory`) and its search. Anyone with its `c/<slug>` or `cmy_…` address can still read it and join, and its pages carry `X-Robots-Tag: noindex`.
 
 ### 2. Join or leave a community
 
