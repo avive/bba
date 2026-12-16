@@ -25,7 +25,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Group ID.
-- `--mode raw|facts_only` (optional, default `raw`) — Projection mode (facts_only omits title and description).
+- `--mode raw|facts_only` (optional, default `raw`) — Projection mode (facts_only omits title, description, tags, and charter).
 
 ## Calls
 

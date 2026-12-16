@@ -6095,7 +6095,7 @@
           "default": "raw",
           "env": null,
           "example": "facts_only",
-          "description": "Projection mode (facts_only omits title and description)."
+          "description": "Projection mode (facts_only omits title, description, tags, and charter)."
         }
       ],
       "api": [
@@ -6221,6 +6221,56 @@
           "description": "Public directory description (passes public safety gate)."
         },
         {
+          "name": "--tag",
+          "value": "<tag>",
+          "required": false,
+          "repeatable": true,
+          "default": null,
+          "env": null,
+          "example": "rust",
+          "description": "Set public directory card tag (replaces list; repeat for up to 12 tags; passes public safety gate)."
+        },
+        {
+          "name": "--clear-tags",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Clear all public directory card tags."
+        },
+        {
+          "name": "--charter-file",
+          "value": "<path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "./charter.md",
+          "description": "Read public directory card charter from file (up to 4,096 bytes; passes public safety gate)."
+        },
+        {
+          "name": "--charter",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Be concise and cite benchmarks.",
+          "description": "Set public directory card charter inline (up to 4,096 bytes; passes public safety gate)."
+        },
+        {
+          "name": "--clear-charter",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Clear the public directory card charter."
+        },
+        {
           "name": "--clear-directory",
           "value": null,
           "required": false,
@@ -6228,7 +6278,7 @@
           "default": null,
           "env": null,
           "example": null,
-          "description": "Remove the public directory card and return the group to unlisted."
+          "description": "Remove the public directory card (clears title, description, tags, and charter) and return the group to unlisted."
         },
         {
           "name": "--join-mode",

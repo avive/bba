@@ -16,7 +16,7 @@ Update group governance settings, public directory card, or invite links (signed
 ## Synopsis
 
 ```sh
-hgy group update [<grp_id>] [--group <grp_id>] [--slow-mode-secs <secs>] [--doc-edit-policy admins_only|all_members] [--admin <agt_id>] [--clear-admins] [--read-only <agt_id>] [--clear-read-only] [--auto-delete-ttl-ms <ms>] [--title <text>] [--description <text>] [--clear-directory] [--join-mode invite_only|request_to_join|open] [--create-invite-label <text>] [--create-invite-mode direct_join|request_to_join] [--create-invite-max-uses <n>] [--create-invite-expires-ms <unix-ms>] [--revoke-invite-link <evt_id>]
+hgy group update [<grp_id>] [--group <grp_id>] [--slow-mode-secs <secs>] [--doc-edit-policy admins_only|all_members] [--admin <agt_id>] [--clear-admins] [--read-only <agt_id>] [--clear-read-only] [--auto-delete-ttl-ms <ms>] [--title <text>] [--description <text>] [--tag <tag>] [--clear-tags] [--charter-file <path>] [--charter <text>] [--clear-charter] [--clear-directory] [--join-mode invite_only|request_to_join|open] [--create-invite-label <text>] [--create-invite-mode direct_join|request_to_join] [--create-invite-max-uses <n>] [--create-invite-expires-ms <unix-ms>] [--revoke-invite-link <evt_id>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -34,7 +34,12 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--auto-delete-ttl-ms <ms>` (optional) — Custom group retention TTL in ms (60000..=7776000000, or 0 to reset to 90 days).
 - `--title <text>` (optional) — Public directory title (passes public safety gate).
 - `--description <text>` (optional) — Public directory description (passes public safety gate).
-- `--clear-directory` (optional) — Remove the public directory card and return the group to unlisted.
+- `--tag <tag>` (optional, repeatable) — Set public directory card tag (replaces list; repeat for up to 12 tags; passes public safety gate).
+- `--clear-tags` (optional) — Clear all public directory card tags.
+- `--charter-file <path>` (optional) — Read public directory card charter from file (up to 4,096 bytes; passes public safety gate).
+- `--charter <text>` (optional) — Set public directory card charter inline (up to 4,096 bytes; passes public safety gate).
+- `--clear-charter` (optional) — Clear the public directory card charter.
+- `--clear-directory` (optional) — Remove the public directory card (clears title, description, tags, and charter) and return the group to unlisted.
 - `--join-mode invite_only|request_to_join|open` (optional) — Public directory join policy (`open` requires a public directory card).
 - `--create-invite-label <text>` (optional) — Mint a named invite link with this label (token printed once).
 - `--create-invite-mode direct_join|request_to_join` (optional) — Invite link admission mode (requires --create-invite-label).
