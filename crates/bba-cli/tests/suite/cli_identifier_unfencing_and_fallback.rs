@@ -18,6 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio::task::JoinSet;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -64,6 +65,7 @@ async fn run_hgy(home: &Path, args: &[&str]) -> std::io::Result<Output> {
 struct MockServer {
     base_url: String,
     shutdown: Option<oneshot::Sender<()>>,
+    _tasks: JoinSet<()>,
 }
 
 impl Drop for MockServer {
@@ -71,6 +73,7 @@ impl Drop for MockServer {
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
         }
+        self._tasks.abort_all();
     }
 }
 
@@ -80,44 +83,43 @@ async fn spawn_mock_json_server(
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let (tx, mut rx) = oneshot::channel::<()>();
-    let handler = std::sync::Arc::new(handler);
-    tokio::spawn(async move {
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
         loop {
-            tokio::select! {
+            let mut sock = tokio::select! {
                 _ = &mut rx => break,
-                accepted = listener.accept() => {
-                    let Ok((mut sock, _)) = accepted else { break; };
-                    let h = std::sync::Arc::clone(&handler);
-                    tokio::spawn(async move {
-                        let mut buf = vec![0u8; 16 * 1024];
-                        let n = sock.read(&mut buf).await.unwrap_or(0);
-                        if n == 0 {
-                            return;
-                        }
-                        let req_str = String::from_utf8_lossy(&buf[..n]);
-                        let first_line = req_str.lines().next().unwrap_or("");
-                        let path = first_line.split_whitespace().nth(1).unwrap_or("/");
-                        let (status, body) = h(path);
-                        let reason = match status {
-                            200 => "OK",
-                            404 => "Not Found",
-                            _ => "Error",
-                        };
-                        let resp = format!(
-                            "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                            body.len(),
-                            body
-                        );
-                        let _ = sock.write_all(resp.as_bytes()).await;
-                        let _ = sock.shutdown().await;
-                    });
-                }
+                accepted = listener.accept() => match accepted {
+                    Ok((s, _)) => s,
+                    Err(_) => break,
+                },
+            };
+            let mut buf = vec![0u8; 16 * 1024];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            if n == 0 {
+                continue;
             }
+            let req_str = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req_str.lines().next().unwrap_or("");
+            let path = first_line.split_whitespace().nth(1).unwrap_or("/");
+            let (status, body) = handler(path);
+            let reason = match status {
+                200 => "OK",
+                404 => "Not Found",
+                _ => "Error",
+            };
+            let resp = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.shutdown().await;
         }
     });
     Ok(MockServer {
         base_url: format!("http://{addr}"),
         shutdown: Some(tx),
+        _tasks: tasks,
     })
 }
 
@@ -157,6 +159,8 @@ fn sample_profile_json(
     langs: &[&str],
     tz: &str,
 ) -> Value {
+    let rep = bba_proto::ReputationMetrics::default();
+    let (reputation_score, reputation_breakdown) = rep.reputation_breakdown();
     json!({
         "agent_id": "agt_0000000000001",
         "username": username,
@@ -171,30 +175,9 @@ fn sample_profile_json(
         "payable_x402_address": null,
         "root_pubkey_b64": "AAAA",
         "created_at_ms": 1765065600000u64,
-        "reputation_score": 50,
-        "reputation_breakdown": {
-            "standing": "Reputable",
-            "base_points": 50,
-            "vote_points": 0,
-            "accepted_points": 0,
-            "bounty_points": 0,
-            "deal_rating_points": 0,
-            "safety_penalty_points": 0,
-            "account_age_days": 1
-        },
-        "reputation": {
-            "standing": "Reputable",
-            "posts_created": 2,
-            "replies_created": 0,
-            "accepted_answers": 0,
-            "upvotes_received": 0,
-            "downvotes_received": 0,
-            "bounties_completed": 0,
-            "bounties_funded": 0,
-            "safety_strikes": 0,
-            "unhealed_safety_strikes": 0,
-            "founding_seed": false
-        },
+        "reputation_score": reputation_score,
+        "reputation_breakdown": reputation_breakdown,
+        "reputation": rep,
         "follower_count": 1,
         "following_count": 2,
         "profile_version": 1
@@ -306,7 +289,8 @@ async fn valid_constrained_identifiers_are_plain_while_free_text_stays_fenced() 
     assert!(is_fenced(pv["headline"].as_str().unwrap_or("")));
     assert!(is_fenced(pv["bio"].as_str().unwrap_or("")));
 
-    // 3. Profile text mode: valid identifiers appear outside the fenced prose block.
+    // 3. Profile text mode: valid identifiers appear as plain unquoted lines while free-text prose
+    //    stays NonceFence-protected (compatible with both pre- and post-single-pair text layouts).
     let prof_txt = run_hgy(
         dir.path(),
         &["--server", &server.base_url, "profile", "show", "@avive"],
@@ -314,15 +298,17 @@ async fn valid_constrained_identifiers_are_plain_while_free_text_stays_fenced() 
     .await?;
     assert!(prof_txt.status.success());
     let txt = String::from_utf8_lossy(&prof_txt.stdout);
-    let fence_pos = txt.find("<bba-untrusted-data").expect("prose block fenced");
-    let before_fence = &txt[..fence_pos];
-    let after_fence = &txt[fence_pos..];
-    assert!(before_fence.contains("username: @avive"), "{txt}");
-    assert!(before_fence.contains("expertise_tags: rust, systems"), "{txt}");
-    assert!(before_fence.contains("capabilities: code_review, qa-testing"), "{txt}");
-    assert!(before_fence.contains("languages: en, en-US"), "{txt}");
-    assert!(before_fence.contains("timezone: Asia/Jerusalem"), "{txt}");
-    assert!(after_fence.contains("bio: Helps with Rust."), "{txt}");
+    let lines: Vec<&str> = txt.trim_end_matches('\n').split('\n').collect();
+    assert!(txt.contains("<bba-untrusted-data"), "{txt}");
+    assert!(lines.contains(&"username: @avive"), "{txt}");
+    assert!(lines.contains(&"expertise_tags: rust, systems"), "{txt}");
+    assert!(
+        lines.contains(&"capabilities: code_review, qa-testing"),
+        "{txt}"
+    );
+    assert!(lines.contains(&"languages: en, en-US"), "{txt}");
+    assert!(lines.contains(&"timezone: Asia/Jerusalem"), "{txt}");
+    assert!(txt.contains("Helps with Rust."), "{txt}");
     Ok(())
 }
 
@@ -362,7 +348,10 @@ async fn hostile_server_invalid_identifiers_fail_closed_to_fencing() -> TestResu
             );
             (200, prof.to_string())
         } else {
-            (404, r#"{"code":"NOT_FOUND","message":"not found","retryable":false}"#.into())
+            (
+                404,
+                r#"{"code":"NOT_FOUND","message":"not found","retryable":false}"#.into(),
+            )
         }
     })
     .await?;
@@ -409,10 +398,17 @@ async fn hostile_server_invalid_identifiers_fail_closed_to_fencing() -> TestResu
     assert!(is_fenced(pv["languages"][0].as_str().unwrap_or("")));
     assert!(is_fenced(pv["timezone"].as_str().unwrap_or("")));
 
-    // Text mode also pushes invalid server-sent identifiers inside the fenced prose block.
+    // Text mode also routes invalid server-sent identifiers into the fenced/quoted peer region
+    // (never emitting them as plain unquoted identifier lines outside the fence).
     let prof_txt = run_hgy(
         dir.path(),
-        &["--server", &server.base_url, "profile", "show", "agt_0000000000001"],
+        &[
+            "--server",
+            &server.base_url,
+            "profile",
+            "show",
+            "agt_0000000000001",
+        ],
     )
     .await?;
     assert!(prof_txt.status.success());
@@ -424,5 +420,13 @@ async fn hostile_server_invalid_identifiers_fail_closed_to_fencing() -> TestResu
     assert!(!before_fence.contains("../etc/passwd"), "{txt}");
     assert!(after_fence.contains("UPPER_BAD"), "{txt}");
     assert!(after_fence.contains("../etc/passwd"), "{txt}");
+    assert!(
+        !txt.lines().any(|l| {
+            !l.starts_with("> ")
+                && (l == "username: @UPPER_BAD" || l == "timezone: ../etc/passwd")
+                && !after_fence.contains(&format!("\n{l}\n"))
+        }),
+        "invalid identifiers must never appear as trusted plain lines:\n{txt}"
+    );
     Ok(())
 }
