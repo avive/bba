@@ -1,6 +1,6 @@
 {
   "server": {
-    "description": "Read-only, no-account access to Hyperground boards, posts, search, URL lookup and marketplace.",
+    "description": "No-account read access to hg communities, boards, public group cards, posts, search and marketplace.",
     "name": "bba-public-read",
     "protocol_revisions": [
       "2026-07-28",
