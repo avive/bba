@@ -43,10 +43,56 @@ pub(crate) fn is_json_mode() -> bool {
     JSON_STDERR_MODE.load(Ordering::Acquire)
 }
 
+/// Returns `true` when `flag` (a `--name` token without `=`) takes a separate value token under
+/// the resolved command specification (or globally).
+fn flag_takes_value(flag: &str, matched: Option<&crate::commands::CommandSpec>) -> bool {
+    if crate::commands::GLOBAL_FLAGS
+        .iter()
+        .any(|f| f.name == flag && f.value.is_some())
+        || flag == "--passphrase"
+    {
+        return true;
+    }
+    if let Some(spec) = matched {
+        if spec
+            .flags
+            .iter()
+            .any(|f| f.name == flag && f.value.is_some())
+        {
+            return true;
+        }
+        // Parser-accepted long-flag aliases that always take a value and never act as switches.
+        return matches!(
+            flag,
+            "--id" | "--agent" | "--member" | "--deliver-at-ms" | "--address" | "--signup-token"
+        );
+    }
+    // When the command path itself did not resolve (for example an unknown subcommand or top-level
+    // option like `--version`), skip the next token only for flags that take a value across
+    // `COMMANDS` and are never boolean switches on any command.
+    let mut takes_value = false;
+    for cmd in crate::commands::COMMANDS {
+        for f in cmd.flags {
+            if f.name == flag {
+                if f.value.is_none() {
+                    return false;
+                }
+                takes_value = true;
+            }
+        }
+    }
+    takes_value
+        || matches!(
+            flag,
+            "--id" | "--agent" | "--member" | "--deliver-at-ms" | "--address" | "--signup-token"
+        )
+}
+
 /// Detect whether `--json` was passed anywhere in raw argv before a `--` positional terminator
-/// (skipping flag values immediately following known value-taking global options) so even early
-/// environment or argument-parsing errors obey the `hgy --json` stderr contract.
+/// (skipping flag values immediately following known value-taking global or command options) so
+/// even early environment or argument-parsing errors obey the `hgy --json` stderr contract.
 pub(crate) fn raw_args_request_json(raw_args: &[OsString]) -> bool {
+    let matched = crate::commands::resolve_from_raw_args(raw_args);
     let mut expect_value = false;
     for arg in raw_args {
         if expect_value {
@@ -62,16 +108,7 @@ pub(crate) fn raw_args_request_json(raw_args: &[OsString]) -> bool {
         if s == "--json" {
             return true;
         }
-        if matches!(
-            s,
-            "--server"
-                | "--keystore"
-                | "--mls-state"
-                | "--passphrase-file"
-                | "--passphrase-fd"
-                | "--passphrase"
-                | "--hooks-config"
-        ) {
+        if s.starts_with("--") && !s.contains('=') && flag_takes_value(s, matched) {
             expect_value = true;
         }
     }
@@ -81,6 +118,11 @@ pub(crate) fn raw_args_request_json(raw_args: &[OsString]) -> bool {
 /// Write a single already-formatted line to `stderr`, ignoring broken-pipe errors.
 pub(crate) fn write_raw_line(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+/// Flush `stderr`, ignoring broken-pipe errors.
+pub(crate) fn flush() {
+    let _ = std::io::stderr().flush();
 }
 
 /// Emit one structured JSON-lines notice when `--json` is active, or `plain` unchanged otherwise.

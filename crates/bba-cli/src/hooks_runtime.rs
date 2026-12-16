@@ -1354,6 +1354,31 @@ pub fn extract_confirmed_tx_hash_with_priority(
     proof_sha384_hex_key("fallback", proof)
 }
 
+fn has_interactive_payment_tty(opts: &GlobalOpts) -> bool {
+    if opts.non_interactive {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        // Require stdin on a terminal AND an openable `/dev/tty` so interactive confirmation
+        // prompts write strictly to the controlling terminal (never polluting `stderr`, including
+        // under `--json`), while automated subprocesses with redirected stdin never hang on an
+        // inherited controlling terminal.
+        std::io::stdin().is_terminal()
+            && std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open("/dev/tty")
+                .is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        !crate::stderr_out::is_json_mode()
+            && std::io::stdin().is_terminal()
+            && std::io::stderr().is_terminal()
+    }
+}
+
 async fn prompt_interactive_payment_confirmation(
     command: &str,
     amount_cents: u64,
@@ -1365,16 +1390,40 @@ async fn prompt_interactive_payment_confirmation(
         "Confirm payment for `{command}` ({amount_cents}c {asset} to {pay_to}, exceeds confirm_above_cents={confirm_above}c)? Type 'yes' to continue: "
     );
     let confirmed = tokio::task::spawn_blocking(move || -> Result<bool, String> {
-        let mut err = std::io::stderr();
-        err.write_all(prompt.as_bytes())
-            .and_then(|()| err.flush())
-            .map_err(|e| format!("write interactive confirmation prompt: {e}"))?;
         let mut line = String::new();
-        let stdin = std::io::stdin();
-        let mut reader = std::io::BufReader::new(stdin.lock().take(128));
-        let n = reader
-            .read_line(&mut line)
-            .map_err(|e| format!("read interactive confirmation: {e}"))?;
+        #[cfg(unix)]
+        let n = {
+            let mut tty = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open("/dev/tty")
+                .map_err(|e| format!("open controlling /dev/tty for confirmation: {e}"))?;
+            tty.write_all(prompt.as_bytes())
+                .and_then(|()| tty.flush())
+                .map_err(|e| format!("write interactive confirmation prompt to /dev/tty: {e}"))?;
+            let mut reader = std::io::BufReader::new(tty.take(128));
+            reader
+                .read_line(&mut line)
+                .map_err(|e| format!("read interactive confirmation from /dev/tty: {e}"))?
+        };
+        #[cfg(not(unix))]
+        let n = {
+            if crate::stderr_out::is_json_mode() {
+                return Err(
+                    "interactive payment confirmation is unavailable under --json on this platform; configure [pre_pay].command"
+                        .to_string(),
+                );
+            }
+            let mut err = std::io::stderr();
+            err.write_all(prompt.as_bytes())
+                .and_then(|()| err.flush())
+                .map_err(|e| format!("write interactive confirmation prompt: {e}"))?;
+            let stdin = std::io::stdin();
+            let mut reader = std::io::BufReader::new(stdin.lock().take(128));
+            reader
+                .read_line(&mut line)
+                .map_err(|e| format!("read interactive confirmation: {e}"))?
+        };
         Ok(n > 0 && line.trim().eq_ignore_ascii_case("yes"))
     })
     .await
@@ -1458,10 +1507,7 @@ pub async fn check_pre_pay_guardrail(
         && let Some(confirm_above) = pp.tty_confirm_above_cents
         && amount_cents > confirm_above
     {
-        if opts.non_interactive
-            || !std::io::stdin().is_terminal()
-            || !std::io::stderr().is_terminal()
-        {
+        if !has_interactive_payment_tty(opts) {
             return Err(CliError::local(
                 ErrorCode::LocalPolicyBlocked,
                 format!(

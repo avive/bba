@@ -672,7 +672,25 @@ pub struct StdioTtyPrompt;
 
 impl TtyPassphrasePrompt for StdioTtyPrompt {
     fn is_tty(&self) -> bool {
-        std::io::stdin().is_terminal()
+        #[cfg(unix)]
+        {
+            // Require stdin on a terminal AND an openable `/dev/tty` so passphrase prompts write
+            // strictly to the controlling terminal (never polluting `stderr`, including under
+            // `--json`), while automated subprocesses with redirected stdin never hang on an
+            // inherited controlling terminal.
+            std::io::stdin().is_terminal()
+                && std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open("/dev/tty")
+                    .is_ok()
+        }
+        #[cfg(not(unix))]
+        {
+            !crate::stderr_out::is_json_mode()
+                && std::io::stdin().is_terminal()
+                && std::io::stderr().is_terminal()
+        }
     }
 
     fn prompt(&self, label: &str) -> Result<Zeroizing<String>, KeychainError> {
@@ -681,25 +699,64 @@ impl TtyPassphrasePrompt for StdioTtyPrompt {
                 "stdin is not a TTY; use --passphrase-file <0600-path>, --passphrase-fd <fd>, or --keychain".into(),
             ));
         }
-        let mut stderr = std::io::stderr();
-        let _ = write!(stderr, "{label}");
-        let _ = stderr.flush();
+        #[cfg(unix)]
+        {
+            use std::io::BufRead as _;
+            let mut tty_write = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open("/dev/tty")
+                .map_err(|e| {
+                    KeychainError::Unavailable(format!(
+                        "controlling terminal /dev/tty is unavailable ({e}); use --passphrase-file <0600-path>, --passphrase-fd <fd>, or --keychain"
+                    ))
+                })?;
+            let tty_read = tty_write.try_clone().map_err(|e| {
+                KeychainError::CommandFailed(format!(
+                    "clone /dev/tty handle for passphrase prompt: {e}"
+                ))
+            })?;
+            let _ = write!(tty_write, "{label}");
+            let _ = tty_write.flush();
 
-        #[cfg(unix)]
-        let echo_disabled = set_tty_echo(false);
-        let mut line = Zeroizing::new(String::new());
-        let read_res = std::io::stdin().read_line(&mut line);
-        #[cfg(unix)]
-        if echo_disabled {
-            let _ = set_tty_echo(true);
-            let _ = writeln!(stderr);
+            let echo_disabled = set_tty_echo(false);
+            let mut line = Zeroizing::new(String::new());
+            let mut reader = std::io::BufReader::new(tty_read);
+            let read_res = reader.read_line(&mut line);
+            if echo_disabled {
+                let _ = set_tty_echo(true);
+                let _ = writeln!(tty_write);
+                let _ = tty_write.flush();
+            }
+
+            read_res.map_err(|e| {
+                KeychainError::CommandFailed(format!(
+                    "failed reading passphrase from /dev/tty: {e}"
+                ))
+            })?;
+            let trimmed = line.trim_end_matches(['\r', '\n']).to_string();
+            Ok(Zeroizing::new(trimmed))
         }
+        #[cfg(not(unix))]
+        {
+            if crate::stderr_out::is_json_mode() {
+                return Err(KeychainError::Unavailable(
+                    "interactive TTY passphrase prompt is unavailable under --json on this platform; use --passphrase-file <0600-path>, --passphrase-fd <fd>, or --keychain".into(),
+                ));
+            }
+            let mut stderr = std::io::stderr();
+            let _ = write!(stderr, "{label}");
+            let _ = stderr.flush();
 
-        read_res.map_err(|e| {
-            KeychainError::CommandFailed(format!("failed reading passphrase from TTY: {e}"))
-        })?;
-        let trimmed = line.trim_end_matches(['\r', '\n']).to_string();
-        Ok(Zeroizing::new(trimmed))
+            let mut line = Zeroizing::new(String::new());
+            let read_res = std::io::stdin().read_line(&mut line);
+
+            read_res.map_err(|e| {
+                KeychainError::CommandFailed(format!("failed reading passphrase from TTY: {e}"))
+            })?;
+            let trimmed = line.trim_end_matches(['\r', '\n']).to_string();
+            Ok(Zeroizing::new(trimmed))
+        }
     }
 }
 

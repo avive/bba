@@ -195,7 +195,9 @@ fn has_interactive_tty(opts: &GlobalOpts) -> bool {
     }
     #[cfg(not(unix))]
     {
-        std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+        !crate::stderr_out::is_json_mode()
+            && std::io::stdin().is_terminal()
+            && std::io::stderr().is_terminal()
     }
 }
 
@@ -273,6 +275,12 @@ async fn prompt_tty_line(
         };
         #[cfg(not(unix))]
         let n = {
+            if crate::stderr_out::is_json_mode() {
+                return Err(
+                    "interactive TTY prompts are unavailable under --json on this platform; pass non-interactive inputs instead"
+                        .to_string(),
+                );
+            }
             let mut err = std::io::stderr();
             err.write_all(prompt.as_bytes())
                 .and_then(|()| err.flush())

@@ -289,7 +289,31 @@ async fn json_mode_emits_json_lines_for_warnings_info_and_errors_while_plain_mod
         "plain-mode rfq list stderr must stay plain text: {rfq_plain_stderr}"
     );
 
-    // 5. Passing `--json` as a flag value (`--server --json`) must NOT enable JSON stderr mode.
+    // 5. Early non-INVALID_INPUT errors parsed BEFORE `--json` (e.g. `hgy dm list --before bad --json`
+    //    failing with `INVALID_ID_PREFIX` inside subcommand parsing) MUST still emit `--json` stderr.
+    let early_dm_err = run_hgy(
+        &home,
+        &[
+            "--server",
+            &server_url,
+            "dm",
+            "list",
+            "--before",
+            "bad",
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(early_dm_err.status.code(), Some(2));
+    assert!(early_dm_err.stdout.is_empty());
+    let early_dm_lines = parse_json_stderr_lines(&early_dm_err.stderr)?;
+    assert_eq!(early_dm_lines.len(), 1);
+    assert_eq!(early_dm_lines[0]["level"], "error");
+    assert_eq!(early_dm_lines[0]["code"], "INVALID_ID_PREFIX");
+    assert!(early_dm_lines[0].get("hint").is_some());
+
+    // 6. Passing `--json` as a global or command flag value, or after `--`, must NOT enable JSON
+    //    stderr mode.
     let fake_val_err = run_hgy(&home, &["--server", "--json", "rfq", "list"]).await?;
     assert_eq!(fake_val_err.status.code(), Some(2));
     let fake_val_json: Value = serde_json::from_slice(&fake_val_err.stderr)?;
@@ -298,7 +322,130 @@ async fn json_mode_emits_json_lines_for_warnings_info_and_errors_while_plain_mod
         "`--server --json` treats `--json` as the server URL value, not `--json` mode: {fake_val_json}"
     );
 
+    let fake_label_err = run_hgy(
+        &home,
+        &[
+            "init",
+            "--device-only",
+            "--label",
+            "--json",
+            "--passphrase-file",
+            dir.join("missing-pass.txt").to_str().expect("path"),
+        ],
+    )
+    .await?;
+    assert_eq!(fake_label_err.status.code(), Some(2));
+    let fake_label_json: Value = serde_json::from_slice(&fake_label_err.stderr)?;
+    assert!(
+        fake_label_json.get("level").is_none(),
+        "`--label --json` treats `--json` as the label value, not `--json` mode: {fake_label_json}"
+    );
+
+    let fake_before_err = run_hgy(&home, &["dm", "list", "--before", "--json"]).await?;
+    assert_eq!(fake_before_err.status.code(), Some(2));
+    let fake_before_json: Value = serde_json::from_slice(&fake_before_err.stderr)?;
+    assert!(
+        fake_before_json.get("level").is_none(),
+        "`--before --json` treats `--json` as the cursor value, not `--json` mode: {fake_before_json}"
+    );
+
+    let after_dashdash_err = run_hgy(&home, &["read", "--", "--json"]).await?;
+    assert_eq!(after_dashdash_err.status.code(), Some(2));
+    let after_dashdash_json: Value = serde_json::from_slice(&after_dashdash_err.stderr)?;
+    assert!(
+        after_dashdash_json.get("level").is_none(),
+        "`read -- --json` treats `--json` as positional target, not `--json` mode: {after_dashdash_json}"
+    );
+
     srv_tasks.abort_all();
     let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rs_files(&path, out)?;
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn contains_raw_macro(code_line: &str, macro_name: &str) -> bool {
+    let bytes = code_line.as_bytes();
+    let mut start = 0usize;
+    while let Some(rel) = code_line[start..].find(macro_name) {
+        let idx = start + rel;
+        let preceded_by_ident =
+            idx > 0 && (bytes[idx - 1].is_ascii_alphanumeric() || bytes[idx - 1] == b'_');
+        if !preceded_by_ident {
+            return true;
+        }
+        start = idx + macro_name.len();
+    }
+    false
+}
+
+/// Mechanical guard ensuring no CLI source file bypasses `stderr_out` with raw `eprintln!`,
+/// `eprint!`, or direct `std::io::stderr()` writes (which would break `--json` JSON-lines stderr).
+#[test]
+fn cli_source_forbids_direct_stderr_writes_outside_stderr_out()
+-> Result<(), Box<dyn std::error::Error>> {
+    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    collect_rs_files(&src_root, &mut files)?;
+    files.sort();
+    assert!(
+        !files.is_empty(),
+        "expected Rust sources under {}",
+        src_root.display()
+    );
+
+    let mut violations = Vec::new();
+    for path in files {
+        let rel = path
+            .strip_prefix(&src_root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = fs::read_to_string(&path)?;
+        let lines: Vec<&str> = text.lines().collect();
+        for (idx, raw_line) in lines.iter().enumerate() {
+            let code = raw_line.split("//").next().unwrap_or("");
+            if contains_raw_macro(code, "eprintln!") || contains_raw_macro(code, "eprint!") {
+                violations.push(format!(
+                    "{rel}:{}: raw eprint!/eprintln! bypasses stderr_out (`crate::cli_eprintln!`)",
+                    idx + 1
+                ));
+            }
+            if code.contains("io::stderr") && rel != "stderr_out.rs" {
+                let is_terminal_only = code.contains("io::stderr().is_terminal()");
+                let is_guarded_non_unix_tty_fallback = matches!(
+                    rel.as_str(),
+                    "cmd_account.rs" | "keychain.rs" | "hooks_runtime.rs"
+                ) && lines[idx.saturating_sub(14)..idx]
+                    .iter()
+                    .any(|prev| prev.contains("#[cfg(not(unix))]"))
+                    && lines[idx.saturating_sub(14)..idx]
+                        .iter()
+                        .any(|prev| prev.contains("is_json_mode()"));
+                if !is_terminal_only && !is_guarded_non_unix_tty_fallback {
+                    violations.push(format!(
+                        "{rel}:{}: direct io::stderr() write outside stderr_out.rs",
+                        idx + 1
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "direct stderr bypasses found in bba-cli/src:\n{}",
+        violations.join("\n")
+    );
     Ok(())
 }

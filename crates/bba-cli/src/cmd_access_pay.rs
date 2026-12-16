@@ -849,7 +849,7 @@ pub(crate) async fn cmd_access_pay(
             resp.target_id,
             resp.tx_hash
         );
-        let _ = std::io::stderr().flush();
+        crate::stderr_out::flush();
         match client
             .authed_get_json::<Value>(&membership_path, &mut ks, &opts.keystore_path, pass)
             .await

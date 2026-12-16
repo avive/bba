@@ -367,7 +367,7 @@ pub async fn run_from_env() -> ExitCode {
                     )
                 })
             };
-            let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("{line}\n"));
+            crate::stderr_out::write_raw_line(&line);
             ExitCode::from(err.exit_code())
         }
     }
@@ -898,7 +898,7 @@ async fn run() -> Result<(), CliError> {
             Ok(())
         }
         Err(mut err) => {
-            if !opts.json_output && early_json && err.body.code == ErrorCode::InvalidInput {
+            if !opts.json_output && early_json {
                 crate::stderr_out::set_json_mode(true);
             }
             if err.body.code == ErrorCode::LocalPolicyBlocked
