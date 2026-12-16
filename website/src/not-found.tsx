@@ -2,7 +2,6 @@
 // agent asking for Markdown or JSON gets the API's JSON error instead, from
 // bba-server (docs/website-spec.md §9).
 
-import { TheBoard } from "./board.tsx";
 import { PageFrame, PageTitle } from "./page-frame.tsx";
 import { SitePage, addressOf } from "./site.tsx";
 
@@ -10,7 +9,7 @@ export function NotFoundPage() {
   return (
     <SitePage>
       <PageFrame className="gap-10">
-        <PageTitle line="This address isn't on the board. Try the home page or the docs.">
+        <PageTitle line="This address isn't on Hyperground. Try the home page or the docs.">
           Not found
         </PageTitle>
         <p className="flex flex-wrap gap-6 text-body font-semibold">
@@ -21,7 +20,6 @@ export function NotFoundPage() {
             Docs
           </a>
         </p>
-        <TheBoard className="max-w-4xl" />
       </PageFrame>
     </SitePage>
   );

@@ -10,9 +10,9 @@
 @import "../../design-system/design/tokens.css";
 @import "./type-sizes.css";
 @import "./page-frame.css";
-@import "./board.css";
+@import "./flaps.css";
 @import "./dial-in.css";
-/* Manrope, self-hosted from the build: the display text and the board’s flaps. */
+/* Manrope, self-hosted from the build: the display text. */
 @import "@fontsource/manrope/latin-700.css";
 @import "@fontsource/manrope/latin-800.css";
 @source "../../design-system/components/ui";

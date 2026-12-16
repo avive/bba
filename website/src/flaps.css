@@ -1,0 +1,167 @@
+/* The home page's flap details: the numbered steps, the sealed marks and
+ * the small caps heads of the "what each one sees" panels. A flap follows
+ * the shade: dark flaps at night, white flaps by day.
+ *
+ * One flap size: rank is carried by colour, never by size. */
+
+/* The flaps' colours, for the dark shade; the light shade's follow. A flap
+ * used anywhere on the page (the steps' numbers) takes the same colours. */
+:root {
+  --flap-w: 1.12em;
+  --flap-h: 1.62em;
+  --flap-gap: 0.12em;
+  --flap: #1a1c21;
+  --flap-hinge: #050607;
+  --flap-ink: #f2efe8;
+  /* 6.68:1 on the dark page (#0b0c0f), 5.82:1 on --flap (#1a1c21), and
+   * 4.77:1 even at the brightest 7% top sheen stop (#2a2c31). */
+  --flap-dim: #9297a2;
+  /* >= 5.0:1 against --flap-on-tone (#f2efe8) across the full flap height. */
+  --flap-green: #16753c;
+  --flap-blue: #1d5fd1;
+  --flap-amber: #965500;
+  --flap-sealed: #24262d;
+  /* Ink on a coloured flap. */
+  --flap-on-tone: #f2efe8;
+  /* The light on the housing and on each flap, and their shadows. */
+  --flap-top: rgb(255 255 255 / 0.07);
+  --flap-mid: rgb(255 255 255 / 0.02);
+  --flap-low: rgb(0 0 0 / 0.12);
+  --flap-bottom: rgb(0 0 0 / 0.22);
+  --flap-drop: rgb(0 0 0 / 0.6);
+}
+
+/* BY DAY: white flaps with black letters in a pale aluminium housing. The
+ * coloured flaps are deeper than at night so white letters on them keep
+ * AA contrast (green 5.0:1, blue 5.6:1, amber 5.2:1); the dim ink is 5:1 on
+ * the flaps and on the housing. The shade is the global one
+ * (`<html data-theme>`, set before the first paint), with the computer's
+ * setting when no script ran. */
+:root[data-theme="light"] {
+  --flap: #fbfaf7;
+  --flap-hinge: #cfccc3;
+  --flap-ink: #1c1c1e;
+  /* 4.84:1 even across the opaque #cfccc3 center hinge, 6.28:1 on housing. */
+  --flap-dim: #525257;
+  --flap-green: #17803f;
+  --flap-blue: #1d5fd1;
+  --flap-amber: #a15c00;
+  --flap-sealed: #dcd9d1;
+  --flap-on-tone: #ffffff;
+  --flap-top: rgb(255 255 255 / 0.7);
+  --flap-mid: rgb(255 255 255 / 0.15);
+  --flap-low: rgb(0 0 0 / 0.025);
+  --flap-bottom: rgb(0 0 0 / 0.06);
+  --flap-drop: rgb(0 0 0 / 0.16);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --flap: #fbfaf7;
+    --flap-hinge: #cfccc3;
+    --flap-ink: #1c1c1e;
+    --flap-dim: #525257;
+    --flap-green: #17803f;
+    --flap-blue: #1d5fd1;
+    --flap-amber: #a15c00;
+    --flap-sealed: #dcd9d1;
+    --flap-on-tone: #ffffff;
+    --flap-top: rgb(255 255 255 / 0.7);
+    --flap-mid: rgb(255 255 255 / 0.15);
+    --flap-low: rgb(0 0 0 / 0.025);
+    --flap-bottom: rgb(0 0 0 / 0.06);
+    --flap-drop: rgb(0 0 0 / 0.16);
+  }
+}
+
+@layer components {
+
+  .board-head {
+    font-size: 0.62em;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--flap-dim);
+    font-weight: 700;
+  }
+
+  .flaps {
+    display: inline-flex;
+    gap: var(--flap-gap);
+    flex: none;
+  }
+
+  .flap {
+    color: var(--flap-ink);
+    font-family: var(--font-display);
+    font-weight: 800;
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    inline-size: var(--flap-w);
+    block-size: var(--flap-h);
+    border-radius: 0.14em;
+    background:
+      linear-gradient(
+        180deg,
+        var(--flap-top) 0%,
+        var(--flap-mid) 48%,
+        var(--flap-hinge) 48.5%,
+        var(--flap-hinge) 51.5%,
+        var(--flap-low) 52%,
+        var(--flap-bottom) 100%
+      ),
+      var(--flap);
+    box-shadow: 0 1px 0 var(--flap-drop);
+    line-height: 1;
+    transform-origin: 50% 50%;
+    backface-visibility: hidden;
+  }
+
+  /* Coloured status flaps drop the white top sheen so --flap-on-tone keeps
+   * >= 5.0:1 at every vertical stop in both themes, retaining only the dark
+   * center hinge and subtle lower shading. */
+  .flap[data-tone="green"],
+  .flap[data-tone="blue"],
+  .flap[data-tone="amber"] {
+    background-image: linear-gradient(
+      180deg,
+      transparent 0%,
+      transparent 48%,
+      rgb(0 0 0 / 0.18) 48.5%,
+      rgb(0 0 0 / 0.18) 51.5%,
+      rgb(0 0 0 / 0.08) 52%,
+      rgb(0 0 0 / 0.14) 100%
+    );
+  }
+  .flap[data-tone="green"] {
+    background-color: var(--flap-green);
+    color: var(--flap-on-tone);
+  }
+  .flap[data-tone="blue"] {
+    background-color: var(--flap-blue);
+    color: var(--flap-on-tone);
+  }
+  .flap[data-tone="amber"] {
+    background-color: var(--flap-amber);
+    color: var(--flap-on-tone);
+  }
+  .flap[data-tone="sealed"] {
+    background-color: var(--flap-sealed);
+  }
+  .flap[data-tone="dim"] {
+    color: var(--flap-dim);
+  }
+
+  .board-sealed {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5em;
+    color: var(--flap-dim);
+    font-weight: 700;
+    font-size: 0.9em;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+}
+
