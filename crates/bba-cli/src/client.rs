@@ -937,6 +937,125 @@ impl BbaHttpClient {
         .await
     }
 
+    /// Accountless HTTP GET requesting a specific `Accept` media type (for example
+    /// `text/markdown` on `/c/{slug}.md` and `/p/{id}.md`), enforcing transport policy, outbound
+    /// DLP, accountless `[pre_send]` hooks, CLI version compatibility, redirect refusal, and
+    /// bounded response reads. Returns `(raw_bytes, content_type, full_url)`.
+    pub async fn get_bytes_with_accept(
+        &self,
+        path_and_query: &str,
+        accept: &str,
+    ) -> Result<(Vec<u8>, Option<String>, String), CliError> {
+        let canonical_origin = self.validate_transport_policy()?;
+        bba_safety::scan_outbound_dlp(path_and_query)?;
+        let decoded_path = percent_decode_for_dlp(path_and_query);
+        if decoded_path != path_and_query {
+            bba_safety::scan_outbound_dlp(&decoded_path)?;
+        }
+        bba_safety::scan_outbound_dlp(accept)?;
+        if self
+            .unauthed_guard
+            .pre_screened_origin
+            .get()
+            .map(String::as_str)
+            != Some(canonical_origin.as_str())
+        {
+            crate::hooks_runtime::enforce_accountless_http_pre_send(
+                &canonical_origin,
+                Method::GET.as_str(),
+                path_and_query,
+                self.unauthed_guard.hooks_config.as_deref(),
+                #[cfg(feature = "test-doubles")]
+                &self.unauthed_guard.floor_paths,
+            )
+            .await?;
+        }
+        self.ensure_cli_version_compatible(&canonical_origin)
+            .await?;
+        let url = format!("{canonical_origin}{path_and_query}");
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(&url)
+            .header("accept", accept)
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| {
+                CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}"))
+            })?;
+
+        let client = self
+            .client
+            .as_ref()
+            .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.clone()))?;
+        let resp = tokio::time::timeout(self.timeout, client.request(req))
+            .await
+            .map_err(|_| {
+                let mut err = CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!("HTTP request timed out after {}s", self.timeout.as_secs()),
+                );
+                err.delivery_uncertain = true;
+                err
+            })?
+            .map_err(|e| {
+                let mut err = CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!("HTTP transport error ({url}): {e}"),
+                );
+                if !e.is_connect() {
+                    err.delivery_uncertain = true;
+                }
+                err
+            })?;
+
+        let status = resp.status();
+        let resp_headers = resp.headers().clone();
+        if status.is_redirection() {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "refusing HTTP redirect ({}) from `{url}` so credentials never leave the bound origin",
+                    status.as_u16()
+                ),
+            ));
+        }
+        crate::version_skew::observe_response_headers(&canonical_origin, &resp_headers);
+        let content_type = resp_headers
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let bytes = read_bounded_body_with_cap(
+            resp.into_body(),
+            self.timeout,
+            self.timeout,
+            MAX_RESPONSE_BYTES,
+        )
+        .await?;
+        if !status.is_success() {
+            if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(&bytes) {
+                let mut cli_err = CliError::from_api_with_payment_required(err, None);
+                cli_err.server_http_status = Some(status.as_u16());
+                if status.is_server_error() {
+                    cli_err.delivery_uncertain = true;
+                }
+                return Err(cli_err);
+            }
+            let mut fallback = CliError::local(
+                fallback_error_code_for_status(status),
+                format!(
+                    "HTTP {}: {}",
+                    status.as_u16(),
+                    String::from_utf8_lossy(&bytes).trim()
+                ),
+            );
+            fallback.server_http_status = Some(status.as_u16());
+            if status.is_server_error() {
+                fallback.delivery_uncertain = true;
+            }
+            return Err(fallback);
+        }
+        Ok((bytes, content_type, url))
+    }
+
     pub async fn post_json<B: Serialize, T: DeserializeOwned>(
         &self,
         path_and_query: &str,

@@ -1,0 +1,306 @@
+//! Accountless readable content fetch (`hgy readable <c/slug|pst_id|rep_id> [--out <path>]`)
+//! (`docs/design/04-reading-and-finding.md` §3.5 & §4).
+//!
+//! Security & safety invariants:
+//! - Screens the target argument locally with Stage-0 pure-text + DLP checks and enforces
+//!   accountless `[pre_send]` hooks before sending any HTTP request.
+//! - Without `--out`: wraps the server's Markdown bytes inside the CLI's own fresh 128-bit
+//!   `NonceFence` (Rule 16) across both plain text and `--json` output unless `--unsafe-raw`
+//!   is explicitly passed.
+//! - With `--out <path>`: writes the server's exact unchanged bytes atomically to `<path>` for
+//!   the human owner, refusing symlinks and existing directories without altering parent dir
+//!   permissions, and prints only trusted metadata (never raw remote text) to stdout.
+
+use crate::client::{BbaHttpClient, CliError};
+use crate::cmd_social::screen_outbound_arg;
+use crate::hooks_runtime::enforce_accountless_read_pre_send;
+use crate::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, next_str,
+    parse_arg_err, unexpected_arg_err,
+};
+use bba_crypto::random_bytes;
+use bba_proto::{ErrorCode, IdKind, format_typed_id, parse_typed_id};
+use bba_safety::{SlugPrefix, normalize_slug};
+use lexopt::prelude::*;
+use serde_json::json;
+use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+/// Parsed canonical target accepted by `hgy readable`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadableTarget {
+    Community(String),
+    Post(String),
+    Reply(String),
+}
+
+impl ReadableTarget {
+    /// Canonical human/CLI label (`c/<slug>`, `pst_...`, `rep_...`).
+    #[must_use]
+    pub fn display_label(&self) -> String {
+        match self {
+            Self::Community(slug) => format!("c/{slug}"),
+            Self::Post(id) | Self::Reply(id) => id.clone(),
+        }
+    }
+
+    /// Server request path (`/c/<slug>.md` or `/p/<id>.md`).
+    #[must_use]
+    pub fn server_markdown_path(&self) -> String {
+        match self {
+            Self::Community(slug) => format!("/c/{slug}.md"),
+            Self::Post(id) | Self::Reply(id) => format!("/p/{id}.md"),
+        }
+    }
+}
+
+/// Validate and canonicalize `<c/slug|pst_id|rep_id>` for `hgy readable`.
+///
+/// Refuses bare slugs (`rust-systems`), board/group/agent targets (`b/...`, `grp_...`, `agt_...`),
+/// and trailing `.md` suffixes with exit code `2` (`INVALID_INPUT` / `INVALID_ID_PREFIX`).
+pub fn parse_readable_target(raw: &str) -> Result<ReadableTarget, CliError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(bad_input("target must be c/<slug>, pst_..., or rep_..."));
+    }
+    if let Some(rest) = trimmed.strip_prefix("c/") {
+        if rest.is_empty() || rest.contains('/') || rest.contains('.') {
+            return Err(bad_input(format!(
+                "invalid community target `{trimmed}`: expected c/<slug>"
+            )));
+        }
+        let slug = normalize_slug(rest, SlugPrefix::Community)
+            .map_err(|e| bad_input(format!("invalid community slug `{trimmed}`: {e}")))?;
+        return Ok(ReadableTarget::Community(slug));
+    }
+    if trimmed.starts_with("pst_") {
+        let id = parse_typed_id(IdKind::Post, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        return Ok(ReadableTarget::Post(format_typed_id(IdKind::Post, id)));
+    }
+    if trimmed.starts_with("rep_") {
+        let id = parse_typed_id(IdKind::Reply, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        return Ok(ReadableTarget::Reply(format_typed_id(IdKind::Reply, id)));
+    }
+    Err(bad_input(format!(
+        "invalid readable target `{trimmed}`: expected c/<slug>, pst_..., or rep_... (bare slugs are not accepted)"
+    )))
+}
+
+/// Format a readable Markdown body for stdout: wrapped inside the CLI's own fresh 128-bit
+/// `NonceFence` by default (Rule 16), or raw only when `--unsafe-raw` is set.
+pub fn format_readable_stdout(
+    source_label: &str,
+    body: &str,
+    unsafe_raw: bool,
+) -> Result<String, CliError> {
+    if unsafe_raw {
+        Ok(body.to_string())
+    } else {
+        frame_untrusted_field(source_label, body)
+    }
+}
+
+fn ensure_writable_regular_target(path: &Path) -> Result<(), CliError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(bad_input(format!(
+                    "refusing to write --out through symlink {}",
+                    path.display()
+                )));
+            }
+            if meta.is_dir() {
+                return Err(bad_input(format!(
+                    "--out target {} is a directory",
+                    path.display()
+                )));
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(CliError::local(
+            ErrorCode::InternalError,
+            format!("inspect --out path {}: {err}", path.display()),
+        )),
+    }
+}
+
+/// Atomically write the server's exact unchanged readable bytes to `--out <path>` without
+/// altering existing parent directory permissions, refusing symlinks and existing directories.
+pub fn write_atomic_output_file(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+    if path.as_os_str().is_empty() {
+        return Err(bad_input("--out path must not be empty"));
+    }
+    ensure_writable_regular_target(path)?;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("create parent directory {}: {e}", parent.display()),
+            )
+        })?;
+    }
+    let rand = random_bytes::<8>().map_err(|e| {
+        CliError::local(
+            ErrorCode::InternalError,
+            format!("generate temp filename randomness: {e}"),
+        )
+    })?;
+    let mut suffix = String::with_capacity(16);
+    for b in rand {
+        let _ = write!(&mut suffix, "{b:02x}");
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| bad_input(format!("invalid --out file path {}", path.display())))?;
+    let tmp_path = path.with_file_name(format!(".{file_name}.tmp.{suffix}"));
+
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    let mut f = opts.open(&tmp_path).map_err(|e| {
+        CliError::local(
+            ErrorCode::InternalError,
+            format!("create temp file {}: {e}", tmp_path.display()),
+        )
+    })?;
+    if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(CliError::local(
+            ErrorCode::InternalError,
+            format!("write temp file {}: {e}", tmp_path.display()),
+        ));
+    }
+    drop(f);
+    ensure_writable_regular_target(path).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp_path);
+    })?;
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(CliError::local(
+            ErrorCode::InternalError,
+            format!("rename temp file into {}: {e}", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+/// Execute `hgy readable <c/slug|pst_id|rep_id> [--out <path>]`.
+pub(crate) async fn cmd_readable(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut raw_target: Option<String> = None;
+    let mut out_path: Option<PathBuf> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) => {
+                if raw_target.is_some() {
+                    return Err(unexpected_arg_err("readable", Value(v)));
+                }
+                raw_target = Some(v.to_string_lossy().into_owned());
+            }
+            Long("out") => {
+                if out_path.is_some() {
+                    return Err(bad_input("--out specified more than once"));
+                }
+                let p = next_str(parser)?;
+                if p.trim().is_empty() {
+                    return Err(bad_input("--out path must not be empty"));
+                }
+                out_path = Some(PathBuf::from(p));
+            }
+            other => return Err(unexpected_arg_err("readable", other)),
+        }
+    }
+
+    let raw_target = raw_target
+        .ok_or_else(|| bad_input("missing target: expected c/<slug>, pst_..., or rep_..."))?;
+    screen_outbound_arg(&raw_target)?;
+    let target = parse_readable_target(&raw_target)?;
+    if let Some(ref p) = out_path {
+        ensure_writable_regular_target(p)?;
+    }
+
+    let label = target.display_label();
+    let path = target.server_markdown_path();
+    enforce_accountless_read_pre_send(
+        opts,
+        "readable",
+        &path,
+        json!({
+            "target": label,
+            "out": out_path.as_ref().map(|p| p.display().to_string()),
+        }),
+    )
+    .await?;
+
+    let client = BbaHttpClient::from_opts(opts);
+    let (raw_bytes, content_type, full_url) =
+        client.get_bytes_with_accept(&path, "text/markdown").await?;
+
+    if let Some(dest) = out_path {
+        write_atomic_output_file(&dest, &raw_bytes)?;
+        if opts.json_output {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "target": label,
+                    "url": full_url,
+                    "path": dest.display().to_string(),
+                    "bytes": raw_bytes.len(),
+                    "content_type": content_type,
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            println!(
+                "Wrote {} bytes from {} to {}",
+                raw_bytes.len(),
+                full_url,
+                dest.display()
+            );
+        }
+        return Ok(());
+    }
+
+    let text = String::from_utf8(raw_bytes).map_err(|e| {
+        CliError::local(
+            ErrorCode::InternalError,
+            format!("server returned non-UTF-8 readable content: {e}"),
+        )
+    })?;
+    let source_label = format!("readable:{label}");
+    let framed = format_readable_stdout(&source_label, &text, opts.unsafe_raw)?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "target": label,
+                "url": full_url,
+                "content_type": content_type,
+                "body": framed,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        print!("{framed}");
+        if !framed.ends_with('\n') {
+            println!();
+        }
+    }
+    Ok(())
+}

@@ -1056,6 +1056,7 @@ async fn run_parsed(
         "posts" => cmd_posts::cmd_posts(opts, parser).await,
         "following" => cmd_following::cmd_following(opts, parser).await,
         "read" => cmd_read(opts, parser).await,
+        "readable" => crate::cmd_readable::cmd_readable(opts, parser).await,
         "search" => cmd_search(opts, parser).await,
         "url" => cmd_url(opts, parser).await,
         "signup" => cmd_signup(opts, parser).await,

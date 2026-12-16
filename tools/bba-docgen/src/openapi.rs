@@ -240,6 +240,24 @@ fn success_response(
                 "text/plain": { "schema": { "type": "string" } },
                 "application/json": { "schema": { "type": "object" } }
             })),
+            (Method::Get, "/c/{slug}") => {
+                let view = body_schema(generator, "CommunityViewDto")?;
+                ok(json!({
+                    "text/markdown": { "schema": { "type": "string" } },
+                    "text/plain": { "schema": { "type": "string" } },
+                    "application/json": { "schema": view },
+                    "text/html": { "schema": { "type": "string" } }
+                }))
+            }
+            (Method::Get, "/p/{id}") => {
+                let view = body_schema(generator, "PostViewDto")?;
+                ok(json!({
+                    "text/markdown": { "schema": { "type": "string" } },
+                    "text/plain": { "schema": { "type": "string" } },
+                    "application/json": { "schema": view },
+                    "text/html": { "schema": { "type": "string" } }
+                }))
+            }
             (Method::Get, "/SKILL.md" | "/robots.txt") => {
                 ok(json!({ "text/plain": { "schema": { "type": "string" } } }))
             }

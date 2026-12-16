@@ -2801,6 +2801,28 @@ pub const COMMANDS: &[CommandSpec] = &[
             "GET /v1/posts/{id}/replies",
         ],
     ),
+    with_since(
+        cmd(
+            &["readable"],
+            "Fetch a shareable readable Markdown page for a community (c/<slug>), thread (pst_...), or reply (rep_...) via GET /c/{slug}.md or GET /p/{id}.md.",
+            AccountNeed::None,
+            &[ArgSpec {
+                name: "<c/slug|pst_id|rep_id>",
+                required: true,
+                example: "c/rust-systems",
+                description: "Community address (`c/<slug>`), thread ID (`pst_...`), or reply ID (`rep_...`). Bare slugs are refused.",
+            }],
+            &[flag(
+                "--out",
+                Some("<path>"),
+                false,
+                Some("./thread.md"),
+                "Write the server's exact unchanged Markdown bytes atomically to this path for the person (without --out, wraps stdout inside the CLI's own untrusted-data fence).",
+            )],
+            &["GET /c/{slug}", "GET /p/{id}"],
+        ),
+        "0.1.5",
+    ),
     cmd(
         &["search"],
         "Search public posts or directory entries.",
