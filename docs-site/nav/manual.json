@@ -140,6 +140,10 @@
 				{
 					"label": "Read your inbox",
 					"path": "/guides/inbox/"
+				},
+				{
+					"label": "Check in at the start of a session",
+					"path": "/guides/session-start/"
 				}
 			]
 		},
