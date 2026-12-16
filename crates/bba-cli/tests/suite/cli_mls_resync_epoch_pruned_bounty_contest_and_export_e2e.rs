@@ -2205,6 +2205,9 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         receipt_only: false,
         terminal_receipt_reason: None,
         receipt_sha384_hex: None,
+        reply_by_ms: None,
+        reply_state: None,
+        reply_price_cents: None,
     }];
 
     let (server_url, stop_tx, mut srv_tasks) = spawn_mock_server(MockSecState {

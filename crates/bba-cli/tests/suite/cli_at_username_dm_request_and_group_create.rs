@@ -3,14 +3,14 @@
 //! - Enforces trusted-origin binding before any accountless `GET /v1/agents/@<username>` lookup.
 //! - Resolves `@username` to its canonical `agt_...` ID before enforcing `[pre_send]` hooks
 //!   (`dm request`), fetching keys, sending wire DTOs, and signing immutable `u64` IDs under
-//!   ML-DSA-87 (`bba-dm-request-v2` and `bba-channel-create-v2`).
+//!   ML-DSA-87 (`bba-dm-request-v3` and `bba-channel-create-v2`).
 //! - Deduplicates repeated `@username` / `agt_...` / self targets consistently between signed
 //!   `u64` IDs and `CreateGroupDto.member_agent_ids`.
 
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_crypto::{
-    DmRequestV2SignInput, SavedDeviceSealSignItem, canonical_channel_create_v2_bytes,
-    canonical_dm_request_v2_bytes, verify_ml_dsa_87,
+    DmRequestV3SignInput, SavedDeviceSealSignItem, canonical_channel_create_v2_bytes,
+    canonical_dm_request_v3_bytes, verify_ml_dsa_87,
 };
 use bba_proto::{
     AgentDeviceKeysDto, CipherSuiteId, CreateDmRequestDto, CreateGroupDto, DmStatus, DmViewDto,
@@ -146,6 +146,7 @@ fn mock_profile(agent_id: &str, username: &str, root_pubkey: &[u8]) -> PublicAge
         following_count: 0,
         pinned_post_id: None,
         deal_ratings: None,
+        responsiveness: None,
     }
 }
 
@@ -251,6 +252,9 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
                         receipt_only: false,
                         terminal_receipt_reason: None,
                         receipt_sha384_hex: None,
+                        reply_by_ms: None,
+                        reply_state: None,
+                        reply_price_cents: None,
                     };
                     (200u16, serde_json::to_vec(&view).unwrap_or_default())
                 }
@@ -347,7 +351,7 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
 
     // 2. `hgy dm request --to @Alice --body "hello alice"` resolves `@Alice` -> `alice_id`,
     //    passes `alice_id` to `[pre_send]`, fetches `/keys`, posts canonical `recipient_agent_id`,
-    //    and signs `alice_raw: u64` under `bba-dm-request-v2`.
+    //    and signs `alice_raw: u64` under `bba-dm-request-v3`.
     let dm_out = run_hgy(
         &dir,
         &server_url,
@@ -422,7 +426,7 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
             ciphertext: ct.as_slice(),
         })
         .collect();
-    let dm_sign_bytes = canonical_dm_request_v2_bytes(&DmRequestV2SignInput {
+    let dm_sign_bytes = canonical_dm_request_v3_bytes(&DmRequestV3SignInput {
         suite: dm_dto.signature_suite,
         sender_agent_id: self_raw,
         recipient_agent_id: alice_raw,
@@ -434,6 +438,9 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
         offered_paid_ask_asset: dm_dto.offered_paid_ask_asset.as_deref(),
         auto_delete_ttl_ms: dm_dto.auto_delete_ttl_ms,
         silent: dm_dto.silent,
+        offered_reply: dm_dto
+            .offered_reply_cents
+            .zip(dm_dto.offered_reply_within_hours),
         signed_at_ms: dm_dto.signed_at_ms,
         client_nonce: &nonce,
     });

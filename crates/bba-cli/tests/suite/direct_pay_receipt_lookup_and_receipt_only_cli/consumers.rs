@@ -242,6 +242,9 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
                                 TerminalReceiptReason::CounterpartyDeleted,
                             ),
                             receipt_sha384_hex: Some("dd".repeat(48)),
+                            reply_by_ms: None,
+                            reply_state: None,
+                            reply_price_cents: None,
                         };
                         (
                             "HTTP/1.1 200 OK",
@@ -278,6 +281,9 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
                                 TerminalReceiptReason::CounterpartyDeleted,
                             ),
                             receipt_sha384_hex: Some("ee".repeat(48)),
+                            reply_by_ms: None,
+                            reply_state: None,
+                            reply_price_cents: None,
                         };
                         (
                             "HTTP/1.1 200 OK",

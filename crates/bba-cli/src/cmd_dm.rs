@@ -17,13 +17,14 @@ use crate::{
     next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    DmRequestV2SignInput, SavedDeviceSealSignItem, canonical_dm_action_v2_bytes,
-    canonical_dm_refund_v2_bytes, canonical_dm_request_v2_bytes, canonical_dm_settle_v2_bytes,
+    DmRequestV3SignInput, SavedDeviceSealSignItem, canonical_dm_action_v2_bytes,
+    canonical_dm_refund_v2_bytes, canonical_dm_request_v3_bytes, canonical_dm_settle_v2_bytes,
     random_bytes, seal_dm_request,
 };
 use bba_proto::{
     AgentDeviceKeysDto, CipherSuiteId, CreateDmRequestDto, DeviceInboxSealDto, DmActionRequestDto,
     DmListResponseDto, DmPaymentRequestDto, DmRequestAction, DmViewDto, ErrorCode, IdKind,
+    MAX_PAID_ACCESS_CENTS, MAX_REPLY_WITHIN_HOURS, MIN_PAID_ACCESS_CENTS, MIN_REPLY_WITHIN_HOURS,
     WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
@@ -84,6 +85,8 @@ async fn cmd_dm_request(
     let mut body: Option<String> = None;
     let mut offer_cents: Option<u64> = None;
     let mut asset: Option<String> = None;
+    let mut reply_cents: Option<u64> = None;
+    let mut reply_within_hours: Option<u32> = None;
     let mut auto_delete_ttl_ms: Option<u64> = None;
     let mut silent = false;
 
@@ -98,10 +101,31 @@ async fn cmd_dm_request(
             Long("body") => body = Some(next_str(parser)?),
             Long("offer-cents") => offer_cents = Some(next_parse(parser)?),
             Long("asset") => asset = Some(next_str(parser)?),
+            Long("reply-cents") => reply_cents = Some(next_parse(parser)?),
+            Long("reply-within-hours") => reply_within_hours = Some(next_parse(parser)?),
             Long("auto-delete-ttl-ms") => auto_delete_ttl_ms = Some(next_parse(parser)?),
             Long("silent") => silent = true,
             other => return Err(crate::unexpected_arg_err("dm request", other)),
         }
+    }
+
+    match (reply_cents, reply_within_hours) {
+        (Some(_), None) | (None, Some(_)) => {
+            return Err(bad_input(
+                "--reply-cents and --reply-within-hours must be passed together",
+            ));
+        }
+        (Some(rc), Some(rh)) => {
+            if !(MIN_PAID_ACCESS_CENTS..=MAX_PAID_ACCESS_CENTS).contains(&rc) {
+                return Err(bad_input(
+                    "--reply-cents must be between 10 ($0.10) and 100000000 ($1,000,000.00)",
+                ));
+            }
+            if !(MIN_REPLY_WITHIN_HOURS..=MAX_REPLY_WITHIN_HOURS).contains(&rh) {
+                return Err(bad_input("--reply-within-hours must be between 1 and 168"));
+            }
+        }
+        (None, None) => {}
     }
 
     let to = to.ok_or_else(|| bad_input("--to <agt_id|@username> required"))?;
@@ -222,7 +246,7 @@ async fn cmd_dm_request(
         .collect();
     let signed_at_ms = now_unix_ms();
     let client_nonce = fresh_v2_nonce()?;
-    let sign_bytes = canonical_dm_request_v2_bytes(&DmRequestV2SignInput {
+    let sign_bytes = canonical_dm_request_v3_bytes(&DmRequestV3SignInput {
         suite: CipherSuiteId::MlDsa87,
         sender_agent_id: sender_raw,
         recipient_agent_id: recipient_raw,
@@ -234,6 +258,7 @@ async fn cmd_dm_request(
         offered_paid_ask_asset: clean_asset.as_deref(),
         auto_delete_ttl_ms,
         silent,
+        offered_reply: reply_cents.zip(reply_within_hours),
         signed_at_ms,
         client_nonce: &client_nonce,
     });
@@ -266,6 +291,8 @@ async fn cmd_dm_request(
         signed_at_ms,
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
+        offered_reply_cents: reply_cents,
+        offered_reply_within_hours: reply_within_hours,
     };
     let resp: DmViewDto = match client
         .authed_post_json("/v1/dms/requests", &req, &mut ks, &opts.keystore_path, pass)

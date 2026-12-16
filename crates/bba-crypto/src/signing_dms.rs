@@ -325,52 +325,8 @@ pub fn canonical_mls_external_commit_with_pay_v2_bytes(
     out
 }
 
-/// Borrowed inputs for `canonical_dm_request_v2_bytes`.
-#[derive(Debug, Clone, Copy)]
-pub struct DmRequestV2SignInput<'a> {
-    pub suite: CipherSuiteId,
-    pub sender_agent_id: u64,
-    pub recipient_agent_id: u64,
-    pub cipher_suite: CipherSuiteId,
-    pub encapsulated_key: &'a [u8],
-    pub ciphertext: &'a [u8],
-    pub device_seals: &'a [SavedDeviceSealSignItem<'a>],
-    pub offered_paid_ask_cents: Option<u64>,
-    pub offered_paid_ask_asset: Option<&'a str>,
-    pub auto_delete_ttl_ms: Option<u64>,
-    pub silent: bool,
-    pub signed_at_ms: u64,
-    pub client_nonce: &'a [u8],
-}
-
-/// Full-field `protocol_version = 2` canonical signing input for cold PQ-HPKE DM requests and
-/// `$0`-gas `paid_ask` offers (`POST /v1/dms/requests`, label `bba-dm-request-v2`).
-#[must_use]
-pub fn canonical_dm_request_v2_bytes(input: &DmRequestV2SignInput<'_>) -> Vec<u8> {
-    let mut out = begin_header("bba-dm-request-v2", 2, input.suite);
-    out.extend_from_slice(&input.sender_agent_id.to_be_bytes());
-    out.extend_from_slice(&input.recipient_agent_id.to_be_bytes());
-    out.extend_from_slice(&(input.cipher_suite as u16).to_be_bytes());
-    push_lp(&mut out, input.encapsulated_key);
-    push_lp(&mut out, input.ciphertext);
-    out.extend_from_slice(&(input.device_seals.len() as u32).to_be_bytes());
-    for seal in input.device_seals {
-        out.extend_from_slice(&seal.device_id.to_be_bytes());
-        out.extend_from_slice(&(seal.cipher_suite as u16).to_be_bytes());
-        push_lp(&mut out, seal.encapsulated_key);
-        push_lp(&mut out, seal.ciphertext);
-    }
-    push_opt_u64(&mut out, input.offered_paid_ask_cents);
-    push_opt_str(&mut out, input.offered_paid_ask_asset);
-    push_opt_u64(&mut out, input.auto_delete_ttl_ms);
-    out.push(u8::from(input.silent));
-    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
-    push_lp(&mut out, input.client_nonce);
-    out
-}
-
 /// Borrowed inputs for `canonical_dm_request_v3_bytes` (`POST /v1/dms/requests`, Design Doc 06
-/// §3.3), superseding `bba-dm-request-v2` with an optional paid-reply offer pair.
+/// §3.3), signing a cold PQ-HPKE DM request and optional `$0`-gas `paid_ask` + paid-reply offer.
 #[derive(Debug, Clone, Copy)]
 pub struct DmRequestV3SignInput<'a> {
     pub suite: CipherSuiteId,

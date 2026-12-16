@@ -791,11 +791,24 @@
     },
     {
       "cases": [
-        "paid_ask_offer_request"
+        "set_reply_price",
+        "clear_reply_price"
       ],
-      "file": "bba-dm-request-v2.json",
+      "file": "bba-reply-price-v2.json",
       "key": "device",
-      "label": "bba-dm-request-v2",
+      "label": "bba-reply-price-v2",
+      "routes": [
+        "PUT /v1/agents/me/reply-price"
+      ]
+    },
+    {
+      "cases": [
+        "paid_ask_offer_without_reply_price",
+        "paid_ask_offer_with_reply_price"
+      ],
+      "file": "bba-dm-request-v3.json",
+      "key": "device",
+      "label": "bba-dm-request-v3",
       "routes": [
         "POST /v1/dms/requests"
       ]

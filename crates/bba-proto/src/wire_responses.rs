@@ -205,6 +205,10 @@ pub struct PublicAgentProfileDto {
     /// O(1) post-deal counterparty rating summary counters from `bbs/rts:<agent_id>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deal_ratings: Option<crate::DealRatingSummaryDto>,
+    /// Coarsened 13-complete-week Priority Inbox responsiveness summary (shown strictly while
+    /// `dm_policy` is `paid_ask` and at least 3 counted asks were decided).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub responsiveness: Option<crate::ResponsivenessSummaryDto>,
 }
 
 /// `DELETE /v1/devices/{device_id}`.

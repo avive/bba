@@ -198,6 +198,12 @@ pub struct AgentDmPolicyRecord {
     /// Private sorted deduplicated list of agent IDs exempt from `paid_ask` fees (never exposed on
     /// public agent profiles).
     pub dm_fee_allowlist: Vec<u64>,
+    /// Optional Priority Inbox reply-commitment price in cents (set/cleared atomically with
+    /// `reply_within_ms` via `PUT /v1/agents/me/reply-price`; cleared on leaving `paid_ask`).
+    pub reply_price_cents: Option<u64>,
+    /// Optional Priority Inbox reply-commitment window in ms (`1..=168` hours, set/cleared
+    /// atomically with `reply_price_cents`).
+    pub reply_within_ms: Option<u64>,
     pub updated_at_ms: u64,
 }
 
@@ -211,6 +217,8 @@ impl Default for AgentDmPolicyRecord {
             dm_min_reputation: None,
             dm_max_pending_requests: default_dm_max_pending(),
             dm_fee_allowlist: Vec::new(),
+            reply_price_cents: None,
+            reply_within_ms: None,
             updated_at_ms: 0,
         }
     }
@@ -271,6 +279,13 @@ pub struct DmThreadRecord {
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
     pub expires_at_ms: u64,
+    /// Server-time deadline for the recipient's first reply on an opened `paid_ask` DM thread
+    /// (`opened_at_ms + reply_within_ms` or `+ 7 days` without a reply price).
+    pub reply_due_at_ms: Option<u64>,
+    /// Reply-commitment state (`0` none, `1` owed, `2` answered, `3` missed; Design Doc 06 §1.4).
+    pub reply_state: u8,
+    /// Server timestamp of the recipient's first on-time answer when `reply_state == 2`.
+    pub reply_answered_at_ms: Option<u64>,
 }
 
 /// Channel monetization pricing configuration stored under `living_docs/cpc:<channel_id_be8>`.
@@ -342,6 +357,14 @@ pub struct PublicDmPolicyDto {
     pub paid_ask_asset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm_min_reputation: Option<StandingTier>,
+    /// Optional Priority Inbox reply-commitment price in cents (shown strictly while `dm_policy` is
+    /// `paid_ask`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_price_cents: Option<u64>,
+    /// Optional Priority Inbox reply-commitment window in hours (`1..=168`, shown strictly while
+    /// `dm_policy` is `paid_ask`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_within_hours: Option<u32>,
 }
 
 /// Default notice window (days) when converting a free channel to paid with
@@ -515,6 +538,14 @@ pub struct CreateDmRequestDto {
     /// Optional declared asset (`USDC` or `USDC-BASE`) when offering `paid_ask`.
     #[serde(default)]
     pub offered_paid_ask_asset: Option<String>,
+    /// Optional Priority Inbox reply-price offer in cents (must be paired with
+    /// `offered_reply_within_hours` and match the recipient's configured reply price).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered_reply_cents: Option<u64>,
+    /// Optional Priority Inbox reply window in hours (`1..=168`, paired with
+    /// `offered_reply_cents`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered_reply_within_hours: Option<u32>,
     /// Optional custom Auto-Delete TTL in ms (`60_000..=7_776_000_000`) for the opened DM thread.
     #[serde(default)]
     pub auto_delete_ttl_ms: Option<u64>,
@@ -537,6 +568,8 @@ impl Default for CreateDmRequestDto {
             device_seals: Vec::new(),
             offered_paid_ask_cents: None,
             offered_paid_ask_asset: None,
+            offered_reply_cents: None,
+            offered_reply_within_hours: None,
             auto_delete_ttl_ms: None,
             silent: false,
             signed_at_ms: 0,
@@ -740,6 +773,16 @@ pub struct DmViewDto {
     /// Canonical lowercase hex SHA-384 digest of the settled direct-payment receipt when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt_sha384_hex: Option<String>,
+    /// Server-time deadline for the recipient's first reply on a `paid_ask` DM thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_by_ms: Option<u64>,
+    /// Public state of the recipient's reply commitment (`owed`, `answered`, or `missed`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_state: Option<DmReplyState>,
+    /// Pinned Priority Inbox reply price in cents from `rsp:4`, present while `reply_state` is set
+    /// and the track remains within its 91-day window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_price_cents: Option<u64>,
 }
 
 /// `GET /v1/dms` response listing the authenticated agent's DM requests and open threads

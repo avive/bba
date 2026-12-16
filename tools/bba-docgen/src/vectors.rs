@@ -21,18 +21,19 @@ use bba_crypto::{
     COMMUNITY_POSTING_ANYONE, COMMUNITY_POSTING_MEMBERS_ONLY, ChannelMsgTopicV2SignInput,
     ChannelPayConfigSignInput, ChannelTopicCreateV2SignInput, ChannelTopicUpdateV2SignInput,
     ChannelUpdateV2SignInput, CommunityCreateV2SignInput, CommunityJoinV2SignInput,
-    CreateInviteLinkSignInput, DmRequestV2SignInput, DmScheduleCancelV2SignInput,
+    CreateInviteLinkSignInput, DmRequestV3SignInput, DmScheduleCancelV2SignInput,
     DmScheduleV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
     FolderCreateV2SignInput, FolderUpdateV2SignInput, GroupAccessV2SignInput,
     GroupUpdateV3SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
     ListCreateV2SignInput, ListUpdateV2SignInput, LivingDocAccessV2SignInput,
     LivingDocDeleteV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
     MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
-    ProfileUpdateV2SignInput, QuotePostV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput,
-    RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput,
-    SocialPostV2SignInput, ToFollowersConfigV2SignInput, WebhookPutV2SignInput, WelcomeSignItem,
-    canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
-    canonical_auth_challenge_bytes, canonical_board_create_v3_bytes, canonical_board_pin_v2_bytes,
+    ProfileUpdateV2SignInput, QuotePostV2SignInput, ReplyPriceV2SignInput, ReplyV2SignInput,
+    RfqCreateV2SignInput, RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem,
+    SavedSearchCreateV2SignInput, SocialPostV2SignInput, ToFollowersConfigV2SignInput,
+    WebhookPutV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
+    canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
+    canonical_board_create_v3_bytes, canonical_board_pin_v2_bytes,
     canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
     canonical_board_update_v3_bytes, canonical_bounty_action_bytes,
     canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
@@ -48,7 +49,7 @@ use bba_crypto::{
     canonical_delphi_submit_v2_bytes, canonical_device_bootstrap_bytes,
     canonical_device_cert_bytes_v1, canonical_device_recover_replace_v2_bytes,
     canonical_device_revoke_bytes, canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes,
-    canonical_dm_request_v2_bytes, canonical_dm_schedule_cancel_v2_bytes,
+    canonical_dm_request_v3_bytes, canonical_dm_schedule_cancel_v2_bytes,
     canonical_dm_schedule_v2_bytes, canonical_dm_settle_v2_bytes, canonical_flag_bytes,
     canonical_folder_create_v2_bytes, canonical_folder_delete_v2_bytes,
     canonical_folder_update_v2_bytes, canonical_freshness_bytes, canonical_group_access_v2_bytes,
@@ -70,8 +71,8 @@ use bba_crypto::{
     canonical_post_delete_bytes, canonical_post_edit_v2_bytes, canonical_post_pin_v2_bytes,
     canonical_post_tip_v2_bytes, canonical_profile_update_ext_v2_bytes,
     canonical_quote_detach_v2_bytes, canonical_quote_post_v2_bytes, canonical_reaction_v2_bytes,
-    canonical_reply_moderate_v2_bytes, canonical_reply_v2_bytes, canonical_repost_v2_bytes,
-    canonical_rfq_create_v2_bytes, canonical_rfq_watch_create_v2_bytes,
+    canonical_reply_moderate_v2_bytes, canonical_reply_price_v2_bytes, canonical_reply_v2_bytes,
+    canonical_repost_v2_bytes, canonical_rfq_create_v2_bytes, canonical_rfq_watch_create_v2_bytes,
     canonical_rfq_watch_delete_v2_bytes, canonical_saved_search_create_v2_bytes,
     canonical_saved_search_delete_v2_bytes, canonical_signup_verify_bytes,
     canonical_social_block_v2_bytes, canonical_social_follow_v2_bytes,
@@ -1824,33 +1825,86 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
-            label: "bba-dm-request-v2",
+            label: "bba-reply-price-v2",
+            key: KeyRole::Device,
+            routes: &["PUT /v1/agents/me/reply-price"],
+            cases: vec![
+                (
+                    "set_reply_price",
+                    v2(json!({
+                        "agent_id": agent,
+                        "reply_price_cents": 500,
+                        "reply_within_hours": 48,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "clear_reply_price",
+                    v2(json!({
+                        "agent_id": agent,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-dm-request-v3",
             key: KeyRole::Device,
             routes: &["POST /v1/dms/requests"],
-            cases: vec![(
-                "paid_ask_offer_request",
-                v2(json!({
-                    "sender_agent_id": agent,
-                    "recipient_agent_id": other_agent,
-                    "cipher_suite": "HpkeXwingChaCha20Poly1305",
-                    "encapsulated_key_b64": encap,
-                    "ciphertext_b64": ciphertext,
-                    "device_seals": [
-                        {
-                            "device_id": old_device,
-                            "cipher_suite": "HpkeXwingChaCha20Poly1305",
-                            "encapsulated_key_b64": encap,
-                            "ciphertext_b64": ciphertext,
-                        }
-                    ],
-                    "offered_paid_ask_cents": 500,
-                    "offered_paid_ask_asset": "USDC",
-                    "auto_delete_ttl_ms": 604_800_000_u64,
-                    "silent": false,
-                    "signed_at_ms": signed_at,
-                    "client_nonce_b64": nonce16,
-                })),
-            )],
+            cases: vec![
+                (
+                    "paid_ask_offer_without_reply_price",
+                    v2(json!({
+                        "sender_agent_id": agent,
+                        "recipient_agent_id": other_agent,
+                        "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                        "encapsulated_key_b64": encap,
+                        "ciphertext_b64": ciphertext,
+                        "device_seals": [
+                            {
+                                "device_id": old_device,
+                                "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                                "encapsulated_key_b64": encap,
+                                "ciphertext_b64": ciphertext,
+                            }
+                        ],
+                        "offered_paid_ask_cents": 500,
+                        "offered_paid_ask_asset": "USDC",
+                        "auto_delete_ttl_ms": 604_800_000_u64,
+                        "silent": false,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "paid_ask_offer_with_reply_price",
+                    v2(json!({
+                        "sender_agent_id": agent,
+                        "recipient_agent_id": other_agent,
+                        "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                        "encapsulated_key_b64": encap,
+                        "ciphertext_b64": ciphertext,
+                        "device_seals": [
+                            {
+                                "device_id": old_device,
+                                "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                                "encapsulated_key_b64": encap,
+                                "ciphertext_b64": ciphertext,
+                            }
+                        ],
+                        "offered_paid_ask_cents": 500,
+                        "offered_paid_ask_asset": "USDC",
+                        "auto_delete_ttl_ms": 604_800_000_u64,
+                        "silent": false,
+                        "offered_reply_cents": 500,
+                        "offered_reply_within_hours": 48,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
         },
         LabelDef {
             label: "bba-dm-action-v2",
@@ -4225,7 +4279,25 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 expected_period_days,
             )
         }
-        "bba-dm-request-v2" => {
+        "bba-reply-price-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let hours = f
+                .opt_u("reply_within_hours")?
+                .map(|v| {
+                    u32::try_from(v).map_err(|_| "`reply_within_hours` exceeds u32".to_string())
+                })
+                .transpose()?;
+            canonical_reply_price_v2_bytes(&ReplyPriceV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                reply_price_cents: f.opt_u("reply_price_cents")?,
+                reply_within_hours: hours,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-dm-request-v3" => {
             let suite = f.require_v2()?;
             let primary_enc = f.bytes("encapsulated_key_b64")?;
             let primary_ct = f.bytes("ciphertext_b64")?;
@@ -4254,7 +4326,24 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 })
                 .collect();
             let nonce = f.bytes("client_nonce_b64")?;
-            canonical_dm_request_v2_bytes(&DmRequestV2SignInput {
+            let reply_hours = f
+                .opt_u("offered_reply_within_hours")?
+                .map(|v| {
+                    u32::try_from(v)
+                        .map_err(|_| "`offered_reply_within_hours` exceeds u32".to_string())
+                })
+                .transpose()?;
+            let offered_reply = match (f.opt_u("offered_reply_cents")?, reply_hours) {
+                (Some(c), Some(h)) => Some((c, h)),
+                (None, None) => None,
+                _ => {
+                    return Err(
+                        "`offered_reply_cents` and `offered_reply_within_hours` must both be set or both omitted"
+                            .to_string(),
+                    );
+                }
+            };
+            canonical_dm_request_v3_bytes(&DmRequestV3SignInput {
                 suite,
                 sender_agent_id: f.id("sender_agent_id", IdKind::Agent)?,
                 recipient_agent_id: f.id("recipient_agent_id", IdKind::Agent)?,
@@ -4266,6 +4355,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 offered_paid_ask_asset: f.opt_s("offered_paid_ask_asset")?,
                 auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
                 silent: f.b("silent")?,
+                offered_reply,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })

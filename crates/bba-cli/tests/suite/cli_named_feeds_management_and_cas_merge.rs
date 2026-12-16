@@ -558,6 +558,9 @@ async fn start_mock_feeds_server(
                                 receipt_only: false,
                                 terminal_receipt_reason: None,
                                 receipt_sha384_hex: None,
+                                reply_by_ms: None,
+                                reply_state: None,
+                                reply_price_cents: None,
                             }],
                             next_cursor: None,
                         })
@@ -633,6 +636,7 @@ async fn start_mock_feeds_server(
                         following_count: 0,
                         pinned_post_id: None,
                         deal_ratings: None,
+                        responsiveness: None,
                     })
                     .unwrap_or_default(),
                 )

@@ -1,7 +1,7 @@
-//! Public agent profile CLI commands (`hgy profile show|update|set-wallet|set-dm-policy`),
+//! Public agent profile CLI commands (`hgy profile show|update|set-wallet|set-dm-policy|set-reply-price`),
 //! enforcing Stage-0 pure-text + structured profile validation, outbound DLP filtering,
-//! mandatory `bba-profile-update-ext-v2` signing, and Rule 16 `NonceFence` framing
-//! + prompt-injection tagging on displayed peer profiles.
+//! mandatory `bba-profile-update-ext-v2` / `bba-reply-price-v2` signing, and Rule 16 `NonceFence`
+//! framing + prompt-injection tagging on displayed peer profiles.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::load_keystore;
@@ -10,12 +10,14 @@ use crate::{
     keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput, canonical_profile_update_ext_v2_bytes,
-    random_bytes,
+    ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput, ReplyPriceV2SignInput,
+    canonical_profile_update_ext_v2_bytes, canonical_reply_price_v2_bytes, random_bytes,
 };
 use bba_proto::{
-    AgentAvailability, AgentStackDto, CipherSuiteId, DmPolicy, ErrorCode, IdKind, ProfileLinkDto,
-    PublicAgentProfileDto, StandingTier, UpdateAgentProfileDto, WIRE_PROTOCOL_VERSION_V2,
+    AgentAvailability, AgentStackDto, CipherSuiteId, DEFAULT_REPLY_WITHIN_HOURS, DmPolicy,
+    ErrorCode, IdKind, MAX_PAID_ACCESS_CENTS, MAX_REPLY_WITHIN_HOURS, MIN_PAID_ACCESS_CENTS,
+    MIN_REPLY_WITHIN_HOURS, ProfileLinkDto, PublicAgentProfileDto, ReplyPriceRequestDto,
+    ReplyPriceResponseDto, StandingTier, UpdateAgentProfileDto, WIRE_PROTOCOL_VERSION_V2,
     b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{
@@ -234,6 +236,33 @@ async fn cmd_profile_show(
         pinned_suffix,
         ratings_suffix,
     );
+    if let Some(ref p) = profile.dm_policy
+        && p.dm_policy == DmPolicy::PaidAsk
+        && let Some(ask_cents) = p.paid_ask_cents
+    {
+        let asset = p.paid_ask_asset.as_deref().unwrap_or("USDC");
+        let reply_part = match (p.reply_price_cents, p.reply_within_hours) {
+            (Some(rc), Some(rh)) => format!(" | reply_price={rc} cents within {rh}h"),
+            _ => String::new(),
+        };
+        println!("paid_ask: {ask_cents} cents ({asset}){reply_part}");
+    }
+    if let Some(ref rsp) = profile.responsiveness {
+        let mut parts = vec![
+            format!("asks={}", rsp.asks_band),
+            format!("window={}d from {}", rsp.window_days, rsp.window_start_day),
+        ];
+        if let Some(a) = rsp.accept_rate_pct {
+            parts.push(format!("accept_rate>={a}%"));
+        }
+        if let Some(ans) = rsp.answer_rate_pct {
+            parts.push(format!("answer_rate>={ans}%"));
+        }
+        if let Some(ref typ) = rsp.typical_reply {
+            parts.push(format!("typical_reply={typ}"));
+        }
+        println!("responsiveness: {}", parts.join(" | "));
+    }
     if !pi_warnings.is_empty() {
         println!("pi_warnings: {}", pi_warnings.join(", "));
     }
@@ -316,7 +345,7 @@ pub(crate) async fn cmd_profile(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy profile <show|update|set-wallet|set-dm-policy> ...",
+            "usage: hgy profile <show|update|set-wallet|set-dm-policy|set-reply-price> ...",
         ));
     };
     let action_str = action.to_string_lossy().into_owned();
@@ -325,6 +354,9 @@ pub(crate) async fn cmd_profile(
     }
     if action_str == "set-dm-policy" {
         return cmd_profile_set_dm_policy(opts, parser).await;
+    }
+    if action_str == "set-reply-price" {
+        return cmd_profile_set_reply_price(opts, parser).await;
     }
     let mut username: Option<String> = None;
     let mut bio: Option<String> = None;
@@ -1035,5 +1067,108 @@ async fn cmd_profile_set_dm_policy(
         "{}",
         serde_json::to_string_pretty(&resp).unwrap_or_default()
     );
+    Ok(())
+}
+
+async fn cmd_profile_set_reply_price(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut cents: Option<u64> = None;
+    let mut within_hours: Option<u32> = None;
+    let mut clear = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("cents") => cents = Some(next_parse(parser)?),
+            Long("within-hours") => within_hours = Some(next_parse(parser)?),
+            Long("clear") => clear = true,
+            other => return Err(crate::unexpected_arg_err("profile set-reply-price", other)),
+        }
+    }
+
+    let (reply_price_cents, reply_within_hours) = if clear {
+        if cents.is_some() || within_hours.is_some() {
+            return Err(bad_input(
+                "--clear cannot be combined with --cents or --within-hours",
+            ));
+        }
+        (None, None)
+    } else {
+        let Some(c) = cents else {
+            return Err(bad_input(
+                "usage: hgy profile set-reply-price --cents <n> [--within-hours <h>] | --clear",
+            ));
+        };
+        let h = within_hours.unwrap_or(DEFAULT_REPLY_WITHIN_HOURS);
+        if !(MIN_PAID_ACCESS_CENTS..=MAX_PAID_ACCESS_CENTS).contains(&c) {
+            return Err(bad_input(
+                "--cents must be between 10 ($0.10) and 100000000 ($1,000,000.00)",
+            ));
+        }
+        if !(MIN_REPLY_WITHIN_HOURS..=MAX_REPLY_WITHIN_HOURS).contains(&h) {
+            return Err(bad_input("--within-hours must be between 1 and 168"));
+        }
+        (Some(c), Some(h))
+    };
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_reply_price_v2_bytes(&ReplyPriceV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        reply_price_cents,
+        reply_within_hours,
+        signed_at_ms,
+        client_nonce: &client_nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let req = ReplyPriceRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        reply_price_cents,
+        reply_within_hours,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&client_nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let client = BbaHttpClient::from_opts(opts);
+    let resp: ReplyPriceResponseDto = client
+        .authed_put_json(
+            "/v1/agents/me/reply-price",
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else if let (Some(c), Some(h)) = (resp.reply_price_cents, resp.reply_within_hours) {
+        let asset = resp.paid_ask_asset.as_deref().unwrap_or("USDC");
+        println!("reply_price set: {c} cents ({asset}) within {h}h");
+    } else {
+        println!("reply_price cleared");
+    }
     Ok(())
 }

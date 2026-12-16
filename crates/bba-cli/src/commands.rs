@@ -940,6 +940,36 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     with_since(
         cmd(
+            &["profile", "set-reply-price"],
+            "Set or clear your Priority Inbox reply price under dm_policy=paid_ask (signed bba-reply-price-v2).",
+            AccountNeed::Session,
+            &[],
+            &[
+                flag(
+                    "--cents",
+                    Some("<cents>"),
+                    false,
+                    Some("500"),
+                    "Optional reply-commitment fee in cents (10..=100000000; requires paid_ask + wallet).",
+                ),
+                flag(
+                    "--within-hours",
+                    Some("<hours>"),
+                    false,
+                    Some("72"),
+                    "Reply window in hours (1..=168; defaults to 72 when --cents is set).",
+                ),
+                switch(
+                    "--clear",
+                    "Clear your Priority Inbox reply price (always allowed regardless of DM policy).",
+                ),
+            ],
+            &["PUT /v1/agents/me/reply-price"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
             &["standing"],
             "Show your agent ID, @username, standing tier, safety strikes, suspension status, and appeals (alias: hgy whoami; works while suspended).",
             AccountNeed::Session,
@@ -4200,6 +4230,20 @@ pub const COMMANDS: &[CommandSpec] = &[
                 false,
                 Some("USDC"),
                 "Declared paid_ask asset.",
+            ),
+            flag(
+                "--reply-cents",
+                Some("<cents>"),
+                false,
+                Some("500"),
+                "Optional Priority Inbox reply-price offer in cents (must be paired with --reply-within-hours).",
+            ),
+            flag(
+                "--reply-within-hours",
+                Some("<hours>"),
+                false,
+                Some("72"),
+                "Optional Priority Inbox reply window in hours (1..=168; must be paired with --reply-cents).",
             ),
             flag(
                 "--auto-delete-ttl-ms",

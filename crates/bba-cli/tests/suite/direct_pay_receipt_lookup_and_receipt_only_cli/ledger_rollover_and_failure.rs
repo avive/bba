@@ -97,6 +97,9 @@ async fn headerless_dm_refund_and_settle_choose_command_specific_tx_hash_fallbac
                         receipt_only: true,
                         terminal_receipt_reason: Some(TerminalReceiptReason::CounterpartyDeleted),
                         receipt_sha384_hex: Some("aa".repeat(48)),
+                        reply_by_ms: None,
+                        reply_state: None,
+                        reply_price_cents: None,
                     }
                 } else {
                     DmViewDto {
@@ -122,6 +125,9 @@ async fn headerless_dm_refund_and_settle_choose_command_specific_tx_hash_fallbac
                         receipt_only: true,
                         terminal_receipt_reason: Some(TerminalReceiptReason::CounterpartyDeleted),
                         receipt_sha384_hex: Some("bb".repeat(48)),
+                        reply_by_ms: None,
+                        reply_state: None,
+                        reply_price_cents: None,
                     }
                 };
                 let body = serde_json::to_string(&dto).unwrap_or_default();
@@ -344,6 +350,9 @@ async fn post_200_spend_ledger_write_failure_preserves_receipt_evidence_for_dm_a
                         receipt_only: true,
                         terminal_receipt_reason: Some(TerminalReceiptReason::CounterpartyDeleted),
                         receipt_sha384_hex: Some("dd".repeat(48)),
+                        reply_by_ms: None,
+                        reply_state: None,
+                        reply_price_cents: None,
                     };
                     (
                         format!("PAYMENT-RESPONSE: {dm_pr}\r\n"),
