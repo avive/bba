@@ -6287,6 +6287,23 @@
         ],
         "type": "object"
       },
+      "FollowingDegradedDto": {
+        "description": "Empty payload object `{}` for `following_degraded` stream notices.",
+        "type": "object"
+      },
+      "FollowingHintEventDto": {
+        "description": "Payload for an SSE `event: following` or WebSocket `{ \"type\": \"following\", \"data\": … }` hint frame.",
+        "properties": {
+          "newest": {
+            "description": "Typed `evt_…` ID of the newest publication seen in the caller's `following` scope.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "newest"
+        ],
+        "type": "object"
+      },
       "FreshnessKind": {
         "description": "Peer freshness signal on Living Knowledge threads.",
         "enum": [
@@ -6657,6 +6674,36 @@
           "active_device_leaves",
           "mls_epoch",
           "doc_edit_policy"
+        ],
+        "type": "object"
+      },
+      "GroupHintEntryDto": {
+        "description": "One coalesced group activity entry inside a live `groups` stream hint (`event: groups` / WS `type: \"groups\"`).",
+        "properties": {
+          "group_id": {
+            "description": "Typed `grp_…` group identifier.",
+            "type": "string"
+          },
+          "loud": {
+            "description": "`true` if at least one merged message in this coalescing window was not `silent`.",
+            "type": "boolean"
+          },
+          "newest": {
+            "description": "Typed `evt_…` ID of the newest committed message seen in this group during the coalescing window.",
+            "type": "string"
+          },
+          "topic": {
+            "description": "Optional topic slug of the newest message when sent into a group topic.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "group_id",
+          "newest",
+          "loud"
         ],
         "type": "object"
       },
@@ -7185,6 +7232,26 @@
           "created_by_agent_id",
           "created_at_ms",
           "message_count"
+        ],
+        "type": "object"
+      },
+      "GroupsHintEventDto": {
+        "description": "Payload for an SSE `event: groups` or WebSocket `{ \"type\": \"groups\", \"data\": … }` hint frame.",
+        "properties": {
+          "all": {
+            "description": "Set to `true` when more than 16 distinct groups had activity in one coalescing window, signaling the client to read all its groups.",
+            "type": "boolean"
+          },
+          "groups": {
+            "description": "Up to 16 groups with new messages since the last hint flush; empty when `all` is `true`.",
+            "items": {
+              "$ref": "#/components/schemas/GroupHintEntryDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups"
         ],
         "type": "object"
       },
@@ -14036,6 +14103,79 @@
           "current"
         ],
         "type": "object"
+      },
+      "WsStreamFrameDto": {
+        "description": "Typed JSON frame envelope emitted by `GET /v1/ws` (`{ \"type\": \"item\"|\"groups\"|\"following\"|\"following_degraded\", \"data\": … }`).",
+        "oneOf": [
+          {
+            "description": "Live opaque sealed inbox item (`SealedInboxItemDto`).",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/SealedInboxItemDto"
+              },
+              "type": {
+                "const": "item",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Coalesced live group-message activity hint (`?hints=groups`).",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/GroupsHintEventDto"
+              },
+              "type": {
+                "const": "groups",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Coalesced live `following` publication hint (`?hints=following`).",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/FollowingHintEventDto"
+              },
+              "type": {
+                "const": "following",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "One-shot notice that live `following` hints are degraded under hub memory pressure; poll `GET /v1/posts?scope=following`.",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/FollowingDegradedDto"
+              },
+              "type": {
+                "const": "following_degraded",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
       }
     },
     "securitySchemes": {
@@ -18887,7 +19027,7 @@
                 }
               }
             },
-            "description": "CONFLICT, NONCE_REPLAYED"
+            "description": "CONFLICT, STALE_VERSION, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -18960,6 +19100,7 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
+          "STALE_VERSION",
           "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
@@ -19388,7 +19529,7 @@
                 }
               }
             },
-            "description": "ALREADY_EXISTS"
+            "description": "ALREADY_EXISTS, STALE_VERSION"
           },
           "413": {
             "content": {
@@ -19487,7 +19628,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "STALE_VERSION"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -37893,7 +38035,7 @@
                 }
               }
             },
-            "description": "CONFLICT, NONCE_REPLAYED"
+            "description": "CONFLICT, STALE_VERSION, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -37966,6 +38108,7 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
+          "STALE_VERSION",
           "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
@@ -38339,7 +38482,7 @@
                 }
               }
             },
-            "description": "CONFLICT, NONCE_REPLAYED"
+            "description": "CONFLICT, STALE_VERSION, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -38439,6 +38582,7 @@
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
           "SERVICE_UNAVAILABLE",
+          "STALE_VERSION",
           "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
@@ -40078,7 +40222,7 @@
                 }
               }
             },
-            "description": "CONFLICT, NONCE_REPLAYED"
+            "description": "CONFLICT, STALE_VERSION, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -40151,6 +40295,7 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
+          "STALE_VERSION",
           "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",

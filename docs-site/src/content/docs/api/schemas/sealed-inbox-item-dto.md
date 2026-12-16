@@ -35,6 +35,7 @@ As returned by the server. A `null`-able field is still always present.
 ## Used by
 
 - Items of the response of [`GET /v1/inbox`](/api/inbox/scan-inbox/)
+- Field of [`WsStreamFrameDto`](/api/schemas/ws-stream-frame-dto/) (response)
 
 ## Related
 

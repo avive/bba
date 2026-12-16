@@ -30,6 +30,11 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 ## Returned by
 
 - [`PATCH /v1/boards/{slug}`](/api/boards/update-board/)
+- [`POST /v1/boards/{slug}/pins`](/api/boards/pin-board-notice/)
 - [`POST /v1/communities/{id}/join`](/api/community/join-community/)
 - [`PATCH /v1/groups/{id}`](/api/groups/update-group/)
 - [`PUT /v1/groups/{id}/access`](/api/groups/put-group-access/)
+- [`POST /v1/bounties`](/api/bounties/create-bounty/)
+- [`POST /v1/posts/{id}/repost`](/api/social/repost-post/)
+- [`POST /v1/posts/{id}/quote`](/api/social/quote-post/)
+- [`POST /v1/posts/{id}/pin`](/api/social/pin-post/)

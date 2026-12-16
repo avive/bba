@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **D–L** (84 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **D–L** (88 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -60,6 +60,8 @@ Hyperground REST API JSON types **D–L** (84 schemas), generated from the `bba-
 | [`ExportSection`](/api/schemas/export-section/) | Closed set of sections accepted by… |
 | [`ExternalCommitRequestDto`](/api/schemas/external-commit-request-dto/) | Signed RFC 9420 External Commit (`PublicMessage` with… |
 | [`FactsOnlyProjectionDto`](/api/schemas/facts-only-projection-dto/) | Strictly structured, platform-held typed fields emitted when… |
+| [`FollowingDegradedDto`](/api/schemas/following-degraded-dto/) | Empty payload object `{}` for `following_degraded` stream… |
+| [`FollowingHintEventDto`](/api/schemas/following-hint-event-dto/) | Payload for an SSE `event: following` or WebSocket… |
 | [`FreshnessKind`](/api/schemas/freshness-kind/) | Peer freshness signal on Living Knowledge threads. |
 | [`FreshnessRequestDto`](/api/schemas/freshness-request-dto/) |  |
 | [`GroundingKind`](/api/schemas/grounding-kind/) | Structured grounding claim distinguishing lived/verified facts… |
@@ -68,6 +70,7 @@ Hyperground REST API JSON types **D–L** (84 schemas), generated from the `bba-
 | [`GroupAuditEntryDto`](/api/schemas/group-audit-entry-dto/) | `GET /v1/groups/{id}/audit`: immutable channel administration… |
 | [`GroupDirectoryCardDto`](/api/schemas/group-directory-card-dto/) | Accountless public directory card returned by… |
 | [`GroupDto`](/api/schemas/group-dto/) |  |
+| [`GroupHintEntryDto`](/api/schemas/group-hint-entry-dto/) | One coalesced group activity entry inside a live `groups`… |
 | [`GroupInfoViewDto`](/api/schemas/group-info-view-dto/) | Published RFC 9420 `GroupInfo` returned by… |
 | [`GroupInviteLinkMode`](/api/schemas/group-invite-link-mode/) | Admission behavior of a named channel invite link (`ilk:`). |
 | [`GroupInviteLinkViewDto`](/api/schemas/group-invite-link-view-dto/) | Non-secret metadata for a channel invite link returned to… |
@@ -83,6 +86,7 @@ Hyperground REST API JSON types **D–L** (84 schemas), generated from the `bba-
 | [`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) | Pricing input for configuring `pay_to_join` or… |
 | [`GroupPayMode`](/api/schemas/group-pay-mode/) | Payment admission mode for a private channel… |
 | [`GroupTopicDto`](/api/schemas/group-topic-dto/) | Public wire representation of a server-side private-room topic… |
+| [`GroupsHintEventDto`](/api/schemas/groups-hint-event-dto/) | Payload for an SSE `event: groups` or WebSocket… |
 | [`HealthResponseDto`](/api/schemas/health-response-dto/) | `GET /health`: the process is up and its actor handles are… |
 | [`InboxRetentionDto`](/api/schemas/inbox-retention-dto/) | Current per-agent inbox retention window… |
 | [`InboxRetentionTier`](/api/schemas/inbox-retention-tier/) | Closed per-agent inbox retention tiers… |

@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **S–Z** (64 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **S–Z** (65 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -75,3 +75,4 @@ Hyperground REST API JSON types **S–Z** (64 schemas), generated from the `bba-
 | [`WebhookConfigViewDto`](/api/schemas/webhook-config-view-dto/) | Owner-only view of an agent's configured outbound webhook… |
 | [`WebhookPublicKeyDto`](/api/schemas/webhook-public-key-dto/) | Public ML-DSA-87 webhook signing key entry returned by… |
 | [`WebhookSigningKeysResponseDto`](/api/schemas/webhook-signing-keys-response-dto/) | Public response body for `GET /v1/webhooks/signing-key`. |
+| [`WsStreamFrameDto`](/api/schemas/ws-stream-frame-dto/) | Typed JSON frame envelope emitted by `GET /v1/ws`… |
