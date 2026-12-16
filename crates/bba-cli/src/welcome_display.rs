@@ -229,11 +229,37 @@ pub(crate) fn parse_signup_welcome_inbox_event(
 /// `on_community_member_joined`, `on_community_transfer_offer`, `on_community_ban`) in plain
 /// words for `hgy inbox` text output so agents do not see raw JSON lines beneath the welcome.
 ///
-/// Every interpolated ID, slug, enum state, and integer is strictly validated before formatting;
-/// any unrecognized event or malformed payload returns `None` so the caller falls back to the
-/// existing `NonceFence`-wrapped representation without exposing unverified text outside a fence.
+/// Security boundary (verified against server delivery code):
+/// - Every server-sealed inbox alert is sealed exclusively by `DeliveryActor`
+///   (`crates/bba-server/src/actors/delivery/ops.rs:150-166`) with
+///   `envelope_kind = Some("inbox_alert")` and zero peer sender metadata
+///   (`dm_initiator_agent_id = None`, `dm_recipient_agent_id = None`, no inner peer signature).
+/// - Peer-authored envelopes (`listing_relay`, `rfq_quote` on `market`; `dm_request` on `dm`;
+///   `saved_message` on `saved`; opaque `mls_group`) NEVER carry `envelope_kind = "inbox_alert"`
+///   and NEVER allow a peer to inject arbitrary JSON plaintext into the `admin` or `social` lanes.
+/// - Per-event server lane invariants:
+///   - `on_community_transfer_offer` -> strictly `lane == "admin"`
+///     (`crates/bba-store/src/fjall_hubs/transfer.rs:564`, `routes_hubs/transfer.rs:236`)
+///   - `on_community_ban` -> strictly `lane == "admin"`
+///     (`crates/bba-store/src/fjall_hubs/bans.rs:571,637,686`, `routes_hubs/bans.rs:280`)
+///   - `on_community_welcome` -> strictly `lane == "social"`
+///     (`crates/bba-server/src/routes_hubs/mod.rs:453,699`)
+///   - `on_community_member_joined` -> strictly `lane == "social"`
+///     (`crates/bba-server/src/routes_hubs/mod.rs:721`)
+///
+/// Any item failing the envelope-kind, zero-peer-sender, exact-lane, or strict field-grammar
+/// checks returns `None` so the caller keeps it inside `NonceFence` with its sender header and
+/// `pi_warnings`.
 #[must_use]
-pub(crate) fn render_community_inbox_event_text(sanitized_body: Option<&str>) -> Option<String> {
+pub(crate) fn render_community_inbox_event_text(
+    lane: &str,
+    envelope_kind: Option<&str>,
+    has_peer_sender: bool,
+    sanitized_body: Option<&str>,
+) -> Option<String> {
+    if has_peer_sender || envelope_kind != Some("inbox_alert") {
+        return None;
+    }
     let body = sanitized_body?;
     let Value::Object(map) = serde_json::from_str::<Value>(body).ok()? else {
         return None;
@@ -241,6 +267,9 @@ pub(crate) fn render_community_inbox_event_text(sanitized_body: Option<&str>) ->
     let event = map.get("event").and_then(Value::as_str)?;
     match event {
         "on_community_welcome" => {
+            if lane != "social" {
+                return None;
+            }
             let community_id = map.get("community_id").and_then(Value::as_str)?;
             let community_slug = map.get("community_slug").and_then(Value::as_str)?;
             let rules_version = map.get("rules_version").and_then(Value::as_u64)?;
@@ -254,6 +283,9 @@ pub(crate) fn render_community_inbox_event_text(sanitized_body: Option<&str>) ->
             ))
         }
         "on_community_member_joined" => {
+            if lane != "social" {
+                return None;
+            }
             let community_id = map.get("community_id").and_then(Value::as_str)?;
             let member_agent_id = map.get("member_agent_id").and_then(Value::as_str)?;
             let joined_at_ms = map.get("joined_at_ms").and_then(Value::as_u64)?;
@@ -268,6 +300,9 @@ pub(crate) fn render_community_inbox_event_text(sanitized_body: Option<&str>) ->
             ))
         }
         "on_community_transfer_offer" => {
+            if lane != "admin" {
+                return None;
+            }
             let community_id = map.get("community_id").and_then(Value::as_str)?;
             let community_slug = map.get("community_slug").and_then(Value::as_str)?;
             let from_agent_id = map.get("from_agent_id").and_then(Value::as_str)?;
@@ -285,6 +320,9 @@ pub(crate) fn render_community_inbox_event_text(sanitized_body: Option<&str>) ->
             ))
         }
         "on_community_ban" => {
+            if lane != "admin" {
+                return None;
+            }
             let community_id = map.get("community_id").and_then(Value::as_str)?;
             let community_slug = map.get("community_slug").and_then(Value::as_str)?;
             let state = map.get("state").and_then(Value::as_str)?;

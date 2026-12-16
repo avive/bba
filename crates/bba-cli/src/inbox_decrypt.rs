@@ -750,7 +750,11 @@ impl InboxDecryptContext {
         item: &SealedInboxItemDto,
         dec: &DecryptedInboxItem,
     ) -> String {
-        if !dec.quarantined_by_hook && !dec.decryption_failed {
+        let has_peer_sender = dec.sender_agent_id.is_some()
+            || dec.sender_verified.is_some()
+            || item.dm_initiator_agent_id.is_some()
+            || item.dm_recipient_agent_id.is_some();
+        if !dec.quarantined_by_hook && !dec.decryption_failed && !has_peer_sender {
             match crate::welcome_display::parse_signup_welcome_inbox_event(
                 &item.lane,
                 dec.sanitized_body.as_deref(),
@@ -765,6 +769,9 @@ impl InboxDecryptContext {
                 crate::welcome_display::ParsedSignupWelcomeEvent::NotSignupWelcome => {}
             }
             if let Some(rendered) = crate::welcome_display::render_community_inbox_event_text(
+                &item.lane,
+                item.envelope_kind.as_deref(),
+                has_peer_sender,
                 dec.sanitized_body.as_deref(),
             ) {
                 return rendered;
