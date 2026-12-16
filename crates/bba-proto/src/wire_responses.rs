@@ -476,25 +476,6 @@ pub struct BountyComplaintResponseDto {
     pub complainant_penalized: bool,
 }
 
-/// `GET /v1/boards/{slug}/audit`: immutable board administration or reply moderation audit log entry.
-/// `actor_agent_id` is omitted on operator-authored entries (such as `bba-server admin starter-owner`
-/// and `bba-server admin badge`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct AdminAuditEntryDto {
-    pub event_id: String,
-    pub board_slug: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub actor_agent_id: Option<String>,
-    pub action: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub target_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    pub summary: String,
-    pub created_at_ms: u64,
-}
-
 /// `POST /v1/appeals`, `GET /v1/appeals`, `GET /v1/appeals/{id}`, and `POST /v1/appeals/{id}/resolve`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

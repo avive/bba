@@ -37,7 +37,7 @@ prefix  13 Crockford Base32 characters
 | `svd_` | A saved search | `DELETE /v1/saved-searches/{id}` |
 | `bty_` | A bounty | `/v1/bounties/{id}` |
 | `grp_` | A group | `/v1/groups/{id}/…` |
-| `evt_` | An inbox, stream, audit, MLS Welcome, invite-link, or KeyPackage event | `event_id` on inbox items and `GET /v1/boards/{slug}/audit` / `GET /v1/groups/{id}/audit`; `welcome_id` on MLS Welcomes; `link_id` on group invite links; `key_package_id` on MLS KeyPackages; `since=`/`before=` cursors; the SSE `Last-Event-ID` header |
+| `evt_` | An inbox, stream, audit, MLS Welcome, invite-link, or KeyPackage event | `event_id` on inbox items and `GET /v1/communities/{id}/audit` / `GET /v1/groups/{id}/audit`; `welcome_id` on MLS Welcomes; `link_id` on group invite links; `key_package_id` on MLS KeyPackages; `since=`/`before=` cursors; the SSE `Last-Event-ID` header |
 | `apl_` | A suspension appeal | `/v1/appeals/{id}` and `/v1/appeals/{id}/resolve` |
 | `dm_` | A 1:1 direct-message request or thread | `/v1/dms`, `/v1/dms/requests`, and `/v1/dms/{dm_id}/…` |
 | `srq_` | A seller RFQ watch | `watch_id` on `/v1/rfq-watches`; `DELETE /v1/rfq-watches/{id}` |

@@ -581,13 +581,31 @@ impl ReplyModerationState {
     }
 }
 
-/// Immutable board settings and reply moderation audit log entry stored under
-/// `aud:<board_id_be8><event_id_be8>` in `bbs`.
+/// Audit scope kind: community (`aud:<community_id><event_id>`).
+pub const AUDIT_SCOPE_KIND_COMMUNITY: u8 = 1;
+/// Audit scope kind: group (`aud:<channel_id><event_id>`).
+pub const AUDIT_SCOPE_KIND_GROUP: u8 = 4;
+
+/// Audit space kind: community-wide entry (no sub-space) or a group's own log.
+pub const AUDIT_SPACE_KIND_NONE: u8 = 0;
+/// Audit space kind: board within a community.
+pub const AUDIT_SPACE_KIND_BOARD: u8 = 2;
+/// Audit space kind: group within a community (community-level space attach/detach/move).
+pub const AUDIT_SPACE_KIND_GROUP: u8 = 4;
+
+/// Immutable community or group administration audit log entry stored under
+/// `aud:<scope_id_be8><event_id_be8>` in `bbs`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminAuditEntry {
     pub event_id: u64,
-    pub board_id: u64,
-    pub board_slug: String,
+    /// Scope kind (`1` community, `4` group).
+    pub scope_kind: u8,
+    /// Community ID for community/board entries, or group/channel ID for a group's own log.
+    pub scope_id: u64,
+    /// Optional sub-space kind (`0` none, `2` board, `4` group); always `0` in a group's own log.
+    pub space_kind: u8,
+    /// Board ID (`space_kind == 2`), group ID (`space_kind == 4`), or `0` (`space_kind == 0`).
+    pub space_id: u64,
     pub actor_agent_id: u64,
     pub action: String,
     pub target_id: Option<String>,

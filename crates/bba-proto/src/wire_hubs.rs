@@ -235,6 +235,10 @@ pub struct CommunityDto {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CommunitySpaceDto {
     /// `"board"` or `"group"`.
+    #[cfg_attr(
+        feature = "json-schema",
+        schemars(schema_with = "schema_audit_space_kind")
+    )]
     pub kind: String,
     /// Typed ID (`brd_...` or `grp_...`).
     pub id: String,
@@ -347,6 +351,10 @@ pub struct CommunitySpaceRequestDto {
     /// `"attach"`, `"detach"`, or `"move"`.
     pub action: String,
     /// `"board"` or `"group"`.
+    #[cfg_attr(
+        feature = "json-schema",
+        schemars(schema_with = "schema_audit_space_kind")
+    )]
     pub kind: String,
     /// Typed ID (`brd_...` or `grp_...`).
     pub space_id: String,
@@ -665,6 +673,38 @@ pub struct AdministeredSpaceDto {
     pub boards: Vec<AdministeredBoardSummaryDto>,
 }
 
+#[cfg(feature = "json-schema")]
+fn schema_community_ban_action(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "string",
+        "enum": ["ban", "timeout", "unban"],
+    })
+}
+
+#[cfg(feature = "json-schema")]
+fn schema_community_ban_state(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "string",
+        "enum": ["banned", "timed_out", "none"],
+    })
+}
+
+#[cfg(feature = "json-schema")]
+fn schema_community_active_ban_state(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "string",
+        "enum": ["banned", "timed_out"],
+    })
+}
+
+#[cfg(feature = "json-schema")]
+fn schema_audit_space_kind(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "string",
+        "enum": ["board", "group"],
+    })
+}
+
 /// `POST /v1/communities/{id}/bans` request payload (`bba-community-ban-v2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -675,6 +715,10 @@ pub struct CommunityBanRequestDto {
     pub signature_suite: CipherSuiteId,
     pub target_agent_id: String,
     /// `"ban"`, `"timeout"`, or `"unban"`.
+    #[cfg_attr(
+        feature = "json-schema",
+        schemars(schema_with = "schema_community_ban_action")
+    )]
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
@@ -692,6 +736,10 @@ pub struct CommunityBanStateDto {
     pub community_id: String,
     pub target_agent_id: String,
     /// `"banned"`, `"timed_out"`, or `"none"`.
+    #[cfg_attr(
+        feature = "json-schema",
+        schemars(schema_with = "schema_community_ban_state")
+    )]
     pub state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until_ms: Option<u64>,
@@ -708,6 +756,10 @@ pub struct CommunityBanDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
     /// `"banned"` or `"timed_out"`.
+    #[cfg_attr(
+        feature = "json-schema",
+        schemars(schema_with = "schema_community_active_ban_state")
+    )]
     pub state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until_ms: Option<u64>,
@@ -773,6 +825,10 @@ pub struct GroupRemovalsPageDto {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AuditSpaceRefDto {
     /// `"board"` or `"group"`.
+    #[cfg_attr(
+        feature = "json-schema",
+        schemars(schema_with = "schema_audit_space_kind")
+    )]
     pub kind: String,
     /// Typed ID (`brd_...` or `grp_...`).
     pub id: String,
@@ -781,6 +837,8 @@ pub struct AuditSpaceRefDto {
 }
 
 /// One audit entry returned by `GET /v1/communities/{id}/audit`.
+/// `actor_agent_id` is omitted on operator-authored entries (such as
+/// `bba-server admin starter-owner` and `bba-server admin badge`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CommunityAuditEntryDto {
@@ -788,7 +846,8 @@ pub struct CommunityAuditEntryDto {
     pub community_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<AuditSpaceRefDto>,
-    pub actor_agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_agent_id: Option<String>,
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_id: Option<String>,
@@ -806,6 +865,18 @@ pub struct CommunityAuditPageDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
     pub has_more: bool,
+}
+
+/// `GET /v1/communities/{id}/audit` query parameters.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CommunityAuditQuery {
+    /// Optional space filter: a board (`b/<slug>` or `brd_...`) or attached group (`grp_...`).
+    pub space: Option<String>,
+    /// Optional `evt_...` cursor returning audit entries strictly older than this event ID.
+    pub before: Option<String>,
+    /// Maximum entries per page: default 50, clamped to 1–100.
+    pub limit: Option<usize>,
 }
 
 /// `POST /v1/groups/{id}/admin-rights` request payload (`bba-group-admin-rights-v2`).

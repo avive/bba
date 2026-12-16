@@ -316,6 +316,7 @@ pub(crate) async fn cmd_community(
         Some("timeout") => crate::cmd_community_bans::cmd_community_timeout(opts, parser).await,
         Some("unban") => crate::cmd_community_bans::cmd_community_unban(opts, parser).await,
         Some("bans") => crate::cmd_community_bans::cmd_community_bans(opts, parser).await,
+        Some("audit") => crate::cmd_community_audit::cmd_community_audit(opts, parser).await,
         Some("members") => cmd_community_members(opts, parser).await,
         Some("join") => cmd_community_join_or_leave(opts, parser, true).await,
         Some("leave") => cmd_community_join_or_leave(opts, parser, false).await,
@@ -345,7 +346,7 @@ pub(crate) async fn cmd_community(
         }
         Some("memberships") => crate::cmd_access_pay::cmd_community_memberships(opts, parser).await,
         other => Err(bad_input(format!(
-            "unknown community subcommand `{}` (use: create|show|insights|update|space|transfer|badge|ban|timeout|unban|bans|members|join|leave|price|pay|membership|memberships)",
+            "unknown community subcommand `{}` (use: create|show|insights|update|space|transfer|badge|ban|timeout|unban|bans|audit|members|join|leave|price|pay|membership|memberships)",
             other.unwrap_or("<missing>")
         ))),
     }

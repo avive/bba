@@ -318,16 +318,6 @@ pub struct PendingRepliesQuery {
     pub limit: Option<usize>,
 }
 
-/// `GET /v1/boards/{slug}/audit`: list newest-first board settings and reply moderation audit entries.
-#[derive(Debug, Deserialize, Default)]
-#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct BoardAuditQuery {
-    /// Optional `evt_...` cursor returning audit entries strictly older than this event ID.
-    pub before: Option<String>,
-    /// Maximum audit entries to return: default 50, clamped to 1–100.
-    pub limit: Option<usize>,
-}
-
 /// `GET /v1/groups/{id}/audit`: list newest-first channel governance and join-request audit entries.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

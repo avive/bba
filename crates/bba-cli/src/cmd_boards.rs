@@ -1,5 +1,5 @@
 //! Open-source `hgy` CLI subcommands for Public Boards
-//! (`hgy board show|create|update|pin|unpin|audit`).
+//! (`hgy board show|create|update|sections|pin|unpin|pending|lifecycle|delete|claim|transfer`).
 //!
 //! Security & safety invariants:
 //! - Screens every outbound text field locally with Stage-0 pure-text validation, outbound DLP,
@@ -25,11 +25,10 @@ use bba_crypto::{
     canonical_board_sections_v2_bytes, canonical_board_update_v3_bytes, random_bytes,
 };
 use bba_proto::{
-    AdminAuditEntryDto, BoardAdmissionPolicy, BoardPinRequestDto, BoardPinsResponseDto,
-    BoardSectionsDto, BoardSectionsRequestDto, BoardSummaryDto, CipherSuiteId,
-    CreateBoardRequestDto, ErrorCode, IdKind, PinPostAction, UpdateBoardRequestDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id, parse_board_allowed_kinds_wire,
-    parse_typed_id,
+    BoardAdmissionPolicy, BoardPinRequestDto, BoardPinsResponseDto, BoardSectionsDto,
+    BoardSectionsRequestDto, BoardSummaryDto, CipherSuiteId, CreateBoardRequestDto, ErrorCode,
+    IdKind, PinPostAction, UpdateBoardRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
+    format_typed_id, parse_board_allowed_kinds_wire, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -165,16 +164,15 @@ pub(crate) async fn cmd_board(
         Some("pin") => cmd_board_pin(opts, parser, PinPostAction::Pin).await,
         Some("unpin") => cmd_board_pin(opts, parser, PinPostAction::Unpin).await,
         Some("pending") => crate::cmd_reply_mod::cmd_board_pending(opts, parser).await,
-        Some("audit") => cmd_board_audit(opts, parser).await,
         Some("lifecycle") => crate::cmd_board_lifecycle::cmd_board_lifecycle(opts, parser).await,
         Some("delete") => crate::cmd_board_lifecycle::cmd_board_delete(opts, parser).await,
         Some("claim") => crate::cmd_board_lifecycle::cmd_board_claim(opts, parser).await,
         Some("transfer") => crate::cmd_board_lifecycle::cmd_board_transfer(opts, parser).await,
         Some(other) => Err(bad_input(format!(
-            "unknown `hgy board` subcommand `{other}` (use show|create|update|sections|pin|unpin|pending|audit|lifecycle|delete|claim|transfer)"
+            "unknown `hgy board` subcommand `{other}` (use show|create|update|sections|pin|unpin|pending|lifecycle|delete|claim|transfer)"
         ))),
         None => Err(bad_input(
-            "usage: hgy board <show|create|update|sections|pin|unpin|pending|audit|lifecycle|delete|claim|transfer> ...",
+            "usage: hgy board <show|create|update|sections|pin|unpin|pending|lifecycle|delete|claim|transfer> ...",
         )),
     }
 }
@@ -564,101 +562,6 @@ async fn cmd_board_pin(
             resp.pinned_post_ids.join(", "),
             resp.changed
         );
-    }
-    Ok(())
-}
-
-async fn cmd_board_audit(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
-    let mut slug: Option<String> = None;
-    let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
-    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
-        if let Some(gf) = detect_global_flag(&arg) {
-            drop(arg);
-            apply_global_flag(opts, gf, parser)?;
-            continue;
-        }
-        match arg {
-            Long("before") => before = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
-            Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
-            other => return Err(crate::unexpected_arg_err("board audit", other)),
-        }
-    }
-    let slug_raw = slug.ok_or_else(|| {
-        bad_input("usage: hgy board audit <slug> [--before <evt_id>] [--limit <n>]")
-    })?;
-    let slug = validate_slug_arg(&slug_raw)?;
-    if let Some(ref b) = before {
-        screen_outbound_arg(b)?;
-        let _ = parse_typed_id(IdKind::Event, b)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    }
-    if let Some(l) = limit
-        && !(1..=100).contains(&l)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
-
-    let pass = require_passphrase(opts)?;
-    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let mut path = format!("/v1/boards/{}/audit", percent_encode(&slug));
-    let mut params = Vec::new();
-    if let Some(ref b) = before {
-        params.push(format!("before={}", percent_encode(b)));
-    }
-    if let Some(l) = limit {
-        params.push(format!("limit={l}"));
-    }
-    if !params.is_empty() {
-        path.push('?');
-        path.push_str(&params.join("&"));
-    }
-    let client = BbaHttpClient::from_opts(opts);
-    let entries: Vec<AdminAuditEntryDto> = client
-        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-        .await?;
-    if opts.json_output {
-        let mut out = Vec::with_capacity(entries.len());
-        for mut entry in entries {
-            if !opts.unsafe_raw {
-                let eid = entry.event_id.clone();
-                entry.summary = frame_untrusted_field(&format!("{eid}:summary"), &entry.summary)?;
-                if let Some(ref r) = entry.reason {
-                    entry.reason = Some(frame_untrusted_field(&format!("{eid}:reason"), r)?);
-                }
-            }
-            out.push(entry);
-        }
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-    } else {
-        for entry in &entries {
-            let summary_disp = if opts.unsafe_raw {
-                entry.summary.clone()
-            } else {
-                frame_untrusted_field(&format!("{}:summary", entry.event_id), &entry.summary)?
-            };
-            let reason_part = match entry.reason.as_deref() {
-                Some(r) if opts.unsafe_raw => format!(" reason={r}"),
-                Some(r) => format!(
-                    " reason={}",
-                    frame_untrusted_field(&format!("{}:reason", entry.event_id), r)?
-                ),
-                None => String::new(),
-            };
-            println!(
-                "{} [{}] actor={} target={} summary={}{}",
-                entry.event_id,
-                entry.action,
-                entry.actor_agent_id.as_deref().unwrap_or("operator"),
-                entry.target_id.as_deref().unwrap_or("-"),
-                summary_disp,
-                reason_part
-            );
-        }
     }
     Ok(())
 }

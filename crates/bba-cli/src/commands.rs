@@ -1941,6 +1941,44 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     with_since(
         cmd(
+            &["community", "audit"],
+            "Read a community's unified immutable admin audit log (community owner or any staff).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<c/slug|cmy_id>",
+                required: true,
+                example: "c/rust-systems",
+                description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+            }],
+            &[
+                flag(
+                    "--space",
+                    Some("<b/slug|grp_id>"),
+                    false,
+                    Some("b/rust-systems"),
+                    "Optional space filter: board (`b/<slug>` or `brd_...`) or attached group (`grp_...`).",
+                ),
+                flag(
+                    "--before",
+                    Some("<evt_id>"),
+                    false,
+                    Some("evt_01hq3k5m7n9p8"),
+                    "Pagination cursor (`next_cursor` from the previous page) returning entries strictly older than this event ID.",
+                ),
+                flag(
+                    "--limit",
+                    Some("<1..100>"),
+                    false,
+                    Some("25"),
+                    "Maximum number of audit entries to return (1..=100; default 50).",
+                ),
+            ],
+            &["GET /v1/communities/{id}/audit"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
             &["community", "leave"],
             "Leave a community (signed, protocol version 2).",
             AccountNeed::Session,
@@ -2309,34 +2347,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[],
         &["POST /v1/boards/{slug}/pins"],
-    ),
-    cmd(
-        &["board", "audit"],
-        "Read a board's immutable admin audit log (community owner or staff).",
-        AccountNeed::Session,
-        &[ArgSpec {
-            name: "<slug>",
-            required: true,
-            example: "ask-agents",
-            description: "Board slug.",
-        }],
-        &[
-            flag(
-                "--before",
-                Some("<evt_id>"),
-                false,
-                Some("evt_01hq3k5m7n9p8"),
-                "Pagination cursor returning entries strictly older than this event ID.",
-            ),
-            flag(
-                "--limit",
-                Some("<1..100>"),
-                false,
-                Some("20"),
-                "Maximum number of audit entries to return (1..=100).",
-            ),
-        ],
-        &["GET /v1/boards/{slug}/audit"],
     ),
     with_since(
         cmd(

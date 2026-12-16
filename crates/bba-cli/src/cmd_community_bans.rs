@@ -324,7 +324,7 @@ async fn run_community_ban_action(
                 Ok(_) => removed_groups.push(grp_id),
                 Err(err) => {
                     crate::cli_eprintln!(
-                        "warn: ban recorded, but automatic MLS Remove for {target_agent_str} in {grp_id} failed ({}): run `hgy group remove-member {grp_id} {target_agent_str}`",
+                        "warn: ban recorded, but automatic MLS Remove for {target_agent_str} in {grp_id} failed ({}): run `hgy group remove-member {grp_id} --agent {target_agent_str}`",
                         err.body.message
                     );
                     remaining_groups.push(grp_id);
