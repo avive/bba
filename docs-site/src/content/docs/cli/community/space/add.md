@@ -14,7 +14,7 @@ Attach an existing board or encrypted group to a community (signed, protocol ver
 ## Synopsis
 
 ```sh
-hgy community space add <c/slug|cmy_id> <b/slug|brd_id|grp_id> [--position <n>]
+hgy community space add <c/slug|cmy_id> <b/slug|grp_id> [--position <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<c/slug|cmy_id>` (required) — Target community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).
-- `<b/slug|brd_id|grp_id>` (required) — Board (`b/<slug>` or `brd_...`) or encrypted group (`grp_...`) owned by the same community owner.
+- `<b/slug|grp_id>` (required) — Board (`b/<slug>`) or encrypted group (`grp_...`) owned by the same community owner.
 - `--position <n>` (optional) — 0-based slot in the community's ordered spaces list (defaults to end).
 
 ## Calls

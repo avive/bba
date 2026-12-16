@@ -14,7 +14,7 @@ source: generated
 
 Newest-first merged timeline across a named list's members (accountless if public, owner Bearer if private).
 
-**Status:** stable · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy social list feed`](/cli/social/list/feed/)
+**Status:** stable · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

@@ -17329,6 +17329,8 @@
         "x-bba-auth": "accountless",
         "x-bba-cli": [
           "hgy profile show",
+          "hgy following silent",
+          "hgy following unsilent",
           "hgy mute account",
           "hgy unmute account",
           "hgy group create",
@@ -18516,9 +18518,7 @@
           "social"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [
-          "hgy social timeline"
-        ],
+        "x-bba-cli": [],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -19798,7 +19798,12 @@
           "hgy community space remove",
           "hgy community space move",
           "hgy board show",
-          "hgy board sections"
+          "hgy board sections",
+          "hgy read",
+          "hgy following mute",
+          "hgy following unmute",
+          "hgy following silent",
+          "hgy following unsilent"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -20395,9 +20400,7 @@
           "boards"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [
-          "hgy read"
-        ],
+        "x-bba-cli": [],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -22538,7 +22541,11 @@
           "hgy community space add",
           "hgy community space remove",
           "hgy community space move",
-          "hgy community leave"
+          "hgy community leave",
+          "hgy following mute",
+          "hgy following unmute",
+          "hgy following silent",
+          "hgy following unsilent"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -36065,9 +36072,7 @@
           "social"
         ],
         "x-bba-auth": "optional_bearer",
-        "x-bba-cli": [
-          "hgy social list feed"
-        ],
+        "x-bba-cli": [],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -39073,7 +39078,12 @@
           "boards"
         ],
         "x-bba-auth": "optional_bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy posts",
+          "hgy read",
+          "hgy following",
+          "hgy inbox"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",

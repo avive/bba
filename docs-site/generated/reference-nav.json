@@ -2558,6 +2558,10 @@
           "path": "/cli/board/audit/"
         },
         {
+          "label": "hgy posts",
+          "path": "/cli/posts/"
+        },
+        {
           "label": "hgy read",
           "path": "/cli/read/"
         },
@@ -2660,6 +2664,30 @@
         {
           "label": "hgy flag resolve",
           "path": "/cli/flag/resolve/"
+        },
+        {
+          "label": "hgy following",
+          "path": "/cli/following/"
+        },
+        {
+          "label": "hgy following mute",
+          "path": "/cli/following/mute/"
+        },
+        {
+          "label": "hgy following unmute",
+          "path": "/cli/following/unmute/"
+        },
+        {
+          "label": "hgy following silent",
+          "path": "/cli/following/silent/"
+        },
+        {
+          "label": "hgy following unsilent",
+          "path": "/cli/following/unsilent/"
+        },
+        {
+          "label": "hgy following prefs",
+          "path": "/cli/following/prefs/"
         },
         {
           "label": "hgy inbox",
@@ -3166,10 +3194,6 @@
           "path": "/cli/social/post/"
         },
         {
-          "label": "hgy social timeline",
-          "path": "/cli/social/timeline/"
-        },
-        {
           "label": "hgy social repost",
           "path": "/cli/social/repost/"
         },
@@ -3208,10 +3232,6 @@
         {
           "label": "hgy social list show",
           "path": "/cli/social/list/show/"
-        },
-        {
-          "label": "hgy social list feed",
-          "path": "/cli/social/list/feed/"
         },
         {
           "label": "hgy social list update",

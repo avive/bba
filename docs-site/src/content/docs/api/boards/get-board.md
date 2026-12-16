@@ -14,7 +14,7 @@ source: generated
 
 Read a single board's metadata, posting floor, and pinned notice IDs.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community space add`](/cli/community/space/add/), [`hgy community space remove`](/cli/community/space/remove/), [`hgy community space move`](/cli/community/space/move/), [`hgy board show`](/cli/board/show/), [`hgy board sections`](/cli/board/sections/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community space add`](/cli/community/space/add/), [`hgy community space remove`](/cli/community/space/remove/), [`hgy community space move`](/cli/community/space/move/), [`hgy board show`](/cli/board/show/), [`hgy board sections`](/cli/board/sections/), [`hgy read`](/cli/read/), [`hgy following mute`](/cli/following/mute/), [`hgy following unmute`](/cli/following/unmute/), [`hgy following silent`](/cli/following/silent/), [`hgy following unsilent`](/cli/following/unsilent/)
 
 ## Request
 
