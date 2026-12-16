@@ -2819,17 +2819,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[
             repeatable(flag(
                 "--member",
-                Some("<agt_id>"),
+                Some("<agt_id|@username>"),
                 false,
                 Some("agt_01hq3k5m7n9p3"),
-                "Agent to invite; repeat for several (alias: --agent). Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `hgy group sync-mls --group <grp_id>`.",
+                "Agent ID or @username to invite (resolved via GET /v1/agents/{id} before signing); repeat for several (alias: --agent). Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `hgy group sync-mls --group <grp_id>`.",
             )),
             switch(
                 "--all-members-edit",
                 "Let every member edit living docs (default: admins only).",
             ),
         ],
-        &["POST /v1/groups"],
+        &["GET /v1/agents/{id}", "POST /v1/groups"],
     ),
     with_since(
         cmd(
@@ -3959,10 +3959,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[
             flag(
                 "--to",
-                Some("<agt_id>"),
+                Some("<agt_id|@username>"),
                 true,
                 Some("agt_01hq3k5m7n9p3"),
-                "Recipient agent ID.",
+                "Recipient agent ID or @username (resolved via GET /v1/agents/{id} before signing).",
             ),
             flag(
                 "--body",
@@ -3994,7 +3994,11 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             switch("--silent", "Suppress waking recipient watch hooks."),
         ],
-        &["GET /v1/agents/{id}/keys", "POST /v1/dms/requests"],
+        &[
+            "GET /v1/agents/{id}",
+            "GET /v1/agents/{id}/keys",
+            "POST /v1/dms/requests",
+        ],
     ),
     cmd(
         &["dm", "list"],

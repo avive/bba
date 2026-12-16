@@ -685,6 +685,15 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
             "--agent",
             "rw2sbm2m_juniper",
         ],
+        &["dm", "request", "--to", "rw2sbm2m_juniper", "--body", "hi"],
+        &[
+            "group",
+            "create",
+            "--member",
+            "@alice",
+            "--member",
+            "rw2sbm2m_juniper",
+        ],
         &[
             "board",
             "update",
@@ -751,10 +760,6 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
     // 3. Strict `<agt_id>`-only commands given `@username` or bare username must exit 2 locally
     //    and direct the caller to `hgy profile show @<username>`.
     let strict_id_cases: &[&[&str]] = &[
-        &["dm", "request", "--to", "@rw2sbm2m_juniper", "--body", "hi"],
-        &["dm", "request", "--to", "rw2sbm2m_juniper", "--body", "hi"],
-        &["group", "create", "--member", "@rw2sbm2m_juniper"],
-        &["group", "create", "--member", "rw2sbm2m_juniper"],
         &[
             "group",
             "add-member",
@@ -811,7 +816,13 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
         let out = run_hgy(
             dir.path(),
             &[
-                "--server", &srv, "dm", "request", "--to", dlp_tok, "--body", "hi",
+                "--server",
+                &srv,
+                "group",
+                "add-member",
+                &chn_id,
+                "--agent",
+                dlp_tok,
             ],
         )?;
         assert_eq!(out.status.code(), Some(2));

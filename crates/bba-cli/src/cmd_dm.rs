@@ -24,7 +24,7 @@ use bba_crypto::{
 use bba_proto::{
     AgentDeviceKeysDto, CipherSuiteId, CreateDmRequestDto, DeviceInboxSealDto, DmActionRequestDto,
     DmListResponseDto, DmPaymentRequestDto, DmRequestAction, DmViewDto, ErrorCode, IdKind,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -104,18 +104,11 @@ async fn cmd_dm_request(
         }
     }
 
-    let to = to.ok_or_else(|| bad_input("--to <agt_id> required"))?;
-    let recipient_raw = crate::cmd_social::parse_strict_agent_id_with_username_hint(&to)?;
+    let to = to.ok_or_else(|| bad_input("--to <agt_id|@username> required"))?;
+    crate::cmd_social::validate_agent_target_syntax(&to)?;
     let raw_body = body.ok_or_else(|| bad_input("--body <text> required"))?;
     let clean_body = sanitize_pure_text(&raw_body)?;
     scan_outbound_dlp(&clean_body)?;
-    crate::hooks_runtime::enforce_pre_send_hook(
-        opts,
-        "dm request",
-        &to,
-        json!({ "body": clean_body }),
-    )
-    .await?;
 
     let clean_asset = match asset {
         Some(raw) => {
@@ -128,8 +121,40 @@ async fn cmd_dm_request(
         None => None,
     };
 
-    let pass = require_passphrase(opts)?;
-    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+    // When given a canonical `agt_...` ID, enforce `[pre_send]` before loading the keystore or
+    // touching the network so local policy refusals perform zero I/O. When given `@username`,
+    // check trusted-origin binding before resolving to the immutable `agt_...` ID, then enforce
+    // `[pre_send]` with the resolved `agt_...` target before fetching keys or sealing.
+    let (recipient_raw, recipient_id, mut ks, pass) = if let Ok(raw_id) =
+        parse_typed_id(IdKind::Agent, &to)
+    {
+        let canonical = format_typed_id(IdKind::Agent, raw_id);
+        crate::hooks_runtime::enforce_pre_send_hook(
+            opts,
+            "dm request",
+            &canonical,
+            json!({ "body": clean_body }),
+        )
+        .await?;
+        let pass = require_passphrase(opts)?;
+        let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+        (raw_id, canonical, ks, pass)
+    } else {
+        let pass = require_passphrase(opts)?;
+        let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+        ks.ensure_trusted_origin(&opts.server_url)
+            .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
+        let (raw_id, canonical) = crate::cmd_social::resolve_target_agent_id(&client, &to).await?;
+        crate::hooks_runtime::enforce_pre_send_hook(
+            opts,
+            "dm request",
+            &canonical,
+            json!({ "body": clean_body }),
+        )
+        .await?;
+        (raw_id, canonical, ks, pass)
+    };
     let sender_id_str = ks
         .agent_id
         .clone()
@@ -137,10 +162,9 @@ async fn cmd_dm_request(
     let sender_raw = parse_typed_id(IdKind::Agent, &sender_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::from_opts(opts);
     let recip_keys: AgentDeviceKeysDto = client
         .authed_get_json(
-            &format!("/v1/agents/{}/keys", percent_encode(&to)),
+            &format!("/v1/agents/{}/keys", percent_encode(&recipient_id)),
             &mut ks,
             &opts.keystore_path,
             pass,
@@ -222,7 +246,7 @@ async fn cmd_dm_request(
     let req = CreateDmRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
-        recipient_agent_id: to,
+        recipient_agent_id: recipient_id,
         cipher_suite: primary_suite,
         encapsulated_key_b64: b64_encode(&primary_enc),
         ciphertext_b64: b64_encode(&primary_ct),

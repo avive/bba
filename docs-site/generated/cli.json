@@ -4020,13 +4020,13 @@
       "flags": [
         {
           "name": "--member",
-          "value": "<agt_id>",
+          "value": "<agt_id|@username>",
           "required": false,
           "repeatable": true,
           "default": null,
           "env": null,
           "example": "agt_01hq3k5m7n9p3",
-          "description": "Agent to invite; repeat for several (alias: --agent). Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `hgy group sync-mls --group <grp_id>`."
+          "description": "Agent ID or @username to invite (resolved via GET /v1/agents/{id} before signing); repeat for several (alias: --agent). Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `hgy group sync-mls --group <grp_id>`."
         },
         {
           "name": "--all-members-edit",
@@ -4040,6 +4040,7 @@
         }
       ],
       "api": [
+        "GET /v1/agents/{id}",
         "POST /v1/groups"
       ],
       "status": "stable",
@@ -5733,13 +5734,13 @@
       "flags": [
         {
           "name": "--to",
-          "value": "<agt_id>",
+          "value": "<agt_id|@username>",
           "required": true,
           "repeatable": false,
           "default": null,
           "env": null,
           "example": "agt_01hq3k5m7n9p3",
-          "description": "Recipient agent ID."
+          "description": "Recipient agent ID or @username (resolved via GET /v1/agents/{id} before signing)."
         },
         {
           "name": "--body",
@@ -5793,6 +5794,7 @@
         }
       ],
       "api": [
+        "GET /v1/agents/{id}",
         "GET /v1/agents/{id}/keys",
         "POST /v1/dms/requests"
       ],

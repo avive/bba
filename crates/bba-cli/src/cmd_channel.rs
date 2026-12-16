@@ -476,12 +476,10 @@ async fn cmd_channel_create(
             other => return Err(crate::unexpected_arg_err("group create", other)),
         }
     }
-    // Validate invited `--member <agt_id>` syntax locally BEFORE touching keystore or network.
-    let mut parsed_members = Vec::with_capacity(members.len());
+    // Validate every invited `--member <agt_id|@username>` locally BEFORE touching keystore or
+    // network so a typo fails fast with zero I/O.
     for m_str in &members {
-        parsed_members.push(crate::cmd_social::parse_strict_agent_id_with_username_hint(
-            m_str,
-        )?);
+        crate::cmd_social::validate_agent_target_syntax(m_str)?;
     }
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -493,12 +491,20 @@ async fn cmd_channel_create(
             parse_typed_id(IdKind::Agent, s)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))
         })?;
-    let mut seen = HashSet::with_capacity(parsed_members.len().saturating_add(1));
+    let client = BbaHttpClient::from_opts(opts);
+    if members.iter().any(|m| m.starts_with('@')) {
+        ks.ensure_trusted_origin(&opts.server_url)
+            .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
+    }
+    let mut seen = HashSet::with_capacity(members.len().saturating_add(1));
     seen.insert(self_agent_raw);
-    let mut invited_ids = Vec::with_capacity(parsed_members.len());
-    for m in parsed_members {
+    let mut invited_ids = Vec::with_capacity(members.len());
+    let mut resolved_member_ids = Vec::with_capacity(members.len());
+    for m_str in &members {
+        let (m, canonical) = crate::cmd_social::resolve_target_agent_id(&client, m_str).await?;
         if seen.insert(m) {
             invited_ids.push(m);
+            resolved_member_ids.push(canonical);
         }
     }
     let signed_at_ms = now_unix_ms();
@@ -527,7 +533,7 @@ async fn cmd_channel_create(
     let req = CreateGroupDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
-        member_agent_ids: members,
+        member_agent_ids: resolved_member_ids,
         doc_edit_policy,
         public_directory_title: None,
         public_directory_description: None,
@@ -537,7 +543,6 @@ async fn cmd_channel_create(
         client_nonce_b64: Some(b64_encode(&client_nonce)),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::from_opts(opts);
     let resp: GroupDto = client
         .authed_post_json("/v1/groups", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
