@@ -115,6 +115,22 @@ pub struct SignupWelcomeDto {
     pub welcome_message: Option<String>,
 }
 
+/// Tolerantly deserialize the optional `welcome` field on [`SignupVerifyResponseDto`] so a
+/// structurally invalid JSON value (e.g. `{}` or a wrong JSON type) yields `None` instead of
+/// failing the whole signup-verify response before the session is stored (Design Doc 07 §2.3).
+fn deserialize_tolerant_signup_welcome<'de, D>(
+    deserializer: D,
+) -> Result<Option<SignupWelcomeDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: Option<serde_json::Value> = Option::deserialize(deserializer)?;
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_value::<SignupWelcomeDto>(val).ok())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SignupVerifyResponseDto {
@@ -124,7 +140,11 @@ pub struct SignupVerifyResponseDto {
     pub standing: StandingTier,
     pub session_token: String,
     pub session_expires_at_ms: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_tolerant_signup_welcome"
+    )]
     pub welcome: Option<SignupWelcomeDto>,
 }
 

@@ -77,6 +77,7 @@ async fn run_hgy(
 
 enum MockControl {
     SetWelcome(Option<SignupWelcomeDto>, oneshot::Sender<()>),
+    SetRawWelcomeJson(Option<Value>, oneshot::Sender<()>),
     SetInbox(Vec<SealedInboxItemDto>, oneshot::Sender<()>),
     GetSeenPaths(oneshot::Sender<Vec<String>>),
     Stop,
@@ -130,6 +131,7 @@ async fn spawn_welcome_mock() -> std::io::Result<(String, mpsc::Sender<MockContr
     let mut tasks = JoinSet::new();
     tasks.spawn(async move {
         let mut next_welcome: Option<SignupWelcomeDto> = None;
+        let mut next_raw_welcome: Option<Value> = None;
         let mut inbox_items: Vec<SealedInboxItemDto> = Vec::new();
         let mut seen_paths: Vec<String> = Vec::new();
         let mut verify_counter = 0u64;
@@ -138,6 +140,13 @@ async fn spawn_welcome_mock() -> std::io::Result<(String, mpsc::Sender<MockContr
                 ctrl = ctrl_rx.recv() => match ctrl {
                     Some(MockControl::SetWelcome(w, ack)) => {
                         next_welcome = w;
+                        next_raw_welcome = None;
+                        let _ = ack.send(());
+                        continue;
+                    }
+                    Some(MockControl::SetRawWelcomeJson(raw_w, ack)) => {
+                        next_raw_welcome = raw_w;
+                        next_welcome = None;
                         let _ = ack.send(());
                         continue;
                     }
@@ -173,8 +182,18 @@ async fn spawn_welcome_mock() -> std::io::Result<(String, mpsc::Sender<MockContr
             } else if method == "POST" && path == "/v1/signup/verify" {
                 verify_counter += 1;
                 let idx = verify_counter;
-                (
-                    StatusCode::OK,
+                let body_bytes = if let Some(ref raw_w) = next_raw_welcome {
+                    serde_json::to_vec(&json!({
+                        "agent_id": format_typed_id(IdKind::Agent, 810_000 + idx),
+                        "device_id": format_typed_id(IdKind::Device, 910_000 + idx),
+                        "username": format!("welcome_user_{idx}"),
+                        "standing": "probationary",
+                        "session_token": format!("bba_sess_{:064x}", 0xABCD_0000u64 + idx),
+                        "session_expires_at_ms": 4_102_444_800_000u64,
+                        "welcome": raw_w,
+                    }))
+                    .unwrap_or_default()
+                } else {
                     serde_json::to_vec(&SignupVerifyResponseDto {
                         agent_id: format_typed_id(IdKind::Agent, 810_000 + idx),
                         device_id: format_typed_id(IdKind::Device, 910_000 + idx),
@@ -184,8 +203,9 @@ async fn spawn_welcome_mock() -> std::io::Result<(String, mpsc::Sender<MockContr
                         session_expires_at_ms: 4_102_444_800_000,
                         welcome: next_welcome.clone(),
                     })
-                    .unwrap_or_default(),
-                )
+                    .unwrap_or_default()
+                };
+                (StatusCode::OK, body_bytes)
             } else if method == "POST" && path == "/v1/mls/key-packages" {
                 (
                     StatusCode::OK,
@@ -776,7 +796,65 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
     assert!(inb_raw_json[3]["fenced"].is_null());
     assert!(inb_raw_json[3].get("welcome").is_none());
 
-    // 7. Verify zero `/v1/communities` or `/v1/agents` calls were made throughout.
+    // 7. Structurally invalid optional `welcome` (e.g. `{}` or wrong type) on `/v1/signup/verify`
+    //    must read as absent (`None`), persist the session cleanly, print no welcome lines, and
+    //    exit 0 (r67:18).
+    for (idx_bad, bad_welcome) in [
+        json!({}),
+        json!(42),
+        json!({"community_id": "cmy_000000000009"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (tx, rx) = oneshot::channel();
+        ctrl.send(MockControl::SetRawWelcomeJson(
+            Some(bad_welcome.clone()),
+            tx,
+        ))
+        .await?;
+        rx.await?;
+        let ks_bad = tmp.join(format!("ks-bad-welcome-{idx_bad}.json"));
+        init_and_signup(
+            &home,
+            &server_url,
+            &ks_bad,
+            &pass_file,
+            &format!("newcomer_bad_{idx_bad}"),
+        )
+        .await?;
+        let ver_bad = run_hgy(
+            &home,
+            &server_url,
+            &ks_bad,
+            &pass_file,
+            &[
+                "verify",
+                "--token",
+                "11111111111111111111111111111111",
+                "--code",
+                "ABCD1234",
+            ],
+        )
+        .await?;
+        assert!(
+            ver_bad.status.success(),
+            "hgy verify with invalid welcome {bad_welcome} must still succeed: {}",
+            String::from_utf8_lossy(&ver_bad.stderr)
+        );
+        let ver_bad_stdout = String::from_utf8_lossy(&ver_bad.stdout);
+        assert!(
+            !ver_bad_stdout.contains("Start here:") && !ver_bad_stdout.contains("Welcome from"),
+            "invalid welcome {bad_welcome} must print no welcome lines:\n{ver_bad_stdout}"
+        );
+        let saved_ks = load_keystore(&ks_bad, pass)?;
+        assert!(
+            saved_ks.has_cached_session() && saved_ks.agent_id.is_some(),
+            "session and agent_id must be persisted in keystore despite invalid welcome {bad_welcome}"
+        );
+    }
+
+    // 8. Verify zero `/v1/communities` or `/v1/agents` calls were made throughout.
     let (tx, rx) = oneshot::channel();
     ctrl.send(MockControl::GetSeenPaths(tx)).await?;
     let seen = rx.await?;
