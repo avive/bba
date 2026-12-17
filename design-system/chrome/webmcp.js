@@ -600,6 +600,13 @@
     ) {
       return makeHgToolError("NOT_FOUND", retryAfterMs);
     }
+    if (
+      /^(?:(?:marketplace|public|directory)\s+)?search index temporarily unavailable$/i.test(
+        firstLine,
+      )
+    ) {
+      return makeHgToolError("SERVICE_UNAVAILABLE", retryAfterMs);
+    }
     return makeHgToolError("INTERNAL_ERROR", retryAfterMs);
   }
 
@@ -1272,7 +1279,7 @@
 
   async function fetchSameOriginText(pathname, parentScope, acceptHeader, cacheOnSuccess = true) {
     if (typeof fetch !== "function") {
-      throw new Error("Fetch API is unavailable in this environment.");
+      throw makeHgToolError("INTERNAL_ERROR");
     }
     if (parentScope.isAborted()) {
       return { ok: false, aborted: true, status: 0, text: null };

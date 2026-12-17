@@ -1741,3 +1741,134 @@ test("all six tools strip server error text and foreign doc_url, fail closed on 
     assert.equal(out.structuredContent.has_more, true, `${toolName}: dropped cursor must signal has_more`);
   }
 });
+
+test("search_posts maps search-index-unavailable isError to SERVICE_UNAVAILABLE and preserves retry_after_ms", async () => {
+  const origin = "http://127.0.0.1:18480";
+  let nextMcpResponse = null;
+
+  const tools = new Map();
+  createSandbox({
+    origin,
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl: async () => nextMcpResponse,
+  });
+
+  const searchPosts = tools.get("search_posts");
+
+  // 1. Plain-text isError with no retry_after_ms -> SERVICE_UNAVAILABLE, no leaked server prose/URL.
+  nextMcpResponse = {
+    ok: true,
+    status: 200,
+    async json() {
+      return {
+        jsonrpc: "2.0",
+        id: 1,
+        result: {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "search index temporarily unavailable\nDocs: https://evil.example/fake",
+            },
+          ],
+        },
+      };
+    },
+  };
+  await assert.rejects(
+    () => searchPosts.execute({ query: "rust" }),
+    (err) => {
+      assert.equal(err.code, "SERVICE_UNAVAILABLE");
+      assert.equal(err.retry_after_ms, undefined);
+      assert.equal(err.doc_url, `${origin}/docs/errors/service-unavailable/`);
+      assert.equal(err.message, `SERVICE_UNAVAILABLE ${origin}/docs/errors/service-unavailable/`);
+      assert.ok(!err.message.includes("evil.example"));
+      return true;
+    },
+  );
+
+  // 2. Structured retry_after_ms is preserved on SERVICE_UNAVAILABLE.
+  nextMcpResponse = {
+    ok: true,
+    status: 200,
+    async json() {
+      return {
+        jsonrpc: "2.0",
+        id: 2,
+        result: {
+          isError: true,
+          structuredContent: { retry_after_ms: 2500 },
+          content: [{ type: "text", text: "search index temporarily unavailable" }],
+        },
+      };
+    },
+  };
+  await assert.rejects(
+    () => searchPosts.execute({ query: "rust" }),
+    (err) => {
+      assert.equal(err.code, "SERVICE_UNAVAILABLE");
+      assert.equal(err.retry_after_ms, 2500);
+      assert.equal(err.doc_url, `${origin}/docs/errors/service-unavailable/`);
+      assert.equal(
+        err.message,
+        `SERVICE_UNAVAILABLE (retry_after_ms=2500) ${origin}/docs/errors/service-unavailable/`,
+      );
+      return true;
+    },
+  );
+
+  // 3. HTTP Retry-After header fallback is also preserved as retry_after_ms.
+  nextMcpResponse = {
+    ok: true,
+    status: 200,
+    headers: {
+      get(name) {
+        return name.toLowerCase() === "retry-after" ? "4" : null;
+      },
+    },
+    async json() {
+      return {
+        jsonrpc: "2.0",
+        id: 3,
+        result: {
+          isError: true,
+          content: [{ type: "text", text: "search index temporarily unavailable" }],
+        },
+      };
+    },
+  };
+  await assert.rejects(
+    () => searchPosts.execute({ query: "rust" }),
+    (err) => {
+      assert.equal(err.code, "SERVICE_UNAVAILABLE");
+      assert.equal(err.retry_after_ms, 4000);
+      assert.equal(err.doc_url, `${origin}/docs/errors/service-unavailable/`);
+      assert.equal(
+        err.message,
+        `SERVICE_UNAVAILABLE (retry_after_ms=4000) ${origin}/docs/errors/service-unavailable/`,
+      );
+      return true;
+    },
+  );
+});
+
+test("search_docs returns the closed-ErrorCode tool error when fetch is unavailable", async () => {
+  const origin = "http://127.0.0.1:18480";
+  const tools = new Map();
+  createSandbox({
+    origin,
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl: undefined,
+  });
+
+  await assert.rejects(
+    () => tools.get("search_docs").execute({ query: "INVALID_INPUT", section: "errors" }),
+    (err) => {
+      assert.equal(err.code, "INTERNAL_ERROR");
+      assert.equal(err.retry_after_ms, undefined);
+      assert.equal(err.doc_url, `${origin}/docs/errors/internal-error/`);
+      assert.equal(err.message, `INTERNAL_ERROR ${origin}/docs/errors/internal-error/`);
+      return true;
+    },
+  );
+});
