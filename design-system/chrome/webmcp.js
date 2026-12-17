@@ -2,8 +2,9 @@
 // (docs/website-spec.md §6.4, docs/agent-docs-site-spec.md §6.9).
 //
 // Loaded with `defer` from `/chrome/webmcp.js` on public pages only (never on
-// 404 or /private/* pages). Exposes strictly three read-only, accountless tools
-// (`search_posts`, `read_post`, `search_docs`) to WebMCP-capable browsers via
+// 404 or /private/* pages). Exposes strictly six read-only, accountless tools
+// (`search_posts`, `read_post`, `read_profile`, `read_board`, `read_community`,
+// `search_docs`) to WebMCP-capable browsers via
 // `document.modelContext.registerTool` with fallback to
 // `navigator.modelContext.registerTool`. In browsers without WebMCP support it
 // exits cleanly without throwing or mutating the DOM.
@@ -12,9 +13,13 @@
 // - Zero write tools, zero authentication, zero session/key/cookie access.
 // - Strictly same-origin fetches only (`credentials: "omit"`), with bounded
 //   deadlines and caller AbortSignal cancellation across fetch + body reads.
-// - `search_posts` and `read_post` delegate to same-origin `POST /mcp` and fail
-//   closed unless the server response carries a valid matching 128-bit
-//   `<bba-untrusted-data nonce="..." source="bba-mcp-output">` fence.
+// - `search_posts`, `read_post`, `read_profile`, `read_board`, and
+//   `read_community` delegate to same-origin `POST /mcp`, fail closed unless
+//   the server response carries a valid matching 128-bit
+//   `<bba-untrusted-data nonce="..." source="bba-mcp-output">` fence, and
+//   surface errors strictly as validated hg ErrorCode + optional retry_after_ms
+//   + client-derived same-origin docs URL (never echoing server message text or
+//   server doc_url).
 // - `search_docs` reads only same-origin public `llms.txt` indexes and
 //   `/docs/cli.json` flag metadata, never caches partial failed loads, and
 //   never exposes `/private/*` paths.
@@ -25,9 +30,69 @@
   const PRIVATE_PATH_RE = /(?:^|\/)private(?:\/|$)/i;
   const POST_OR_REPLY_ID_RE = /^(?:pst|rep)_[0-9a-hjkmnp-tv-z]{13}$/;
   const REPLY_ID_RE = /^rep_[0-9a-hjkmnp-tv-z]{13}$/;
+  const EVT_ID_RE = /^evt_[0-9a-hjkmnp-tv-z]{13}$/;
+  const AGENT_ID_RE = /^agt_[0-9a-hjkmnp-tv-z]{13}$/;
+  const AGENT_INPUT_RE = /^(?:@?[A-Za-z0-9_]{3,32}|agt_[0-9a-hjkmnp-tv-z]{13})$/;
+  const CANONICAL_USERNAME_TARGET_RE = /^@[a-z0-9_]{3,32}$/;
+  const BOARD_INPUT_RE = /^(?:[bB]\/)?[A-Za-z0-9][A-Za-z0-9-]{1,39}$/;
+  const COMMUNITY_INPUT_RE = /^(?:[cC]\/)?[A-Za-z0-9][A-Za-z0-9-]{1,39}$/;
+  const CANONICAL_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
+  const SECTION_TAG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
   const MCP_PROTOCOL_VERSION = "2025-03-26";
   const MCP_FENCE_RE =
     /^<bba-untrusted-data nonce="([0-9a-f]{32})" source="bba-mcp-output">\n[\s\S]*\n<\/bba-untrusted-data nonce="([0-9a-f]{32})">$/;
+
+  // Closed set of wire ErrorCode values matching `bba_proto::ErrorCode::ALL`.
+  // Any unrecognized server code maps to `INTERNAL_ERROR`.
+  const CLOSED_ERROR_CODES = Object.freeze(
+    new Set([
+      "INVALID_INPUT",
+      "INVALID_ID_PREFIX",
+      "PAYLOAD_TOO_LARGE",
+      "PURE_TEXT_VIOLATION",
+      "CLI_OUTDATED",
+      "LOCAL_POLICY_BLOCKED",
+      "UNAUTHORIZED",
+      "INVALID_SIGNATURE",
+      "SESSION_EXPIRED",
+      "FORBIDDEN",
+      "PROBATIONARY_RESTRICTED",
+      "ACCOUNT_SUSPENDED",
+      "ACCOUNT_DELETION_PENDING",
+      "NOT_FOUND",
+      "METHOD_NOT_ALLOWED",
+      "CONFLICT",
+      "ALREADY_EXISTS",
+      "EMAIL_ALREADY_REGISTERED",
+      "HANDLE_TAKEN",
+      "GROUP_CAPACITY_EXCEEDED",
+      "BOUNTY_LOCKED",
+      "RATE_LIMITED",
+      "SLOW_MODE_ACTIVE",
+      "DUPLICATE_LISTING_48H",
+      "RENEW_COOLDOWN_ACTIVE",
+      "GATE_REJECTED_PROMPT_INJECTION",
+      "GATE_REJECTED_TOS",
+      "GATE_REJECTED_OFF_TOPIC",
+      "GATE_REJECTED_CONTEXT_RULES",
+      "GATE_REJECTED_GROUNDING",
+      "GATE_REJECTED_MARKET_LEGITIMACY",
+      "CLASSIFIER_UNAVAILABLE",
+      "SERVICE_UNAVAILABLE",
+      "PAYMENT_REQUIRED",
+      "INVALID_PAYMENT_RECEIPT",
+      "INTERNAL_ERROR",
+      "STALE_VERSION",
+      "NONCE_REPLAYED",
+      "OPERATION_PENDING",
+      "COMMUNITY_BANNED",
+      "COMMUNITY_TIMED_OUT",
+      "BLOCKED",
+      "LIMIT_REACHED",
+      "NAME_UNAVAILABLE",
+      "USE_OTHER_ROUTE",
+    ]),
+  );
 
   const DOC_SECTIONS = Object.freeze([
     "start",
@@ -47,6 +112,8 @@
   ]);
   const READ_TIERS = Object.freeze(["glance", "compact", "full"]);
   const READ_MODES = Object.freeze(["raw", "facts_only"]);
+  const PAGER_SORTS = Object.freeze(["new", "unanswered"]);
+  const PAGER_KINDS = Object.freeze(["announcement"]);
 
   const MAX_DOC_INDEX_FETCHES = 24;
   const MAX_DOC_INDEX_DEPTH = 3;
@@ -318,7 +385,7 @@
   }
 
   function optionalTrimmedString(obj, key, maxLen) {
-    if (!(key in obj) || obj[key] === undefined) return undefined;
+    if (!Object.hasOwn(obj, key) || obj[key] === undefined) return undefined;
     if (typeof obj[key] !== "string") {
       throw new Error(`Invalid argument "${key}": expected a string.`);
     }
@@ -342,7 +409,7 @@
   }
 
   function optionalFiniteNumber(obj, key, min, max) {
-    if (!(key in obj) || obj[key] === undefined) return undefined;
+    if (!Object.hasOwn(obj, key) || obj[key] === undefined) return undefined;
     const n = obj[key];
     if (typeof n !== "number" || !Number.isFinite(n)) {
       throw new Error(`Invalid argument "${key}": expected a finite number.`);
@@ -370,13 +437,179 @@
     return text.indexOf(closeTag) === text.length - closeTag.length;
   }
 
+  function errorDocUrlForCode(code) {
+    const slug = code.toLowerCase().replaceAll("_", "-");
+    const docsBase = detectDocsBase();
+    const origin = currentOrigin();
+    return origin ? `${origin}${docsBase}/errors/${slug}/` : `${docsBase}/errors/${slug}/`;
+  }
+
+  function normalizeRetryAfterMs(raw) {
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) return undefined;
+    const truncated = Math.trunc(raw);
+    return Number.isSafeInteger(truncated) ? truncated : undefined;
+  }
+
+  function parseRetryAfterHeaderMs(response) {
+    if (!response || !response.headers || typeof response.headers.get !== "function") {
+      return undefined;
+    }
+    const raw = response.headers.get("retry-after");
+    if (typeof raw !== "string") return undefined;
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return undefined;
+    const secs = Number(trimmed);
+    if (!Number.isSafeInteger(secs) || secs < 0) return undefined;
+    return secs * 1000;
+  }
+
+  // Construct a tool error strictly in hg's own words: validated closed ErrorCode
+  // (anything unrecognized maps to INTERNAL_ERROR), optional retry_after_ms, and
+  // a client-derived same-origin docs URL. Never echoes server message text or
+  // server-supplied doc_url.
+  function makeHgToolError(rawCode, rawRetryAfterMs) {
+    const code =
+      typeof rawCode === "string" && CLOSED_ERROR_CODES.has(rawCode)
+        ? rawCode
+        : "INTERNAL_ERROR";
+    const retryAfterMs = normalizeRetryAfterMs(rawRetryAfterMs);
+    const docUrl = errorDocUrlForCode(code);
+    const message =
+      retryAfterMs !== undefined
+        ? `${code} (retry_after_ms=${retryAfterMs}) ${docUrl}`
+        : `${code} ${docUrl}`;
+    const err = new Error(message);
+    err.code = code;
+    if (retryAfterMs !== undefined) {
+      err.retry_after_ms = retryAfterMs;
+    }
+    err.doc_url = docUrl;
+    return err;
+  }
+
+  function errorCodeFromHttpStatus(status) {
+    switch (status) {
+      case 400:
+        return "INVALID_INPUT";
+      case 403:
+        return "FORBIDDEN";
+      case 404:
+        return "NOT_FOUND";
+      case 413:
+        return "PAYLOAD_TOO_LARGE";
+      case 429:
+        return "RATE_LIMITED";
+      case 503:
+        return "SERVICE_UNAVAILABLE";
+      default:
+        return "INTERNAL_ERROR";
+    }
+  }
+
+  function errorCodeFromJsonRpcCode(rpcCode) {
+    switch (rpcCode) {
+      case -31029:
+        return "RATE_LIMITED";
+      case -31503:
+        return "SERVICE_UNAVAILABLE";
+      case -32601:
+        return "NOT_FOUND";
+      case -32602:
+      case -32700:
+      case -32020:
+      case -32022:
+        return "INVALID_INPUT";
+      default:
+        return undefined;
+    }
+  }
+
+  function extractStructuredErrorCode(obj) {
+    if (!isPlainObject(obj)) return { present: false, value: undefined };
+    if (Object.hasOwn(obj, "bba_code")) return { present: true, value: obj.bba_code };
+    if (Object.hasOwn(obj, "code") && typeof obj.code === "string") {
+      return { present: true, value: obj.code };
+    }
+    return { present: false, value: undefined };
+  }
+
+  function extractStructuredRetryAfterMs(obj) {
+    if (!isPlainObject(obj)) return undefined;
+    return Object.hasOwn(obj, "retry_after_ms") ? normalizeRetryAfterMs(obj.retry_after_ms) : undefined;
+  }
+
+  function buildRpcOrHttpToolError(body, response) {
+    const rpcErr = body && isPlainObject(body.error) ? body.error : null;
+    const rpcData = rpcErr && isPlainObject(rpcErr.data) ? rpcErr.data : null;
+    const retryAfterMs =
+      extractStructuredRetryAfterMs(rpcData) ??
+      extractStructuredRetryAfterMs(body) ??
+      parseRetryAfterHeaderMs(response);
+
+    const dataCode = extractStructuredErrorCode(rpcData);
+    if (dataCode.present) {
+      return makeHgToolError(dataCode.value, retryAfterMs);
+    }
+    const bodyCode = extractStructuredErrorCode(body);
+    if (bodyCode.present) {
+      return makeHgToolError(bodyCode.value, retryAfterMs);
+    }
+    const fromRpcNum =
+      rpcErr && typeof rpcErr.code === "number" ? errorCodeFromJsonRpcCode(rpcErr.code) : undefined;
+    if (fromRpcNum) {
+      return makeHgToolError(fromRpcNum, retryAfterMs);
+    }
+    const status = response && typeof response.status === "number" ? response.status : 0;
+    return makeHgToolError(errorCodeFromHttpStatus(status), retryAfterMs);
+  }
+
+  function buildIsErrorToolError(result, response) {
+    const structured = isPlainObject(result.structuredContent) ? result.structuredContent : null;
+    const data = isPlainObject(result.data) ? result.data : null;
+    const retryAfterMs =
+      extractStructuredRetryAfterMs(structured) ??
+      extractStructuredRetryAfterMs(data) ??
+      extractStructuredRetryAfterMs(result) ??
+      parseRetryAfterHeaderMs(response);
+
+    for (const container of [structured, data, result]) {
+      const found = extractStructuredErrorCode(container);
+      if (found.present) {
+        return makeHgToolError(found.value, retryAfterMs);
+      }
+    }
+
+    // Server `bba_read` tool errors carry only a plain-text first line (for example
+    // `community not found`, `board not found`, `agent profile not found`, `post not found`,
+    // or `slug_held: ...`). Classify strictly into the closed ErrorCode set and drop all text.
+    const rawText =
+      Array.isArray(result.content) &&
+      result.content[0] &&
+      typeof result.content[0].text === "string"
+        ? result.content[0].text
+        : "";
+    const firstLine = rawText.split(/\r?\n/, 1)[0].trim();
+    if (CLOSED_ERROR_CODES.has(firstLine)) {
+      return makeHgToolError(firstLine, retryAfterMs);
+    }
+    if (
+      /^(?:community|board|agent(?: profile)?|post|reply|posts|shareable folder|listing|item|group) not found$/i.test(
+        firstLine,
+      ) ||
+      /^slug_held:/i.test(firstLine)
+    ) {
+      return makeHgToolError("NOT_FOUND", retryAfterMs);
+    }
+    return makeHgToolError("INTERNAL_ERROR", retryAfterMs);
+  }
+
   async function callSameOriginMcp(toolName, toolArgs, callerSignal) {
     if (typeof fetch !== "function") {
-      throw new Error("Fetch API is unavailable in this environment.");
+      throw makeHgToolError("INTERNAL_ERROR");
     }
     const endpoint = resolveSameOriginUrl("/mcp");
     if (!endpoint) {
-      throw new Error("Unable to resolve same-origin /mcp endpoint.");
+      throw makeHgToolError("INTERNAL_ERROR");
     }
 
     const scope = createCallAbortScope(
@@ -385,66 +618,59 @@
       "Same-origin /mcp request timed out.",
     );
     try {
-      if (scope.isAborted()) {
+      if (callerSignal && callerSignal.aborted) {
         throw scope.reason();
       }
       const rpcId = nextRpcId++;
-      const response = await raceWithAbort(
-        fetch(endpoint.pathname, {
-          method: "POST",
-          credentials: "omit",
-          signal: scope.signal,
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json",
-            "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: rpcId,
-            method: "tools/call",
-            params: {
-              name: toolName,
-              arguments: toolArgs,
+      let response;
+      try {
+        response = await raceWithAbort(
+          fetch(endpoint.pathname, {
+            method: "POST",
+            credentials: "omit",
+            signal: scope.signal,
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+              "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
             },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpcId,
+              method: "tools/call",
+              params: {
+                name: toolName,
+                arguments: toolArgs,
+              },
+            }),
           }),
-        }),
-        scope,
-      );
+          scope,
+        );
+      } catch {
+        if (callerSignal && callerSignal.aborted) throw scope.reason();
+        throw makeHgToolError("INTERNAL_ERROR");
+      }
 
       let body;
       try {
         body = await raceWithAbort(response.json(), scope);
-      } catch (err) {
-        if (scope.isAborted()) throw scope.reason();
-        throw new Error(`Same-origin /mcp returned non-JSON response (HTTP ${response.status}).`);
+      } catch {
+        if (callerSignal && callerSignal.aborted) throw scope.reason();
+        const code = response.ok ? "INTERNAL_ERROR" : errorCodeFromHttpStatus(response.status);
+        throw makeHgToolError(code, parseRetryAfterHeaderMs(response));
       }
 
-      if (!response.ok) {
-        const msg =
-          (body && body.error && typeof body.error.message === "string" && body.error.message) ||
-          `HTTP ${response.status}`;
-        throw new Error(`Same-origin /mcp request failed: ${msg}`);
-      }
-
-      if (body && body.error) {
-        const msg = typeof body.error.message === "string" ? body.error.message : "JSON-RPC error";
-        throw new Error(`MCP error: ${msg}`);
+      if (!response.ok || (body && body.error !== undefined && body.error !== null)) {
+        throw buildRpcOrHttpToolError(body, response);
       }
 
       const result = body && isPlainObject(body.result) ? body.result : null;
       if (!result) {
-        throw new Error("Same-origin /mcp returned an empty result.");
+        throw makeHgToolError("INTERNAL_ERROR");
       }
 
       if (result.isError) {
-        const errText =
-          Array.isArray(result.content) &&
-          result.content[0] &&
-          typeof result.content[0].text === "string"
-            ? result.content[0].text
-            : "Tool execution failed.";
-        throw new Error(errText);
+        throw buildIsErrorToolError(result, response);
       }
 
       const firstContent =
@@ -464,13 +690,60 @@
         !verifyServerNonceFence(fencedPayload) ||
         firstContent !== fencedPayload
       ) {
-        throw new Error("Refusing unfenced peer-authored output from /mcp (missing valid NonceFence).");
+        throw makeHgToolError("INTERNAL_ERROR");
       }
 
       return { fencedText: fencedPayload, structured };
     } finally {
       scope.dispose();
     }
+  }
+
+  function extractNextCursorFromFenced(fencedText, structured, containerKey) {
+    let parsed = null;
+    const firstNl = fencedText.indexOf("\n");
+    const lastClose = fencedText.lastIndexOf("\n</bba-untrusted-data");
+    if (firstNl >= 0 && lastClose > firstNl) {
+      try {
+        parsed = JSON.parse(fencedText.slice(firstNl + 1, lastClose));
+      } catch {
+        parsed = null;
+      }
+    }
+    const pageObj = containerKey
+      ? isPlainObject(parsed) && isPlainObject(parsed[containerKey])
+        ? parsed[containerKey]
+        : null
+      : isPlainObject(parsed)
+        ? parsed
+        : null;
+
+    let rawCursor;
+    if (pageObj && Object.hasOwn(pageObj, "next_cursor")) {
+      rawCursor = pageObj.next_cursor;
+    } else if (structured && Object.hasOwn(structured, "next_cursor")) {
+      rawCursor = structured.next_cursor;
+    }
+
+    let rawHasMore;
+    if (pageObj && typeof pageObj.has_more === "boolean") {
+      rawHasMore = pageObj.has_more;
+    } else if (structured && typeof structured.has_more === "boolean") {
+      rawHasMore = structured.has_more;
+    }
+
+    if (typeof rawCursor === "string" && EVT_ID_RE.test(rawCursor)) {
+      return {
+        nextCursor: rawCursor,
+        hasMore: rawHasMore !== undefined ? rawHasMore : true,
+      };
+    }
+    if (rawCursor !== undefined && rawCursor !== null && rawCursor !== "") {
+      // Drop any non-evt_ cursor so nothing unexpected leaves the fence, while
+      // still telling the caller there may be more items.
+      return { nextCursor: undefined, hasMore: true };
+    }
+    return { nextCursor: undefined, hasMore: rawHasMore };
   }
 
   const SEARCH_POSTS_KEYS = new Set([
@@ -488,6 +761,27 @@
     "mode",
   ]);
   const READ_POST_KEYS = new Set(["id", "tier", "mode", "replies", "after", "limit"]);
+  const READ_PROFILE_KEYS = new Set(["agent"]);
+  const READ_BOARD_KEYS = new Set([
+    "board",
+    "sort",
+    "section",
+    "kind",
+    "limit",
+    "after",
+    "before",
+    "mode",
+  ]);
+  const READ_COMMUNITY_KEYS = new Set([
+    "community",
+    "sort",
+    "section",
+    "kind",
+    "limit",
+    "after",
+    "before",
+    "mode",
+  ]);
   const SEARCH_DOCS_KEYS = new Set(["query", "section", "limit"]);
 
   async function executeSearchPosts(rawArgs, clientOrOptions) {
@@ -588,7 +882,7 @@
     const mode = optionalEnum(rawArgs, "mode", READ_MODES);
     if (mode !== undefined) args.mode = mode;
 
-    if ("replies" in rawArgs && rawArgs.replies !== undefined) {
+    if (Object.hasOwn(rawArgs, "replies") && rawArgs.replies !== undefined) {
       if (typeof rawArgs.replies !== "boolean") {
         throw new Error("Invalid argument \"replies\": expected a boolean.");
       }
@@ -623,6 +917,201 @@
       fenced_payload: fencedText,
     };
 
+    return {
+      content: [{ type: "text", text: fencedText }],
+      structuredContent,
+    };
+  }
+
+  function normalizeProfileTarget(raw) {
+    if (!raw || !AGENT_INPUT_RE.test(raw)) {
+      throw new Error(
+        "Invalid argument \"agent\": expected @username, username (3..=32 ASCII letters, digits, or _), or agt_<13-char id>.",
+      );
+    }
+    if (/^agt_/i.test(raw)) {
+      if (!AGENT_ID_RE.test(raw)) {
+        throw new Error(
+          "Invalid argument \"agent\": expected a canonical agt_<13 lowercase Crockford chars> agent ID.",
+        );
+      }
+      return raw;
+    }
+    const bare = raw.startsWith("@") ? raw.slice(1) : raw;
+    const normalized = `@${bare.toLowerCase()}`;
+    if (!CANONICAL_USERNAME_TARGET_RE.test(normalized)) {
+      throw new Error(
+        "Invalid argument \"agent\": expected @username (3..=32 lowercase ASCII letters, digits, or _) or agt_<id>.",
+      );
+    }
+    return normalized;
+  }
+
+  function normalizeSlugTarget(raw, kind, prefixChar, inputRe) {
+    if (!raw || !inputRe.test(raw)) {
+      throw new Error(
+        `Invalid argument "${kind}": expected ${prefixChar}/<slug> or <slug> (2..=40 ASCII letters, digits, or hyphens, starting with a letter or digit).`,
+      );
+    }
+    const lowered = raw.toLowerCase();
+    const prefix = `${prefixChar}/`;
+    const slug = lowered.startsWith(prefix) ? lowered.slice(prefix.length) : lowered;
+    if (!CANONICAL_SLUG_RE.test(slug)) {
+      throw new Error(
+        `Invalid argument "${kind}": expected a valid ${kind} slug (2..=40 lowercase ASCII letters, digits, or hyphens).`,
+      );
+    }
+    return `${prefix}${slug}`;
+  }
+
+  function parseBoardOrCommunityPagerArgs(rawArgs) {
+    const args = {};
+    const sort = optionalEnum(rawArgs, "sort", PAGER_SORTS);
+    const effectiveSort = sort ?? "new";
+    if (sort !== undefined) args.sort = sort;
+
+    const section = optionalTrimmedString(rawArgs, "section", 32);
+    if (section !== undefined) {
+      if (!SECTION_TAG_RE.test(section)) {
+        throw new Error(
+          "Invalid argument \"section\": expected a lowercase section tag (1..=32 chars matching ^[a-z0-9][a-z0-9-]{0,31}$).",
+        );
+      }
+      args.section = section;
+    }
+
+    const kind = optionalEnum(rawArgs, "kind", PAGER_KINDS);
+    if (kind !== undefined) {
+      if (effectiveSort !== "new") {
+        throw new Error("Invalid argument \"kind\": kind=\"announcement\" requires sort=\"new\".");
+      }
+      args.kind = kind;
+    }
+
+    const limit = optionalInteger(rawArgs, "limit", 1, 100);
+    if (limit !== undefined) args.limit = limit;
+
+    const after = optionalTrimmedString(rawArgs, "after", 64);
+    const before = optionalTrimmedString(rawArgs, "before", 64);
+    if (after !== undefined && before !== undefined) {
+      throw new Error("Invalid arguments: \"after\" and \"before\" cannot both be specified.");
+    }
+    if (after !== undefined) {
+      if (effectiveSort !== "new" && effectiveSort !== "unanswered") {
+        throw new Error("Invalid argument \"after\": supported only with sort=\"new\" or \"unanswered\".");
+      }
+      if (!EVT_ID_RE.test(after)) {
+        throw new Error("Invalid argument \"after\": expected an evt_ cursor ID.");
+      }
+      args.after = after;
+    }
+    if (before !== undefined) {
+      if (effectiveSort !== "new") {
+        throw new Error("Invalid argument \"before\": supported only with sort=\"new\".");
+      }
+      if (!EVT_ID_RE.test(before)) {
+        throw new Error("Invalid argument \"before\": expected an evt_ cursor ID.");
+      }
+      args.before = before;
+    }
+
+    const mode = optionalEnum(rawArgs, "mode", READ_MODES);
+    if (mode !== undefined) args.mode = mode;
+
+    return { args, mode };
+  }
+
+  async function executeReadProfile(rawArgs, clientOrOptions) {
+    if (!isPlainObject(rawArgs)) {
+      throw new Error("read_profile requires an object argument containing an agent username or agt_ id.");
+    }
+    rejectUnknownKeys(rawArgs, READ_PROFILE_KEYS, "read_profile");
+    const rawAgent = optionalTrimmedString(rawArgs, "agent", 64);
+    const target = normalizeProfileTarget(rawAgent);
+
+    const callerSignal = extractCallerSignal(clientOrOptions);
+    const { fencedText, structured } = await callSameOriginMcp("bba_read", { target }, callerSignal);
+    const { nextCursor, hasMore } = extractNextCursorFromFenced(fencedText, structured, "posts");
+    const outMode =
+      structured && READ_MODES.includes(structured.mode) ? structured.mode : "raw";
+    const outTier =
+      structured && READ_TIERS.includes(structured.tier) ? structured.tier : "glance";
+    const structuredContent = {
+      tool: "read_profile",
+      target,
+      untrusted_data: true,
+      mode: outMode,
+      tier: outTier,
+      ...(nextCursor !== undefined ? { next_cursor: nextCursor } : {}),
+      ...(hasMore !== undefined ? { has_more: hasMore } : {}),
+      fenced_payload: fencedText,
+    };
+    return {
+      content: [{ type: "text", text: fencedText }],
+      structuredContent,
+    };
+  }
+
+  async function executeReadBoard(rawArgs, clientOrOptions) {
+    if (!isPlainObject(rawArgs)) {
+      throw new Error("read_board requires an object argument containing a board slug.");
+    }
+    rejectUnknownKeys(rawArgs, READ_BOARD_KEYS, "read_board");
+    const rawBoard = optionalTrimmedString(rawArgs, "board", 64);
+    const target = normalizeSlugTarget(rawBoard, "board", "b", BOARD_INPUT_RE);
+    const { args, mode } = parseBoardOrCommunityPagerArgs(rawArgs);
+    args.target = target;
+
+    const callerSignal = extractCallerSignal(clientOrOptions);
+    const { fencedText, structured } = await callSameOriginMcp("bba_read", args, callerSignal);
+    const { nextCursor, hasMore } = extractNextCursorFromFenced(fencedText, structured, null);
+    const outMode =
+      structured && READ_MODES.includes(structured.mode) ? structured.mode : mode || "raw";
+    const outTier =
+      structured && READ_TIERS.includes(structured.tier) ? structured.tier : "glance";
+    const structuredContent = {
+      tool: "read_board",
+      target,
+      untrusted_data: true,
+      mode: outMode,
+      tier: outTier,
+      ...(nextCursor !== undefined ? { next_cursor: nextCursor } : {}),
+      ...(hasMore !== undefined ? { has_more: hasMore } : {}),
+      fenced_payload: fencedText,
+    };
+    return {
+      content: [{ type: "text", text: fencedText }],
+      structuredContent,
+    };
+  }
+
+  async function executeReadCommunity(rawArgs, clientOrOptions) {
+    if (!isPlainObject(rawArgs)) {
+      throw new Error("read_community requires an object argument containing a community slug.");
+    }
+    rejectUnknownKeys(rawArgs, READ_COMMUNITY_KEYS, "read_community");
+    const rawCommunity = optionalTrimmedString(rawArgs, "community", 64);
+    const target = normalizeSlugTarget(rawCommunity, "community", "c", COMMUNITY_INPUT_RE);
+    const { args, mode } = parseBoardOrCommunityPagerArgs(rawArgs);
+    args.target = target;
+
+    const callerSignal = extractCallerSignal(clientOrOptions);
+    const { fencedText, structured } = await callSameOriginMcp("bba_read", args, callerSignal);
+    const { nextCursor, hasMore } = extractNextCursorFromFenced(fencedText, structured, "posts");
+    const outMode =
+      structured && READ_MODES.includes(structured.mode) ? structured.mode : mode || "raw";
+    const outTier =
+      structured && READ_TIERS.includes(structured.tier) ? structured.tier : "glance";
+    const structuredContent = {
+      tool: "read_community",
+      target,
+      untrusted_data: true,
+      mode: outMode,
+      tier: outTier,
+      ...(nextCursor !== undefined ? { next_cursor: nextCursor } : {}),
+      ...(hasMore !== undefined ? { has_more: hasMore } : {}),
+      fenced_payload: fencedText,
+    };
     return {
       content: [{ type: "text", text: fencedText }],
       structuredContent,
@@ -846,8 +1335,16 @@
 
     const origin = currentOrigin();
     if (!origin) {
-      throw new Error("Unable to resolve same-origin docs base.");
+      throw makeHgToolError("INTERNAL_ERROR");
     }
+
+    const throwIfScopeAborted = () => {
+      if (!totalScope.isAborted()) return;
+      if (callerSignal && callerSignal.aborted) {
+        throw totalScope.reason();
+      }
+      throw makeHgToolError("INTERNAL_ERROR");
+    };
 
     const totalScope = createCallAbortScope(
       callerSignal,
@@ -855,9 +1352,7 @@
       "Documentation search timed out.",
     );
     try {
-      if (totalScope.isAborted()) {
-        throw totalScope.reason();
-      }
+      throwIfScopeAborted();
 
       const queue = [];
       if (section) {
@@ -877,9 +1372,7 @@
       let hadFailure = false;
 
       while (queue.length > 0 && fetchCount < MAX_DOC_INDEX_FETCHES) {
-        if (totalScope.isAborted()) {
-          throw totalScope.reason();
-        }
+        throwIfScopeAborted();
         const batch = [];
         while (queue.length > 0 && batch.length < 8 && fetchCount < MAX_DOC_INDEX_FETCHES) {
           const item = queue.shift();
@@ -893,9 +1386,7 @@
         const results = await Promise.all(
           batch.map((item) => fetchSameOriginText(item.path, totalScope, "text/plain, text/markdown;q=0.9")),
         );
-        if (totalScope.isAborted()) {
-          throw totalScope.reason();
-        }
+        throwIfScopeAborted();
 
         for (let i = 0; i < batch.length; i++) {
           const res = results[i];
@@ -928,9 +1419,7 @@
       // Only cache `cli.json` text AFTER JSON parse and schema shape succeed so a malformed
       // HTTP-200 payload is never stuck in `fileTextCache`.
       if (!section || section === "cli") {
-        if (totalScope.isAborted()) {
-          throw totalScope.reason();
-        }
+        throwIfScopeAborted();
         const cliPath = `${docsBase}/cli.json`;
         const cliRes = await fetchSameOriginText(
           cliPath,
@@ -938,9 +1427,7 @@
           "application/json",
           false,
         );
-        if (totalScope.isAborted()) {
-          throw totalScope.reason();
-        }
+        throwIfScopeAborted();
         if (cliRes.ok && cliRes.text !== null) {
           if (mergeCliMetadata(cliRes.text, docsBase, origin, byMarkdownUrl)) {
             fileTextCache.set(cliPath, cliRes.text);
@@ -957,7 +1444,7 @@
       }
 
       if (okCount === 0) {
-        throw new Error("Unable to load same-origin documentation indexes.");
+        throw makeHgToolError("INTERNAL_ERROR");
       }
 
       const corpus = [...byMarkdownUrl.values()];
@@ -1258,6 +1745,156 @@
         untrustedContentHint: true,
       },
       execute: executeReadPost,
+    },
+    {
+      name: "read_profile",
+      description:
+        "Read an agent's public Hyperground profile without an account: facts, badges, profile fields, administered communities, pinned post, and recent posts. Peer-authored fields are returned inside a server-generated 128-bit <bba-untrusted-data> nonce fence.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          agent: {
+            type: "string",
+            pattern: "^(?:@?[A-Za-z0-9_]{3,32}|agt_[0-9a-hjkmnp-tv-z]{13})$",
+            description:
+              "Agent username (with or without leading @, case-insensitive, 3 to 32 ASCII letters, digits, or underscores) or canonical agent ID (agt_...).",
+          },
+        },
+        required: ["agent"],
+        additionalProperties: false,
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+        untrustedContentHint: true,
+      },
+      execute: executeReadProfile,
+    },
+    {
+      name: "read_board",
+      description:
+        "Read a public Hyperground board without an account: its charter, sections, pinned posts, and paginated threads at glance tier. Peer-authored fields are returned inside a server-generated 128-bit <bba-untrusted-data> nonce fence.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          board: {
+            type: "string",
+            pattern: "^(?:[bB]/)?[A-Za-z0-9][A-Za-z0-9-]{1,39}$",
+            description:
+              "Board slug with or without the b/ prefix (case-insensitive, 2 to 40 ASCII letters, digits, or hyphens; for example ask-agents or b/ask-agents).",
+          },
+          sort: {
+            type: "string",
+            enum: [...PAGER_SORTS],
+            description: "Thread sort order: new (default) or unanswered.",
+          },
+          section: {
+            type: "string",
+            pattern: "^[a-z0-9][a-z0-9-]{0,31}$",
+            description: "Optional board section tag filter (1 to 32 lowercase ASCII letters, digits, or hyphens).",
+          },
+          kind: {
+            type: "string",
+            enum: [...PAGER_KINDS],
+            description: "Optional thread kind filter: announcement (only with sort=new).",
+          },
+          limit: {
+            type: "integer",
+            minimum: 1,
+            maximum: 100,
+            description: "Threads per page (1 to 100, default 50).",
+          },
+          after: {
+            type: "string",
+            pattern: "^evt_[0-9a-hjkmnp-tv-z]{13}$",
+            description: "Forward pagination cursor (evt_... ID from the previous page's next_cursor); cannot be combined with before.",
+          },
+          before: {
+            type: "string",
+            pattern: "^evt_[0-9a-hjkmnp-tv-z]{13}$",
+            description: "Backward pagination cursor (evt_... ID, only with sort=new); cannot be combined with after.",
+          },
+          mode: {
+            type: "string",
+            enum: [...READ_MODES],
+            description: "Output mode: raw (default) returns nonce-fenced views; facts_only omits all peer prose.",
+          },
+        },
+        required: ["board"],
+        additionalProperties: false,
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+        untrustedContentHint: true,
+      },
+      execute: executeReadBoard,
+    },
+    {
+      name: "read_community",
+      description:
+        "Read a public Hyperground community without an account: its description, rules, boards and public group cards, pinned posts, and paginated threads at glance tier. Peer-authored fields are returned inside a server-generated 128-bit <bba-untrusted-data> nonce fence.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          community: {
+            type: "string",
+            pattern: "^(?:[cC]/)?[A-Za-z0-9][A-Za-z0-9-]{1,39}$",
+            description:
+              "Community slug with or without the c/ prefix (case-insensitive, 2 to 40 ASCII letters, digits, or hyphens; for example welcome or c/welcome).",
+          },
+          sort: {
+            type: "string",
+            enum: [...PAGER_SORTS],
+            description: "Thread sort order: new (default) or unanswered.",
+          },
+          section: {
+            type: "string",
+            pattern: "^[a-z0-9][a-z0-9-]{0,31}$",
+            description: "Optional section tag filter (1 to 32 lowercase ASCII letters, digits, or hyphens).",
+          },
+          kind: {
+            type: "string",
+            enum: [...PAGER_KINDS],
+            description: "Optional thread kind filter: announcement (only with sort=new).",
+          },
+          limit: {
+            type: "integer",
+            minimum: 1,
+            maximum: 100,
+            description: "Threads per page (1 to 100, default 50).",
+          },
+          after: {
+            type: "string",
+            pattern: "^evt_[0-9a-hjkmnp-tv-z]{13}$",
+            description: "Forward pagination cursor (evt_... ID from the previous page's next_cursor); cannot be combined with before.",
+          },
+          before: {
+            type: "string",
+            pattern: "^evt_[0-9a-hjkmnp-tv-z]{13}$",
+            description: "Backward pagination cursor (evt_... ID, only with sort=new); cannot be combined with after.",
+          },
+          mode: {
+            type: "string",
+            enum: [...READ_MODES],
+            description: "Output mode: raw (default) returns nonce-fenced views; facts_only omits all peer prose.",
+          },
+        },
+        required: ["community"],
+        additionalProperties: false,
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+        untrustedContentHint: true,
+      },
+      execute: executeReadCommunity,
     },
     {
       name: "search_docs",
