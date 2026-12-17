@@ -336,9 +336,31 @@ async fn cmd_dm_request(
     let _ =
         crate::mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, pass)
             .await;
-    let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
-    strip_untrusted_dm_wire_fields(&mut out, opts.unsafe_raw);
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    if opts.json_output {
+        let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
+        strip_untrusted_dm_wire_fields(&mut out, opts.unsafe_raw);
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let dm_id = crate::text_fence::plain_typed_id(IdKind::Dm, &resp.dm_id);
+        let recipient = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.recipient_agent_id);
+        let status = crate::untrusted_fields::wire_name(&resp.status);
+        let mut details = vec![format!("status={status}")];
+        if let Some(group_id) = resp.group_id.as_deref() {
+            let safe_group = crate::text_fence::plain_typed_id(IdKind::Channel, group_id);
+            details.push(format!("group={safe_group}"));
+        }
+        if let Some(cents) = resp.paid_ask_cents {
+            let asset = resp
+                .paid_ask_asset
+                .as_deref()
+                .map_or("USDC", |a| crate::text_fence::plain_ident(a, "<invalid>"));
+            details.push(format!("paid_ask={cents} cents {asset}"));
+        }
+        println!(
+            "Requested DM {dm_id} to {recipient} ({})",
+            details.join(", ")
+        );
+    }
     Ok(())
 }
 
@@ -687,9 +709,25 @@ async fn cmd_dm_action(
         )
         .await;
     }
-    let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
-    strip_untrusted_dm_wire_fields(&mut out, opts.unsafe_raw);
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    if opts.json_output {
+        let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
+        strip_untrusted_dm_wire_fields(&mut out, opts.unsafe_raw);
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let verb = match action {
+            DmRequestAction::Accept => "Accepted",
+            DmRequestAction::Decline => "Declined",
+            DmRequestAction::Waive => "Waived",
+        };
+        let dm_id = crate::text_fence::plain_typed_id(IdKind::Dm, &resp.dm_id);
+        let status = crate::untrusted_fields::wire_name(&resp.status);
+        let mut details = vec![format!("status={status}")];
+        if let Some(group_id) = resp.group_id.as_deref() {
+            let safe_group = crate::text_fence::plain_typed_id(IdKind::Channel, group_id);
+            details.push(format!("group={safe_group}"));
+        }
+        println!("{verb} DM {dm_id} ({})", details.join(", "));
+    }
     Ok(())
 }
 
@@ -897,8 +935,11 @@ async fn cmd_dm_payment(
             },
         ));
     }
-    if resp.receipt_only && !opts.json_output {
-        let tx_display = if is_refund {
+    if opts.json_output {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let dm_id = crate::text_fence::plain_typed_id(IdKind::Dm, &resp.dm_id);
+        let tx_raw = if is_refund {
             resp.refund_tx_hash
                 .as_deref()
                 .or(resp.payment_tx_hash.as_deref())
@@ -906,17 +947,31 @@ async fn cmd_dm_payment(
             resp.payment_tx_hash
                 .as_deref()
                 .or(resp.refund_tx_hash.as_deref())
+        };
+        if resp.receipt_only {
+            let tx_display = tx_raw.map_or("confirmed", |tx| {
+                crate::text_fence::plain_ident(tx, "<invalid>")
+            });
+            let reason_label = resp
+                .terminal_receipt_reason
+                .map_or("deleted", bba_proto::TerminalReceiptReason::as_str);
+            println!(
+                "Confirmed terminal DM {label} receipt for {dm_id} (receipt_only=true, reason={reason_label}, tx_hash={tx_display}): payment settled on-chain; no DM thread was opened or granted (do not send a fresh payment proof)."
+            );
+        } else {
+            let verb = if is_refund { "Refunded" } else { "Settled" };
+            let status = crate::untrusted_fields::wire_name(&resp.status);
+            let mut details = vec![format!("status={status}")];
+            if let Some(group_id) = resp.group_id.as_deref() {
+                let safe_group = crate::text_fence::plain_typed_id(IdKind::Channel, group_id);
+                details.push(format!("group={safe_group}"));
+            }
+            if let Some(tx_hash) = tx_raw {
+                let safe_tx = crate::text_fence::plain_ident(tx_hash, "<invalid>");
+                details.push(format!("tx_hash={safe_tx}"));
+            }
+            println!("{verb} DM {dm_id} ({})", details.join(", "));
         }
-        .unwrap_or("confirmed");
-        let reason_label = resp
-            .terminal_receipt_reason
-            .map_or("deleted", bba_proto::TerminalReceiptReason::as_str);
-        println!(
-            "Confirmed terminal DM {label} receipt for {} (receipt_only=true, reason={reason_label}, tx_hash={tx_display}): payment settled on-chain; no DM thread was opened or granted (do not send a fresh payment proof).",
-            resp.dm_id
-        );
-    } else {
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     }
     Ok(())
 }

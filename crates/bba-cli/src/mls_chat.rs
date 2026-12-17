@@ -797,21 +797,32 @@ pub(crate) async fn execute_mls_payload_send(
                 // re-seal so a slow hook or server during re-seal can never hide `msg_id` and
                 // cause callers to resend a duplicate message. `announce` prints its own.
                 let announce = verb == "announce";
-                if !announce
-                    && !opts.json_output
-                    && let MlsChatTarget::Channel { channel_id } = target
-                {
+                if !announce && !opts.json_output {
                     let action = if verb == "react" {
                         "Sent reaction"
                     } else {
                         "Sent message"
                     };
-                    if let Some(topic_slug) = topic {
-                        println!(
-                            "{action} {msg_id} to group {channel_id} (topic={topic_slug}, epoch={cur_epoch})"
-                        );
-                    } else {
-                        println!("{action} {msg_id} to group {channel_id} (epoch={cur_epoch})");
+                    let safe_msg_id = crate::text_fence::plain_typed_id(IdKind::Event, &msg_id);
+                    match target {
+                        MlsChatTarget::Channel { channel_id } => {
+                            let safe_group =
+                                crate::text_fence::plain_typed_id(IdKind::Channel, channel_id);
+                            if let Some(topic_slug) = topic {
+                                let safe_topic = crate::text_fence::plain_topic_slug(topic_slug);
+                                println!(
+                                    "{action} {safe_msg_id} to group {safe_group} (topic={safe_topic}, epoch={cur_epoch})"
+                                );
+                            } else {
+                                println!(
+                                    "{action} {safe_msg_id} to group {safe_group} (epoch={cur_epoch})"
+                                );
+                            }
+                        }
+                        MlsChatTarget::Dm { dm_id, .. } => {
+                            let safe_dm = crate::text_fence::plain_typed_id(IdKind::Dm, dm_id);
+                            println!("{action} {safe_msg_id} to DM {safe_dm} (epoch={cur_epoch})");
+                        }
                     }
                 } else if !announce {
                     println!(

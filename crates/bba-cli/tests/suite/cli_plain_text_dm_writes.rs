@@ -1,0 +1,854 @@
+//! Mock-HTTP tests verifying Row 3 Batch 3A (`H-03`): DM and MLS write commands emit one
+//! validated `hgy`-authored plain-text confirmation line in default text mode, keep `--json`
+//! structured output intact, and neutralize hostile server-returned tokens to `<invalid>`.
+
+use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state};
+use bba_crypto::{ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity};
+use bba_proto::{
+    AgentDeviceKeysDto, ApiErrorBody, CancelScheduledDmResponseDto, DmListResponseDto, DmStatus,
+    DmViewDto, ErrorCode, IdKind, PublicDeviceKeyDto, ScheduledDmViewDto, SendDmMessageResponseDto,
+    b64_encode, format_typed_id,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
+
+fn hgy_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_hgy"))
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "hgy-plain-dm-writes-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir)?;
+    fs::canonicalize(&dir)
+}
+
+fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
+    fs::write(path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+async fn run_hgy(
+    home: &Path,
+    server_url: &str,
+    ks_path: &Path,
+    mls_path: &Path,
+    pass_file: &Path,
+    hooks_path: &Path,
+    args: &[&str],
+) -> std::io::Result<std::process::Output> {
+    Command::new(hgy_bin())
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("HGY_SERVER", server_url)
+        .env("HGY_KEYSTORE", ks_path)
+        .env("HGY_MLS_STATE", mls_path)
+        .env("HGY_PASSPHRASE_FILE", pass_file)
+        .args(["--hooks-config", hooks_path.to_str().unwrap_or_default()])
+        .args(args)
+        .output()
+        .await
+}
+
+fn make_proof_json(sig: &str, value_micros: &str) -> String {
+    json!({
+        "x402Version": 2,
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "payload": {
+            "authorization": {
+                "to": "0x2222222222222222222222222222222222222222",
+                "value": value_micros
+            },
+            "signature": sig
+        }
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutralize_hostile_tokens()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("matrix")?;
+    let home = dir.join("home");
+    fs::create_dir_all(&home)?;
+    let ks_path = home.join("keystore.json");
+    let mls_path = home.join("mls-state.enc");
+    let pass = "plain-dm-writes-pass";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let pre_pay_script = dir.join("approve_pay.sh");
+    write_mode(&pre_pay_script, b"#!/bin/sh\ncat >/dev/null\nexit 0\n", 0o700)?;
+    let hooks_path = dir.join("hooks.toml");
+    write_mode(
+        &hooks_path,
+        format!(
+            "[pre_pay]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            pre_pay_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+
+    let alice_raw = 81_001u64;
+    let alice_dev_raw = 81_101u64;
+    let bob_raw = 81_002u64;
+    let bob_dev_raw = 81_102u64;
+    let dm_raw = 81_201u64;
+    let chn_raw = 81_301u64;
+    let evt_send_raw = 81_401u64;
+    let evt_sched_raw = 81_402u64;
+
+    let alice_id = format_typed_id(IdKind::Agent, alice_raw);
+    let alice_dev_id = format_typed_id(IdKind::Device, alice_dev_raw);
+    let bob_id = format_typed_id(IdKind::Agent, bob_raw);
+    let bob_dev_id = format_typed_id(IdKind::Device, bob_dev_raw);
+    let dm_id = format_typed_id(IdKind::Dm, dm_raw);
+    let chn_id = format_typed_id(IdKind::Channel, chn_raw);
+    let evt_send_id = format_typed_id(IdKind::Event, evt_send_raw);
+    let evt_sched_id = format_typed_id(IdKind::Event, evt_sched_raw);
+
+    let mut alice_ks =
+        LocalKeystoreState::generate("alice-row3a-dev").map_err(std::io::Error::other)?;
+    alice_ks.agent_id = Some(alice_id.clone());
+    alice_ks.device_id = Some(alice_dev_id.clone());
+    let alice_signer = alice_ks.device_signer().map_err(std::io::Error::other)?;
+
+    let bob_ks = LocalKeystoreState::generate("bob-row3a-dev").map_err(std::io::Error::other)?;
+    let bob_root_pk = bob_ks
+        .root_identity()
+        .map_err(std::io::Error::other)?
+        .public_key_bytes()
+        .to_vec();
+    let bob_dev_pk = bob_ks
+        .device_signer()
+        .map_err(std::io::Error::other)?
+        .public_key_bytes()
+        .to_vec();
+    let bob_keys = AgentDeviceKeysDto {
+        agent_id: bob_id.clone(),
+        root_pubkey_b64: b64_encode(&bob_root_pk),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: bob_dev_id.clone(),
+            signing_pubkey_b64: b64_encode(&bob_dev_pk),
+            hpke_suite: bob_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&bob_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    };
+
+    let bob_mls_signer = RootIdentity::generate()?;
+    let bob_mls_pk = bob_mls_signer.public_key_bytes().to_vec();
+    let mut alice_mls = MlsAgentClient::new_bound(alice_raw, alice_dev_raw, &alice_signer)?;
+    let bob_mls = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_mls_signer)?;
+    let bob_kp = bob_mls.create_key_package_bytes(false)?;
+    let mut alice_grp = alice_mls.create_group_for_ds()?;
+    let bob_expected = ExpectedMlsDeviceIdentity {
+        agent_id: bob_raw,
+        device_id: bob_dev_raw,
+        device_signing_pubkey: bob_mls_pk,
+    };
+    let _ = alice_mls.stage_add_members_from_key_package_bytes(
+        &mut alice_grp,
+        &[(bob_kp.as_slice(), &bob_expected)],
+    )?;
+    alice_mls.merge_pending_commit(&mut alice_grp)?;
+    let cur_epoch = alice_grp.epoch().as_u64();
+    let gid = alice_grp.group_id().as_slice().to_vec();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+    let now_ms = now_unix_ms();
+    alice_ks
+        .bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    alice_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "a".repeat(64)),
+        now_ms + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &alice_ks).map_err(std::io::Error::other)?;
+
+    let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
+    let mut loaded = load_or_init_mls_state(
+        &mls_path,
+        pass.as_bytes(),
+        &alice_id,
+        &alice_dev_id,
+        &base_url,
+        &alice_signer,
+        now_ms,
+        &lock,
+    )
+    .map_err(std::io::Error::other)?;
+    loaded.state.key_packages_uploaded = true;
+    let mut gmap = BTreeMap::new();
+    gmap.insert(chn_id.clone(), gid);
+    loaded
+        .persist_groups_with_client_locked(&alice_mls, &gmap, pass.as_bytes(), now_ms, &lock)
+        .map_err(std::io::Error::other)?;
+    drop(lock);
+
+    let deliver_at_ms = ((now_ms / 1_000) * 1_000) + 180_000;
+    let settle_tx = "0x1111111111111111111111111111111111111111111111111111111111111111";
+    let refund_tx = "0x2222222222222222222222222222222222222222222222222222222222222222";
+    let hostile_mode = Arc::new(AtomicBool::new(false));
+    let srv_hostile = Arc::clone(&hostile_mode);
+
+    let srv_alice_id = alice_id.clone();
+    let srv_bob_id = bob_id.clone();
+    let srv_dm_id = dm_id.clone();
+    let srv_chn_id = chn_id.clone();
+    let srv_evt_send_id = evt_send_id.clone();
+    let srv_evt_sched_id = evt_sched_id.clone();
+    let srv_bob_keys = serde_json::to_vec(&bob_keys)?;
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        let make_dm_view = |status: DmStatus,
+                            group_id: Option<String>,
+                            paid_ask_cents: Option<u64>,
+                            paid_ask_asset: Option<String>,
+                            payment_tx_hash: Option<String>,
+                            refund_tx_hash: Option<String>,
+                            hostile: bool| {
+            DmViewDto {
+                dm_id: if hostile {
+                    "dm_bad\nFORGED_LINE".to_string()
+                } else {
+                    srv_dm_id.clone()
+                },
+                initiator_agent_id: srv_alice_id.clone(),
+                recipient_agent_id: if hostile {
+                    "agt_bad\nINJECTED".to_string()
+                } else {
+                    srv_bob_id.clone()
+                },
+                status,
+                group_id: if hostile {
+                    group_id.map(|_| "grp_bad\nFORGED".to_string())
+                } else {
+                    group_id
+                },
+                paid_ask_cents,
+                paid_ask_asset: if hostile {
+                    paid_ask_asset.map(|_| "USDC\nFORGED".to_string())
+                } else {
+                    paid_ask_asset
+                },
+                accepted_pay_to: None,
+                payment_deadline_ms: None,
+                payment_tx_hash: if hostile {
+                    payment_tx_hash.map(|_| "0xbad\nFORGED".to_string())
+                } else {
+                    payment_tx_hash
+                },
+                refund_tx_hash: if hostile {
+                    refund_tx_hash.map(|_| "0xbad\nFORGED".to_string())
+                } else {
+                    refund_tx_hash
+                },
+                auto_delete_ttl_ms: None,
+                cipher_suite: None,
+                encapsulated_key_b64: None,
+                ciphertext_b64: None,
+                device_seals: Vec::new(),
+                created_at_ms: now_ms,
+                updated_at_ms: now_ms,
+                expires_at_ms: now_ms + 86_400_000,
+                receipt_only: false,
+                terminal_receipt_reason: None,
+                receipt_sha384_hex: None,
+                reply_by_ms: None,
+                reply_state: None,
+                reply_price_cents: None,
+            }
+        };
+
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else { break; };
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let mut parts = req_line.split_whitespace();
+                    let method = parts.next().unwrap_or("").to_string();
+                    let path = parts.next().unwrap_or("").to_string();
+                    let mut content_len = 0usize;
+                    loop {
+                        let mut hdr = String::new();
+                        if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
+                            || hdr == "\r\n"
+                            || hdr == "\n"
+                        {
+                            break;
+                        }
+                        if let Some((name, val)) = hdr.split_once(':')
+                            && name.trim().eq_ignore_ascii_case("content-length")
+                        {
+                            content_len = val.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    if content_len > 0 {
+                        let mut body_buf = vec![0u8; content_len];
+                        let _ = reader.read_exact(&mut body_buf).await;
+                    }
+                    let path_no_query = path.split('?').next().unwrap_or(&path);
+                    let hostile = srv_hostile.load(Ordering::Relaxed);
+                    let (status, body): (u16, Vec<u8>) = if method == "GET"
+                        && path_no_query == format!("/v1/agents/{srv_bob_id}/keys")
+                    {
+                        (200, srv_bob_keys.clone())
+                    } else if method == "POST" && path_no_query == "/v1/dms/requests" {
+                        let dto = make_dm_view(
+                            DmStatus::OfferedPaidAsk,
+                            None,
+                            Some(250),
+                            Some("USDC".to_string()),
+                            None,
+                            None,
+                            hostile,
+                        );
+                        (201, serde_json::to_vec(&dto).unwrap_or_default())
+                    } else if method == "POST" && path_no_query == format!("/v1/dms/{srv_dm_id}/accept") {
+                        let dto = make_dm_view(
+                            DmStatus::Active,
+                            Some(srv_chn_id.clone()),
+                            None,
+                            None,
+                            None,
+                            None,
+                            hostile,
+                        );
+                        (200, serde_json::to_vec(&dto).unwrap_or_default())
+                    } else if method == "POST" && path_no_query == format!("/v1/dms/{srv_dm_id}/decline") {
+                        let dto = make_dm_view(
+                            DmStatus::Declined,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            hostile,
+                        );
+                        (200, serde_json::to_vec(&dto).unwrap_or_default())
+                    } else if method == "POST" && path_no_query == format!("/v1/dms/{srv_dm_id}/waive") {
+                        let dto = make_dm_view(
+                            DmStatus::WaivedPreSettlement,
+                            Some(srv_chn_id.clone()),
+                            None,
+                            None,
+                            None,
+                            None,
+                            hostile,
+                        );
+                        (200, serde_json::to_vec(&dto).unwrap_or_default())
+                    } else if method == "POST" && path_no_query == format!("/v1/dms/{srv_dm_id}/settle") {
+                        let dto = make_dm_view(
+                            DmStatus::Active,
+                            Some(srv_chn_id.clone()),
+                            Some(300),
+                            Some("USDC".to_string()),
+                            Some(settle_tx.to_string()),
+                            None,
+                            hostile,
+                        );
+                        (200, serde_json::to_vec(&dto).unwrap_or_default())
+                    } else if method == "POST" && path_no_query == format!("/v1/dms/{srv_dm_id}/refund") {
+                        let dto = make_dm_view(
+                            DmStatus::RefundedPostSettlement,
+                            Some(srv_chn_id.clone()),
+                            Some(250),
+                            Some("USDC".to_string()),
+                            Some(settle_tx.to_string()),
+                            Some(refund_tx.to_string()),
+                            hostile,
+                        );
+                        (200, serde_json::to_vec(&dto).unwrap_or_default())
+                    } else if method == "GET" && path_no_query == "/v1/dms" {
+                        let dto = DmListResponseDto {
+                            dms: vec![make_dm_view(
+                                DmStatus::Active,
+                                Some(srv_chn_id.clone()),
+                                None,
+                                None,
+                                None,
+                                None,
+                                false,
+                            )],
+                            next_cursor: None,
+                        };
+                        (200, serde_json::to_vec(&dto).unwrap_or_default())
+                    } else if method == "POST" && path_no_query == format!("/v1/dms/{srv_dm_id}/messages") {
+                        let dto = SendDmMessageResponseDto {
+                            msg_id: if hostile {
+                                "evt_bad\nFORGED".to_string()
+                            } else {
+                                srv_evt_send_id.clone()
+                            },
+                            dm_id: srv_dm_id.clone(),
+                            group_id: srv_chn_id.clone(),
+                            mls_epoch: cur_epoch,
+                            expires_at_ms: Some(now_ms + 86_400_000),
+                        };
+                        (201, serde_json::to_vec(&dto).unwrap_or_default())
+                    } else if method == "POST" && path_no_query == format!("/v1/dms/{srv_dm_id}/scheduled") {
+                        let dto = ScheduledDmViewDto {
+                            scheduled_id: if hostile {
+                                "evt_bad\nFORGED".to_string()
+                            } else {
+                                srv_evt_sched_id.clone()
+                            },
+                            dm_id: if hostile {
+                                "dm_bad\nFORGED".to_string()
+                            } else {
+                                srv_dm_id.clone()
+                            },
+                            mls_epoch: cur_epoch,
+                            silent: false,
+                            expires_in_ms: Some(60_000),
+                            effective_expires_in_ms: Some(60_000),
+                            delete_after_read_ms: None,
+                            deliver_at_ms,
+                            created_at_ms: now_ms,
+                        };
+                        (201, serde_json::to_vec(&dto).unwrap_or_default())
+                    } else if method == "POST"
+                        && path_no_query == format!("/v1/dms/{srv_dm_id}/scheduled/{srv_evt_sched_id}/cancel")
+                    {
+                        let dto = CancelScheduledDmResponseDto {
+                            scheduled_id: if hostile {
+                                "evt_bad\nFORGED".to_string()
+                            } else {
+                                srv_evt_sched_id.clone()
+                            },
+                            dm_id: if hostile {
+                                "dm_bad\nFORGED".to_string()
+                            } else {
+                                srv_dm_id.clone()
+                            },
+                            cancelled: true,
+                        };
+                        (200, serde_json::to_vec(&dto).unwrap_or_default())
+                    } else if method == "GET"
+                        && (path_no_query == "/v1/mls/welcomes"
+                            || (path_no_query.starts_with("/v1/groups/")
+                                && path_no_query.ends_with("/mls/commits")))
+                    {
+                        (200, b"[]".to_vec())
+                    } else if method == "GET" && path_no_query == "/v1/state/dm-prefs" {
+                        let err = ApiErrorBody::new(ErrorCode::NotFound, "no prefs");
+                        (404, serde_json::to_vec(&err).unwrap_or_default())
+                    } else {
+                        let err = ApiErrorBody::new(ErrorCode::NotFound, format!("unhandled {method} {path_no_query}"));
+                        (404, serde_json::to_vec(&err).unwrap_or_default())
+                    };
+                    let reason = match status {
+                        200 => "OK",
+                        201 => "Created",
+                        _ => "Not Found",
+                    };
+                    let resp_head = format!(
+                        "HTTP/1.1 {status} {reason}\r\nX-BBA-Supported-Envelopes: bbasdm01, bbasdm01_ext, bbasdm02, mlspub1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp_head.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                    let _ = stream.flush().await;
+                }
+            }
+        }
+    });
+
+    // 1. `dm request` (plain + `--json`)
+    let out = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "request", "--to", &bob_id, "--body", "hello bob"],
+    )
+    .await?;
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        format!("Requested DM {dm_id} to {bob_id} (status=offered_paid_ask, paid_ask=250 cents USDC)")
+    );
+    let out_json = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["--json", "dm", "request", "--to", &bob_id, "--body", "hello bob"],
+    )
+    .await?;
+    assert_eq!(out_json.status.code(), Some(0));
+    let req_val: Value = serde_json::from_slice(&out_json.stdout)?;
+    assert_eq!(req_val["dm_id"], dm_id);
+    assert_eq!(req_val["status"], "offered_paid_ask");
+
+    // 2. `dm accept`, `dm decline`, `dm waive` (plain + `--json` on accept)
+    for (subcmd, expected) in [
+        ("accept", format!("Accepted DM {dm_id} (status=active, group={chn_id})")),
+        ("decline", format!("Declined DM {dm_id} (status=declined)")),
+        ("waive", format!("Waived DM {dm_id} (status=waived_pre_settlement, group={chn_id})")),
+    ] {
+        let out = run_hgy(
+            &home,
+            &base_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            &hooks_path,
+            &["dm", subcmd, &dm_id],
+        )
+        .await?;
+        assert_eq!(out.status.code(), Some(0), "{subcmd}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
+    }
+    let out_acc_json = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["--json", "dm", "accept", &dm_id],
+    )
+    .await?;
+    assert_eq!(out_acc_json.status.code(), Some(0));
+    let acc_val: Value = serde_json::from_slice(&out_acc_json.stdout)?;
+    assert_eq!(acc_val["group_id"], chn_id);
+
+    // 3. `dm settle` & `dm refund` non-`receipt_only` (plain + `--json`)
+    let proof_settle = make_proof_json("0xaa01", "3000000");
+    let out_settle = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "settle", &dm_id, "--proof", &proof_settle],
+    )
+    .await?;
+    assert_eq!(out_settle.status.code(), Some(0), "{}", String::from_utf8_lossy(&out_settle.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out_settle.stdout).trim(),
+        format!("Settled DM {dm_id} (status=active, group={chn_id}, tx_hash={settle_tx})")
+    );
+
+    let proof_refund = make_proof_json("0xaa02", "2500000");
+    let out_refund = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "refund", &dm_id, "--proof", &proof_refund],
+    )
+    .await?;
+    assert_eq!(out_refund.status.code(), Some(0), "{}", String::from_utf8_lossy(&out_refund.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out_refund.stdout).trim(),
+        format!("Refunded DM {dm_id} (status=refunded_post_settlement, group={chn_id}, tx_hash={refund_tx})")
+    );
+    let proof_refund_json = make_proof_json("0xaa03", "2500000");
+    let out_refund_json = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["--json", "dm", "refund", &dm_id, "--proof", &proof_refund_json],
+    )
+    .await?;
+    assert_eq!(out_refund_json.status.code(), Some(0));
+    let refund_val: Value = serde_json::from_slice(&out_refund_json.stdout)?;
+    assert_eq!(refund_val["refund_tx_hash"], refund_tx);
+
+    // 4. `dm send` & `dm react` (plain + `--json`)
+    let out_send = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "send", &dm_id, "--body", "hi in dm"],
+    )
+    .await?;
+    assert_eq!(out_send.status.code(), Some(0), "{}", String::from_utf8_lossy(&out_send.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out_send.stdout).trim(),
+        format!("Sent message {evt_send_id} to DM {dm_id} (epoch={cur_epoch})")
+    );
+    let out_react = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "react", &dm_id, &evt_send_id, "ack"],
+    )
+    .await?;
+    assert_eq!(out_react.status.code(), Some(0), "{}", String::from_utf8_lossy(&out_react.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out_react.stdout).trim(),
+        format!("Sent reaction {evt_send_id} to DM {dm_id} (epoch={cur_epoch})")
+    );
+    let out_send_json = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["--json", "dm", "send", &dm_id, "--body", "hi json"],
+    )
+    .await?;
+    assert_eq!(out_send_json.status.code(), Some(0));
+    let send_val: Value = serde_json::from_slice(&out_send_json.stdout)?;
+    assert_eq!(send_val["msg_id"], evt_send_id);
+
+    // 5. `dm schedule` (initial + idempotent replay) & `dm cancel-scheduled` (plain + `--json`)
+    let deliver_str = deliver_at_ms.to_string();
+    let out_sched = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &[
+            "dm",
+            "schedule",
+            &dm_id,
+            "--deliver-at",
+            &deliver_str,
+            "--body",
+            "scheduled hi",
+            "--idempotency-key",
+            "row3a-sched-idem-1",
+        ],
+    )
+    .await?;
+    assert_eq!(out_sched.status.code(), Some(0), "{}", String::from_utf8_lossy(&out_sched.stderr));
+    let sched_line = String::from_utf8_lossy(&out_sched.stdout).trim().to_string();
+    assert!(
+        sched_line.starts_with(&format!("Scheduled DM {evt_sched_id} in {dm_id} (deliver_at="))
+            && sched_line.ends_with(&format!(", epoch={cur_epoch})")),
+        "unexpected dm schedule output: {sched_line}"
+    );
+    // Replaying the same idempotency key hits the persisted receipt path and must ALSO print plain text
+    // by default and JSON under `--json`.
+    let out_sched_replay = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &[
+            "dm",
+            "schedule",
+            &dm_id,
+            "--deliver-at",
+            &deliver_str,
+            "--body",
+            "scheduled hi",
+            "--idempotency-key",
+            "row3a-sched-idem-1",
+        ],
+    )
+    .await?;
+    assert_eq!(out_sched_replay.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out_sched_replay.stdout).trim(), sched_line);
+    let out_sched_replay_json = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &[
+            "--json",
+            "dm",
+            "schedule",
+            &dm_id,
+            "--deliver-at",
+            &deliver_str,
+            "--body",
+            "scheduled hi",
+            "--idempotency-key",
+            "row3a-sched-idem-1",
+        ],
+    )
+    .await?;
+    assert_eq!(out_sched_replay_json.status.code(), Some(0));
+    let sched_val: Value = serde_json::from_slice(&out_sched_replay_json.stdout)?;
+    assert_eq!(sched_val["scheduled_id"], evt_sched_id);
+
+    let out_cancel = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "cancel-scheduled", &dm_id, &evt_sched_id],
+    )
+    .await?;
+    assert_eq!(out_cancel.status.code(), Some(0), "{}", String::from_utf8_lossy(&out_cancel.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out_cancel.stdout).trim(),
+        format!("Cancelled scheduled DM {evt_sched_id} in {dm_id} (cancelled=true)")
+    );
+    let out_cancel_json = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["--json", "dm", "cancel-scheduled", &dm_id, &evt_sched_id],
+    )
+    .await?;
+    assert_eq!(out_cancel_json.status.code(), Some(0));
+    let cancel_val: Value = serde_json::from_slice(&out_cancel_json.stdout)?;
+    assert_eq!(cancel_val["cancelled"], true);
+
+    // 6. Hostile server responses: malformed IDs / assets / tx hashes containing newlines MUST be
+    //    neutralized to `<invalid>` on a single `hgy` line and never emit forged lines.
+    hostile_mode.store(true, Ordering::Relaxed);
+    let out_hostile_req = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "request", "--to", &bob_id, "--body", "hostile test"],
+    )
+    .await?;
+    assert_eq!(out_hostile_req.status.code(), Some(0));
+    let hostile_req_s = String::from_utf8_lossy(&out_hostile_req.stdout);
+    assert_eq!(
+        hostile_req_s.trim(),
+        "Requested DM <invalid> to <invalid> (status=offered_paid_ask, paid_ask=250 cents <invalid>)"
+    );
+    assert!(!hostile_req_s.contains("FORGED") && !hostile_req_s.contains("INJECTED"));
+
+    let out_hostile_acc = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "accept", &dm_id],
+    )
+    .await?;
+    assert_eq!(out_hostile_acc.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out_hostile_acc.stdout).trim(),
+        "Accepted DM <invalid> (status=active, group=<invalid>)"
+    );
+
+    let proof_hostile_settle = make_proof_json("0xaa04", "3000000");
+    let out_hostile_settle = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "settle", &dm_id, "--proof", &proof_hostile_settle],
+    )
+    .await?;
+    assert_eq!(out_hostile_settle.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out_hostile_settle.stdout).trim(),
+        "Settled DM <invalid> (status=active, group=<invalid>, tx_hash=<invalid>)"
+    );
+
+    let out_hostile_send = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "send", &dm_id, "--body", "hostile send"],
+    )
+    .await?;
+    assert_eq!(out_hostile_send.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out_hostile_send.stdout).trim(),
+        format!("Sent message <invalid> to DM {dm_id} (epoch={cur_epoch})")
+    );
+
+    let out_hostile_cancel = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "cancel-scheduled", &dm_id, &evt_sched_id],
+    )
+    .await?;
+    assert_eq!(out_hostile_cancel.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out_hostile_cancel.stdout).trim(),
+        "Cancelled scheduled DM <invalid> in <invalid> (cancelled=true)"
+    );
+
+    let _ = stop_tx.send(());
+    while tasks.join_next().await.is_some() {}
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

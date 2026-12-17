@@ -1679,6 +1679,17 @@ async fn cli_dm_schedule_delayed_response_anchors_date_at_header_arrival()
         "delayed dm schedule failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let sched_stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        sched_stdout
+            .trim()
+            .starts_with(&format!("Scheduled DM {sched_id} in {dm_id} (deliver_at="))
+            && sched_stdout
+                .trim()
+                .ends_with(&format!(", epoch={cur_epoch})"))
+            && !sched_stdout.trim().starts_with('{'),
+        "default dm schedule must emit one plain-text confirmation line: {sched_stdout}"
+    );
 
     let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
     let reloaded = load_or_init_mls_state(

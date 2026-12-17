@@ -487,10 +487,7 @@ pub(crate) async fn cmd_dm_schedule(
                                     format!("decode persisted scheduled DM receipt: {e}"),
                                 )
                             })?;
-                        println!(
-                            "{}",
-                            serde_json::to_string_pretty(&resp).unwrap_or_default()
-                        );
+                        print_scheduled_dm_confirmation(opts, &resp);
                         return Ok(());
                     }
                     Some(pending)
@@ -753,10 +750,7 @@ pub(crate) async fn cmd_dm_schedule(
                     );
                 }
                 session.save(pass)?;
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&resp).unwrap_or_default()
-                );
+                print_scheduled_dm_confirmation(opts, &resp);
                 return Ok(());
             }
             Err(err) if is_mls_epoch_conflict(&err) && attempt < MAX_MLS_CONFLICT_RETRIES => {
@@ -918,9 +912,35 @@ pub(crate) async fn cmd_dm_cancel_scheduled(
     {
         let _ = session.save(pass);
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let sched_id = crate::text_fence::plain_typed_id(IdKind::Event, &resp.scheduled_id);
+        let dm_id = crate::text_fence::plain_typed_id(IdKind::Dm, &resp.dm_id);
+        println!(
+            "Cancelled scheduled DM {sched_id} in {dm_id} (cancelled={})",
+            resp.cancelled
+        );
+    }
     Ok(())
+}
+
+fn print_scheduled_dm_confirmation(opts: &GlobalOpts, resp: &ScheduledDmViewDto) {
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(resp).unwrap_or_default()
+        );
+    } else {
+        let sched_id = crate::text_fence::plain_typed_id(IdKind::Event, &resp.scheduled_id);
+        let dm_id = crate::text_fence::plain_typed_id(IdKind::Dm, &resp.dm_id);
+        let deliver_at = crate::http_date::format_iso8601_utc_ms_or_never(resp.deliver_at_ms);
+        println!(
+            "Scheduled DM {sched_id} in {dm_id} (deliver_at={deliver_at}, epoch={})",
+            resp.mls_epoch
+        );
+    }
 }

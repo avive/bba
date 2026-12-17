@@ -3364,7 +3364,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["dm", "accept", &dm_id],
+        &["--json", "dm", "accept", &dm_id],
     )
     .await?;
     assert_eq!(
