@@ -488,6 +488,12 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
         let captured = req_rx.recv().await.ok_or("missing directory request")?;
         assert_eq!(captured.method, "GET");
         assert_eq!(captured.path, format!("/v1/groups/{chn_1}/directory"));
+        let stdout_dir = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout_dir.contains("doc_edit_policy=admins_only")
+                && !stdout_dir.contains("AdminsOnly"),
+            "group directory text mode must print lowercase wire doc_edit_policy: {stdout_dir}"
+        );
     }
 
     // 4b. `hgy group approve-join <chn_1> --agent <agt_1>` (positional, no --comp)

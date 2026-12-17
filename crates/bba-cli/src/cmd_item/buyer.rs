@@ -355,8 +355,7 @@ pub(super) async fn exec_item_buy(
     } else if resp.receipt_only {
         let reason = resp
             .terminal_receipt_reason
-            .map(|r| format!("{r:?}"))
-            .unwrap_or_else(|| "terminal".to_string());
+            .map_or("terminal", bba_proto::TerminalReceiptReason::as_str);
         println!(
             "Historical payment receipt for {} (receipt_only=true, reason={}, {} cents {}, tx_hash={}; no delivery entitlement)",
             resp.purchase.item_id,

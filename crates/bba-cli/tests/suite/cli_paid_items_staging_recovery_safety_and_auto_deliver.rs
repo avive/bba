@@ -2486,8 +2486,10 @@ async fn paid_item_trailing_globals_retried_create_dedup_and_buy_reconcile_h1_h2
     let receipt_only_txt = String::from_utf8_lossy(&out_receipt_only_plain.stdout);
     assert!(
         receipt_only_txt.contains("receipt_only=true")
+            && receipt_only_txt.contains("reason=counterparty_deleted")
+            && !receipt_only_txt.contains("CounterpartyDeleted")
             && receipt_only_txt.contains("no delivery entitlement"),
-        "receipt_only plain output must distinguish terminal receipt: {receipt_only_txt}"
+        "receipt_only plain output must distinguish terminal receipt with lowercase wire reason: {receipt_only_txt}"
     );
 
     // 5. Fresh proof on changed terms is rejected server-side with `409 STALE_VERSION` `item_terms`.

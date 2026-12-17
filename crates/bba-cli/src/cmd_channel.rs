@@ -767,7 +767,7 @@ fn push_directory_card_header(out: &mut TextOutputBuilder, card: &GroupDirectory
         .lit(" | doc_edit_policy=")
         .ident(
             PeerFieldLabel::Policy,
-            &format!("{:?}", card.doc_edit_policy),
+            &crate::untrusted_fields::wire_name(&card.doc_edit_policy),
         )
         .finish();
 }
