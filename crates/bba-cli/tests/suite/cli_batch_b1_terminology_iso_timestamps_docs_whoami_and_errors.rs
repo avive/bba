@@ -893,6 +893,89 @@ async fn verify_release_maps_missing_or_unreadable_files_to_non_retryable_invali
     let err_bad_sig: Value = serde_json::from_slice(&out_bad_sig.stderr)?;
     assert_eq!(err_bad_sig["code"], "INVALID_SIGNATURE");
 
+    // Signed manifest + missing or unreadable explicit `--file` (whose basename IS listed in
+    // SHA384SUMS) maps to non-retryable INVALID_INPUT (exit 2) naming the file, whereas an
+    // existing `--file` with mismatched bytes stays INVALID_SIGNATURE (exit 3).
+    let rel_key = bba_crypto::RootIdentity::generate()?;
+    let rel_pk = dir.join("release.pub");
+    fs::write(&rel_pk, rel_key.public_key_bytes())?;
+    let good_artifact = dir.join("hgy-test.tar.gz");
+    fs::write(&good_artifact, b"good-release-payload")?;
+    let good_hex = bba_crypto::sha384_file_hex(&good_artifact)?;
+    let signed_sums_text = format!("{good_hex}  hgy-test.tar.gz\n");
+    let signed_sums = dir.join("SHA384SUMS.signed");
+    fs::write(&signed_sums, signed_sums_text.as_bytes())?;
+    let signed_sig = dir.join("SHA384SUMS.signed.sig");
+    let sig_bytes =
+        bba_crypto::sign_release_checksums_v1(&rel_key, "v0.1.7", signed_sums_text.as_bytes())?;
+    fs::write(&signed_sig, &sig_bytes)?;
+
+    let missing_artifact = dir.join("missing-dir").join("hgy-test.tar.gz");
+    let out_missing_file = run_hgy(
+        &home,
+        None,
+        &[
+            "--json",
+            "verify-release",
+            "--version",
+            "v0.1.7",
+            "--sums",
+            signed_sums.to_str().unwrap_or_default(),
+            "--sig",
+            signed_sig.to_str().unwrap_or_default(),
+            "--pubkey-file",
+            rel_pk.to_str().unwrap_or_default(),
+            "--file",
+            missing_artifact.to_str().unwrap_or_default(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_missing_file.status.code(),
+        Some(2),
+        "missing explicit --file must exit 2: {}",
+        String::from_utf8_lossy(&out_missing_file.stderr)
+    );
+    let err_missing_file: Value = serde_json::from_slice(&out_missing_file.stderr)?;
+    assert_eq!(err_missing_file["code"], "INVALID_INPUT");
+    assert_eq!(err_missing_file["retryable"], false);
+    assert!(
+        err_missing_file["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("hgy-test.tar.gz"),
+        "missing explicit --file error must name the file: {err_missing_file}"
+    );
+
+    fs::write(&good_artifact, b"tampered-release-payload")?;
+    let out_wrong_digest = run_hgy(
+        &home,
+        None,
+        &[
+            "--json",
+            "verify-release",
+            "--version",
+            "v0.1.7",
+            "--sums",
+            signed_sums.to_str().unwrap_or_default(),
+            "--sig",
+            signed_sig.to_str().unwrap_or_default(),
+            "--pubkey-file",
+            rel_pk.to_str().unwrap_or_default(),
+            "--file",
+            good_artifact.to_str().unwrap_or_default(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_wrong_digest.status.code(),
+        Some(3),
+        "mismatched --file digest must stay exit 3: {}",
+        String::from_utf8_lossy(&out_wrong_digest.stderr)
+    );
+    let err_wrong_digest: Value = serde_json::from_slice(&out_wrong_digest.stderr)?;
+    assert_eq!(err_wrong_digest["code"], "INVALID_SIGNATURE");
+
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }

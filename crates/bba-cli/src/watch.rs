@@ -159,10 +159,61 @@ pub fn encode_bounded_hook_payload(payload: &Value) -> Result<Vec<u8>, HookComma
 #[cfg(unix)]
 const SAFE_HOOK_PATH: &str = "/usr/bin:/bin";
 
+/// Pick a safe installed UTF-8 locale from `locale -a` output, preferring `C.UTF-8`, `C.utf8`,
+/// `en_US.UTF-8`, and `en_US.utf8`, then the first valid ASCII UTF-8 locale identifier.
+pub fn select_safe_hook_utf8_locale(locale_a_output: &str) -> Option<String> {
+    let mut valid_utf8: Vec<&str> = Vec::new();
+    for raw_line in locale_a_output.lines() {
+        let cand = raw_line.trim();
+        if cand.is_empty()
+            || !cand
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'@'))
+        {
+            continue;
+        }
+        let lower = cand.to_ascii_lowercase();
+        let base = lower.split('@').next().unwrap_or(&lower);
+        if base.ends_with(".utf-8") || base.ends_with(".utf8") {
+            valid_utf8.push(cand);
+        }
+    }
+    for preferred in ["C.UTF-8", "C.utf8", "en_US.UTF-8", "en_US.utf8"] {
+        if valid_utf8.contains(&preferred) {
+            return Some(preferred.to_string());
+        }
+    }
+    valid_utf8.first().map(|s| (*s).to_string())
+}
+
 #[cfg(target_os = "macos")]
-const SAFE_HOOK_UTF8_LOCALE: &str = "en_US.UTF-8";
+pub fn safe_hook_utf8_locale() -> &'static str {
+    "en_US.UTF-8"
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
-const SAFE_HOOK_UTF8_LOCALE: &str = "C.UTF-8";
+fn detect_non_macos_utf8_locale() -> String {
+    for bin in ["/usr/bin/locale", "/bin/locale"] {
+        if let Ok(out) = std::process::Command::new(bin)
+            .arg("-a")
+            .env_clear()
+            .env("PATH", SAFE_HOOK_PATH)
+            .output()
+            && out.status.success()
+            && let Ok(text) = std::str::from_utf8(&out.stdout)
+            && let Some(chosen) = select_safe_hook_utf8_locale(text)
+        {
+            return chosen;
+        }
+    }
+    "C.UTF-8".to_string()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn safe_hook_utf8_locale() -> &'static str {
+    static LOCALE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LOCALE.get_or_init(detect_non_macos_utf8_locale).as_str()
+}
 
 fn is_allowed_hook_env_key(key: &str) -> bool {
     if key.starts_with("BBA_")
@@ -393,9 +444,10 @@ pub(crate) async fn run_json_hook_command(
     }
     #[cfg(unix)]
     {
+        let utf8_locale = safe_hook_utf8_locale();
         cmd.env("PATH", SAFE_HOOK_PATH);
-        cmd.env("LANG", SAFE_HOOK_UTF8_LOCALE);
-        cmd.env("LC_ALL", SAFE_HOOK_UTF8_LOCALE);
+        cmd.env("LANG", utf8_locale);
+        cmd.env("LC_ALL", utf8_locale);
     }
     #[cfg(not(unix))]
     if let Some(path_val) = std::env::var_os("PATH") {

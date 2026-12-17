@@ -117,7 +117,12 @@ pub use hooks_runtime::{
     PostDecryptOutcome, ResolvedPaymentDetails, apply_post_decrypt_hook, dispatch_watch_route,
     resolve_authoritative_payment_details, resolve_watch_route_name,
 };
-pub use watch::{HookCommandError, MAX_HOOK_INPUT_BYTES, encode_bounded_hook_payload};
+#[cfg(unix)]
+pub use watch::safe_hook_utf8_locale;
+pub use watch::{
+    HookCommandError, MAX_HOOK_INPUT_BYTES, encode_bounded_hook_payload,
+    select_safe_hook_utf8_locale,
+};
 pub use watch_hints::{compute_group_callback_dlq_retention, is_group_watch_message_expired};
 pub use watch_stream::{
     GroupWatchCursorEntry, MAX_GROUP_WATCH_ABOVE_HANDLED, build_sse_stream_path_with_hints,

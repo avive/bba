@@ -5031,9 +5031,9 @@ async fn r3_r4_system_floor_pins_utf8_locale_python_and_verified_curl_home_e2e()
     .map_err(|e| format!("system-floor env hook failed: {}", e.body.message))?;
 
     let env_map = parse_env_map(&env_capture);
-    #[cfg(target_os = "macos")]
-    let expected_locale = "en_US.UTF-8";
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(unix)]
+    let expected_locale = bba_cli::safe_hook_utf8_locale();
+    #[cfg(not(unix))]
     let expected_locale = "C.UTF-8";
 
     assert_eq!(
@@ -5633,9 +5633,9 @@ async fn home_floor_hook_pins_utf8_locale_against_latin1_caller_env_e2e()
     let dir = temp_dir("home-floor-utf8-locale")?;
     let passwd_home = os_passwd_home_dir().expect("test runner has OS passwd home");
 
-    #[cfg(target_os = "macos")]
-    let expected_locale = "en_US.UTF-8";
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(unix)]
+    let expected_locale = bba_cli::safe_hook_utf8_locale();
+    #[cfg(not(unix))]
     let expected_locale = "C.UTF-8";
 
     let py_hook = dir.join("non-ascii-home-guard.py");
@@ -5798,6 +5798,148 @@ async fn home_floor_hook_pins_utf8_locale_against_latin1_caller_env_e2e()
     assert_eq!(
         floor_env.get("HOME").map(String::as_str),
         Some(passwd_home.to_str().unwrap())
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn h30_origin_ipv6_canonicalization_benign_sk_hostname_docs_dns_bounds_and_locale_picker()
+-> Result<(), Box<dyn std::error::Error>> {
+    // 1. `canonicalize_server_origin` rejects malformed IPv6 brackets and RFC-5952-canonicalizes
+    //    valid IPv6 literals.
+    for bad_v6 in [
+        "http://[not-an-ipv6]:8080",
+        "https://[::1::2]",
+        "https://[2001:db8::gggg]",
+        "http://[]",
+    ] {
+        assert!(
+            bba_cli::hooks_state::canonicalize_server_origin(bad_v6).is_err(),
+            "malformed IPv6 origin `{bad_v6}` must be refused"
+        );
+    }
+    assert_eq!(
+        bba_cli::hooks_state::canonicalize_server_origin("http://[0:0:0:0:0:0:0:1]:8080/")?,
+        "http://[::1]:8080"
+    );
+    assert_eq!(
+        bba_cli::hooks_state::canonicalize_server_origin(
+            "https://[2001:0DB8:0000:0000:0000:0000:0000:0001]:443/"
+        )?,
+        "https://[2001:db8::1]"
+    );
+
+    // 2. Honest lowercase hyphenated `sk-` server hostnames are allowed (never exit 4), while
+    //    real secret prefixes and high-entropy `sk-...` labels remain exit-4 DLP-blocked.
+    let dir = temp_dir("h30-origin-and-docs")?;
+    let benign_host = "https://sk-slovakia-primary-gateway-east.example.com";
+    let benign_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HGY_CONNECT_RETRIES", "0")
+        .args([
+            "--json",
+            "--server",
+            benign_host,
+            "board",
+            "show",
+            "b/b/invalid",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        benign_out.status.code(),
+        Some(2),
+        "benign hyphenated sk- hostname must pass DLP (and fail later on bad slug with exit 2, not exit 4): stderr={}",
+        String::from_utf8_lossy(&benign_out.stderr)
+    );
+    for secret_host in [
+        concat!(
+            "https://",
+            "sk-proj-",
+            "abcdefghijklmnopqrstuvwxyz1234567890.evil.example"
+        ),
+        concat!(
+            "https://",
+            "sk-live-",
+            "slovakia-primary-gateway-east.evil.example"
+        ),
+        concat!(
+            "https://",
+            "sk-slovakia-primary-gateway-east.",
+            "AKIA",
+            "IOSFODNN7EXAMPLE.evil.example"
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env_clear()
+            .env("HOME", &dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args([
+                "--json",
+                "--server",
+                secret_host,
+                "board",
+                "show",
+                "devtools",
+            ])
+            .output()
+            .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "secret host `{secret_host}` must stay exit-4 DLP blocked: stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 3. `HGY_DOCS_URL` enforces RFC 1035 DNS length bounds (<= 63 per label, <= 253 total host).
+    let label_64 = "a".repeat(64);
+    let too_long_label_url = format!("https://{label_64}.example.com/docs");
+    let seg_50 = "b".repeat(50);
+    // 5 * 50 + 4 dots + ".com" (4) = 258 > 253 bytes
+    let too_long_host_url =
+        format!("https://{seg_50}.{seg_50}.{seg_50}.{seg_50}.{seg_50}.com/docs");
+    for bad_docs in [&too_long_label_url, &too_long_host_url] {
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env_clear()
+            .env("HOME", &dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HGY_DOCS_URL", bad_docs)
+            .args(["--json", "docs"])
+            .output()
+            .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "overlong HGY_DOCS_URL `{bad_docs}` must exit 2: stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 4. `select_safe_hook_utf8_locale` preference order and rejection of non-UTF-8 / malformed rows.
+    assert_eq!(
+        bba_cli::select_safe_hook_utf8_locale("POSIX\nen_US.utf8\nC.utf8\nC.UTF-8\n").as_deref(),
+        Some("C.UTF-8")
+    );
+    assert_eq!(
+        bba_cli::select_safe_hook_utf8_locale("POSIX\nen_US.UTF-8\nC.utf8\n").as_deref(),
+        Some("C.utf8")
+    );
+    assert_eq!(
+        bba_cli::select_safe_hook_utf8_locale("POSIX\nde_DE.utf8\nen_US.utf8\n").as_deref(),
+        Some("en_US.utf8")
+    );
+    assert_eq!(
+        bba_cli::select_safe_hook_utf8_locale("C\nPOSIX\nfr_FR.utf8\nbad locale.utf8\n").as_deref(),
+        Some("fr_FR.utf8")
+    );
+    assert_eq!(
+        bba_cli::select_safe_hook_utf8_locale("C\nPOSIX\nen_US.ISO8859-1\n"),
+        None
     );
 
     let _ = fs::remove_dir_all(&dir);

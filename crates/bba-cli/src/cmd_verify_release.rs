@@ -214,8 +214,18 @@ pub(crate) fn cmd_verify_release(
                     "release artifact `{basename}` is not listed in signed SHA384SUMS"
                 )));
             };
-            let actual = verify_file_sha384(artifact_path, basename, expected_hex)
-                .map_err(|e| invalid_sig(e.to_string()))?;
+            let actual =
+                verify_file_sha384(artifact_path, basename, expected_hex).map_err(|e| match e {
+                    bba_crypto::ReleaseVerifyError::Io(ref msg)
+                        if !msg.contains("changed concurrently during open") =>
+                    {
+                        bad_input(format!(
+                            "cannot read --file {}: {msg}",
+                            artifact_path.display()
+                        ))
+                    }
+                    other => invalid_sig(other.to_string()),
+                })?;
             verified_files.push(json!({
                 "filename": basename,
                 "sha384_hex": actual,

@@ -63,10 +63,14 @@ pub fn canonicalize_server_origin(server_url: &str) -> Result<String, String> {
                 "server URL `{trimmed}` has unterminated IPv6 host bracket"
             ));
         };
-        let h = authority[..=close].to_ascii_lowercase();
-        if h.len() <= 2 {
+        let inner = &authority[1..close];
+        if inner.is_empty() {
             return Err(format!("server URL `{trimmed}` has empty IPv6 host"));
         }
+        let ipv6 = inner
+            .parse::<std::net::Ipv6Addr>()
+            .map_err(|_| format!("server URL `{trimmed}` has invalid IPv6 host `[{inner}]`"))?;
+        let h = format!("[{ipv6}]");
         let tail = &authority[close + 1..];
         if tail.is_empty() {
             (h, None)

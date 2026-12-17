@@ -569,6 +569,73 @@ fn build_cli_https_client() -> Result<Client<HttpsConnector<HttpConnector>, Full
     Ok(Client::builder(TokioExecutor::new()).build(connector))
 }
 
+fn is_benign_hyphenated_sk_host_label(label: &str) -> bool {
+    let Some(rest) = label.strip_prefix("sk-") else {
+        return false;
+    };
+    if ["proj-", "ant-", "live-", "test-", "svcacct-", "or-"]
+        .iter()
+        .any(|p| rest.starts_with(p))
+    {
+        return false;
+    }
+    let words: Vec<&str> = rest.split('-').collect();
+    words.len() >= 2
+        && words
+            .iter()
+            .all(|w| (2..=15).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_lowercase()))
+}
+
+/// Screen a server origin URL with `bba_safety::scan_outbound_dlp` while allowing legitimate
+/// lowercase multi-word hyphenated hostnames starting with `sk-` (such as regional DNS names
+/// like `sk-slovakia-primary-gateway-east.example.com`) that contain no secret prefixes, digits,
+/// uppercase letters, or underscores. Any other DLP hit (`sk-proj-...`, `AKIA...`, `AIza...`,
+/// high-entropy `sk-...` tokens, etc.) remains exit-4 blocked.
+fn scan_server_origin_dlp(candidate: &str) -> Result<(), CliError> {
+    match bba_safety::scan_outbound_dlp(candidate) {
+        Ok(()) => Ok(()),
+        Err(bba_safety::SafetyError::OutboundDlpBlocked { finding })
+            if finding == "secret API key (`sk-...`)" =>
+        {
+            if let Some((scheme, rest)) = candidate.split_once("://") {
+                let (authority, suffix) = match rest.find('/') {
+                    Some(idx) => (&rest[..idx], &rest[idx..]),
+                    None => (rest, ""),
+                };
+                if !authority.starts_with('[') && !authority.contains('@') {
+                    let (host, port) = match authority.rsplit_once(':') {
+                        Some((h, p)) => (h, Some(p)),
+                        None => (authority, None),
+                    };
+                    let mut replaced_any = false;
+                    let redacted_host: String = host
+                        .split('.')
+                        .map(|label| {
+                            if is_benign_hyphenated_sk_host_label(label) {
+                                replaced_any = true;
+                                "host"
+                            } else {
+                                label
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(".");
+                    if replaced_any {
+                        let redacted = match port {
+                            Some(p) => format!("{scheme}://{redacted_host}:{p}{suffix}"),
+                            None => format!("{scheme}://{redacted_host}{suffix}"),
+                        };
+                        bba_safety::scan_outbound_dlp(&redacted)?;
+                        return Ok(());
+                    }
+                }
+            }
+            Err(bba_safety::SafetyError::OutboundDlpBlocked { finding }.into())
+        }
+        Err(other) => Err(other.into()),
+    }
+}
+
 /// Strictly validate and canonicalize a `--server` / `HGY_SERVER` origin URL before any hook or
 /// socket call:
 /// 1. Refuses any path, query, or fragment beyond a single trailing `/`, userinfo `@`,
@@ -597,13 +664,13 @@ pub(crate) fn validate_server_origin_url(server_url: &str) -> Result<String, Cli
         ));
     }
     let trimmed = server_url.trim();
-    bba_safety::scan_outbound_dlp(trimmed)?;
+    scan_server_origin_dlp(trimmed)?;
     let decoded = percent_decode_for_dlp(trimmed);
     if decoded != trimmed {
-        bba_safety::scan_outbound_dlp(&decoded)?;
+        scan_server_origin_dlp(&decoded)?;
     }
     if canonical != trimmed {
-        bba_safety::scan_outbound_dlp(&canonical)?;
+        scan_server_origin_dlp(&canonical)?;
     }
     Ok(canonical)
 }
@@ -627,8 +694,10 @@ fn is_loopback_docs_http_url(canonical_url: &str) -> bool {
     }
     if let Some(prefix) = host.strip_suffix(".localhost") {
         return !prefix.is_empty()
+            && host.len() <= 253
             && prefix.split('.').all(|label| {
                 !label.is_empty()
+                    && label.len() <= 63
                     && label
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -695,8 +764,10 @@ pub(crate) fn validate_docs_url(raw: &str) -> Result<String, CliError> {
         inner.parse::<std::net::Ipv6Addr>().is_ok()
     } else {
         !host.is_empty()
+            && host.len() <= 253
             && host.split('.').all(|label| {
                 !label.is_empty()
+                    && label.len() <= 63
                     && label
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -2392,10 +2463,7 @@ fn describe_non_api_body(content_type: Option<&str>, bytes: &[u8]) -> &'static s
         .any(|tag| head.starts_with(tag));
     if ct == "text/html" || ct == "application/xhtml+xml" || looks_html {
         "a web page"
-    } else if ct == "application/json"
-        || ct.ends_with("+json")
-        || serde_json::from_slice::<serde_json::Value>(bytes).is_ok()
-    {
+    } else if serde_json::from_slice::<serde_json::Value>(bytes).is_ok() {
         "JSON"
     } else {
         "a body that is not JSON"

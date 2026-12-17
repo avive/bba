@@ -147,6 +147,14 @@ async fn first_session_errors_say_what_to_do() -> TestResult {
         format!("{{\"items\":\"{FOREIGN_BODY_MARKER}\"}}"),
     )
     .await?;
+    // H-15: `Content-Type: application/json` with non-JSON body must not be called "JSON".
+    let fake_json_ct_site = serve_foreign_answer(
+        &mut tasks,
+        "200 OK",
+        "application/json",
+        format!("not valid json: {FOREIGN_BODY_MARKER}"),
+    )
+    .await?;
 
     let ks = dir.join("keystore.enc");
     let ks_arg = ks.to_str().unwrap_or_default();
@@ -256,6 +264,11 @@ async fn first_session_errors_say_what_to_do() -> TestResult {
         (&gateway, "try again later", "failing gateway (502 HTML)"),
         (&json_site, "with JSON", "other JSON API (404)"),
         (&json_ok_site, "with JSON", "JSON of another shape (200)"),
+        (
+            &fake_json_ct_site,
+            "with a body that is not JSON",
+            "mislabeled application/json non-JSON body (200)",
+        ),
     ] {
         let out = run_hgy(&dir, &["--server", server, "--json", "posts"]).await?;
         let err = stderr_text(&out);
