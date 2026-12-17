@@ -151,12 +151,13 @@ pub(crate) async fn cmd_social(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input(
-            "usage: hgy social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list|stream> ...",
-        ));
-    };
-    match action.to_string_lossy().as_ref() {
+    let action = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "social",
+        "usage: hgy social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list|stream> ...",
+    )?;
+    match action.as_str() {
         "follow" => cmd_social_follow(opts, parser, SocialFollowAction::Follow).await,
         "unfollow" => cmd_social_follow(opts, parser, SocialFollowAction::Unfollow).await,
         "block" => cmd_social_block(opts, parser, false).await,

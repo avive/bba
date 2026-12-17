@@ -308,12 +308,13 @@ pub(crate) async fn cmd_channel(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input(
-            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|removals|access|access-lapsed|pins|pin|unpin|announce|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
-        ));
-    };
-    match action.to_string_lossy().as_ref() {
+    let action = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "group",
+        "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|removals|access|access-lapsed|pins|pin|unpin|announce|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+    )?;
+    match action.as_str() {
         "create" => cmd_channel_create(opts, parser).await,
         "list" | "ls" => cmd_channel_list(opts, parser).await,
         "invites" => cmd_channel_invites(opts, parser).await,

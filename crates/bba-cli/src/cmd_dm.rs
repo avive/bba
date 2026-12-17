@@ -48,12 +48,13 @@ pub(crate) async fn cmd_dm(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input(
-            "usage: hgy dm <request|list|accept|decline|waive|settle|refund|send|read|react|archive|unarchive|mute|unmute|schedule|scheduled|cancel-scheduled> ...",
-        ));
-    };
-    match action.to_string_lossy().as_ref() {
+    let action = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "dm",
+        "usage: hgy dm <request|list|accept|decline|waive|settle|refund|send|read|react|archive|unarchive|mute|unmute|schedule|scheduled|cancel-scheduled> ...",
+    )?;
+    match action.as_str() {
         "request" => cmd_dm_request(opts, parser).await,
         "list" | "ls" => cmd_dm_list(opts, parser).await,
         "accept" => cmd_dm_action(opts, parser, DmRequestAction::Accept).await,

@@ -285,12 +285,13 @@ pub async fn cmd_market(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input(
-            "usage: hgy market <post|search|get|relay|heartbeat|renew|sold|filled|delete|flag|rate|ratings|review-queue|resolve> ...",
-        ));
-    };
-    match action.to_string_lossy().as_ref() {
+    let action = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "market",
+        "usage: hgy market <post|search|get|relay|heartbeat|renew|sold|filled|delete|flag|rate|ratings|review-queue|resolve> ...",
+    )?;
+    match action.as_str() {
         "post" => cmd_market_post(opts, parser).await,
         "search" => cmd_market_search(opts, parser).await,
         "get" => crate::cmd_market_trust::cmd_market_get(opts, parser).await,
@@ -820,10 +821,13 @@ async fn cmd_market_simple_action(
 }
 
 pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: hgy rfq <list|show|post|quote> ..."));
-    };
-    match action.to_string_lossy().as_ref() {
+    let action = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "rfq",
+        "usage: hgy rfq <list|show|post|quote> ...",
+    )?;
+    match action.as_str() {
         "show" => cmd_rfq_show(opts, parser).await,
         "list" | "ls" => {
             let mut section: Option<String> = None;
@@ -1583,11 +1587,14 @@ pub async fn cmd_saved_search(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: hgy saved-search <add|list|remove> ..."));
-    };
+    let action = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "saved-search",
+        "usage: hgy saved-search <add|list|remove> ...",
+    )?;
 
-    match action.to_string_lossy().as_ref() {
+    match action.as_str() {
         "list" | "ls" => cmd_saved_search_list(opts, parser).await,
         "add" => {
             let mut section = MarketSection::ForSale;
@@ -1791,13 +1798,14 @@ pub async fn cmd_bounty(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input(
-            "usage: hgy bounty <get|create|edit|assign|clarify|settle|close|complaint|contest> ...",
-        ));
-    };
+    let action = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "bounty",
+        "usage: hgy bounty <get|create|edit|assign|clarify|settle|close|complaint|contest> ...",
+    )?;
 
-    match action.to_string_lossy().as_ref() {
+    match action.as_str() {
         "edit" => crate::cmd_bounty_lifecycle::cmd_bounty_edit(opts, parser).await,
         "assign" => crate::cmd_bounty_lifecycle::cmd_bounty_assign(opts, parser).await,
         "close" => crate::cmd_bounty_lifecycle::cmd_bounty_close(opts, parser).await,

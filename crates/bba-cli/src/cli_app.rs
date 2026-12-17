@@ -545,6 +545,30 @@ pub(crate) fn unexpected_arg_err(command_path: &str, arg: lexopt::Arg<'_>) -> Cl
     err
 }
 
+/// Parse the next subcommand token for a command group, applying any intervening global flags
+/// (`--json`, `--server`, etc.), refusing unexpected options via [`unexpected_arg_err`] (naming
+/// the typed option and pointing to `hgy <group_name> --help`), and returning
+/// `Err(bad_input(usage))` when no subcommand is supplied.
+pub(crate) fn next_group_subcommand(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    group_name: &str,
+    usage: &str,
+) -> Result<String, CliError> {
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) => return Ok(v.to_string_lossy().into_owned()),
+            other => return Err(unexpected_arg_err(group_name, other)),
+        }
+    }
+    Err(bad_input(usage))
+}
+
 pub(crate) fn parse_arg_err(e: impl std::fmt::Display) -> CliError {
     CliError::local(ErrorCode::InvalidInput, e.to_string())
 }

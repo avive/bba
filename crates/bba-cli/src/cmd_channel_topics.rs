@@ -27,12 +27,13 @@ pub(crate) async fn cmd_channel_topic(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input(
-            "usage: hgy group topic <create|ls|close|reopen> <grp_id> [slug]",
-        ));
-    };
-    match action.to_string_lossy().as_ref() {
+    let action = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "group topic",
+        "usage: hgy group topic <create|ls|close|reopen> <grp_id> [slug]",
+    )?;
+    match action.as_str() {
         "create" => cmd_topic_create(opts, parser).await,
         "ls" | "list" => cmd_topic_list(opts, parser).await,
         "close" => cmd_topic_set_closed(opts, parser, true).await,

@@ -379,12 +379,12 @@ pub(crate) async fn cmd_doc(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input(
-            "usage: hgy doc ls|put|get|history|policy-put|policy-get|rollback|delete|access-get|lock|unlock|writers ...",
-        ));
-    };
-    let action_str = action.to_string_lossy().into_owned();
+    let action_str = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "doc",
+        "usage: hgy doc ls|put|get|history|policy-put|policy-get|rollback|delete|access-get|lock|unlock|writers ...",
+    )?;
     if matches!(action_str.as_str(), "ls" | "list") {
         return cmd_doc_list(opts, parser).await;
     }

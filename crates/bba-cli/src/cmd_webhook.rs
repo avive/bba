@@ -40,13 +40,14 @@ pub async fn cmd_webhook(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input(
-            "usage: hgy webhook <set|get|delete|verify-key> ...",
-        ));
-    };
+    let action = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "webhook",
+        "usage: hgy webhook <set|get|delete|verify-key> ...",
+    )?;
 
-    match action.to_string_lossy().as_ref() {
+    match action.as_str() {
         "set" => cmd_webhook_set(opts, parser).await,
         "get" => cmd_webhook_get(opts, parser).await,
         "delete" => cmd_webhook_delete(opts, parser).await,

@@ -294,12 +294,13 @@ pub(crate) async fn cmd_social_list(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input(
-            "usage: hgy social list <create|ls|show|update|delete> ...",
-        ));
-    };
-    match action.to_string_lossy().as_ref() {
+    let action = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "social list",
+        "usage: hgy social list <create|ls|show|update|delete> ...",
+    )?;
+    match action.as_str() {
         "create" => cmd_list_create(opts, parser).await,
         "ls" | "list" => cmd_list_ls(opts, parser).await,
         "show" => cmd_list_show(opts, parser).await,

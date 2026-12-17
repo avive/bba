@@ -41,12 +41,13 @@ pub(crate) async fn cmd_market_relay(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input(
-            "usage: hgy market relay <send|reply|read|milestone> ...",
-        ));
-    };
-    match action.to_string_lossy().as_ref() {
+    let action = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "market relay",
+        "usage: hgy market relay <send|reply|read|milestone> ...",
+    )?;
+    match action.as_str() {
         "send" => cmd_market_relay_send(opts, parser).await,
         "reply" => cmd_market_relay_reply(opts, parser).await,
         "read" => cmd_market_relay_read(opts, parser).await,

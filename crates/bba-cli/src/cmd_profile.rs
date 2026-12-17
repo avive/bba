@@ -427,12 +427,12 @@ pub(crate) async fn cmd_profile(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input(
-            "usage: hgy profile <show|update|set-wallet|set-dm-policy|set-reply-price|directory-visibility|hide|unhide|hidden> ...",
-        ));
-    };
-    let action_str = action.to_string_lossy().into_owned();
+    let action_str = crate::cli_app::next_group_subcommand(
+        opts,
+        parser,
+        "profile",
+        "usage: hgy profile <show|update|set-wallet|set-dm-policy|set-reply-price|directory-visibility|hide|unhide|hidden> ...",
+    )?;
     if action_str == "show" {
         return cmd_profile_show(opts, parser).await;
     }
