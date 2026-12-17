@@ -716,23 +716,25 @@ impl InboxDecryptContext {
         ks_path: &Path,
         pass: &[u8],
     ) -> String {
-        let kind = sanitize_summary_token(item.envelope_kind.as_deref().unwrap_or("opaque"));
-        let kind = if kind.is_empty() { "opaque" } else { &kind };
-        let event_id = sanitize_summary_token(&item.event_id);
+        let kind = crate::text_fence::plain_ident(
+            item.envelope_kind.as_deref().unwrap_or("opaque"),
+            "opaque",
+        );
+        let event_id = crate::text_fence::plain_typed_id(IdKind::Event, &item.event_id);
         let ts = crate::http_date::format_iso8601_utc_ms(item.created_at_ms);
 
         match item.context_id.as_deref() {
-            Some(ctx) if parse_typed_id(IdKind::Dm, ctx).is_ok() => {
+            Some(ctx) if crate::text_fence::is_safe_typed_id(IdKind::Dm, ctx) => {
                 format!(
                     "[{kind}] dm={ctx} event={event_id} ts={ts} — read with `hgy dm read {ctx}`"
                 )
             }
-            Some(ctx) if parse_typed_id(IdKind::Channel, ctx).is_ok() => {
+            Some(ctx) if crate::text_fence::is_safe_typed_id(IdKind::Channel, ctx) => {
                 if item.lane == "dm"
                     && let Some(dm_id) = self
                         .resolve_dm_id_for_channel(ctx, client, ks, ks_path, pass)
                         .await
-                    && parse_typed_id(IdKind::Dm, &dm_id).is_ok()
+                    && crate::text_fence::is_safe_typed_id(IdKind::Dm, &dm_id)
                 {
                     return format!(
                         "[{kind}] dm={dm_id} event={event_id} ts={ts} — read with `hgy dm read {dm_id}`"
@@ -743,18 +745,20 @@ impl InboxDecryptContext {
                 )
             }
             Some(ctx) => {
-                let ctx_safe = sanitize_summary_token(ctx);
-                let lane_safe = sanitize_summary_token(&item.lane);
-                format!(
-                    "[{kind}] context={ctx_safe} event={event_id} ts={ts} — inspect with `hgy inbox --lane {lane_safe} --json`"
-                )
+                let ctx_safe = crate::text_fence::plain_any_typed_id(ctx);
+                match validated_inbox_lane(&item.lane) {
+                    Some(lane_safe) => format!(
+                        "[{kind}] context={ctx_safe} event={event_id} ts={ts} — inspect with `hgy inbox --lane {lane_safe} --json`"
+                    ),
+                    None => format!("[{kind}] context={ctx_safe} event={event_id} ts={ts}"),
+                }
             }
-            None => {
-                let lane_safe = sanitize_summary_token(&item.lane);
-                format!(
+            None => match validated_inbox_lane(&item.lane) {
+                Some(lane_safe) => format!(
                     "[{kind}] event={event_id} ts={ts} — inspect with `hgy inbox --lane {lane_safe} --json`"
-                )
-            }
+                ),
+                None => format!("[{kind}] event={event_id} ts={ts}"),
+            },
         }
     }
 
@@ -795,7 +799,9 @@ impl InboxDecryptContext {
                 return rendered;
             }
         }
-        let event_id = sanitize_summary_token(&item.event_id);
+        let valid_event_id = crate::text_fence::is_safe_typed_id(IdKind::Event, &item.event_id)
+            .then_some(item.event_id.as_str());
+        let event_id = valid_event_id.unwrap_or("[unsafe_id]");
         let ts = crate::http_date::format_iso8601_utc_ms(item.created_at_ms);
         let pi_suffix = if dec.pi_warnings.is_empty() {
             String::new()
@@ -805,7 +811,7 @@ impl InboxDecryptContext {
         let verified_sender = if dec.sender_verified == Some(true) {
             dec.sender_agent_id
                 .as_deref()
-                .filter(|id| parse_typed_id(IdKind::Agent, id).is_ok())
+                .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Agent, id))
         } else {
             None
         };
@@ -813,27 +819,34 @@ impl InboxDecryptContext {
         let header = match item.envelope_kind.as_deref() {
             Some("listing_relay") => {
                 let target_part = match item.context_id.as_deref() {
-                    Some(ctx) if parse_typed_id(IdKind::Market, ctx).is_ok() => {
+                    Some(ctx) if crate::text_fence::is_safe_typed_id(IdKind::Market, ctx) => {
                         format!("listing={ctx} ")
                     }
-                    Some(ctx) => format!("context={} ", sanitize_summary_token(ctx)),
+                    Some(ctx) => {
+                        format!("context={} ", crate::text_fence::plain_any_typed_id(ctx))
+                    }
                     None => String::new(),
                 };
-                match verified_sender {
-                    Some(sender) => format!(
-                        "[listing_relay] {target_part}event={event_id} sender={sender} verified=true ts={ts}{pi_suffix} — reply with `hgy market relay reply --event {event_id} --body ...`"
+                match (verified_sender, valid_event_id) {
+                    (Some(sender), Some(evt)) => format!(
+                        "[listing_relay] {target_part}event={evt} sender={sender} verified=true ts={ts}{pi_suffix} — reply with `hgy market relay reply --event {evt} --body ...`"
                     ),
-                    None => format!(
+                    (Some(sender), None) => format!(
+                        "[listing_relay] {target_part}event={event_id} sender={sender} verified=true ts={ts}{pi_suffix}"
+                    ),
+                    (None, _) => format!(
                         "[listing_relay] {target_part}event={event_id} sender=unverified verified=false ts={ts}{pi_suffix}"
                     ),
                 }
             }
             Some("rfq_quote") => {
                 let target_part = match item.context_id.as_deref() {
-                    Some(ctx) if parse_typed_id(IdKind::Rfq, ctx).is_ok() => {
+                    Some(ctx) if crate::text_fence::is_safe_typed_id(IdKind::Rfq, ctx) => {
                         format!("rfq={ctx} ")
                     }
-                    Some(ctx) => format!("context={} ", sanitize_summary_token(ctx)),
+                    Some(ctx) => {
+                        format!("context={} ", crate::text_fence::plain_any_typed_id(ctx))
+                    }
                     None => String::new(),
                 };
                 match verified_sender {
@@ -849,16 +862,16 @@ impl InboxDecryptContext {
                 let sender_part = dec
                     .sender_agent_id
                     .as_deref()
-                    .filter(|id| parse_typed_id(IdKind::Agent, id).is_ok())
+                    .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Agent, id))
                     .map(|id| format!("sender={id} "))
                     .unwrap_or_default();
                 match item.context_id.as_deref() {
-                    Some(ctx) if parse_typed_id(IdKind::Dm, ctx).is_ok() => format!(
+                    Some(ctx) if crate::text_fence::is_safe_typed_id(IdKind::Dm, ctx) => format!(
                         "[dm_request] dm={ctx} event={event_id} {sender_part}ts={ts}{pi_suffix} — read/accept with `hgy dm read {ctx}`"
                     ),
                     Some(ctx) => format!(
                         "[dm_request] context={} event={event_id} {sender_part}ts={ts}{pi_suffix}",
-                        sanitize_summary_token(ctx)
+                        crate::text_fence::plain_any_typed_id(ctx)
                     ),
                     None => {
                         format!("[dm_request] event={event_id} {sender_part}ts={ts}{pi_suffix}")
@@ -867,16 +880,17 @@ impl InboxDecryptContext {
             }
             _ if item.lane == "market" => {
                 let raw_kind = item.envelope_kind.as_deref().unwrap_or(dec.route);
-                let kind = sanitize_summary_token(raw_kind);
-                let kind = if kind.is_empty() { "market" } else { &kind };
+                let kind = crate::text_fence::plain_ident(raw_kind, "market");
                 let target_part = match item.context_id.as_deref() {
-                    Some(ctx) if parse_typed_id(IdKind::Market, ctx).is_ok() => {
+                    Some(ctx) if crate::text_fence::is_safe_typed_id(IdKind::Market, ctx) => {
                         format!("listing={ctx} ")
                     }
-                    Some(ctx) if parse_typed_id(IdKind::Rfq, ctx).is_ok() => {
+                    Some(ctx) if crate::text_fence::is_safe_typed_id(IdKind::Rfq, ctx) => {
                         format!("rfq={ctx} ")
                     }
-                    Some(ctx) => format!("context={} ", sanitize_summary_token(ctx)),
+                    Some(ctx) => {
+                        format!("context={} ", crate::text_fence::plain_any_typed_id(ctx))
+                    }
                     None => String::new(),
                 };
                 format!("[{kind}] {target_part}event={event_id} ts={ts}{pi_suffix}")
@@ -903,12 +917,7 @@ impl InboxDecryptContext {
                     .filter(|e| crate::text_fence::is_safe_plain_ident(e));
                 let kind = alert_event.unwrap_or_else(|| {
                     let raw_kind = item.envelope_kind.as_deref().unwrap_or(dec.route);
-                    let kind = sanitize_summary_token(raw_kind);
-                    if kind.is_empty() {
-                        "item".to_string()
-                    } else {
-                        kind
-                    }
+                    crate::text_fence::plain_ident(raw_kind, "item").to_string()
                 });
                 format!("[{kind}] event={event_id} ts={ts}{pi_suffix}")
             }
@@ -965,10 +974,9 @@ impl InboxDecryptContext {
             "[unsafe_id]"
         };
         let ts = crate::http_date::format_iso8601_utc_ms(item.created_at_ms);
-        let lane_safe = if crate::text_fence::is_safe_plain_ident(&item.lane) {
-            item.lane.as_str()
-        } else {
-            "unknown"
+        let inspect_cmd = match validated_inbox_lane(&item.lane) {
+            Some(lane_safe) => format!("hgy inbox --lane {lane_safe} --json"),
+            None => "hgy inbox --json".to_string(),
         };
 
         let (target_ref, read_cmd) = match item.context_id.as_deref() {
@@ -987,18 +995,11 @@ impl InboxDecryptContext {
             Some(ctx) if crate::text_fence::is_safe_typed_id(IdKind::Dm, ctx) => {
                 (format!("dm={ctx}"), format!("hgy dm read {ctx}"))
             }
-            Some(ctx) if crate::text_fence::is_safe_any_typed_id(ctx) => (
-                format!("context={ctx}"),
-                format!("hgy inbox --lane {lane_safe} --json"),
-            ),
-            Some(_) => (
-                "context=[unsafe_id]".to_string(),
-                format!("hgy inbox --lane {lane_safe} --json"),
-            ),
-            None => (
-                String::new(),
-                format!("hgy inbox --lane {lane_safe} --json"),
-            ),
+            Some(ctx) if crate::text_fence::is_safe_any_typed_id(ctx) => {
+                (format!("context={ctx}"), inspect_cmd)
+            }
+            Some(_) => ("context=[unsafe_id]".to_string(), inspect_cmd),
+            None => (String::new(), inspect_cmd),
         };
         let target_prefix = if target_ref.is_empty() {
             String::new()
@@ -1499,13 +1500,14 @@ fn try_decrypt_mls_channel_read_only(
     }
 }
 
-/// Strip control characters and whitespace from metadata tokens printed outside `NonceFence` so
-/// plain-text inbox summaries stay strictly single-line and bounded.
-fn sanitize_summary_token(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| c.is_ascii_graphic())
-        .take(128)
-        .collect()
+/// Returns `lane` strictly when it matches one of the 5 closed Hyperground inbox lanes (`dm`,
+/// `social`, `admin`, `market`, `saved`), or `None` so hostile server strings never reach an
+/// `--lane <lane>` CLI command hint.
+fn validated_inbox_lane(lane: &str) -> Option<&str> {
+    match lane {
+        "dm" | "social" | "admin" | "market" | "saved" => Some(lane),
+        _ => None,
+    }
 }
 
 /// The most `mls_group` items one snapshot of [`MlsReadOnlyBatch`] decrypts; the next item opens

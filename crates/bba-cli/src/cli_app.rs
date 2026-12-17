@@ -5936,24 +5936,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             )
             .is_ok()
         } else {
-            let mut text_out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
-            for (filtered_reason, fenced_body) in &visible_text_items {
-                if filtered_reason.is_none() && fenced_body.is_empty() {
-                    continue;
-                }
-                if let Some(reason) = filtered_reason {
-                    text_out
-                        .header()
-                        .lit("[filtered: ")
-                        .ident(PeerFieldLabel::FilterReason, reason)
-                        .lit("]")
-                        .finish();
-                }
-                if !fenced_body.is_empty() {
-                    text_out.push_converting_inner_fences(fenced_body);
-                }
-            }
-            match text_out.finish_always_wrapped("inbox") {
+            match crate::text_fence::render_inbox_items_single_fence(
+                &visible_text_items,
+                opts.unsafe_raw,
+            ) {
                 Ok(rendered) => writeln!(out, "{rendered}").is_ok(),
                 Err(_) => false,
             }

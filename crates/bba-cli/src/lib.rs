@@ -120,7 +120,7 @@ pub use hooks_runtime::{
 };
 pub use text_fence::{
     is_safe_iso_date, plain_any_typed_id, plain_cursor, plain_ident, plain_iso_date, plain_slug,
-    plain_topic_slug, plain_typed_id,
+    plain_topic_slug, plain_typed_id, render_inbox_items_single_fence,
 };
 #[cfg(unix)]
 pub use watch::safe_hook_utf8_locale;

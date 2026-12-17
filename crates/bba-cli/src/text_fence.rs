@@ -1480,3 +1480,30 @@ fn contains_fence_tag_like(line: &str) -> bool {
     }
     false
 }
+
+/// Render plain-text `hgy inbox` items into a single `<bba-untrusted-data>` outer fence (or raw
+/// output under `--unsafe-raw`), converting verified CLI-minted inner fences and enforcing the
+/// M2 fail-closed barrier on any unparsed fence-shaped tag.
+pub fn render_inbox_items_single_fence(
+    items: &[(Option<String>, String)],
+    unsafe_raw: bool,
+) -> Result<String, CliError> {
+    let mut text_out = TextOutputBuilder::new(unsafe_raw);
+    for (filtered_reason, fenced_body) in items {
+        if filtered_reason.is_none() && fenced_body.is_empty() {
+            continue;
+        }
+        if let Some(reason) = filtered_reason {
+            text_out
+                .header()
+                .lit("[filtered: ")
+                .ident(PeerFieldLabel::FilterReason, reason)
+                .lit("]")
+                .finish();
+        }
+        if !fenced_body.is_empty() {
+            text_out.push_converting_inner_fences(fenced_body);
+        }
+    }
+    text_out.finish_always_wrapped("inbox")
+}
