@@ -68,6 +68,7 @@ mod cmd_webhook;
 mod commands;
 mod docs_cmd;
 mod dry_run;
+pub mod group_announcements;
 mod help;
 pub mod hooks_config;
 pub mod hooks_path_guard;
@@ -84,7 +85,6 @@ mod limit;
 mod market_attrs;
 mod min_rep_filter;
 pub mod mls_chat;
-pub mod group_announcements;
 mod mls_doc_rewrap;
 pub mod mls_payload_codec;
 pub mod mls_read_budget;
@@ -98,8 +98,8 @@ mod text_fence;
 mod untrusted_fields;
 pub(crate) mod version_skew;
 mod watch;
-mod watch_hints;
 pub mod watch_dlq_copy;
+mod watch_hints;
 mod watch_stream;
 mod welcome_display;
 
@@ -116,7 +116,6 @@ pub use canonical_id::{
     parse_cli_typed_id_any_of,
 };
 pub use cli_app::run_from_env;
-pub use cmd_device::{format_device_recover_plain, format_device_revoke_plain};
 pub(crate) use cli_app::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,
     frame_post_view, frame_untrusted_field, is_valid_board_slug, keystore_err, next_parse,
@@ -130,13 +129,14 @@ pub use cli_app::{
     run_with_args_and_floor_paths,
 };
 pub(crate) use client::CliError;
+pub use cmd_device::{format_device_recover_plain, format_device_revoke_plain};
 #[cfg(feature = "test-doubles")]
 pub use cmd_market_trust::run_market_get_with_keychain_for_test;
-pub use inbox_decrypt::sealed_mls_item_for_replay;
 pub use hooks_runtime::{
     PostDecryptOutcome, ResolvedPaymentDetails, apply_post_decrypt_hook, dispatch_watch_route,
     resolve_authoritative_payment_details, resolve_watch_route_name,
 };
+pub use inbox_decrypt::sealed_mls_item_for_replay;
 pub use text_fence::{
     is_safe_iso_date, plain_any_typed_id, plain_cursor, plain_ident, plain_iso_date, plain_slug,
     plain_topic_slug, plain_typed_id, render_inbox_items_single_fence,

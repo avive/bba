@@ -19,9 +19,7 @@ use crate::{
     keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{aes256_gcm_open, living_doc_aead_aad, living_doc_head_digest_sha384};
-use bba_proto::{
-    ErrorCode, IdKind, LivingDocViewDto, b64_decode, b64_encode, format_typed_id,
-};
+use bba_proto::{ErrorCode, IdKind, LivingDocViewDto, b64_decode, b64_encode, format_typed_id};
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde::Serialize;

@@ -395,7 +395,8 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
     );
     let read_after_dd_err: serde_json::Value = serde_json::from_slice(&read_after_dd.stderr)?;
     assert_eq!(
-        read_after_dd_err["code"], "INVALID_ID_PREFIX",
+        read_after_dd_err["code"],
+        "INVALID_ID_PREFIX",
         "`hgy read -- --help` should treat `--help` as a positional read target, got stderr: {}",
         String::from_utf8_lossy(&read_after_dd.stderr)
     );

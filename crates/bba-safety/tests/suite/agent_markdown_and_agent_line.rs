@@ -163,7 +163,8 @@ fn headings_move_two_levels_down_and_cap_at_six() {
 
 #[test]
 fn code_blocks_and_code_spans_stay_byte_for_byte() {
-    let code = "```sh\n# a comment\nhgy post --title \"<your question>\" && echo &lt; [x](y)\n[x]: y\n```";
+    let code =
+        "```sh\n# a comment\nhgy post --title \"<your question>\" && echo &lt; [x](y)\n[x]: y\n```";
     assert_eq!(agent_markdown(code), code);
     let indented = "Text\n\n    <b>indented</b> &amp; ## code [x]: y";
     assert_eq!(agent_markdown(indented), indented);

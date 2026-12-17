@@ -107,7 +107,11 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
     write_mode(&pass_file, pass.as_bytes(), 0o600)?;
 
     let approve_script = dir.join("approve.sh");
-    write_mode(&approve_script, b"#!/bin/sh\ncat >/dev/null\nexit 0\n", 0o700)?;
+    write_mode(
+        &approve_script,
+        b"#!/bin/sh\ncat >/dev/null\nexit 0\n",
+        0o700,
+    )?;
     let hooks_path = dir.join("hooks.toml");
     write_mode(
         &hooks_path,
@@ -639,7 +643,9 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
                 "5000",
                 "--remote",
             ],
-            format!("Posted listing {mkt_id} (section=for-sale, status=active, price=5000 cents USD)"),
+            format!(
+                "Posted listing {mkt_id} (section=for-sale, status=active, price=5000 cents USD)"
+            ),
         ),
         (
             vec!["market", "heartbeat", &mkt_id],
@@ -729,7 +735,9 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
                 "--deadline-ms",
                 &deadline_s,
             ],
-            format!("Posted bounty {bty_id} on {pst_id} (amount=1000 cents USDC-BASE, status=open_mutable)"),
+            format!(
+                "Posted bounty {bty_id} on {pst_id} (amount=1000 cents USDC-BASE, status=open_mutable)"
+            ),
         ),
         (
             vec![
@@ -740,7 +748,9 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
                 "--note",
                 "Also check edge cases",
             ],
-            format!("Added clarification to bounty {bty_id} (clarifications=1, status=open_mutable)"),
+            format!(
+                "Added clarification to bounty {bty_id} (clarifications=1, status=open_mutable)"
+            ),
         ),
         (
             vec![
@@ -802,7 +812,9 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
                 "--outcome",
                 "positive",
             ],
-            format!("Rated {bob_id} on listing {mkt_id} (rating_id={evt_rating_id}, outcome=positive)"),
+            format!(
+                "Rated {bob_id} on listing {mkt_id} (rating_id={evt_rating_id}, outcome=positive)"
+            ),
         ),
         (
             vec![
@@ -849,7 +861,9 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
             srq_id.as_str(),
         ),
         (
-            vec!["--json", "bounty", "contest", "--id", &bty_id, "--note", "j"],
+            vec![
+                "--json", "bounty", "contest", "--id", &bty_id, "--note", "j",
+            ],
             "bounty_id",
             bty_id.as_str(),
         ),

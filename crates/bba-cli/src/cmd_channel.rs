@@ -386,7 +386,10 @@ async fn cmd_channel_list(
         }
     }
     let after = match after {
-        Some(raw) => Some(crate::parse_cli_cursor_or_opaque_arg(IdKind::Channel, &raw)?),
+        Some(raw) => Some(crate::parse_cli_cursor_or_opaque_arg(
+            IdKind::Channel,
+            &raw,
+        )?),
         None => None,
     };
     let target_limit = match limit {

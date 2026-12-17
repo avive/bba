@@ -431,8 +431,7 @@ async fn cmd_rfq_watch_remove(
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else {
-        let removed_id =
-            crate::text_fence::plain_typed_id(IdKind::SellerRfqWatch, &resp.watch_id);
+        let removed_id = crate::text_fence::plain_typed_id(IdKind::SellerRfqWatch, &resp.watch_id);
         println!("Removed RFQ watch {removed_id} (deleted={})", resp.deleted);
     }
     Ok(())

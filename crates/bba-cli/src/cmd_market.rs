@@ -2001,10 +2001,7 @@ pub async fn cmd_saved_search(
                         .and_then(Value::as_str)
                         .unwrap_or(&rule_id),
                 );
-                let deleted = resp
-                    .get("deleted")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true);
+                let deleted = resp.get("deleted").and_then(Value::as_bool).unwrap_or(true);
                 println!("Removed saved search {removed_id} (deleted={deleted})");
             }
             Ok(())

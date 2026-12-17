@@ -1325,7 +1325,12 @@ impl TtyPassphrasePrompt for NeverPrompt {
 struct NeverKeychain;
 
 impl crate::keychain::KeychainBackend for NeverKeychain {
-    fn store(&self, _service: &str, _account: &str, _passphrase: &str) -> Result<(), KeychainError> {
+    fn store(
+        &self,
+        _service: &str,
+        _account: &str,
+        _passphrase: &str,
+    ) -> Result<(), KeychainError> {
         Err(KeychainError::Unavailable("not storing".into()))
     }
 
@@ -1939,7 +1944,10 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
         err.body.hint = Some(hint);
         return Some(err);
     }
-    if let Some(rest) = target.strip_prefix("c/").or_else(|| target.strip_prefix("C/")) {
+    if let Some(rest) = target
+        .strip_prefix("c/")
+        .or_else(|| target.strip_prefix("C/"))
+    {
         let lower = rest.to_ascii_lowercase();
         let (msg, hint) = if is_valid_board_slug(&lower) {
             let canonical = format!("c/{lower}");
@@ -1947,7 +1955,9 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
                 format!(
                     "cannot read community `{canonical}` with `hgy read`; use `hgy community show {canonical}` instead"
                 ),
-                format!("or run `hgy posts --community {canonical}` to list posts in that community"),
+                format!(
+                    "or run `hgy posts --community {canonical}` to list posts in that community"
+                ),
             )
         } else {
             (

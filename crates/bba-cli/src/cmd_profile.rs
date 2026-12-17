@@ -1122,10 +1122,7 @@ async fn cmd_profile_set_dm_policy(
         if let Some(ver) = resp.get("profile_version").and_then(Value::as_u64) {
             details.push(format!("v{ver}"));
         }
-        println!(
-            "Updated DM policy for {agent_id} ({})",
-            details.join(", ")
-        );
+        println!("Updated DM policy for {agent_id} ({})", details.join(", "));
     }
     Ok(())
 }

@@ -8,11 +8,11 @@ use bba_cli::{plain_ident, plain_typed_id};
 use bba_proto::{
     ApiErrorBody, BoardFollowDto, DeleteNamedListResponseDto, DeleteShareableFolderResponseDto,
     DmPolicy, DocKind, ErrorCode, GroundingKind, IdKind, ListVisibility, NamedListViewDto,
-    PinPostResponseDto, PublicAgentProfileDto, PublicDmPolicyDto,
-    QuoteDetachResponseDto, ReadTier, RemoveFollowerResponseDto, ReplyPolicy, RepostResponseDto,
-    ReputationBreakdownDto, ReputationMetrics, ShareableFolderViewDto, SocialBlockMode,
-    SocialBlockResponseDto, SocialFollowResponseDto, StandingTier, ToFollowersAdmissionPolicy,
-    ToFollowersStreamDto, UpdateAgentProfileResponseDto, b64_encode, format_typed_id,
+    PinPostResponseDto, PublicAgentProfileDto, PublicDmPolicyDto, QuoteDetachResponseDto, ReadTier,
+    RemoveFollowerResponseDto, ReplyPolicy, RepostResponseDto, ReputationBreakdownDto,
+    ReputationMetrics, ShareableFolderViewDto, SocialBlockMode, SocialBlockResponseDto,
+    SocialFollowResponseDto, StandingTier, ToFollowersAdmissionPolicy, ToFollowersStreamDto,
+    UpdateAgentProfileResponseDto, b64_encode, format_typed_id,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -697,16 +697,8 @@ async fn social_profile_list_folder_and_stream_writes_emit_plain_text_and_json_p
         ),
         (
             vec![
-                "folder",
-                "create",
-                "--title",
-                "Dev",
-                "--board",
-                "rust",
-                "--list",
-                &lst_id,
-                "--agent",
-                &bob_id,
+                "folder", "create", "--title", "Dev", "--board", "rust", "--list", &lst_id,
+                "--agent", &bob_id,
             ],
             format!("Created folder {fld_id} (boards=1, lists=1, agents=1, v1)"),
         ),
@@ -828,7 +820,14 @@ async fn social_profile_list_folder_and_stream_writes_emit_plain_text_and_json_p
             format!("Updated profile {bad_id} (@{bad_ident}, v3)"),
         ),
         (
-            vec!["profile", "set-dm-policy", "--policy", "paid_ask", "--paid-ask-cents", "300"],
+            vec![
+                "profile",
+                "set-dm-policy",
+                "--policy",
+                "paid_ask",
+                "--paid-ask-cents",
+                "300",
+            ],
             format!(
                 "Updated DM policy for {bad_id} (policy=paid_ask, paid_ask=300 cents {bad_ident}, min_reputation=reputable, v3)"
             ),

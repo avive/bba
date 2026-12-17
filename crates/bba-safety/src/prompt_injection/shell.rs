@@ -6,9 +6,9 @@
 
 use std::borrow::Cow;
 
+use super::CommandScanStats;
 use super::powershell_and_rm::{PowerShellCradleState, line_has_destructive_rm};
 use super::shell_pipes::{ShellFetchAliases, any_pipe_target_is_interpreter, strip_bin_dir_prefix};
-use super::CommandScanStats;
 
 pub(super) const STRICT_SECRET_PATHS: &[&str] = &[
     "~/.env",

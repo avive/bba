@@ -1813,9 +1813,12 @@ async fn unified_mls_read_covers_no_space_set_aside_malformed_quarantine_broken_
         g.messages_to_serve = vec![wire_81_for_raw];
     })
     .await;
-    let out_raw = run_hgy(&["--unsafe-raw", "group", "read", &chn_id, "--since", &evt_80], None)
-        .output()
-        .await?;
+    let out_raw = run_hgy(
+        &["--unsafe-raw", "group", "read", &chn_id, "--since", &evt_80],
+        None,
+    )
+    .output()
+    .await?;
     assert!(
         out_raw.status.success(),
         "--unsafe-raw group read failed: {}",
@@ -1875,8 +1878,9 @@ async fn unified_mls_read_covers_no_space_set_aside_malformed_quarantine_broken_
         "quarantined text read must never leak body/excerpt/quote:\n{qt_txt}"
     );
     assert!(
-        qt_txt.contains(&format!("{evt_83} (epoch=2) from={alice_aid_str} reply_to={evt_80} quote=external_excerpt"))
-            && qt_txt.contains("Reply excerpt: [quarantined by post_decrypt hook]")
+        qt_txt.contains(&format!(
+            "{evt_83} (epoch=2) from={alice_aid_str} reply_to={evt_80} quote=external_excerpt"
+        )) && qt_txt.contains("Reply excerpt: [quarantined by post_decrypt hook]")
             && qt_txt.contains("Quoted text: [quarantined by post_decrypt hook]"),
         "quarantined text read must show explicit quarantine labels:\n{qt_txt}"
     );

@@ -349,7 +349,9 @@ pub(crate) async fn cmd_market_rate(
         let listing_id = crate::text_fence::plain_typed_id(IdKind::Market, &view.listing_id);
         let rating_id = crate::text_fence::plain_typed_id(IdKind::Event, &view.rating_id);
         let outcome = crate::untrusted_fields::wire_name(&view.outcome);
-        println!("Rated {ratee} on listing {listing_id} (rating_id={rating_id}, outcome={outcome})");
+        println!(
+            "Rated {ratee} on listing {listing_id} (rating_id={rating_id}, outcome={outcome})"
+        );
     }
     Ok(())
 }

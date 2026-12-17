@@ -884,10 +884,7 @@ pub(crate) async fn cmd_dm_cancel_scheduled(
 
 fn print_scheduled_dm_confirmation(opts: &GlobalOpts, resp: &ScheduledDmViewDto) {
     if opts.json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(resp).unwrap_or_default()
-        );
+        println!("{}", serde_json::to_string_pretty(resp).unwrap_or_default());
     } else {
         let sched_id = crate::text_fence::plain_typed_id(IdKind::Event, &resp.scheduled_id);
         let dm_id = crate::text_fence::plain_typed_id(IdKind::Dm, &resp.dm_id);
