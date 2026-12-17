@@ -892,15 +892,20 @@ fn escape_closing_hashes(mut line: String) -> String {
     line
 }
 
-/// The fallback: every ASCII punctuation character backslash-escaped, so the text shows exactly as
-/// written, with no Markdown, HTML, image, definition, heading or fence.
+/// The fallback: every ASCII punctuation character backslash-escaped (with `<` written as `&lt;` so
+/// no raw `<` byte survives to trip the Stage-0 media-tag scanner, even after truncation), so the
+/// text shows as written with no Markdown, HTML, image, definition, heading or fence.
 fn escape_all_punctuation(text: &str) -> String {
     let mut out = String::with_capacity(text.len() * 2);
     for ch in text.chars() {
-        if ch.is_ascii_punctuation() {
-            out.push('\\');
+        if ch == '<' {
+            out.push_str("&lt;");
+        } else {
+            if ch.is_ascii_punctuation() {
+                out.push('\\');
+            }
+            out.push(ch);
         }
-        out.push(ch);
     }
     out
 }

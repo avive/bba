@@ -1510,19 +1510,19 @@ impl TextOutputBuilder {
     /// in hgy's own lines is hgy's bug, which no piece can fix: debug builds stop on it, and no
     /// piece is escaped for it.
     fn composed_checked_buf(mut self) -> String {
-        let mut shown_plain: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-        while !self.pieces.is_empty() {
-            let pieces: Vec<ComposedPiece> = self
-                .pieces
-                .iter()
-                .map(|p| ComposedPiece {
-                    range: p.range.clone(),
-                    inline: p.inline,
-                })
-                .collect();
-            let Err(fault) = check_composed_answer(&self.buf, &pieces, &self.headings) else {
-                break;
-            };
+        if self.pieces.is_empty() {
+            return self.buf;
+        }
+        let mut shown_plain = vec![false; self.pieces.len()];
+        let composed: Vec<ComposedPiece> = self
+            .pieces
+            .iter()
+            .map(|p| ComposedPiece {
+                range: p.range.clone(),
+                inline: p.inline,
+            })
+            .collect();
+        if let Err(fault) = check_composed_answer(&self.buf, &composed, &self.headings) {
             debug_assert!(
                 !fault.pieces.is_empty(),
                 "hgy's own lines fail the composed-answer check:\n{}",
@@ -1531,32 +1531,33 @@ impl TextOutputBuilder {
             let fresh: Vec<usize> = fault
                 .pieces
                 .into_iter()
-                .filter(|i| !shown_plain.contains(i))
+                .filter(|&i| i < shown_plain.len() && !shown_plain[i])
                 .collect();
-            if fresh.is_empty() {
-                break;
+            if !fresh.is_empty() {
+                for &i in &fresh {
+                    shown_plain[i] = true;
+                }
+                self.show_pieces_plain(&fresh);
             }
-            shown_plain.extend(fresh.iter().copied());
-            self.show_pieces_plain(&fresh);
-        }
-        // Re-validate; if anything still fails, fall back to plain-escaping all remaining pieces
-        // in one pass so an answer built from valid pieces never quarantines downstream.
-        let pieces: Vec<ComposedPiece> = self
-            .pieces
-            .iter()
-            .map(|p| ComposedPiece {
-                range: p.range.clone(),
-                inline: p.inline,
-            })
-            .collect();
-        if !self.pieces.is_empty()
-            && check_composed_answer(&self.buf, &pieces, &self.headings).is_err()
-        {
-            let rest: Vec<usize> = (0..self.pieces.len())
-                .filter(|i| !shown_plain.contains(i))
+            // Re-validate once after targeted fallback; if anything still fails (e.g. chained
+            // closing brackets), switch all remaining pieces to plain in one pass.
+            let composed2: Vec<ComposedPiece> = self
+                .pieces
+                .iter()
+                .map(|p| ComposedPiece {
+                    range: p.range.clone(),
+                    inline: p.inline,
+                })
                 .collect();
-            if !rest.is_empty() {
-                self.show_pieces_plain(&rest);
+            if check_composed_answer(&self.buf, &composed2, &self.headings).is_err() {
+                let rest: Vec<usize> = shown_plain
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &done)| (!done).then_some(i))
+                    .collect();
+                if !rest.is_empty() {
+                    self.show_pieces_plain(&rest);
+                }
             }
         }
         self.buf

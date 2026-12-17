@@ -593,6 +593,19 @@ fn cross_piece_shortcut_image_raw_html_and_exposed_data_uri_are_caught_and_blame
         bba_safety::sanitize_pure_text_capped(&prepared, usize::MAX).is_ok(),
         "prepared comment+data link must pass Stage-0 (via plain fallback): {prepared}"
     );
+
+    // 4. Plain fallback escapes `<` as `&lt;` so `<img_` and truncated `<img` cannot trip Stage-0
+    for raw in ["<img src=x>", "<img_", "<img"] {
+        let plain = bba_safety::agent_markdown_plain(raw);
+        assert!(
+            !plain.contains('<'),
+            "agent_markdown_plain must not emit raw `<` for {raw:?}: {plain:?}"
+        );
+        assert!(
+            bba_safety::sanitize_pure_text_capped(&plain, usize::MAX).is_ok(),
+            "plain fallback for {raw:?} must pass Stage-0: {plain:?}"
+        );
+    }
 }
 
 #[test]
@@ -626,6 +639,64 @@ fn compose_and_escape_bitmap_scale_linearly() {
     assert!(
         big_compose <= small_compose * 24 + Duration::from_millis(200),
         "compose not linear: 500={small_compose:?}, 4000={big_compose:?}"
+    );
+
+    // Multi-size scaling for heading-heavy composition (# x\n, 128 KiB vs 1 MiB) through check_composed_answer.
+    let build_heading_heavy = |target_bytes: usize| {
+        let mut doc = String::with_capacity(target_bytes + 64);
+        let mut headings = Vec::new();
+        while doc.len() < target_bytes {
+            let start = doc.len();
+            doc.push_str("# x\n");
+            headings.push(start..doc.len());
+        }
+        (doc, headings)
+    };
+    let (h_small_doc, h_small_headings) = build_heading_heavy(128 * 1024);
+    let (h_big_doc, h_big_headings) = build_heading_heavy(1024 * 1024);
+    let th0 = std::time::Instant::now();
+    check_composed_answer(&h_small_doc, &[], &h_small_headings).expect("128 KiB heading-heavy");
+    let h_small_time = th0.elapsed();
+    let th1 = std::time::Instant::now();
+    check_composed_answer(&h_big_doc, &[], &h_big_headings).expect("1 MiB heading-heavy");
+    let h_big_time = th1.elapsed();
+    assert!(
+        h_big_time <= h_small_time * 24 + Duration::from_millis(200),
+        "heading-heavy compose not linear: 128 KiB={h_small_time:?}, 1 MiB={h_big_time:?}"
+    );
+
+    // Multi-size scaling for repeated fallback (500 vs 4,000 blamed pieces).
+    let build_blamed = |n: usize| {
+        let mut doc = String::new();
+        let mut pieces = Vec::with_capacity(n);
+        for i in 0..n {
+            if i > 0 {
+                doc.push_str("\n\n");
+            }
+            let start = doc.len();
+            doc.push_str("![x](u)");
+            pieces.push(ComposedPiece {
+                range: start..doc.len(),
+                inline: false,
+            });
+        }
+        (doc, pieces)
+    };
+    let (b_small_doc, b_small_pieces) = build_blamed(500);
+    let (b_big_doc, b_big_pieces) = build_blamed(4_000);
+    let tb0 = std::time::Instant::now();
+    let err_small =
+        check_composed_answer(&b_small_doc, &b_small_pieces, &[]).expect_err("500 blamed pieces");
+    let b_small_time = tb0.elapsed();
+    assert_eq!(err_small.pieces.len(), 500);
+    let tb1 = std::time::Instant::now();
+    let err_big =
+        check_composed_answer(&b_big_doc, &b_big_pieces, &[]).expect_err("4,000 blamed pieces");
+    let b_big_time = tb1.elapsed();
+    assert_eq!(err_big.pieces.len(), 4_000);
+    assert!(
+        b_big_time <= b_small_time * 24 + Duration::from_millis(200),
+        "repeated-fallback compose not linear: 500={b_small_time:?}, 4000={b_big_time:?}"
     );
 
     // Multi-size scaling for mixed fenced code + metadata + `]:` (128 KiB vs 1 MiB).

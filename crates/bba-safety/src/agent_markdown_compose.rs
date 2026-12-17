@@ -11,7 +11,6 @@
 
 use crate::guaranteed_reader_options;
 use pulldown_cmark::{Event, Options, Parser, Tag};
-use std::collections::BTreeSet;
 use std::ops::Range;
 
 /// One piece of agent text in an assembled answer.
@@ -51,7 +50,7 @@ pub fn check_composed_answer(
     pieces: &[ComposedPiece],
     hg_headings: &[Range<usize>],
 ) -> Result<(), ComposedAnswerFault> {
-    let mut blamed = BTreeSet::new();
+    let mut blamed = vec![false; pieces.len()];
     let mut unattributed = false;
     for options in guaranteed_reader_options() {
         check_under(
@@ -72,7 +71,7 @@ pub fn check_composed_answer(
                 if p.range.start >= end {
                     break;
                 }
-                blamed.insert(first + offset);
+                blamed[first + offset] = true;
                 any = true;
             }
             if !any {
@@ -80,11 +79,16 @@ pub fn check_composed_answer(
             }
         }
     }
-    if blamed.is_empty() && !unattributed {
+    let fault_pieces: Vec<usize> = blamed
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, b)| b.then_some(i))
+        .collect();
+    if fault_pieces.is_empty() && !unattributed {
         Ok(())
     } else {
         Err(ComposedAnswerFault {
-            pieces: blamed.into_iter().collect(),
+            pieces: fault_pieces,
         })
     }
 }
@@ -100,15 +104,15 @@ fn check_under(
     pieces: &[ComposedPiece],
     hg_headings: &[Range<usize>],
     options: Options,
-    blamed: &mut BTreeSet<usize>,
+    blamed: &mut [bool],
     unattributed: &mut bool,
 ) {
     // A fault that starts in a piece is that piece's doing. One that starts in Hyperground's own
     // lines is the doing of every piece it overlaps (a heading's attributes come from the value
     // in its text); one that overlaps no piece is in Hyperground's own lines.
-    let mut blame = |range: Range<usize>, blamed: &mut BTreeSet<usize>| {
+    let mut blame = |range: Range<usize>, blamed: &mut [bool]| {
         if let Some(i) = piece_at(pieces, range.start) {
-            blamed.insert(i);
+            blamed[i] = true;
             return;
         }
         let end = range.end.max(range.start + 1);
@@ -118,7 +122,7 @@ fn check_under(
             if p.range.start >= end {
                 break;
             }
-            blamed.insert(first + offset);
+            blamed[first + offset] = true;
             any = true;
         }
         if !any {
@@ -126,7 +130,10 @@ fn check_under(
         }
     };
     let mut depth = 0usize;
-    let mut top_level_headings = BTreeSet::new();
+    let mut seen_hg_headings = vec![false; hg_headings.len()];
+    let mut tl_idx = 0usize;
+    let mut start_cursor = 0usize;
+    let mut prev_start = 0usize;
     let mut events = Parser::new_ext(doc, options).into_offset_iter();
     for (event, range) in events.by_ref() {
         match &event {
@@ -142,30 +149,43 @@ fn check_under(
                 if id.is_some() || !classes.is_empty() || !attrs.is_empty() {
                     blame(range.clone(), blamed);
                 } else if depth == 0 {
-                    top_level_headings.insert(range.start);
+                    if range.start < prev_start {
+                        tl_idx = hg_headings.partition_point(|h| h.start < range.start);
+                    }
+                    while tl_idx < hg_headings.len() && hg_headings[tl_idx].start < range.start {
+                        tl_idx += 1;
+                    }
+                    if tl_idx < hg_headings.len() && hg_headings[tl_idx].start == range.start {
+                        seen_hg_headings[tl_idx] = true;
+                        tl_idx += 1;
+                    }
                 }
             }
             _ => {}
         }
         match event {
             Event::Start(_) => {
-                match piece_at(pieces, range.start) {
-                    Some(i) => {
-                        let p = &pieces[i];
-                        let slack = if p.inline { 0 } else { 2 };
-                        if range.end > p.range.end + slack {
-                            blamed.insert(i);
-                        }
+                if range.start < prev_start {
+                    start_cursor = pieces.partition_point(|p| p.range.end <= range.start);
+                }
+                prev_start = range.start;
+                while start_cursor < pieces.len() && pieces[start_cursor].range.end <= range.start {
+                    start_cursor += 1;
+                }
+                if start_cursor < pieces.len() && pieces[start_cursor].range.contains(&range.start)
+                {
+                    let p = &pieces[start_cursor];
+                    let slack = if p.inline { 0 } else { 2 };
+                    if range.end > p.range.end + slack {
+                        blamed[start_cursor] = true;
                     }
-                    None => {
-                        let first = pieces.partition_point(|p| p.range.end <= range.start);
-                        for (offset, p) in pieces[first..].iter().enumerate() {
-                            if p.range.start >= range.end {
-                                break;
-                            }
-                            if !p.inline {
-                                blamed.insert(first + offset);
-                            }
+                } else {
+                    for (offset, p) in pieces[start_cursor..].iter().enumerate() {
+                        if p.range.start >= range.end {
+                            break;
+                        }
+                        if !p.inline {
+                            blamed[start_cursor + offset] = true;
                         }
                     }
                 }
@@ -180,18 +200,18 @@ fn check_under(
     }
     let mut last_multiline: Option<usize> = None;
     let mut p_idx = 0usize;
-    for heading in hg_headings {
+    for (h_idx, heading) in hg_headings.iter().enumerate() {
         while p_idx < pieces.len() && pieces[p_idx].range.end <= heading.start {
             if !pieces[p_idx].inline {
                 last_multiline = Some(p_idx);
             }
             p_idx += 1;
         }
-        if !top_level_headings.contains(&heading.start) {
+        if !seen_hg_headings[h_idx] {
             // The piece that swallowed it: the last multi-line piece before it.
             match last_multiline {
                 Some(i) => {
-                    blamed.insert(i);
+                    blamed[i] = true;
                 }
                 None => *unattributed = true,
             }
