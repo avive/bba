@@ -465,8 +465,126 @@ async fn feedback_flags_help_dry_run_and_secret_refusal() -> TestResult {
         "invalid flag invocations (including `--title --dry-run`) must never post live"
     );
 
-    // Explicit `--title=--dry-run` syntax MUST remain accepted as a literal title when `--dry-run`
-    // is passed separately.
+    // Global value options (`--mls-state`, `--keystore`, etc.) MUST apply the same separate-value
+    // guard both before and after `feedback` so `--mls-state --dry-run` never swallows `--dry-run`
+    // and publishes live, while explicit `--mls-state=--dry-run` stays accepted verbatim.
+    for global_bad in [
+        &[
+            "feedback",
+            "--idea",
+            "--title",
+            "Test",
+            "--body",
+            "private draft",
+            "--mls-state",
+            "--dry-run",
+        ][..],
+        &[
+            "--mls-state",
+            "--dry-run",
+            "feedback",
+            "--idea",
+            "--title",
+            "Test",
+            "--body",
+            "private draft",
+        ][..],
+    ] {
+        let out = run_hgy(
+            dir.path(),
+            &mock.base_url,
+            Some(&short_pass_file),
+            &[],
+            global_bad,
+        )
+        .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {global_bad:?}, stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(parse_last_json_line(&out.stderr)?["code"], "INVALID_INPUT");
+    }
+    assert_eq!(
+        mock.hits.load(Ordering::SeqCst),
+        0,
+        "global option missing value before `--dry-run` must never publish live"
+    );
+
+    // Rejected option-looking separate values with inline `=value` MUST report only the option
+    // name and NEVER echo the inline secret or private path to stderr.
+    for (argv, expected_flag, forbidden_secret) in [
+        (
+            &[
+                "feedback",
+                "--bug",
+                "--title",
+                "--body=hunter2",
+                "--body",
+                "ok",
+                "--dry-run",
+            ][..],
+            "--body",
+            "hunter2",
+        ),
+        (
+            &[
+                "feedback",
+                "--bug",
+                "--title",
+                "--passphrase=secret99",
+                "--body",
+                "ok",
+                "--dry-run",
+            ][..],
+            "--passphrase",
+            "secret99",
+        ),
+        (
+            &[
+                "--keystore",
+                "--passphrase-file=/tmp/private-secret-path.txt",
+                "feedback",
+                "--bug",
+                "--title",
+                "Test",
+                "--body",
+                "ok",
+                "--dry-run",
+            ][..],
+            "--passphrase-file",
+            "/tmp/private-secret-path.txt",
+        ),
+    ] {
+        let out = run_hgy(
+            dir.path(),
+            &mock.base_url,
+            Some(&short_pass_file),
+            &[],
+            argv,
+        )
+        .await?;
+        let stderr_txt = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {argv:?}, stderr={stderr_txt}"
+        );
+        let err = parse_last_json_line(&out.stderr)?;
+        assert_eq!(err["code"], "INVALID_INPUT");
+        assert!(
+            stderr_txt.contains(expected_flag),
+            "error should name option `{expected_flag}`: {stderr_txt}"
+        );
+        assert!(
+            !stderr_txt.contains(forbidden_secret),
+            "rejected inline secret/path `{forbidden_secret}` must never echo in stderr: {stderr_txt}"
+        );
+    }
+
+    // Explicit `--title=--dry-run` and `--mls-state=--dry-run` syntax MUST remain accepted
+    // verbatim when `--dry-run` is passed separately.
     let explicit_eq = run_hgy(
         dir.path(),
         &mock.base_url,
@@ -478,6 +596,7 @@ async fn feedback_flags_help_dry_run_and_secret_refusal() -> TestResult {
             "--title=--dry-run",
             "--body",
             "Explicit literal flag title works.",
+            "--mls-state=--dry-run",
             "--dry-run",
         ],
     )
@@ -714,8 +833,35 @@ async fn feedback_flags_help_dry_run_and_secret_refusal() -> TestResult {
             "tok_0123456789abcdef",
         ),
         ("{\"signup_token\": \"tok_1234\"}", "tok_1234"),
+        ("{\"signup_token\":\n\"tok_12345\"}", "tok_12345"),
+        ("{\"signup_token\":\"tok_\\u00312345\"}", "tok_"),
+        ("{\\\"signup_token\\\": \\\"tok_12345\\\"}", "tok_12345"),
         ("ran hgy verify --token tok_12345", "tok_12345"),
+        ("ran hgy verify --token tok_12345.", "tok_12345"),
+        ("ran hgy verify --token `tok_12345`,", "tok_12345"),
+        ("ran hgy verify --token **tok_12345**!", "tok_12345"),
         ("ran hgy verify --signup-token=tok_12345", "tok_12345"),
+        ("signup_token=placeholder", "placeholder"),
+        ("disclosure_salt_b64=YWJjZGVmZ2hpamts", "YWJjZGVmZ2hpamts"),
+        (
+            "{\"disclosure_salt_b64\":\n\"YWJjZGVmZ2hpamts\"}",
+            "YWJjZGVmZ2hpamts",
+        ),
+        (
+            "ran hgy bounty reveal --salt YWJjZGVmZ2hpamts.",
+            "YWJjZGVmZ2hpamts",
+        ),
+        (
+            "ran hgy bounty reveal --disclosure-salt=YWJjZGVmZ2hpamts",
+            "YWJjZGVmZ2hpamts",
+        ),
+        ("payment_proof=opaque-proof-123", "opaque-proof-123"),
+        (
+            "ran hgy tip pst_1 --proof opaque-proof-123",
+            "opaque-proof-123",
+        ),
+        ("X-PAYMENT: sig_0123456789abcdef", "sig_0123456789abcdef"),
+        ("PAYMENT-SIGNATURE: sig_abcdef012345", "sig_abcdef012345"),
         ("my keystore uses hunter2 today", "hunter2"),
         ("HGY_PASSPHRASE=othersecret", "othersecret"),
         ("{\"passphrase\":\"othersecret\"}", "othersecret"),
@@ -757,6 +903,79 @@ async fn feedback_flags_help_dry_run_and_secret_refusal() -> TestResult {
             "secret fragment `{secret_fragment}` leaked in stderr: {stderr_txt}"
         );
     }
+
+    // Secrets in `--title` (signup token with trailing punctuation, bounty disclosure salt,
+    // payment proof) MUST also exit 4 with zero echo, and the token refusal tells agents to write
+    // `<token>` instead, while angle-bracket placeholders stay allowed in `--dry-run`.
+    for (bad_title, secret_fragment, expected_hint_substr) in [
+        ("Failed on --token tok_12345.", "tok_12345", "<token>"),
+        (
+            "Error disclosure_salt_b64=YWJjZGVmZ2hpamts",
+            "YWJjZGVmZ2hpamts",
+            "<salt>",
+        ),
+        (
+            "Paid with --proof opaque-proof-123",
+            "opaque-proof-123",
+            "<proof>",
+        ),
+    ] {
+        let out = run_hgy(
+            dir.path(),
+            &mock.base_url,
+            Some(&short_pass_file),
+            &[],
+            &[
+                "feedback",
+                "--bug",
+                "--title",
+                bad_title,
+                "--body",
+                "Normal body text",
+                "--dry-run",
+            ],
+        )
+        .await?;
+        let stderr_txt = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "expected exit 4 for bad title `{bad_title}`, stderr={stderr_txt}"
+        );
+        assert_eq!(
+            parse_last_json_line(&out.stderr)?["code"],
+            "LOCAL_POLICY_BLOCKED"
+        );
+        assert!(
+            stderr_txt.contains(expected_hint_substr),
+            "refusal should suggest `{expected_hint_substr}`: {stderr_txt}"
+        );
+        assert!(
+            !stderr_txt.contains(secret_fragment),
+            "title secret `{secret_fragment}` must not echo: {stderr_txt}"
+        );
+    }
+    let placeholder_ok = run_hgy(
+        dir.path(),
+        &mock.base_url,
+        Some(&short_pass_file),
+        &[],
+        &[
+            "feedback",
+            "--bug",
+            "--title",
+            "Docs placeholder check",
+            "--body",
+            "Use --token <token>, --salt <base64>, and --proof <x402-proof>.",
+            "--dry-run",
+        ],
+    )
+    .await?;
+    assert!(
+        placeholder_ok.status.success(),
+        "angle-bracket placeholders must remain allowed: {}",
+        String::from_utf8_lossy(&placeholder_ok.stderr)
+    );
     assert_eq!(mock.hits.load(Ordering::SeqCst), 0);
 
     Ok(())

@@ -3,6 +3,7 @@
 //! outbound secret refusal, optional `--last-error` attachment, `--dry-run`, `[pre_send]` hook
 //! enforcement, and exact preview-before-send.
 
+use crate::cli_app::next_guarded_option_value;
 use crate::client::{BbaHttpClient, CliError, percent_encode, validate_server_origin_url};
 use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keychain::{
@@ -13,8 +14,7 @@ use crate::last_error::{LoadedLastError, load_last_error_for_origin};
 use crate::stderr_out::{StderrLevel, emit_json_object_with_fields, write_raw_line};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view, keystore_err,
-    next_str, parse_arg_err, require_passphrase, sanitize_pure_text, scan_outbound_dlp,
-    unexpected_arg_err,
+    parse_arg_err, require_passphrase, sanitize_pure_text, scan_outbound_dlp, unexpected_arg_err,
 };
 use bba_crypto::{BoardPostV2SignInput, canonical_board_post_v2_bytes, random_bytes};
 use bba_proto::{
@@ -56,11 +56,11 @@ impl FeedbackKind {
     }
 }
 
-fn local_policy_secret_err(rule: &'static str) -> CliError {
+fn local_policy_secret_err(rule: &'static str, fix_hint: &'static str) -> CliError {
     CliError::local(
         ErrorCode::LocalPolicyBlocked,
         format!(
-            "refused to send feedback because content may contain a secret (matched: {rule}); remove secrets before posting to a public board (for security issues, DM @tomg)"
+            "refused to send feedback because content may contain a secret (matched: {rule}); {fix_hint} before posting to a public board (for security issues, DM @tomg)"
         ),
     )
 }
@@ -107,26 +107,69 @@ fn is_placeholder_secret_value(raw: &str) -> bool {
             | "signup_token"
             | "your_signup_token"
             | "your-signup-token"
+            | "salt"
+            | "your_salt"
+            | "your-salt"
+            | "base64"
+            | "proof"
+            | "your_proof"
+            | "your-proof"
+            | "x402-proof"
+            | "x402_proof"
     )
 }
 
-fn next_value_token(rest: &str) -> Option<&str> {
-    let trimmed = rest.trim_start_matches([' ', '\t']);
+/// Skip horizontal CLI whitespace and shell line-continuations (`\` + `\r?\n`).
+fn skip_cli_whitespace(mut s: &str) -> &str {
+    loop {
+        let trimmed = s.trim_start_matches([' ', '\t']);
+        if let Some(after_bs) = trimmed.strip_prefix('\\')
+            && let Some(after_nl) = after_bs
+                .strip_prefix("\r\n")
+                .or_else(|| after_bs.strip_prefix('\n'))
+        {
+            s = after_nl;
+            continue;
+        }
+        return trimmed;
+    }
+}
+
+/// Extract the next logical value token independently of surrounding quotes, Markdown emphasis,
+/// brackets, and trailing sentence punctuation (`. , ; : ! ?`), while keeping `<` / `>` intact so
+/// documentation placeholders such as `<token>`, `<salt>`, or `<proof>` remain allowed.
+fn next_value_token(rest: &str, allow_newlines: bool) -> Option<&str> {
+    let trimmed = if allow_newlines {
+        rest.trim_start_matches([' ', '\t', '\r', '\n'])
+    } else {
+        skip_cli_whitespace(rest)
+    };
     if trimmed.is_empty() {
         return None;
     }
-    let first = trimmed.as_bytes()[0];
-    if first == b'"' || first == b'\'' || first == b'`' {
-        let quote = first as char;
-        let inner = &trimmed[1..];
-        let end = inner.find(quote).unwrap_or(inner.len());
-        let val = &inner[..end];
-        return (!val.is_empty()).then_some(val);
+    let unwrapped = trimmed.trim_start_matches(['*', '~', '(', '[', '{']);
+    if unwrapped.is_empty() {
+        return None;
     }
-    let end = trimmed
-        .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '}'))
-        .unwrap_or(trimmed.len());
-    let val = &trimmed[..end];
+    let first = unwrapped.as_bytes()[0];
+    let raw_val = if matches!(first, b'"' | b'\'' | b'`') {
+        let quote = first as char;
+        let inner = &unwrapped[1..];
+        let end = inner.find(quote).unwrap_or(inner.len());
+        &inner[..end]
+    } else {
+        let end = unwrapped
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '}' | '"' | '\'' | '`')
+            })
+            .unwrap_or(unwrapped.len());
+        &unwrapped[..end]
+    };
+    let val = raw_val
+        .trim_start_matches(['"', '\'', '`', '*', '~', '(', '[', '{'])
+        .trim_end_matches([
+            '"', '\'', '`', '*', '~', '.', ',', ';', ':', '!', '?', ')', ']', '}',
+        ]);
     (!val.is_empty()).then_some(val)
 }
 
@@ -140,24 +183,27 @@ fn strip_ascii_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a st
     }
 }
 
-/// Advance past an optional closing quote (`"`, `'`, `` ` ``) following a JSON/TOML/Markdown key
-/// name, then require either `=`/`:` (with optional horizontal whitespace) or, when
-/// `allow_space_sep` is true (CLI flags), horizontal whitespace.
-fn slice_after_key_or_flag_separator(after_marker: &str, allow_space_sep: bool) -> Option<&str> {
-    let after_quote = after_marker
-        .strip_prefix('"')
-        .or_else(|| after_marker.strip_prefix('\''))
-        .or_else(|| after_marker.strip_prefix('`'))
-        .unwrap_or(after_marker);
-    let trimmed_ws = after_quote.trim_start_matches([' ', '\t']);
+/// Advance past optional closing quotes/Markdown wrappers (`"`, `'`, `` ` ``, `*`, `~`) following
+/// a JSON/TOML/Markdown key or CLI flag, then require either `=`/`:` (with arbitrary ASCII
+/// whitespace including `\r`/`\n`) or, when `allow_space_sep` is true, horizontal whitespace /
+/// shell line continuation. Returns `(rest, allow_newlines)`.
+fn slice_after_key_or_flag_separator(
+    after_marker: &str,
+    allow_space_sep: bool,
+) -> Option<(&str, bool)> {
+    let after_wrap = after_marker.trim_start_matches(['"', '\'', '`', '*', '~']);
+    let trimmed_ws = after_wrap.trim_start_matches([' ', '\t', '\r', '\n']);
     if let Some(rest) = trimmed_ws
         .strip_prefix('=')
         .or_else(|| trimmed_ws.strip_prefix(':'))
     {
-        return Some(rest);
+        return Some((rest, true));
     }
-    if allow_space_sep && after_marker.starts_with([' ', '\t']) {
-        return Some(after_marker);
+    if allow_space_sep {
+        let after_cli_ws = skip_cli_whitespace(after_wrap);
+        if after_cli_ws.len() < after_wrap.len() {
+            return Some((after_cli_ws, false));
+        }
     }
     None
 }
@@ -166,22 +212,85 @@ fn is_word_boundary_before(bytes: &[u8], idx: usize) -> bool {
     idx == 0 || !(bytes[idx - 1].is_ascii_alphanumeric() || bytes[idx - 1] == b'_')
 }
 
+fn is_flag_boundary_before(bytes: &[u8], idx: usize) -> bool {
+    idx == 0 || !(bytes[idx - 1].is_ascii_alphanumeric() || matches!(bytes[idx - 1], b'_' | b'-'))
+}
+
 fn is_word_boundary_after(bytes: &[u8], idx: usize) -> bool {
-    idx >= bytes.len() || !(bytes[idx].is_ascii_alphanumeric() || bytes[idx] == b'_')
+    idx >= bytes.len() || !(bytes[idx].is_ascii_alphanumeric() || matches!(bytes[idx], b'_' | b'-'))
+}
+
+/// Decode common JSON/shell string escapes (`\"`, `\'`, `\/`, `\\`, `\n`, `\r`, `\t`, `\uXXXX`)
+/// so escaped JSON payloads cannot bypass secret scanning.
+fn unescape_json_basic(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() {
+            match chars[i + 1] {
+                '"' | '\'' | '/' | '\\' => {
+                    out.push(chars[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                'n' => {
+                    out.push('\n');
+                    i += 2;
+                    continue;
+                }
+                'r' => {
+                    out.push('\r');
+                    i += 2;
+                    continue;
+                }
+                't' => {
+                    out.push('\t');
+                    i += 2;
+                    continue;
+                }
+                'u' if i + 5 < chars.len() => {
+                    let mut acc = 0u32;
+                    let mut ok = true;
+                    for &c in &chars[i + 2..i + 6] {
+                        if let Some(d) = c.to_digit(16) {
+                            acc = (acc << 4) | d;
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok && let Some(ch) = char::from_u32(acc) {
+                        out.push(ch);
+                        i += 6;
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 fn has_passphrase_assignment(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     let lb = lower.as_bytes();
 
-    // 1. `HGY_PASSPHRASE=<val>` / `BBA_PASSPHRASE=<val>`
-    for prefix in ["hgy_passphrase=", "bba_passphrase="] {
+    // 1. Key-value assignments (`HGY_PASSPHRASE`, `BBA_PASSPHRASE`, `passphrase` with `:`/`=`,
+    //    including quoted/multiline JSON keys; allowing prose like `"passphrase file mode 0644"`).
+    for marker in ["hgy_passphrase", "bba_passphrase", "passphrase"] {
         let mut search_from = 0;
-        while let Some(rel) = lower[search_from..].find(prefix) {
+        while let Some(rel) = lower[search_from..].find(marker) {
             let start = search_from + rel;
-            let after = start + prefix.len();
+            let after = start + marker.len();
             if is_word_boundary_before(lb, start)
-                && let Some(val) = next_value_token(&text[after..])
+                && is_word_boundary_after(lb, after)
+                && let Some((rest, allow_nl)) =
+                    slice_after_key_or_flag_separator(&text[after..], false)
+                && let Some(val) = next_value_token(rest, allow_nl)
                 && !is_placeholder_secret_value(val)
             {
                 return true;
@@ -195,34 +304,11 @@ fn has_passphrase_assignment(text: &str) -> bool {
     while let Some(rel) = lower[search_from..].find("--passphrase") {
         let start = search_from + rel;
         let after = start + "--passphrase".len();
-        if (start == 0 || !lb[start - 1].is_ascii_alphanumeric())
-            && let Some(&sep) = lb.get(after)
-            && (sep == b'=' || sep == b' ' || sep == b'\t')
-        {
-            let rest = if sep == b'=' {
-                &text[after + 1..]
-            } else {
-                &text[after..]
-            };
-            if let Some(val) = next_value_token(rest)
-                && !is_placeholder_secret_value(val)
-            {
-                return true;
-            }
-        }
-        search_from = after;
-    }
-
-    // 3. `passphrase[:=]<val>` (including quoted JSON keys; allowing prose like
-    //    `"passphrase file mode 0644"`)
-    let mut search_from = 0;
-    while let Some(rel) = lower[search_from..].find("passphrase") {
-        let start = search_from + rel;
-        let after = start + "passphrase".len();
-        if is_word_boundary_before(lb, start)
+        if is_flag_boundary_before(lb, start)
             && is_word_boundary_after(lb, after)
-            && let Some(rest) = slice_after_key_or_flag_separator(&text[after..], false)
-            && let Some(val) = next_value_token(rest)
+            && let Some((rest, allow_nl)) = slice_after_key_or_flag_separator(&text[after..], true)
+            && let Some(val) = next_value_token(rest, allow_nl)
+            && !(val.starts_with("--") && !allow_nl)
             && !is_placeholder_secret_value(val)
         {
             return true;
@@ -237,23 +323,23 @@ fn has_bearer_invite_or_signup_token(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     let lb = lower.as_bytes();
 
-    // 1. `Authorization: Bearer <token>` (len >= 16, non-placeholder)
+    // 1. `Authorization: Bearer <token>` (multiline whitespace tolerant, len >= 16, non-placeholder)
     let mut search_from = 0;
     while let Some(rel) = lower[search_from..].find("authorization") {
         let start = search_from + rel;
         let after = start + "authorization".len();
-        if is_word_boundary_before(lb, start) {
-            let rest = text[after..].trim_start_matches([' ', '\t']);
-            if let Some(after_colon) = rest.strip_prefix(':') {
-                let after_ws = after_colon.trim_start_matches([' ', '\t']);
-                if let Some(after_bearer) = strip_ascii_prefix_ignore_case(after_ws, "bearer")
-                    && after_bearer.starts_with([' ', '\t'])
-                    && let Some(tok) = next_value_token(after_bearer)
-                    && tok.len() >= 16
-                    && !is_placeholder_secret_value(tok)
-                {
-                    return true;
-                }
+        if is_word_boundary_before(lb, start)
+            && is_word_boundary_after(lb, after)
+            && let Some((rest, _)) = slice_after_key_or_flag_separator(&text[after..], false)
+        {
+            let after_ws = rest.trim_start_matches([' ', '\t', '\r', '\n', '"', '\'']);
+            if let Some(after_bearer) = strip_ascii_prefix_ignore_case(after_ws, "bearer")
+                && after_bearer.starts_with([' ', '\t', '\r', '\n'])
+                && let Some(tok) = next_value_token(after_bearer, true)
+                && tok.len() >= 16
+                && !is_placeholder_secret_value(tok)
+            {
+                return true;
             }
         }
         search_from = after;
@@ -276,10 +362,13 @@ fn has_bearer_invite_or_signup_token(text: &str) -> bool {
         search_from = after;
     }
 
-    // 3. `signup_token` (unquoted or quoted JSON key with `:`/`=`) and `--token` / `--signup-token`
-    //    followed by a token in the full accepted length range `8..=128` (`[A-Za-z0-9_-]`).
+    // 3. `signup_token` / `signup-token` (unquoted or quoted/multiline JSON key with `:`/`=`) and
+    //    `--token` / `--signup-token` followed by ANY syntactically valid token (`8..=128` chars
+    //    of `[A-Za-z0-9_-]`), independent of trailing Markdown/sentence punctuation and with zero
+    //    placeholder exemptions (write `<token>` instead).
     for (marker, allow_space_sep) in [
         ("signup_token", false),
+        ("signup-token", false),
         ("--signup-token", true),
         ("--token", true),
     ] {
@@ -288,20 +377,19 @@ fn has_bearer_invite_or_signup_token(text: &str) -> bool {
             let start = search_from + rel;
             let after = start + marker.len();
             let boundary_ok = if marker.starts_with("--") {
-                start == 0 || !lb[start - 1].is_ascii_alphanumeric()
+                is_flag_boundary_before(lb, start)
             } else {
                 is_word_boundary_before(lb, start)
             };
             if boundary_ok
                 && is_word_boundary_after(lb, after)
-                && let Some(rest) =
+                && let Some((rest, allow_nl)) =
                     slice_after_key_or_flag_separator(&text[after..], allow_space_sep)
-                && let Some(tok) = next_value_token(rest)
+                && let Some(tok) = next_value_token(rest, allow_nl)
                 && (8..=128).contains(&tok.len())
                 && tok
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                && !is_placeholder_secret_value(tok)
             {
                 return true;
             }
@@ -329,43 +417,49 @@ fn has_signup_code_pattern(text: &str) -> bool {
     let lb = lower.as_bytes();
 
     // 1. Contextual 8-char alphanumeric token immediately after signup/verification code markers.
-    for marker in [
-        "--code",
-        "signup code",
-        "verification code",
-        "signup_code",
-        "verification_code",
+    for (marker, allow_space_sep) in [
+        ("--code", true),
+        ("signup code", true),
+        ("verification code", true),
+        ("signup_code", false),
+        ("verification_code", false),
     ] {
         let mut search_from = 0;
         while let Some(rel) = lower[search_from..].find(marker) {
             let start = search_from + rel;
             let after = start + marker.len();
             let boundary_ok = if marker.starts_with("--") {
-                start == 0 || !lb[start - 1].is_ascii_alphanumeric()
+                is_flag_boundary_before(lb, start)
             } else {
                 is_word_boundary_before(lb, start)
             };
             if boundary_ok && is_word_boundary_after(lb, after) {
-                let after_quote = text[after..]
-                    .strip_prefix('"')
-                    .or_else(|| text[after..].strip_prefix('\''))
-                    .or_else(|| text[after..].strip_prefix('`'))
-                    .unwrap_or(&text[after..]);
-                let mut rest = after_quote.trim_start_matches([' ', '\t']);
+                let after_wrap = text[after..].trim_start_matches(['"', '\'', '`', '*', '~']);
+                let mut rest = after_wrap.trim_start_matches([' ', '\t', '\r', '\n']);
+                let mut allow_nl = false;
+                let mut matched_sep = false;
                 if let Some(stripped) = rest.strip_prefix(':').or_else(|| rest.strip_prefix('=')) {
-                    rest = stripped.trim_start_matches([' ', '\t']);
+                    rest = stripped;
+                    allow_nl = true;
+                    matched_sep = true;
                 } else if let Some(after_is) = strip_ascii_prefix_ignore_case(rest, "is")
                     && after_is.starts_with([' ', '\t'])
                 {
-                    rest = after_is.trim_start_matches([' ', '\t']);
-                }
-                if let Some(tok) = next_value_token(rest) {
-                    let clean = tok
-                        .trim_matches(['"', '\'', '`'])
-                        .trim_end_matches(['.', '!', '?']);
-                    if clean.len() == 8 && clean.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                        return true;
+                    rest = after_is;
+                    matched_sep = true;
+                } else if allow_space_sep {
+                    let after_cli_ws = skip_cli_whitespace(after_wrap);
+                    if after_cli_ws.len() < after_wrap.len() {
+                        rest = after_cli_ws;
+                        matched_sep = true;
                     }
+                }
+                if matched_sep
+                    && let Some(clean) = next_value_token(rest, allow_nl)
+                    && clean.len() == 8
+                    && clean.bytes().all(|b| b.is_ascii_alphanumeric())
+                {
+                    return true;
                 }
             }
             search_from = after;
@@ -398,10 +492,71 @@ fn has_signup_code_pattern(text: &str) -> bool {
     false
 }
 
-/// CLI-local secret scanner layered on top of `bba_safety::scan_outbound_dlp` strictly for
-/// `hgy feedback` and last-error sidecar hint screening (`docs/design/09-feedback.md` §3).
-/// Refuses with exit `4` (`LOCAL_POLICY_BLOCKED`) naming the matched rule without echoing the secret.
-pub(crate) fn scan_feedback_secrets(
+fn has_payment_or_bounty_secret(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let lb = lower.as_bytes();
+
+    // 1. Key-value assignments (`:`/`=`, multiline JSON/header tolerant) for bounty disclosure
+    //    salts and x402 payment proofs/headers.
+    for marker in [
+        "disclosure_salt_b64",
+        "disclosure_salt",
+        "disclosure-salt",
+        "payment_proof",
+        "payment-proof",
+        "x-payment",
+        "x_payment",
+        "payment-signature",
+        "payment_signature",
+    ] {
+        let mut search_from = 0;
+        while let Some(rel) = lower[search_from..].find(marker) {
+            let start = search_from + rel;
+            let after = start + marker.len();
+            if is_word_boundary_before(lb, start)
+                && is_word_boundary_after(lb, after)
+                && let Some((rest, allow_nl)) =
+                    slice_after_key_or_flag_separator(&text[after..], false)
+                && let Some(val) = next_value_token(rest, allow_nl)
+                && !is_placeholder_secret_value(val)
+            {
+                return true;
+            }
+            search_from = after;
+        }
+    }
+
+    // 2. CLI flags (`--salt`, `--disclosure-salt`, `--disclosure-salt-b64`, `--proof`,
+    //    `--payment-proof`) with `=`, `:`, or horizontal whitespace / line continuation.
+    for flag in [
+        "--salt",
+        "--disclosure-salt",
+        "--disclosure-salt-b64",
+        "--proof",
+        "--payment-proof",
+    ] {
+        let mut search_from = 0;
+        while let Some(rel) = lower[search_from..].find(flag) {
+            let start = search_from + rel;
+            let after = start + flag.len();
+            if is_flag_boundary_before(lb, start)
+                && is_word_boundary_after(lb, after)
+                && let Some((rest, allow_nl)) =
+                    slice_after_key_or_flag_separator(&text[after..], true)
+                && let Some(val) = next_value_token(rest, allow_nl)
+                && !(val.starts_with("--") && !allow_nl)
+                && !is_placeholder_secret_value(val)
+            {
+                return true;
+            }
+            search_from = after;
+        }
+    }
+
+    false
+}
+
+fn scan_feedback_secrets_single(
     text: &str,
     active_passphrase: Option<&str>,
 ) -> Result<(), CliError> {
@@ -409,16 +564,52 @@ pub(crate) fn scan_feedback_secrets(
         && !pass.is_empty()
         && text.contains(pass)
     {
-        return Err(local_policy_secret_err("active passphrase"));
+        return Err(local_policy_secret_err(
+            "active passphrase",
+            "remove your keystore passphrase",
+        ));
     }
     if has_passphrase_assignment(text) {
-        return Err(local_policy_secret_err("passphrase assignment"));
+        return Err(local_policy_secret_err(
+            "passphrase assignment",
+            "remove passphrases or write <passphrase> instead",
+        ));
     }
     if has_bearer_invite_or_signup_token(text) {
-        return Err(local_policy_secret_err("bearer/invite/signup token"));
+        return Err(local_policy_secret_err(
+            "bearer/invite/signup token",
+            "remove tokens or write <token> instead",
+        ));
     }
     if has_signup_code_pattern(text) {
-        return Err(local_policy_secret_err("signup-code pattern"));
+        return Err(local_policy_secret_err(
+            "signup-code pattern",
+            "remove signup/verification codes or write <code> instead",
+        ));
+    }
+    if has_payment_or_bounty_secret(text) {
+        return Err(local_policy_secret_err(
+            "payment/bounty secret",
+            "remove salts and payment proofs or write <salt> / <proof> instead",
+        ));
+    }
+    Ok(())
+}
+
+/// CLI-local secret scanner layered on top of `bba_safety::scan_outbound_dlp` strictly for
+/// `hgy feedback` and last-error sidecar hint screening (`docs/design/09-feedback.md` §3).
+/// Refuses with exit `4` (`LOCAL_POLICY_BLOCKED`) naming the matched rule without echoing the secret.
+pub(crate) fn scan_feedback_secrets(
+    text: &str,
+    active_passphrase: Option<&str>,
+) -> Result<(), CliError> {
+    scan_feedback_secrets_single(text, active_passphrase)?;
+    if text.contains('\\') {
+        let unescaped = unescape_json_basic(text);
+        if unescaped != text {
+            scan_outbound_dlp(&unescaped)?;
+            scan_feedback_secrets_single(&unescaped, active_passphrase)?;
+        }
     }
     Ok(())
 }
@@ -503,64 +694,6 @@ fn render_feedback_body(
     out
 }
 
-fn is_recognized_feedback_or_global_flag(tok: &str) -> bool {
-    matches!(
-        tok,
-        "-h" | "--help"
-            | "-V"
-            | "--version"
-            | "--bug"
-            | "--idea"
-            | "--title"
-            | "--body"
-            | "--last-error"
-            | "--dry-run"
-            | "--server"
-            | "--keystore"
-            | "--mls-state"
-            | "--passphrase-file"
-            | "--passphrase-fd"
-            | "--keychain"
-            | "--non-interactive"
-            | "--passphrase"
-            | "--hooks-config"
-            | "--json"
-            | "--unsafe-raw"
-    ) || matches!(
-        tok.split_once('=').map(|(name, _)| name),
-        Some(
-            "--title"
-                | "--body"
-                | "--server"
-                | "--keystore"
-                | "--mls-state"
-                | "--passphrase-file"
-                | "--passphrase-fd"
-                | "--hooks-config"
-                | "--passphrase"
-        )
-    )
-}
-
-fn next_feedback_flag_value(
-    parser: &mut lexopt::Parser,
-    flag: &'static str,
-) -> Result<String, CliError> {
-    // Explicit `--flag=<value>` is always accepted verbatim (even if `<value>` looks like a flag).
-    // A separate argv token is rejected when it matches a recognized feedback or global switch so
-    // missing arguments like `--title --dry-run` never swallow `--dry-run` and publish live.
-    if let Some(inline) = parser.optional_value() {
-        return Ok(inline.to_string_lossy().into_owned());
-    }
-    let val = next_str(parser)?;
-    if is_recognized_feedback_or_global_flag(&val) {
-        return Err(bad_input(format!(
-            "`{flag}` is missing a value (got flag `{val}`); pass `{flag}={val}` if you meant that literal text"
-        )));
-    }
-    Ok(val)
-}
-
 fn format_plain_preview(slug: &str, tag: &str, clean_title: &str, rendered_body: &str) -> String {
     format!(
         "Posting public thread to b/{slug} (tags: {tag}):\nTitle: {clean_title}\n---\n{rendered_body}\n---"
@@ -596,13 +729,13 @@ pub(crate) async fn cmd_feedback(
                 if title.is_some() {
                     return Err(bad_input("`--title` specified more than once"));
                 }
-                title = Some(next_feedback_flag_value(parser, "--title")?);
+                title = Some(next_guarded_option_value(parser, "--title")?);
             }
             Long("body") => {
                 if body.is_some() {
                     return Err(bad_input("`--body` specified more than once"));
                 }
-                body = Some(next_feedback_flag_value(parser, "--body")?);
+                body = Some(next_guarded_option_value(parser, "--body")?);
             }
             Long("last-error") => attach_last_error = true,
             Long("dry-run") => dry_run = true,

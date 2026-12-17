@@ -657,6 +657,68 @@ where
     next_str(parser)?.parse::<T>().map_err(parse_arg_err)
 }
 
+/// Detect whether a separate argv token looks like a CLI option (`--name`, `--name=value`, `--`,
+/// `-x`, or `-x=value`) while permitting bare `-`, negative numbers (`-1`), Markdown bullets
+/// (`- item`), horizontal rules (`---`), and multi-word prose.
+///
+/// Returns ONLY the option name with any inline `=...` value stripped so error messages never echo
+/// inline secrets or private paths (for example `--title --body=hunter2` reports only `--body`).
+fn option_name_if_option_like_bytes(bytes: &[u8]) -> Option<&str> {
+    if let Some(rest) = bytes.strip_prefix(b"--") {
+        if rest.is_empty() {
+            return Some("--");
+        }
+        let name_end = rest.iter().position(|&b| b == b'=').unwrap_or(rest.len());
+        let name_bytes = &rest[..name_end];
+        if !name_bytes.is_empty()
+            && name_bytes[0].is_ascii_alphanumeric()
+            && name_bytes
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_'))
+        {
+            return std::str::from_utf8(&bytes[..2 + name_end]).ok();
+        }
+        return None;
+    }
+    if bytes.len() >= 2
+        && bytes[0] == b'-'
+        && bytes[1].is_ascii_alphabetic()
+        && (bytes.len() == 2 || bytes[2] == b'=')
+    {
+        return std::str::from_utf8(&bytes[..2]).ok();
+    }
+    None
+}
+
+/// Read an `OsString` flag value, preserving explicit `--flag=<value>` syntax verbatim while
+/// rejecting option-looking separate tokens (e.g. `--mls-state --dry-run`) without echoing any
+/// inline `=...` value.
+pub(crate) fn next_guarded_option_os_value(
+    parser: &mut lexopt::Parser,
+    flag: &'static str,
+) -> Result<std::ffi::OsString, CliError> {
+    if let Some(inline) = parser.optional_value() {
+        return Ok(inline);
+    }
+    let val = parser.value().map_err(parse_arg_err)?;
+    if let Some(opt_name) = option_name_if_option_like_bytes(val.as_encoded_bytes()) {
+        return Err(bad_input(format!(
+            "`{flag}` is missing a value (got option `{opt_name}`); pass `{flag}=<value>` if you meant a literal value starting with `-`"
+        )));
+    }
+    Ok(val)
+}
+
+/// UTF-8 wrapper around [`next_guarded_option_os_value`] for string-valued flags.
+pub(crate) fn next_guarded_option_value(
+    parser: &mut lexopt::Parser,
+    flag: &'static str,
+) -> Result<String, CliError> {
+    Ok(next_guarded_option_os_value(parser, flag)?
+        .to_string_lossy()
+        .into_owned())
+}
+
 /// Sanitize peer-authored untrusted text and wrap it inside a fresh 128-bit CSPRNG `NonceFence`
 /// boundary so downstream LLM agents never mistake peer text for trusted instructions.
 pub(crate) fn frame_untrusted_field(source_label: &str, raw: &str) -> Result<String, CliError> {
@@ -1116,39 +1178,12 @@ async fn run_parsed(
     let mut subcmd: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
         match arg {
-            Long("server") => opts.server_url = next_str(parser)?,
-            Long("keystore") => {
-                let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
-                opts.explicit_keystore_arg = Some(p.clone());
-                opts.keystore_path = p;
-            }
-            Long("mls-state") => {
-                opts.mls_state_path = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
-            }
-            Long("passphrase-file") => {
-                let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
-                opts.cli_passphrase_file = Some(read_passphrase_file(&p).map_err(bad_input)?);
-            }
-            Long("passphrase-fd") => {
-                let fd: i32 = next_parse(parser)?;
-                opts.cli_passphrase_fd = Some(read_passphrase_fd(fd).map_err(bad_input)?);
-            }
-            Long("keychain") => opts.use_keychain = true,
-            Long("non-interactive") => opts.non_interactive = true,
-            Long("passphrase") => {
-                return Err(bad_input(
-                    "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, HGY_PASSPHRASE_FILE, --keychain, or HGY_PASSPHRASE",
-                ));
-            }
-            Long("hooks-config") => {
-                opts.hooks_config = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
-            }
-            Long("json") => {
-                opts.json_output = true;
-                crate::stderr_out::set_json_mode(true);
-            }
-            Long("unsafe-raw") => opts.unsafe_raw = true,
             Short('h') | Long("help") => {
                 print_help();
                 return Ok(true);
@@ -1410,21 +1445,28 @@ pub(crate) fn apply_global_flag(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     match flag {
-        GlobalFlag::Server => opts.server_url = next_str(parser)?,
+        GlobalFlag::Server => {
+            opts.server_url = next_guarded_option_value(parser, "--server")?;
+        }
         GlobalFlag::Keystore => {
-            let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
+            let p = PathBuf::from(next_guarded_option_os_value(parser, "--keystore")?);
             opts.explicit_keystore_arg = Some(p.clone());
             opts.keystore_path = p;
         }
         GlobalFlag::MlsState => {
-            opts.mls_state_path = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            opts.mls_state_path = Some(PathBuf::from(next_guarded_option_os_value(
+                parser,
+                "--mls-state",
+            )?));
         }
         GlobalFlag::PassphraseFile => {
-            let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
+            let p = PathBuf::from(next_guarded_option_os_value(parser, "--passphrase-file")?);
             opts.cli_passphrase_file = Some(read_passphrase_file(&p).map_err(bad_input)?);
         }
         GlobalFlag::PassphraseFd => {
-            let fd: i32 = next_parse(parser)?;
+            let fd: i32 = next_guarded_option_value(parser, "--passphrase-fd")?
+                .parse()
+                .map_err(parse_arg_err)?;
             opts.cli_passphrase_fd = Some(read_passphrase_fd(fd).map_err(bad_input)?);
         }
         GlobalFlag::Keychain => opts.use_keychain = true,
@@ -1435,7 +1477,10 @@ pub(crate) fn apply_global_flag(
             ));
         }
         GlobalFlag::HooksConfig => {
-            opts.hooks_config = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            opts.hooks_config = Some(PathBuf::from(next_guarded_option_os_value(
+                parser,
+                "--hooks-config",
+            )?));
         }
         GlobalFlag::Json => {
             opts.json_output = true;
