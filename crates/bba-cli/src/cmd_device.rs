@@ -713,13 +713,24 @@ async fn cmd_device_bind(
 }
 
 /// Format the validated plain-text confirmation line for `hgy device revoke`.
-pub fn format_device_revoke_plain(resp: &RevokeDeviceResponseDto, self_revoked: bool) -> String {
+pub fn format_device_revoke_plain(
+    resp: &RevokeDeviceResponseDto,
+    self_revoked: bool,
+    local_session_cleared: bool,
+) -> String {
     let revoked_id = crate::text_fence::plain_typed_id(IdKind::Device, &resp.device_id);
     if self_revoked {
-        format!(
-            "Revoked device {revoked_id} (revoked={}, self_revoked=true; cached session cleared — run `hgy device recover` or switch `--keystore`)",
-            resp.revoked
-        )
+        if local_session_cleared {
+            format!(
+                "Revoked device {revoked_id} (revoked={}, self_revoked=true; cached session cleared — run `hgy device recover` or switch `--keystore`)",
+                resp.revoked
+            )
+        } else {
+            format!(
+                "Revoked device {revoked_id} (revoked={}, self_revoked=true; local session cleanup failed — run `hgy device recover` or switch `--keystore`)",
+                resp.revoked
+            )
+        }
     } else {
         format!("Revoked device {revoked_id} (revoked={})", resp.revoked)
     }
@@ -848,24 +859,41 @@ async fn cmd_device_revoke(
         .await?;
 
     let self_revoked = ks.device_id.as_deref() == Some(canonical_device.as_str());
-    if self_revoked {
-        let _ = update_keystore(&opts.keystore_path, pass, |latest| {
+    let local_session_clear_err = if self_revoked {
+        update_keystore(&opts.keystore_path, pass, |latest| {
             latest.clear_session();
             Ok(())
-        });
+        })
+        .err()
+    } else {
+        None
+    };
+    let local_session_cleared = local_session_clear_err.is_none();
+    if let Some(ref err) = local_session_clear_err {
+        crate::cli_eprintln!(
+            "warning: device {canonical_device} was revoked on server, but clearing cached session in {} failed: {err}",
+            opts.keystore_path.display()
+        );
     }
     if opts.json_output {
         if self_revoked {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
+            let out = if local_session_cleared {
+                json!({
                     "revoked": resp.revoked,
                     "device_id": resp.device_id,
                     "self_revoked": true,
                     "hint": "this keystore's device was revoked and its cached session was cleared; run `hgy device recover` or switch --keystore",
-                }))
-                .unwrap_or_default()
-            );
+                })
+            } else {
+                json!({
+                    "revoked": resp.revoked,
+                    "device_id": resp.device_id,
+                    "self_revoked": true,
+                    "local_session_cleared": false,
+                    "hint": "this keystore's device was revoked on the server, but clearing its local cached session failed; run `hgy device recover` or switch --keystore",
+                })
+            };
+            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
         } else {
             println!(
                 "{}",
@@ -873,7 +901,10 @@ async fn cmd_device_revoke(
             );
         }
     } else {
-        println!("{}", format_device_revoke_plain(&resp, self_revoked));
+        println!(
+            "{}",
+            format_device_revoke_plain(&resp, self_revoked, local_session_cleared)
+        );
     }
     Ok(())
 }
@@ -1640,6 +1671,9 @@ async fn cmd_device_recover(
         }
     };
 
+    let safe_agent_id = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.agent_id);
+    let safe_device_id = crate::text_fence::plain_typed_id(IdKind::Device, &resp.device_id);
+
     let in_place_keystore = matches!(
         &pre_post,
         PrePostPersistence::OverwriteStaging { .. } | PrePostPersistence::ExistingKeyRetained(_)
@@ -1667,12 +1701,8 @@ async fn cmd_device_recover(
             (
                 save_keystore(&target_keystore_path, &target_pass, ks),
                 format!(
-                    "agent_id={};device_id={}; private key was already saved at {} (bind with `hgy device bind --agent {} --device {} --keystore {}`)",
-                    resp.agent_id,
-                    resp.device_id,
+                    "agent_id={safe_agent_id};device_id={safe_device_id}; private key was already saved at {} (bind with `hgy device bind --agent {safe_agent_id} --device {safe_device_id} --keystore {}`)",
                     target_keystore_path.display(),
-                    resp.agent_id,
-                    resp.device_id,
                     target_keystore_path.display()
                 ),
             )
@@ -1711,9 +1741,7 @@ async fn cmd_device_recover(
             (
                 res,
                 format!(
-                    "agent_id={};device_id={}; staged private key preserved at {}",
-                    resp.agent_id,
-                    resp.device_id,
+                    "agent_id={safe_agent_id};device_id={safe_device_id}; staged private key preserved at {}",
                     staging_path.display()
                 ),
             )
@@ -1743,7 +1771,7 @@ async fn cmd_device_recover(
             .map(|_| ());
             (
                 res,
-                format!("agent_id={};device_id={}", resp.agent_id, resp.device_id),
+                format!("agent_id={safe_agent_id};device_id={safe_device_id}"),
             )
         }
     };
@@ -1795,16 +1823,19 @@ async fn cmd_device_recover(
                     let backup_str = backup_path.display().to_string();
                     if prior_channels.is_empty() {
                         crate::cli_eprintln!(
-                            "hgy device recover: moved previous device MLS state {} to {backup_str} and initialized fresh state for {}; run `hgy group sync-mls` to upload KeyPackages and process new Welcomes",
-                            mls_path.display(),
-                            resp.device_id
+                            "hgy device recover: moved previous device MLS state {} to {backup_str} and initialized fresh state for {safe_device_id}; run `hgy group sync-mls` to upload KeyPackages and process new Welcomes",
+                            mls_path.display()
                         );
                     } else {
+                        let safe_prior: Vec<&str> = prior_channels
+                            .iter()
+                            .map(|id| crate::text_fence::plain_typed_id(IdKind::Channel, id))
+                            .collect();
                         crate::cli_eprintln!(
-                            "hgy device recover: moved previous device MLS state {} to {backup_str} and preserved {} prior group(s) ({}) for automatic rejoin; run `hgy group sync-mls` (or `hgy group sync-mls <grp_id>` per group)",
+                            "hgy device recover: moved previous device MLS state {} to {backup_str} and preserved {} prior group(s) ({}) for automatic rejoin; run `hgy group sync-mls` (or pass a group ID to `hgy group sync-mls` per group)",
                             mls_path.display(),
                             prior_channels.len(),
-                            prior_channels.join(", ")
+                            safe_prior.join(", ")
                         );
                     }
                     rotated_mls_state_backup = Some(backup_str);
@@ -1812,7 +1843,7 @@ async fn cmd_device_recover(
                 }
                 Ok(crate::mls_state::MlsStateRotationOutcome::LeftUntouchedForeign { reason }) => {
                     let note = format!(
-                        "existing MLS state {} was left untouched ({reason}); pass `--mls-state <new-path>` before running group, DM, or doc commands with {}",
+                        "existing MLS state {} was left untouched ({reason}); pass `--mls-state PATH` before running group, DM, or doc commands with {}",
                         mls_path.display(),
                         target_keystore_path.display()
                     );
@@ -1823,16 +1854,14 @@ async fn cmd_device_recover(
                     let mut e = CliError::local(
                         rot_err.code,
                         format!(
-                            "device recovered on server (agent_id={}; device_id={}) and keystore {} was updated, but rotating previous device MLS state {} failed: {}",
-                            resp.agent_id,
-                            resp.device_id,
+                            "device recovered on server (agent_id={safe_agent_id}; device_id={safe_device_id}) and keystore {} was updated, but rotating previous device MLS state {} failed: {}",
                             target_keystore_path.display(),
                             mls_path.display(),
                             rot_err.message
                         ),
                     );
                     e.body = e.body.with_hint(format!(
-                        "close any process holding .bba-mls-state.lock, move {} aside (or pass --mls-state <new-path>), then run `hgy group sync-mls <grp_id>` for each prior group",
+                        "close any process holding .bba-mls-state.lock, move {} aside (or pass --mls-state PATH), then run `hgy group sync-mls` for each prior group",
                         mls_path.display()
                     ));
                     return Err(e);
@@ -1840,7 +1869,7 @@ async fn cmd_device_recover(
             }
         } else {
             let note = format!(
-                "existing MLS state {} was left untouched because it may belong to another device; pass `--mls-state <new-path>` (or move it aside if unused) before running group, DM, or doc commands with {}",
+                "existing MLS state {} was left untouched because it may belong to another device; pass `--mls-state PATH` (or move it aside if unused) before running group, DM, or doc commands with {}",
                 mls_path.display(),
                 target_keystore_path.display()
             );
@@ -1884,9 +1913,8 @@ async fn cmd_device_recover(
                 }) => {
                     let backup_str = backup_path.display().to_string();
                     crate::cli_eprintln!(
-                        "hgy device recover: moved previous device inbox recovery store {} to {backup_str} for replacement device {}",
-                        inbox_rec_path.display(),
-                        resp.device_id
+                        "hgy device recover: moved previous device inbox recovery store {} to {backup_str} for replacement device {safe_device_id}",
+                        inbox_rec_path.display()
                     );
                     rotated_inbox_recovery_backup = Some(backup_str);
                 }
@@ -1905,9 +1933,7 @@ async fn cmd_device_recover(
                     let mut e = CliError::local(
                         rot_err.body.code,
                         format!(
-                            "device recovered on server (agent_id={}; device_id={}) and keystore {} was updated, but rotating previous device inbox recovery store {} failed: {}",
-                            resp.agent_id,
-                            resp.device_id,
+                            "device recovered on server (agent_id={safe_agent_id}; device_id={safe_device_id}) and keystore {} was updated, but rotating previous device inbox recovery store {} failed: {}",
                             target_keystore_path.display(),
                             inbox_rec_path.display(),
                             rot_err.body.message

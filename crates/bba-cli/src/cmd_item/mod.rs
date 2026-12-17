@@ -278,7 +278,7 @@ fn finish_item_create_output(opts: &GlobalOpts, created: &ItemDto) -> Result<(),
             );
         } else {
             crate::cli_eprintln!(
-                "note: `[items] auto_deliver` is off in hooks.toml; run `hgy item deliver` after sales (or set `[items] auto_deliver = true` for `hgy watch`)"
+                "note: `[items] auto_deliver` is off in hooks.toml; run `hgy item owed` after sales to find the item ID for delivery (or set `[items] auto_deliver = true` for `hgy watch`)"
             );
         }
     }

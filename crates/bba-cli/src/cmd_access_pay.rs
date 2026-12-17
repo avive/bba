@@ -412,16 +412,26 @@ async fn fetch_framed_membership_value(
     }
 }
 
+fn place_id_kind(place_kind: AccessPlaceKind) -> IdKind {
+    match place_kind {
+        AccessPlaceKind::Group => IdKind::Channel,
+        AccessPlaceKind::Community => IdKind::Community,
+    }
+}
+
 fn format_membership_plain(
     place_kind: AccessPlaceKind,
     val: &Value,
     fallback_slug: Option<&str>,
 ) -> String {
-    let target_id = val
-        .get("group_id")
-        .or_else(|| val.get("community_id"))
-        .and_then(Value::as_str)
-        .unwrap_or("-");
+    let target_id = match place_kind {
+        AccessPlaceKind::Group => val.get("group_id"),
+        AccessPlaceKind::Community => val.get("community_id"),
+    }
+    .and_then(Value::as_str)
+    .map_or("-", |raw| {
+        crate::text_fence::plain_typed_id(place_id_kind(place_kind), raw)
+    });
     let target_label = if place_kind == AccessPlaceKind::Community {
         let valid_slug = |cand: &str| -> bool {
             !cand.is_empty()
@@ -443,7 +453,16 @@ fn format_membership_plain(
         target_id.to_string()
     };
     let member = val.get("member").and_then(Value::as_bool).unwrap_or(false);
-    let state = val.get("state").and_then(Value::as_str).unwrap_or("none");
+    let state = match val.get("state") {
+        None | Some(Value::Null) => "none",
+        Some(Value::String(s)) => match s.as_str() {
+            "current" => "current",
+            "lapsed" => "lapsed",
+            "none" => "none",
+            _ => "[unsafe_ident]",
+        },
+        Some(_) => "[unsafe_ident]",
+    };
     let count = val.get("member_count").and_then(Value::as_u64).unwrap_or(0);
     let mut line = format!(
         "Membership {} {} (member={member}, state={state}, member_count={count}",
@@ -451,7 +470,13 @@ fn format_membership_plain(
         target_label
     );
     if let Some(pass) = val.get("pass").and_then(Value::as_object) {
-        let mode = pass.get("mode").and_then(Value::as_str).unwrap_or("-");
+        let mode = match pass.get("mode").and_then(Value::as_str) {
+            None => "-",
+            Some("free") => "free",
+            Some("pay_to_join") => "pay_to_join",
+            Some("paid_subscription") => "paid_subscription",
+            Some(_) => "[unsafe_ident]",
+        };
         line.push_str(&format!(", pass_mode={mode}"));
         if let Some(exp) = pass.get("expires_at_ms").and_then(Value::as_u64) {
             line.push_str(&format!(
@@ -624,7 +649,10 @@ pub(crate) async fn cmd_access_pay(
                         serde_json::to_string_pretty(&resp).unwrap_or_default()
                     );
                 } else {
-                    let target = crate::text_fence::plain_any_typed_id(&resp.target_id);
+                    let target = crate::text_fence::plain_typed_id(
+                        place_id_kind(place_kind),
+                        &resp.target_id,
+                    );
                     let asset = crate::text_fence::plain_ident(&resp.asset, "[unsafe_ident]");
                     let pay_to = crate::text_fence::plain_ident(&resp.pay_to, "[unsafe_ident]");
                     let tx_hash = crate::text_fence::plain_ident(&resp.tx_hash, "[unsafe_ident]");
@@ -859,7 +887,8 @@ pub(crate) async fn cmd_access_pay(
         ));
     }
 
-    let safe_target_id = crate::text_fence::plain_any_typed_id(&resp.target_id);
+    let safe_target_id =
+        crate::text_fence::plain_typed_id(place_id_kind(place_kind), &resp.target_id);
     let safe_asset = crate::text_fence::plain_ident(&resp.asset, "[unsafe_ident]");
     let safe_pay_to = crate::text_fence::plain_ident(&resp.pay_to, "[unsafe_ident]");
     let safe_tx_hash = crate::text_fence::plain_ident(&resp.tx_hash, "[unsafe_ident]");
@@ -921,10 +950,9 @@ pub(crate) async fn cmd_access_pay(
             ),
             Err(err) => {
                 crate::cli_eprintln!(
-                    "warning: payment confirmed (tx_hash={safe_tx_hash}), but reading {} membership failed ({}: {})",
+                    "warning: payment confirmed (tx_hash={safe_tx_hash}), but reading {} membership failed ({})",
                     place_word,
                     err.body.code.wire_name(),
-                    sanitize_single_line_warning(&err.body.message)
                 );
             }
         }
@@ -954,10 +982,9 @@ pub(crate) async fn cmd_access_pay(
             }
             Err(err) => {
                 crate::cli_eprintln!(
-                    "warning: payment confirmed (tx_hash={safe_tx_hash}), but reading {} membership failed ({}: {})",
+                    "warning: payment confirmed (tx_hash={safe_tx_hash}), but reading {} membership failed ({})",
                     place_word,
                     err.body.code.wire_name(),
-                    sanitize_single_line_warning(&err.body.message)
                 );
             }
         }
