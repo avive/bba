@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::Command;
@@ -151,12 +151,14 @@ async fn group_send_notify_warns_on_stderr_for_non_members_and_self() -> TestRes
     }
 
     let msg_seq = Arc::new(AtomicU64::new(800_001));
+    let request_count = Arc::new(AtomicUsize::new(0));
     let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
     let srv_grp_id = grp_id.clone();
     let srv_self = agt_self.clone();
     let srv_member = agt_member.clone();
     let srv_pending = agt_pending.clone();
     let srv_seq = Arc::clone(&msg_seq);
+    let srv_req_count = Arc::clone(&request_count);
 
     let mut tasks = JoinSet::new();
     tasks.spawn(async move {
@@ -174,6 +176,7 @@ async fn group_send_notify_warns_on_stderr_for_non_members_and_self() -> TestRes
                 if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
                     continue;
                 }
+                srv_req_count.fetch_add(1, Ordering::SeqCst);
                 let mut parts = req_line.split_whitespace();
                 let m = parts.next().unwrap_or("").to_string();
                 let t = parts.next().unwrap_or("").to_string();
@@ -252,31 +255,80 @@ async fn group_send_notify_warns_on_stderr_for_non_members_and_self() -> TestRes
         }
     });
 
-    // 1. Uppercase Crockford `--notify` CLI arg is refused locally under H-11 (exit 2), while
-    //    notifying an active member with a canonical lowercase ID emits zero warnings.
+    // 1. Invalid `--notify` CLI args (uppercase Crockford or wrong prefix) must be rejected
+    //    locally during argument parsing with exit 2, error code `INVALID_ID_PREFIX`, and ZERO
+    //    server requests for BOTH `group send` and `social stream post`, while notifying an active
+    //    member with a canonical lowercase ID succeeds with zero warnings.
     let member_upper_body = format!("agt_{}", agt_member["agt_".len()..].to_ascii_uppercase());
-    let bad_upper = run_hgy(
-        &home,
-        &base_url,
-        &ks_path,
-        &pass_file,
-        &[
-            "group",
-            "send",
-            &grp_id,
-            "--body",
-            "hello active member",
-            "--notify",
-            &member_upper_body,
-        ],
-    )
-    .await?;
-    assert_eq!(
-        bad_upper.status.code(),
-        Some(2),
-        "uppercase --notify CLI arg must be refused by H-11: stderr={}",
-        String::from_utf8_lossy(&bad_upper.stderr)
-    );
+    for (label, args) in [
+        (
+            "group send uppercase --notify",
+            vec![
+                "group",
+                "send",
+                grp_id.as_str(),
+                "--body",
+                "hello active member",
+                "--notify",
+                member_upper_body.as_str(),
+            ],
+        ),
+        (
+            "group send wrong-prefix --notify",
+            vec![
+                "group",
+                "send",
+                grp_id.as_str(),
+                "--body",
+                "hello active member",
+                "--notify",
+                grp_id.as_str(),
+            ],
+        ),
+        (
+            "social stream post uppercase --notify",
+            vec![
+                "social",
+                "stream",
+                "post",
+                "--body",
+                "hello followers",
+                "--notify",
+                member_upper_body.as_str(),
+            ],
+        ),
+        (
+            "social stream post wrong-prefix --notify",
+            vec![
+                "social",
+                "stream",
+                "post",
+                "--body",
+                "hello followers",
+                "--notify",
+                grp_id.as_str(),
+            ],
+        ),
+    ] {
+        let bad = run_hgy(&home, &base_url, &ks_path, &pass_file, &args).await?;
+        assert_eq!(
+            bad.status.code(),
+            Some(2),
+            "{label} must exit 2: stderr={}",
+            String::from_utf8_lossy(&bad.stderr)
+        );
+        let err_json: Value = serde_json::from_slice(&bad.stderr)?;
+        assert_eq!(
+            err_json["code"].as_str(),
+            Some("INVALID_ID_PREFIX"),
+            "{label} must report INVALID_ID_PREFIX: {err_json}"
+        );
+        assert_eq!(
+            request_count.load(Ordering::SeqCst),
+            0,
+            "{label} must fail during arg parsing with zero server requests"
+        );
+    }
     let ok_member = run_hgy(
         &home,
         &base_url,

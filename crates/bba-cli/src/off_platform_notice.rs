@@ -43,6 +43,19 @@ pub(crate) fn insert_json(obj: &mut Value, signals: &[OffPlatformSignal]) {
     }
 }
 
+/// Whether `line` is the opening `## Warning: …` heading emitted by [`text_lines`].
+#[must_use]
+pub(crate) fn is_warning_heading(line: &str) -> bool {
+    line.starts_with(WARNING_HEAD)
+}
+
+/// Whether `line` is one of the plain explanation lines emitted by [`text_lines`] between
+/// `## Warning: …` and the item's `[kind] …` header.
+#[must_use]
+pub(crate) fn is_warning_preamble_line(line: &str) -> bool {
+    line == NO_RECORD || (line.starts_with(FLAG_HEAD) && line.ends_with(FLAG_TAIL))
+}
+
 /// The warning as lines, each ending in `\n`, for a renderer that builds its own text and puts
 /// them right before the item's header. `event_id` is already a safe plain token; a
 /// `flag_listing` that is not an `mkt_` ID (or `None`, on a quote) drops the flag line.

@@ -67,7 +67,10 @@ pub(crate) async fn cmd_channel_send(
             Long("expires-in-ms") => expires_in_ms = Some(next_parse(parser)?),
             Long("delete-after-read-ms") => delete_after_read_ms = Some(next_parse(parser)?),
             Long("silent") => silent = true,
-            Long("notify") => notify_agent_ids.push(next_str(parser)?),
+            Long("notify") => {
+                let (_, canonical) = crate::parse_cli_id_arg(IdKind::Agent, &next_str(parser)?)?;
+                notify_agent_ids.push(canonical);
+            }
             Long("topic") => topic = Some(next_str(parser)?),
             Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("group send", other)),

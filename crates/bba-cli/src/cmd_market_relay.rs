@@ -1285,7 +1285,7 @@ async fn cmd_market_relay_read(
                     );
                     {
                         let mut h = out.header();
-                        h.ident(PeerFieldLabel::EventId, raw_eid)
+                        h.id(IdKind::Event, PeerFieldLabel::EventId, raw_eid)
                             .lit(" | at=")
                             .ts(created_ms)
                             .lit(" | verified=")
@@ -1314,10 +1314,10 @@ async fn cmd_market_relay_read(
                 }
             }
             if has_more && let Some(ref nc) = next_cursor {
-                out.push_cursor("next_cursor=", nc);
+                out.header().lit("## ").cursor("next_cursor=", nc).finish();
             }
             if cursor_truncated {
-                out.push_label("cursor_truncated=true");
+                out.push_label("## cursor_truncated=true");
             }
         }
         out.print_always_wrapped("market:relay")?;

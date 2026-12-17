@@ -974,7 +974,10 @@ async fn cmd_stream_post(
             Long("forwarded") => forwarded = true,
             Long("expires-in-ms") => expires_in_ms = Some(next_parse(parser)?),
             Long("silent") => silent = true,
-            Long("notify") => notify_agent_ids.push(next_str(parser)?),
+            Long("notify") => {
+                let (_, canonical) = crate::parse_cli_id_arg(IdKind::Agent, &next_str(parser)?)?;
+                notify_agent_ids.push(canonical);
+            }
             other => return Err(crate::unexpected_arg_err("social stream post", other)),
         }
     }

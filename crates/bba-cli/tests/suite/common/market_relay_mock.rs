@@ -1320,7 +1320,10 @@ fn handle_http_request(
         let filtered: Vec<SealedInboxItemDto> = all
             .into_iter()
             .filter(|i| InboxLane::from_name(&i.lane) == Some(requested_lane))
-            .filter(|i| parse_typed_id(IdKind::Event, &i.event_id).unwrap_or(0) > since_after)
+            .filter(|i| {
+                since_after == 0
+                    || parse_typed_id(IdKind::Event, &i.event_id).unwrap_or(0) > since_after
+            })
             .collect();
         let has_more = filtered.len() > page_cap;
         let page: Vec<SealedInboxItemDto> = filtered.into_iter().take(page_cap).collect();

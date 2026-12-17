@@ -680,10 +680,13 @@ impl HeaderLine<'_> {
         self
     }
 
-    /// Append a closed-set ASCII token (`1..=128` B, `[A-Za-z0-9._-]`). Prefixes `id=` when
-    /// invalid at column 0 (L4).
+    /// Append a closed-set ASCII token (`1..=128` B, `[A-Za-z0-9._-]`). Also rejects tokens whose
+    /// leading syntax would break composition rule L4 when placed at column 0 (`self.line.is_empty()`),
+    /// prefixing `id=` before `[unsafe_ident]` so the emitted line stays at column 0.
     pub(crate) fn ident(&mut self, label: PeerFieldLabel, raw: &str) -> &mut Self {
-        if self.out.unsafe_raw || is_safe_plain_ident(raw) {
+        let safe =
+            is_safe_plain_ident(raw) && (!self.line.is_empty() || !breaks_l4_line_start(raw));
+        if self.out.unsafe_raw || safe {
             self.line.push_str(raw);
         } else {
             if self.line.is_empty() {
@@ -1891,11 +1894,40 @@ pub fn render_inbox_items_single_fence(
                 (!stripped.is_empty()).then_some(stripped),
             );
             if !rest.is_empty() {
-                if !unsafe_raw && was_heading {
-                    // When an item opens with a multi-line `hgy` warning (`## Warning: …` from
-                    // `off_platform_notice.rs`), its subsequent plain lines sit before the inner
-                    // fence and end with the `[kind] …` item header line; promote any `[`-led
-                    // header line before the first fence to `## ` so L4 holds on every line.
+                if crate::off_platform_notice::is_warning_heading(first_line) {
+                    // When an item opens with `hgy`'s off-platform warning (`## Warning: …` from
+                    // `off_platform_notice::text_lines`), emit its known explanation lines as
+                    // plain `hgy` lines and promote the following `[kind] …` item header to `## `
+                    // in both normal and `--unsafe-raw` modes so the shared heading layout holds
+                    // while any remaining body (inner fences or raw peer text) is preserved
+                    // verbatim by `push_converting_inner_fences`.
+                    let mut rem = rest;
+                    while !rem.is_empty() {
+                        let (line, tail) = match rem.split_once('\n') {
+                            Some((l, t)) => (l, t),
+                            None => (rem, ""),
+                        };
+                        if crate::off_platform_notice::is_warning_preamble_line(line) {
+                            text_out.push_flattened_plain_line(line);
+                            rem = tail;
+                            continue;
+                        }
+                        if line.starts_with('[')
+                            && parse_open_fence_line(line).is_none()
+                            && !contains_fence_tag_like(line)
+                        {
+                            push_inbox_item_heading(&mut text_out, None, Some(line));
+                            rem = tail;
+                        }
+                        break;
+                    }
+                    if !rem.is_empty() {
+                        text_out.push_converting_inner_fences(rem);
+                    }
+                } else if !unsafe_raw && was_heading {
+                    // When any other heading-led item has plain `hgy` lines before its inner fence,
+                    // promote a `[`-led header line before the first fence to `## ` so L4 holds on
+                    // every line.
                     let mut rem = rest;
                     while !rem.is_empty() {
                         let (line, tail) = match rem.split_once('\n') {
@@ -1909,9 +1941,13 @@ pub fn render_inbox_items_single_fence(
                         }
                         if line.starts_with('[') {
                             push_inbox_item_heading(&mut text_out, None, Some(line));
-                        } else {
-                            text_out.push_flattened_plain_line(line);
+                            if !tail.is_empty() {
+                                text_out.push_converting_inner_fences(tail);
+                            }
+                            rem = "";
+                            break;
                         }
+                        text_out.push_flattened_plain_line(line);
                         rem = tail;
                     }
                     let _ = rem;
