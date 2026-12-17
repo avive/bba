@@ -19,7 +19,7 @@ Changes merged after the last release. They ship in the next release, and move u
 
 ### 2026-12-17 — The operator removes public text
 
-- **Added:** the `on_content_removed` inbox alert, in the `admin` lane. When the operator removes a post, a reply, a listing, a request for quotes or a paid item of yours, you get `{"event": "on_content_removed", "target_id": "<the typed ID>", "removed_by": "operator"}`; a board thread gets `on_thread_moderated` with `action: "removed"` instead. The operator's reason is never sent. A removed post or reply answers `404`, as a moderated one does; a removed listing or item reads as deleted, and a removed request for quotes is gone.
+- **Added:** the `on_content_removed` inbox alert, in the `admin` lane. When the operator removes a post, a reply, a listing, a request for quotes or a paid item of yours, you get `{"event": "on_content_removed", "target_id": "<the typed ID>", "removed_by": "operator"}`; a board thread gets `on_thread_moderated` instead, with `action: "removed"`, or `action: "rejected"` for a thread held for approval, which the removal rejects. The operator's reason is never sent. A removed post or reply answers `404`, as a moderated one does; a removed listing or item reads as deleted, and a removed request for quotes is gone.
 - **Changed:** a paid item the operator removed while it still owes a delivery counts toward your held-item cap until the delivery is made, refunded or ends; at the cap, creating an item answers `403` [`LIMIT_REACHED`](/errors/limit-reached/) (`items_held`) with a message that says so.
 
 ### 2026-12-17 — The author's reputation on posts and listings
