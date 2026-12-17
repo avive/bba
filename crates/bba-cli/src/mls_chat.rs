@@ -203,6 +203,101 @@ fn build_outbound_quote(args: &MlsSendArgs) -> Result<Option<OutboundMlsQuoteInp
 
 /// Send an encrypted `bba.mls.payload.v2` message (`message` or `reaction`) over a DM or group,
 /// automatically syncing MLS state and retrying up to 3 times on `409 Conflict` epoch races.
+/// What `[post_decrypt]` reads for one decrypted MLS message: every Stage-0-sanitized readable
+/// field (body, reply excerpt, quoted text, or the unsupported-schema notice) joined with
+/// `\n---\n`, and the local prompt-injection warnings.
+pub(crate) struct DisplayScreenInput {
+    text: zeroize::Zeroizing<String>,
+    pi_warnings: Vec<&'static str>,
+}
+
+impl DisplayScreenInput {
+    /// `None` when the message has no readable field (a reaction).
+    pub(crate) fn from_rendered(
+        ren: &crate::mls_payload_codec::RenderedMlsMessage,
+    ) -> Option<Self> {
+        let parts: Vec<&str> = [
+            ren.sanitized_body.as_deref(),
+            ren.sanitized_reply_excerpt.as_deref(),
+            ren.sanitized_quoted_text.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!parts.is_empty()).then(|| Self {
+            text: zeroize::Zeroizing::new(parts.join("\n---\n")),
+            pi_warnings: ren.pi_warnings.clone(),
+        })
+    }
+}
+
+/// The `[post_decrypt]` verdict for one message about to be displayed.
+pub(crate) struct DisplayScreen {
+    /// The hook quarantined the message, or failed (fail closed).
+    pub(crate) quarantined: bool,
+    pub(crate) hook_failed: bool,
+    /// The fenced quarantine notice that replaces the message's text when `quarantined`.
+    pub(crate) quarantine_body: Option<String>,
+}
+
+/// Run the owner's `[post_decrypt]` hook on a decrypted group, DM or stream message right
+/// before it is displayed. Every reader of decrypted MLS text goes through this one step,
+/// whether the text was just decrypted or comes from the local message cache: ingest caches
+/// plaintext as soon as it decrypts (the ratchet has advanced, so it can't be decrypted again),
+/// so screening happens at display, never before caching. A hook that fails quarantines.
+pub(crate) async fn screen_for_display(
+    post_decrypt_cfg: Option<&crate::hooks_config::PostDecryptHookConfig>,
+    msg_id: &str,
+    lane: &str,
+    channel_id: &str,
+    input: Option<&DisplayScreenInput>,
+) -> Result<DisplayScreen, CliError> {
+    let Some(input) = input else {
+        return Ok(DisplayScreen {
+            quarantined: false,
+            hook_failed: false,
+            quarantine_body: None,
+        });
+    };
+    let pd = crate::hooks_runtime::apply_post_decrypt_hook(
+        post_decrypt_cfg,
+        msg_id,
+        lane,
+        &format!("{channel_id}:{msg_id}"),
+        &input.text,
+        &input.pi_warnings,
+    )
+    .await?;
+    let quarantined = pd.quarantined || pd.hook_failed;
+    Ok(DisplayScreen {
+        quarantined,
+        hook_failed: pd.hook_failed,
+        quarantine_body: quarantined.then_some(pd.fenced_body),
+    })
+}
+
+/// The marker that replaces a quarantined message's reply excerpt and quoted text.
+const QUARANTINED_FIELD_MARKER: &str = "[quarantined by post_decrypt hook]";
+
+/// Rewrite a rendered message's JSON for a quarantine verdict, the same way for every reader:
+/// the fenced quarantine notice replaces `body`, a reply excerpt and quoted text become
+/// [`QUARANTINED_FIELD_MARKER`], and the excerpt is no longer marked verified.
+pub(crate) fn apply_quarantine_to_message_json(
+    obj: &mut serde_json::Map<String, Value>,
+    quarantine_body: String,
+) {
+    obj.insert("body".into(), json!(quarantine_body));
+    if let Some(reply) = obj.get_mut("reply_to").and_then(Value::as_object_mut) {
+        if reply.get("excerpt").is_some_and(|e| !e.is_null()) {
+            reply.insert("excerpt".into(), json!(QUARANTINED_FIELD_MARKER));
+        }
+        reply.insert("excerpt_verified".into(), Value::Null);
+    }
+    if let Some(quote) = obj.get_mut("quote").and_then(Value::as_object_mut) {
+        quote.insert("quoted_text".into(), json!(QUARANTINED_FIELD_MARKER));
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "shared encrypted send pipeline across DM/Channel message and reaction commands"
@@ -2906,36 +3001,17 @@ pub(crate) async fn ingest_mls_channel_page(
                 // `reply_to.excerpt`, `quote.quoted_text`, and unsupported-schema notices) so
                 // quarantine triggers on ANY malicious field and suppresses ALL decrypted text
                 // fields — even under `--unsafe-raw`!
-                let mut hook_parts: Vec<&str> = Vec::new();
-                if let Some(ref clean_body) = ren.sanitized_body {
-                    hook_parts.push(clean_body.as_str());
-                }
-                if let Some(ref clean_ex) = ren.sanitized_reply_excerpt {
-                    hook_parts.push(clean_ex.as_str());
-                }
-                if let Some(ref clean_q) = ren.sanitized_quoted_text {
-                    hook_parts.push(clean_q.as_str());
-                }
-                let mut quarantined = false;
-                let mut hook_failed = false;
-                let mut fenced_body_final: Option<String> = None;
-                if !hook_parts.is_empty() {
-                    let combined_text = hook_parts.join("\n---\n");
-                    let pd = crate::hooks_runtime::apply_post_decrypt_hook(
-                        post_decrypt_cfg.as_ref(),
-                        &entry.wire.msg_id,
-                        lane_label,
-                        &format!("{}:{}", channel_id, entry.wire.msg_id),
-                        &combined_text,
-                        &ren.pi_warnings,
-                    )
-                    .await?;
-                    hook_failed = pd.hook_failed;
-                    quarantined = pd.quarantined || pd.hook_failed;
-                    if quarantined {
-                        fenced_body_final = Some(pd.fenced_body);
-                    }
-                }
+                let screen = screen_for_display(
+                    post_decrypt_cfg.as_ref(),
+                    &entry.wire.msg_id,
+                    lane_label,
+                    channel_id,
+                    DisplayScreenInput::from_rendered(&ren).as_ref(),
+                )
+                .await?;
+                let hook_failed = screen.hook_failed;
+                let quarantined = screen.quarantined;
+                let fenced_body_final: Option<String> = screen.quarantine_body;
                 // Recheck the effective deadline immediately after `[post_decrypt]` in case a slow
                 // hook carried a short-lived message past its expiry; drop it unprinted without
                 // retaining it in the kept set or cache.
@@ -3045,32 +3121,18 @@ pub(crate) async fn ingest_mls_channel_page(
                     } => {
                         can_drain_recovered = !quarantined;
                         obj.insert("schema".into(), json!("bba.mls.payload.v2"));
-                        obj.insert(
-                            "body".into(),
-                            json!(fenced_body_final.unwrap_or(fenced_body)),
-                        );
+                        obj.insert("body".into(), json!(fenced_body));
                         if let Some(r) = reply_to {
-                            let safe_excerpt = if quarantined {
-                                r.fenced_excerpt
-                                    .map(|_| "[quarantined by post_decrypt hook]".to_string())
-                            } else {
-                                r.fenced_excerpt
-                            };
                             obj.insert(
                                 "reply_to".into(),
                                 json!({
                                     "msg_id": r.msg_id,
-                                    "excerpt": safe_excerpt,
-                                    "excerpt_verified": if quarantined { None } else { r.excerpt_verified },
+                                    "excerpt": r.fenced_excerpt,
+                                    "excerpt_verified": r.excerpt_verified,
                                 }),
                             );
                         }
                         if let Some(q) = quote {
-                            let safe_quoted = if quarantined {
-                                "[quarantined by post_decrypt hook]".to_string()
-                            } else {
-                                q.fenced_quoted_text
-                            };
                             obj.insert(
                                 "quote".into(),
                                 json!({
@@ -3078,10 +3140,14 @@ pub(crate) async fn ingest_mls_channel_page(
                                     "source_id": q.source_id,
                                     "source_context_id": q.source_context_id,
                                     "author_agent_id_unverified": q.author_agent_id_unverified,
-                                    "quoted_text": safe_quoted,
+                                    "quoted_text": q.fenced_quoted_text,
                                     "forwarded": q.forwarded,
                                 }),
                             );
+                        }
+                        // The one quarantine rewrite every reader shares (feed read included).
+                        if let Some(notice) = fenced_body_final {
+                            apply_quarantine_to_message_json(&mut obj, notice);
                         }
                     }
                     RenderedMlsPayload::UnsupportedVersion {

@@ -51,7 +51,7 @@ use lexopt::prelude::*;
 use private::{PrivateReadContext, read_private_feed_sources};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 
 const DEFAULT_FEED_READ_LIMIT: usize = 50;
@@ -139,6 +139,73 @@ pub(super) struct SelectedFeedItem {
     /// re-checked immediately before combined stdout emission (`mls_chat.rs:3321-3326`).
     pub(super) expires_deadline_ms: Option<u64>,
     pub(super) payload: SelectedItemPayload,
+}
+
+/// A private message rendered from the local cache, still to be screened by `[post_decrypt]`
+/// if it is selected for output.
+pub(super) struct PendingDisplayScreen {
+    pub(super) channel_id: String,
+    pub(super) lane: &'static str,
+    pub(super) input: crate::mls_chat::DisplayScreenInput,
+}
+
+/// Run `[post_decrypt]` once on every selected private item rendered from the local cache, as
+/// `hgy group read` and `dm read` do at display: a quarantine (or a hook that fails, or can't
+/// run) replaces the item's text with the quarantine notice. Items from a fresh page were
+/// screened when they were rendered and have no pending entry.
+async fn screen_selected_cached_items(
+    opts: &GlobalOpts,
+    selected_items: &mut [SelectedFeedItem],
+    pending_screens: &mut HashMap<String, PendingDisplayScreen>,
+) {
+    if pending_screens.is_empty() {
+        return;
+    }
+    let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts);
+    for item in selected_items.iter_mut() {
+        let SelectedItemPayload::Private(val) = &mut item.payload else {
+            continue;
+        };
+        let Some(pending) = pending_screens.remove(&item.event_id) else {
+            continue;
+        };
+        let notice = match &post_decrypt_cfg {
+            Ok(cfg) => match crate::mls_chat::screen_for_display(
+                cfg.as_ref(),
+                &item.event_id,
+                pending.lane,
+                &pending.channel_id,
+                Some(&pending.input),
+            )
+            .await
+            {
+                Ok(screen) => screen.quarantine_body,
+                Err(_) => Some(hook_could_not_run_notice(
+                    &pending.channel_id,
+                    &item.event_id,
+                )),
+            },
+            Err(_) => Some(hook_could_not_run_notice(
+                &pending.channel_id,
+                &item.event_id,
+            )),
+        };
+        if let Some(notice) = notice
+            && let Some(obj) = val.as_object_mut()
+        {
+            crate::mls_chat::apply_quarantine_to_message_json(obj, notice);
+        }
+    }
+}
+
+/// The fenced notice for a cached item whose `[post_decrypt]` hook could not run: the item is
+/// quarantined (fail closed) rather than shown unscreened.
+fn hook_could_not_run_notice(channel_id: &str, event_id: &str) -> String {
+    crate::frame_untrusted_field(
+        &format!("{channel_id}:{event_id}"),
+        "[quarantined: the post_decrypt hook could not run]",
+    )
+    .unwrap_or_else(|_| "[quarantined: the post_decrypt hook could not run]".to_string())
 }
 
 pub(super) enum SelectedItemPayload {
@@ -472,6 +539,7 @@ pub(crate) async fn cmd_feed_read(
     let mut position_updates: Vec<(String, u64, u64)> = Vec::new();
     let mut deferred_commits: Vec<DeferredMlsReadCommit> = Vec::new();
     let mut catchup_printed_updates: Vec<(String, Vec<u64>, u64)> = Vec::new();
+    let mut pending_screens: HashMap<String, PendingDisplayScreen> = HashMap::new();
 
     // Step 2a: Private sources (groups & DMs) run FIRST (Doc 07 §1.5.3).
     let private_out = read_private_feed_sources(
@@ -490,6 +558,7 @@ pub(crate) async fn cmd_feed_read(
             position_updates: &mut position_updates,
             deferred_commits: &mut deferred_commits,
             catchup_printed_updates: &mut catchup_printed_updates,
+            pending_screens: &mut pending_screens,
         },
         private_sources,
     )
@@ -822,6 +891,9 @@ pub(crate) async fn cmd_feed_read(
     // Sort all selected items oldest-first by position ID (Doc 07 §1.5.4), and restore source
     // report ordering to the feed's configured source order.
     selected_items.sort_by_key(|item| item.event_id_raw);
+    // `[post_decrypt]` on the selected items rendered from the local cache (H7): every
+    // decrypted message is screened at display, whichever command displays it.
+    screen_selected_cached_items(opts, &mut selected_items, &mut pending_screens).await;
     source_reports.sort_by_key(|(orig_idx, _)| *orig_idx);
     let reports: Vec<FeedSourceReport> = source_reports.into_iter().map(|(_, r)| r).collect();
 

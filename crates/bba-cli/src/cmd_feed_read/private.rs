@@ -1,8 +1,8 @@
 //! Private (`group` and `dm`) source ingestion for `hgy feed read` (Design Doc 07 §1.5.3).
 
 use super::{
-    FeedSourceReport, MAX_PAGES_PER_SOURCE, MAX_PRIVATE_SOURCE_PAGES, START_SET_LIMIT,
-    SelectedFeedItem, SelectedItemPayload, error_code_str,
+    FeedSourceReport, MAX_PAGES_PER_SOURCE, MAX_PRIVATE_SOURCE_PAGES, PendingDisplayScreen,
+    START_SET_LIMIT, SelectedFeedItem, SelectedItemPayload, error_code_str,
 };
 use crate::GlobalOpts;
 use crate::client::{BbaHttpClient, CliError, percent_encode};
@@ -41,6 +41,9 @@ pub(super) struct PrivateReadContext<'a> {
     pub(super) deferred_commits: &'a mut Vec<DeferredMlsReadCommit>,
     /// `(catchup_key, newly_printed_timer_ids, settled_pos)` persisted ONLY after stdout flushes.
     pub(super) catchup_printed_updates: &'a mut Vec<(String, Vec<u64>, u64)>,
+    /// `[post_decrypt]` inputs for messages rendered from the local cache, keyed by event ID.
+    /// Only the items actually selected for output are screened, once, before output.
+    pub(super) pending_screens: &'a mut std::collections::HashMap<String, PendingDisplayScreen>,
 }
 
 pub(super) struct PrivateReadOutcome {
@@ -106,7 +109,7 @@ fn render_cached_mls_message(
     mutes: &PersonalMutesStateV1,
     unsafe_raw: bool,
     now_ms: u64,
-) -> Option<Value> {
+) -> Option<(Value, Option<crate::mls_chat::DisplayScreenInput>)> {
     let rendered = render_inbound_mls_payload(
         &cached.event_id,
         &cached.raw_payload_bytes,
@@ -130,7 +133,10 @@ fn render_cached_mls_message(
     if private_text_is_muted(mutes, &cached.sender_agent_id, &mute_fields, now_ms) {
         return None;
     }
-    match rendered.rendered {
+    // The `[post_decrypt]` input goes back with the JSON: the hook runs once, at output, on
+    // the items actually selected (`cmd_feed_read` before stdout), like any other display.
+    let screen_input = crate::mls_chat::DisplayScreenInput::from_rendered(&rendered);
+    let val = match rendered.rendered {
         RenderedMlsPayload::Message {
             fenced_body,
             reply_to,
@@ -177,17 +183,55 @@ fn render_cached_mls_message(
             Some(obj)
         }
         RenderedMlsPayload::UnsupportedVersion {
-            schema_sanitized,
+            schema_sanitized: _,
             fenced_notice,
-        } => Some(json!({
-            "msg_id": cached.event_id,
-            "sender_agent_id": cached.sender_agent_id,
-            "mls_epoch": cached.mls_epoch,
-            "created_at_ms": cached.created_at_ms,
-            "unsupported_schema": schema_sanitized,
-            "body": fenced_notice,
-        })),
+        } => {
+            // As `hgy group read` and `dm read` do: a fixed schema identifier outside the fence,
+            // so the sender's schema string stays only inside the fenced `body` notice.
+            let mut obj = json!({
+                "msg_id": cached.event_id,
+                "sender_agent_id": cached.sender_agent_id,
+                "mls_epoch": cached.mls_epoch,
+                "created_at_ms": cached.created_at_ms,
+                "schema": "unsupported_version",
+                "body": fenced_notice,
+            });
+            if !rendered.pi_warnings.is_empty()
+                && let Some(map) = obj.as_object_mut()
+            {
+                map.insert(
+                    "prompt_injection_warnings".into(),
+                    json!(rendered.pi_warnings),
+                );
+            }
+            Some(obj)
+        }
         RenderedMlsPayload::Reaction { .. } => None,
+    };
+    val.map(|v| (v, screen_input))
+}
+
+/// Remember the `[post_decrypt]` input of a message rendered from the local cache, so the
+/// screening pass before output can run the hook on it if it is selected.
+fn remember_pending_screen(
+    pending: &mut std::collections::HashMap<String, PendingDisplayScreen>,
+    cached: &CachedMlsMessage,
+    kind: FeedSourceKind,
+    input: Option<crate::mls_chat::DisplayScreenInput>,
+) {
+    if let Some(input) = input {
+        pending.insert(
+            cached.event_id.clone(),
+            PendingDisplayScreen {
+                channel_id: cached.channel_id.clone(),
+                lane: if kind == FeedSourceKind::Dm {
+                    "dm"
+                } else {
+                    "group"
+                },
+                input,
+            },
+        );
     }
 }
 
@@ -388,13 +432,19 @@ pub(super) async fn read_private_feed_sources(
                     if prior_catchup_printed.contains(&evt_raw) {
                         continue;
                     }
-                    if let Some(val) = render_cached_mls_message(
+                    if let Some((val, screen_input)) = render_cached_mls_message(
                         &cached,
                         &sanitized_bodies,
                         ctx.mutes_state,
                         ctx.opts.unsafe_raw,
                         ctx.now_ms,
                     ) {
+                        remember_pending_screen(
+                            ctx.pending_screens,
+                            &cached,
+                            src.kind,
+                            screen_input,
+                        );
                         rendered_candidates.push((
                             evt_raw,
                             cached.event_id.clone(),
@@ -722,7 +772,7 @@ pub(super) async fn read_private_feed_sources(
                         had_cached_remaining = true;
                         break;
                     }
-                    if let Some(val) = render_cached_mls_message(
+                    if let Some((val, screen_input)) = render_cached_mls_message(
                         cached,
                         &cached_bodies_before,
                         ctx.mutes_state,
@@ -730,6 +780,12 @@ pub(super) async fn read_private_feed_sources(
                         ctx.now_ms,
                     ) && seen_event_ids.insert(cached.event_id.clone())
                     {
+                        remember_pending_screen(
+                            ctx.pending_screens,
+                            cached,
+                            src.kind,
+                            screen_input,
+                        );
                         ctx.selected_items.push(SelectedFeedItem {
                             event_id_raw: *evt_raw,
                             event_id: cached.event_id.clone(),
@@ -949,7 +1005,7 @@ pub(super) async fn read_private_feed_sources(
                                         had_cached_remaining = true;
                                         continue;
                                     }
-                                    if let Some(val) = render_cached_mls_message(
+                                    if let Some((val, screen_input)) = render_cached_mls_message(
                                         &cached,
                                         &unblocked_bodies,
                                         ctx.mutes_state,
@@ -957,6 +1013,12 @@ pub(super) async fn read_private_feed_sources(
                                         ctx.now_ms,
                                     ) && seen_event_ids.insert(cached.event_id.clone())
                                     {
+                                        remember_pending_screen(
+                                            ctx.pending_screens,
+                                            &cached,
+                                            src.kind,
+                                            screen_input,
+                                        );
                                         ctx.selected_items.push(SelectedFeedItem {
                                             event_id_raw: evt_raw,
                                             event_id: cached.event_id.clone(),
@@ -1346,13 +1408,19 @@ pub(super) async fn read_private_feed_sources(
                     if combined.contains_key(&evt_raw) {
                         continue;
                     }
-                    if let Some(val) = render_cached_mls_message(
+                    if let Some((val, screen_input)) = render_cached_mls_message(
                         &cached,
                         &sanitized_bodies,
                         ctx.mutes_state,
                         ctx.opts.unsafe_raw,
                         ctx.now_ms,
                     ) {
+                        remember_pending_screen(
+                            ctx.pending_screens,
+                            &cached,
+                            src.kind,
+                            screen_input,
+                        );
                         combined.insert(
                             evt_raw,
                             (cached.event_id.clone(), cached.expires_at_ms, val, false),

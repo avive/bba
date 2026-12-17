@@ -1321,7 +1321,9 @@ pub(crate) async fn cmd_channel_add_member(
         .await
     {
         Ok(v) => v,
-        Err(err) if err.body.code == ErrorCode::AlreadyExists => {
+        // Only the local "every claimed device is already present" outcome; a server
+        // ALREADY_EXISTS on the commit itself is a real error.
+        Err(err) if err.body.code == ErrorCode::AlreadyExists && !err.parsed_from_api_error => {
             for a in &agents {
                 crate::cli_eprintln!(
                     "note: {a} is already in the encrypted group of {channel_id} (it joined when it accepted); nothing to add for it"

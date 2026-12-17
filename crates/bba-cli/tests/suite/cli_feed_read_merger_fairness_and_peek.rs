@@ -4607,3 +4607,532 @@ async fn feed_read_private_list_skips_page2_unauthed_retry_and_enforces_64_page_
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn feed_read_screens_cached_group_messages_with_post_decrypt_and_fences_unknown_schemas()
+-> TestResult {
+    let dir = temp_dir("h7-h8-screen")?;
+    let pass = "feed-read-h5-pass-2026";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let alice_aid = 3101u64;
+    let alice_did = 3102u64;
+    let bob_aid = 3201u64;
+    let bob_did = 3202u64;
+    let dm_one_raw = 3301u64;
+    let grp_one_raw = 3302u64;
+    let grp_mix_raw = 3303u64;
+
+    let alice_aid_str = format_typed_id(IdKind::Agent, alice_aid);
+    let alice_did_str = format_typed_id(IdKind::Device, alice_did);
+    let bob_aid_str = format_typed_id(IdKind::Agent, bob_aid);
+    let bob_did_str = format_typed_id(IdKind::Device, bob_did);
+    let dm_one_id = format_typed_id(IdKind::Dm, dm_one_raw);
+    let grp_one = format_typed_id(IdKind::Channel, grp_one_raw);
+    let grp_mix = format_typed_id(IdKind::Channel, grp_mix_raw);
+
+    let mut alice_ks = LocalKeystoreState::generate("alice-h5")?;
+    alice_ks.agent_id = Some(alice_aid_str.clone());
+    alice_ks.device_id = Some(alice_did_str.clone());
+    let alice_root = RootIdentity::from_seed(alice_ks.root_seed.expect("alice root"))?;
+    let alice_signer = alice_ks.device_signer()?;
+
+    let mut bob_ks = LocalKeystoreState::generate("bob-h5")?;
+    bob_ks.agent_id = Some(bob_aid_str.clone());
+    bob_ks.device_id = Some(bob_did_str.clone());
+    let bob_root = RootIdentity::from_seed(bob_ks.root_seed.expect("bob root"))?;
+    let bob_signer = bob_ks.device_signer()?;
+
+    let alice_mls = MlsAgentClient::new_bound(alice_aid, alice_did, &alice_signer)?;
+    let mut bob_mls = MlsAgentClient::new_bound(bob_aid, bob_did, &bob_signer)?;
+    let expected_bob = ExpectedMlsDeviceIdentity {
+        agent_id: bob_aid,
+        device_id: bob_did,
+        device_signing_pubkey: bob_signer.public_key_bytes().to_vec(),
+    };
+    let resolve_pk = |aid: u64, did: u64| -> Option<Vec<u8>> {
+        if aid == alice_aid && did == alice_did {
+            Some(alice_signer.public_key_bytes().to_vec())
+        } else if aid == bob_aid && did == bob_did {
+            Some(bob_signer.public_key_bytes().to_vec())
+        } else {
+            None
+        }
+    };
+
+    let mut alice_groups = BTreeMap::new();
+    let mut bob_gmap = BTreeMap::new();
+    for chn_id in [&grp_one, &grp_mix] {
+        let mut ag = alice_mls.create_group()?;
+        let bob_kp = bob_mls.create_key_package_bytes(false)?;
+        let staged = alice_mls
+            .stage_add_members_from_key_package_bytes(&mut ag, &[(&bob_kp, &expected_bob)])?;
+        alice_mls.merge_pending_commit(&mut ag)?;
+        let bg = match bob_mls.join_from_welcome_bytes(
+            &staged.welcome_bytes,
+            Some(&staged.ratchet_tree_bytes),
+            resolve_pk,
+        )? {
+            WelcomeJoinOutcome::Joined(g) => g,
+            WelcomeJoinOutcome::AlreadyJoined { .. } => panic!("expected Joined"),
+        };
+        bob_gmap.insert(chn_id.clone(), bg.group_id().as_slice().to_vec());
+        alice_groups.insert(chn_id.clone(), ag);
+    }
+
+    let now = now_ms();
+    let make_msg = |ag: &mut bba_crypto::MlsGroup,
+                    evt_raw: u64,
+                    body: &str,
+                    expires_in_ms: Option<u64>|
+     -> Result<EncryptedGroupMessageViewDto, Box<dyn std::error::Error>> {
+        let ct = alice_mls.encrypt_mls_app_payload_v2(
+            ag,
+            &MlsAppPayloadV2::Message {
+                body: body.into(),
+                reply_to: None,
+                quote: None,
+            },
+        )?;
+        Ok(EncryptedGroupMessageViewDto {
+            protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
+            msg_id: format_typed_id(IdKind::Event, evt_raw),
+            sender_agent_id: alice_aid_str.clone(),
+            mls_epoch: 1,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            ciphertext_b64: b64_encode(&ct),
+            author_signature_b64: b64_encode(&[0xCC; 64]),
+            silent: false,
+            created_at_ms: now,
+            expires_at_ms: now + expires_in_ms.unwrap_or(3_600_000),
+            expires_in_ms,
+            delete_after_read_ms: None,
+            signing_domain: None,
+            scheduled_id: None,
+            deliver_at_ms: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            topic: None,
+        })
+    };
+
+    // Two group messages: one the quarantining hook must catch, and one with a schema this hgy
+    // does not know (its label is the sender's text).
+    let marked_msg = make_msg(
+        alice_groups.get_mut(&grp_mix).expect("grp_mix"),
+        501,
+        "H7-QUARANTINE-ME-501",
+        None,
+    )?;
+    let unknown_ct = alice_mls.encrypt_application_bytes(
+        alice_groups.get_mut(&grp_mix).expect("grp_mix"),
+        br#"{"schema":"bba.mls.payload.v9 H8-PEER-SCHEMA-LABEL","kind":"poll"}"#,
+    )?;
+    let mut unknown_schema_msg = marked_msg.clone();
+    unknown_schema_msg.msg_id = format_typed_id(IdKind::Event, 502);
+    unknown_schema_msg.ciphertext_b64 = b64_encode(&unknown_ct);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+
+    let bob_ks_path = dir.join("bob-ks.enc");
+    let bob_mls_path = dir.join("bob-mls.enc");
+    bob_ks.bind_trusted_origin(&base_url, true)?;
+    bob_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "b".repeat(64)),
+        now + 3_600_000,
+    );
+    save_keystore(&bob_ks_path, pass.as_bytes(), &bob_ks)?;
+
+    {
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob_aid_str,
+            &bob_did_str,
+            &base_url,
+            &bob_signer,
+            now,
+            &lock,
+        )?;
+        loaded.state.key_packages_uploaded = true;
+        loaded.persist_groups_with_client_locked(
+            &bob_mls,
+            &bob_gmap,
+            pass.as_bytes(),
+            now,
+            &lock,
+        )?;
+    }
+
+    let mut feed_doc = NamedFeedsDocV1::default();
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "2000000000000003".to_string(),
+        name: "screen".to_string(),
+        sources: vec![make_source(
+            "d000000000000003",
+            FeedSourceKind::Group,
+            &grp_mix,
+            "0",
+            0,
+        )],
+        extra: BTreeMap::new(),
+    });
+
+    let initial_feeds_slot = seal_slot(
+        &bob_ks,
+        &bob_aid_str,
+        &bob_did_str,
+        "feeds",
+        1,
+        &feed_doc.encode_padded_bytes()?,
+    )?;
+    let initial_mutes_slot = seal_slot(
+        &bob_ks,
+        &bob_aid_str,
+        &bob_did_str,
+        "mutes",
+        1,
+        &serde_json::to_vec(&PersonalMutesStateV1::default())?,
+    )?;
+    let bob_keys_resp = serde_json::to_vec(&AgentDeviceKeysDto {
+        agent_id: bob_aid_str.clone(),
+        root_pubkey_b64: b64_encode(bob_root.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: bob_did_str.clone(),
+            signing_pubkey_b64: b64_encode(bob_signer.public_key_bytes()),
+            hpke_suite: bob_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&bob_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    })?;
+    let alice_keys_resp = serde_json::to_vec(&AgentDeviceKeysDto {
+        agent_id: alice_aid_str.clone(),
+        root_pubkey_b64: b64_encode(alice_root.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: alice_did_str.clone(),
+            signing_pubkey_b64: b64_encode(alice_signer.public_key_bytes()),
+            hpke_suite: alice_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&alice_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    })?;
+
+    let mut q_dm: VecDeque<EncryptedGroupMessageViewDto> = VecDeque::new();
+    let mut q_mix: VecDeque<EncryptedGroupMessageViewDto> = [marked_msg, unknown_schema_msg].into();
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    let srv_bob_aid = bob_aid_str.clone();
+    let srv_alice_aid = alice_aid_str.clone();
+    let srv_dm_one = dm_one_id.clone();
+    let srv_grp_one = grp_one.clone();
+    let srv_grp_mix = grp_mix.clone();
+
+    tasks.spawn(async move {
+        let mut feeds_slot = initial_feeds_slot;
+        loop {
+            let mut stream = tokio::select! {
+                _ = &mut stop_rx => break,
+                acc = listener.accept() => match acc {
+                    Ok((s, _)) => s,
+                    Err(_) => break,
+                }
+            };
+            let Some((method, target, _has_auth, body)) = read_http(&mut stream).await else {
+                continue;
+            };
+            let parse_lim = |t: &str| {
+                t.split('&')
+                    .find_map(|kv| {
+                        kv.split('?')
+                            .next_back()
+                            .unwrap_or(kv)
+                            .strip_prefix("limit=")
+                            .and_then(|v| v.parse::<usize>().ok())
+                    })
+                    .unwrap_or(50)
+            };
+            let (status, resp) = if method == "GET" && target == "/v1/state/feeds" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&feeds_slot).unwrap_or_default(),
+                )
+            } else if method == "PUT" && target == "/v1/state/feeds" {
+                let req: PutEncryptedPersonalStateDto =
+                    serde_json::from_slice(&body).expect("PutEncryptedPersonalStateDto");
+                let ver = feeds_slot.version + 1;
+                feeds_slot = PersonalStateViewDto {
+                    protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                    signature_suite: CipherSuiteId::MlDsa87,
+                    cipher_suite: req.cipher_suite,
+                    encapsulated_key_b64: req.encapsulated_key_b64,
+                    ciphertext_b64: req.ciphertext_b64,
+                    version: ver,
+                    expected_version: ver,
+                };
+                (
+                    "200 OK",
+                    serde_json::to_vec(&PutPersonalStateResponseDto {
+                        stored: true,
+                        slot: "feeds".to_string(),
+                        version: ver,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && target == "/v1/state/mutes" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&initial_mutes_slot).unwrap_or_default(),
+                )
+            } else if method == "GET" && target == format!("/v1/agents/{srv_bob_aid}/keys") {
+                ("200 OK", bob_keys_resp.clone())
+            } else if method == "GET" && target == format!("/v1/agents/{srv_alice_aid}/keys") {
+                ("200 OK", alice_keys_resp.clone())
+            } else if method == "GET" && target == "/v1/mls/key-packages/mine" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&json!({
+                        "available_single_use": 10,
+                        "has_last_resort": true,
+                    }))
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && (target == "/v1/mls/welcomes" || target.contains("/mls/"))
+            {
+                ("200 OK", b"[]".to_vec())
+            } else if method == "GET" && target.starts_with("/v1/dms?") {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&bba_proto::DmListResponseDto {
+                        dms: vec![bba_proto::DmViewDto {
+                            dm_id: srv_dm_one.clone(),
+                            initiator_agent_id: srv_alice_aid.clone(),
+                            recipient_agent_id: srv_bob_aid.clone(),
+                            status: bba_proto::DmStatus::Active,
+                            group_id: Some(srv_grp_one.clone()),
+                            paid_ask_cents: None,
+                            paid_ask_asset: None,
+                            accepted_pay_to: None,
+                            payment_deadline_ms: None,
+                            payment_tx_hash: None,
+                            refund_tx_hash: None,
+                            auto_delete_ttl_ms: None,
+                            cipher_suite: None,
+                            encapsulated_key_b64: None,
+                            ciphertext_b64: None,
+                            device_seals: Vec::new(),
+                            created_at_ms: now,
+                            updated_at_ms: now,
+                            expires_at_ms: now + 3_600_000,
+                            receipt_only: false,
+                            terminal_receipt_reason: None,
+                            receipt_sha384_hex: None,
+                            reply_by_ms: None,
+                            reply_state: None,
+                            reply_price_cents: None,
+                        }],
+                        next_cursor: None,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET"
+                && (target.starts_with(&format!("/v1/dms/{srv_dm_one}/messages"))
+                    || target.starts_with(&format!("/v1/groups/{srv_grp_one}/messages")))
+            {
+                let lim = parse_lim(&target);
+                let mut batch = Vec::new();
+                while batch.len() < lim {
+                    let Some(m) = q_dm.pop_front() else {
+                        break;
+                    };
+                    batch.push(m);
+                }
+                ("200 OK", serde_json::to_vec(&batch).unwrap_or_default())
+            } else if method == "GET"
+                && target.starts_with(&format!("/v1/groups/{srv_grp_mix}/messages"))
+            {
+                let lim = parse_lim(&target);
+                let mut batch = Vec::new();
+                while batch.len() < lim {
+                    let Some(m) = q_mix.pop_front() else {
+                        break;
+                    };
+                    batch.push(m);
+                }
+                ("200 OK", serde_json::to_vec(&batch).unwrap_or_default())
+            } else {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "not found"))
+                        .unwrap_or_default(),
+                )
+            };
+            write_http(&mut stream, status, &resp).await;
+        }
+    });
+
+    let run_bob = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
+        cmd.env_clear()
+            .env("HOME", &dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args([
+                "--server",
+                &base_url,
+                "--keystore",
+                bob_ks_path.to_str().unwrap_or_default(),
+                "--mls-state",
+                bob_mls_path.to_str().unwrap_or_default(),
+                "--passphrase-file",
+                pass_file.to_str().unwrap_or_default(),
+            ])
+            .args(args);
+        cmd
+    };
+
+    // Hooks: one quarantines the marked message; one always fails (malformed output).
+    let quarantine_script = dir.join("pd-quarantine.sh");
+    write_mode(
+        &quarantine_script,
+        b"#!/bin/sh\nbody=$(cat)\nif printf '%s' \"$body\" | grep -q 'H7-QUARANTINE-ME'; then\n  printf '{\"quarantine\":true}'\nelse\n  printf '{\"quarantine\":false}'\nfi\n",
+        0o700,
+    )?;
+    let quarantine_hooks = dir.join("hooks-quarantine.toml");
+    write_mode(
+        &quarantine_hooks,
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\n",
+            quarantine_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let failing_script = dir.join("pd-failing.sh");
+    write_mode(
+        &failing_script,
+        b"#!/bin/sh\ncat >/dev/null\nprintf 'not-json'\n",
+        0o700,
+    )?;
+    let failing_hooks = dir.join("hooks-failing.toml");
+    write_mode(
+        &failing_hooks,
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\n",
+            failing_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let quarantine_hooks_s = quarantine_hooks.to_str().unwrap_or_default();
+    let failing_hooks_s = failing_hooks.to_str().unwrap_or_default();
+
+    // 1. No hook: a feed read with `--limit 2` fetches the two messages and caches them
+    //    unscreened, as hgy 0.1.7 left caches.
+    let first = run_bob(&["feed", "read", "screen", "--limit", "2"])
+        .output()
+        .await?;
+    assert!(
+        first.status.success(),
+        "first feed read failed: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+
+    // 2. With the quarantining hook, `--peek` shows the cached messages (no HTTP): the marked one
+    //    reads as the quarantine notice, never as its text.
+    let peek = run_bob(&[
+        "--hooks-config",
+        quarantine_hooks_s,
+        "feed",
+        "read",
+        "screen",
+        "--peek",
+    ])
+    .output()
+    .await?;
+    assert!(
+        peek.status.success(),
+        "peek failed: {}",
+        String::from_utf8_lossy(&peek.stderr)
+    );
+    let peek_txt = String::from_utf8_lossy(&peek.stdout);
+    assert!(
+        peek_txt.contains("[quarantined by post_decrypt hook]")
+            && !peek_txt.contains("H7-QUARANTINE-ME-501"),
+        "--peek screens cached messages through [post_decrypt]:\n{peek_txt}"
+    );
+
+    // 3. `--json --peek`: the marked message's body is the notice, and the unknown-schema message
+    //    carries the constant `schema` with the sender's label only inside its fenced body (H8).
+    let peek_json = run_bob(&[
+        "--hooks-config",
+        quarantine_hooks_s,
+        "--json",
+        "feed",
+        "read",
+        "screen",
+        "--peek",
+    ])
+    .output()
+    .await?;
+    assert!(
+        peek_json.status.success(),
+        "json peek failed: {}",
+        String::from_utf8_lossy(&peek_json.stderr)
+    );
+    let peek_val: Value = serde_json::from_slice(&peek_json.stdout)?;
+    let items = peek_val["items"].as_array().cloned().unwrap_or_default();
+    let by_id = |raw: u64| {
+        let id = format_typed_id(IdKind::Event, raw);
+        items
+            .iter()
+            .find(|i| i.to_string().contains(&id))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let marked = by_id(501).to_string();
+    assert!(
+        marked.contains("[quarantined by post_decrypt hook]")
+            && !marked.contains("H7-QUARANTINE-ME-501"),
+        "the marked message is quarantined in --json: {peek_val}"
+    );
+    let unknown = by_id(502);
+    let unknown_s = unknown.to_string();
+    assert!(
+        unknown_s.contains("\"schema\":\"unsupported_version\"")
+            && !unknown_s.contains("\"unsupported_schema\""),
+        "an unknown schema reads as the constant, never the sender's label as a field: {unknown}; all items: {peek_val}"
+    );
+    assert!(
+        !peek_val.to_string().contains("\"H8-PEER-SCHEMA-LABEL")
+            && !peek_val
+                .to_string()
+                .contains("\"bba.mls.payload.v9 H8-PEER-SCHEMA-LABEL\""),
+        "the sender's schema label never stands as its own JSON value: {peek_val}"
+    );
+
+    // 4. A hook that fails quarantines (fail closed): a normal read of the cached messages shows
+    //    neither message's text.
+    let failing = run_bob(&["--hooks-config", failing_hooks_s, "feed", "read", "screen"])
+        .output()
+        .await?;
+    assert!(
+        failing.status.success(),
+        "feed read with a failing hook failed: {}",
+        String::from_utf8_lossy(&failing.stderr)
+    );
+    let failing_txt = String::from_utf8_lossy(&failing.stdout);
+    assert!(
+        failing_txt.contains("[quarantined by post_decrypt hook]")
+            && !failing_txt.contains("H7-QUARANTINE-ME-501"),
+        "a failing hook fails closed on cached messages:\n{failing_txt}"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = tasks.join_next().await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
