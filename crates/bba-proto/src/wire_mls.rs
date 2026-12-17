@@ -993,6 +993,48 @@ pub struct GroupPinsResponseDto {
     pub pins: Vec<GroupPinItemDto>,
 }
 
+/// The first line that marks a group message's encrypted body as an announcement. Readers
+/// verify the sender's right and strip it; anything else shows the body as written.
+pub const GROUP_ANNOUNCEMENT_MARK: &str = "[announcement]\n";
+
+/// At most this many announcements per group in any rolling window of
+/// [`GROUP_ANNOUNCEMENT_WINDOW_MS`]: the server's alert cap and every reader's marking cap.
+pub const MAX_GROUP_ANNOUNCEMENTS_PER_WINDOW: usize = 3;
+
+/// The rolling window of the announcement cap (24 hours).
+pub const GROUP_ANNOUNCEMENT_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// How long after a message's `created_at_ms` its sender may still ask the server to alert
+/// members to it (1 hour).
+pub const GROUP_ANNOUNCEMENT_NOTIFY_MAX_AGE_MS: u64 = 60 * 60 * 1000;
+
+/// Signed request alerting a group's members to an announcement already sent as a group message
+/// (`POST /v1/groups/{id}/announcements/notify`, mandatory `protocol_version = 2`, label
+/// `bba-group-announce-notify-v2`). The server never sees the text.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct NotifyGroupAnnouncementRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// The `evt_...` ID of the caller's own group message to announce.
+    pub msg_id: String,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+/// Response from `POST /v1/groups/{id}/announcements/notify`. `notified` is the number of
+/// members alerted; a repeated call for the same message answers again with the first count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct NotifyGroupAnnouncementResponseDto {
+    pub group_id: String,
+    pub msg_id: String,
+    pub notified: u32,
+}
+
 /// `GET /v1/groups/{id}/audit`: immutable group administration audit entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

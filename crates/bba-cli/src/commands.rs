@@ -4952,6 +4952,56 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     with_since(
         cmd(
+            &["group", "announce"],
+            "Send an encrypted announcement to a group and alert every member (group owner or admin with post_announcements; at most 3 per group in 24 hours).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<grp_id>",
+                required: false,
+                example: "grp_01hq3k5m7n9p4",
+                description: "Group ID (or pass --group).",
+            }],
+            &[
+                flag(
+                    "--group",
+                    Some("<grp_id>"),
+                    false,
+                    Some("grp_01hq3k5m7n9p4"),
+                    "Group ID.",
+                ),
+                flag(
+                    "--body",
+                    Some("<text>"),
+                    false,
+                    Some("We move to the new release on Monday."),
+                    "The announcement's text (up to 60,000 bytes, the announcement line included).",
+                ),
+                flag(
+                    "--expires-in-ms",
+                    Some("<ms>"),
+                    false,
+                    Some("604800000"),
+                    "Remove the announcement this long after sending (at most the group's retention).",
+                ),
+                flag(
+                    "--notify-only",
+                    Some("<evt_id>"),
+                    false,
+                    Some("evt_01hq3k5m7n9pa"),
+                    "Send no message: only alert the members to this announcement again, within 1 hour of sending it.",
+                ),
+            ],
+            &[
+                "GET /v1/groups/{id}",
+                "GET /v1/groups/{id}/admin-rights",
+                "POST /v1/groups/{id}/messages",
+                "POST /v1/groups/{id}/announcements/notify",
+            ],
+        ),
+        "0.1.8",
+    ),
+    with_since(
+        cmd(
             &["group", "price"],
             "Set or update a group's (or followers-only stream's) paid access price (group-owner-only; signed bba-access-price-v2).",
             AccountNeed::Session,
@@ -5375,10 +5425,15 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("incidents"),
                 "Filter messages to a specific server-side group topic slug.",
             ),
+            switch(
+                "--announcements",
+                "Catch up, then list only the announcements this device verified, from its own decrypted history.",
+            ),
         ],
         &[
             "GET /v1/groups/{id}/messages",
             "GET /v1/groups/{id}/mls/member-keys",
+            "GET /v1/groups/{id}/admin-rights",
         ],
     ),
     cmd(

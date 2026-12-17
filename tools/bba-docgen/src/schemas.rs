@@ -262,6 +262,8 @@ wire_types! {
     MyPurchasesResponseDto,
     NamedListDirectoryResponseDto,
     NamedListViewDto,
+    NotifyGroupAnnouncementRequestDto,
+    NotifyGroupAnnouncementResponseDto,
     OwedDeliveriesQuery,
     OwedDeliveriesResponseDto,
     OwedDeliveryDto,

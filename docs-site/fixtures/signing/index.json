@@ -617,6 +617,17 @@
     },
     {
       "cases": [
+        "notify_members"
+      ],
+      "file": "bba-group-announce-notify-v2.json",
+      "key": "device",
+      "label": "bba-group-announce-notify-v2",
+      "routes": [
+        "POST /v1/groups/{id}/announcements/notify"
+      ]
+    },
+    {
+      "cases": [
         "clear_all_pins",
         "single_pin",
         "two_pins_non_sorted_order"

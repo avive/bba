@@ -18,13 +18,15 @@ use super::types::{
     ChannelGroupIndexEntry, ChannelGroupIndexFileV1, ChannelGroupStateFileV1,
     ChannelMessageSecretsFileV1, ChannelMlsResetFileV1, ChannelPendingCommitFileV1,
     CoreStateTxFileV1, CoreTxGroupTarget, EXTERNAL_GROUP_STORE_SCHEMA_VERSION,
-    HKDF_SALT_CORE_TX_V1, HKDF_SALT_GROUP_INDEX_V1, HKDF_SALT_GROUP_PENDING_COMMIT_V1,
-    HKDF_SALT_GROUP_RESET_V1, HKDF_SALT_GROUP_SECRETS_V1, HKDF_SALT_GROUP_STATE_V1,
-    LocalMlsStateV2, MAGIC_CORE_TX_V1, MAGIC_GROUP_INDEX_V1, MAGIC_GROUP_PENDING_COMMIT_V1,
+    GroupAnnouncementVerdictsFileV1, HKDF_SALT_CORE_TX_V1, HKDF_SALT_GROUP_ANNOUNCE_V1,
+    HKDF_SALT_GROUP_INDEX_V1, HKDF_SALT_GROUP_PENDING_COMMIT_V1, HKDF_SALT_GROUP_RESET_V1,
+    HKDF_SALT_GROUP_SECRETS_V1, HKDF_SALT_GROUP_STATE_V1, LocalMlsStateV2, MAGIC_CORE_TX_V1,
+    MAGIC_GROUP_ANNOUNCE_V1, MAGIC_GROUP_INDEX_V1, MAGIC_GROUP_PENDING_COMMIT_V1,
     MAGIC_GROUP_RESET_V1, MAGIC_GROUP_SECRETS_V1, MAGIC_GROUP_STATE_V1, MAX_CORE_TX_FILE_BYTES,
-    MAX_GROUP_INDEX_FILE_BYTES, MAX_GROUP_PENDING_COMMIT_FILE_BYTES, MAX_GROUP_RESET_FILE_BYTES,
-    MAX_GROUP_SECRETS_FILE_BYTES, MAX_GROUP_STATE_FILE_BYTES, MLS_STATE_SCHEMA_VERSION,
-    MlsStateError, PendingCommitReplayPayload, PendingLocalMlsCommit, PersistedMlsGroupState,
+    MAX_GROUP_ANNOUNCE_FILE_BYTES, MAX_GROUP_INDEX_FILE_BYTES, MAX_GROUP_PENDING_COMMIT_FILE_BYTES,
+    MAX_GROUP_RESET_FILE_BYTES, MAX_GROUP_SECRETS_FILE_BYTES, MAX_GROUP_STATE_FILE_BYTES,
+    MLS_STATE_SCHEMA_VERSION, MlsStateError, PendingCommitReplayPayload, PendingLocalMlsCommit,
+    PersistedMlsGroupState,
 };
 use bba_crypto::{
     EXTERNAL_STORE_KEY_FP_LEN, EXTERNAL_STORE_KEY_LEN, MlsAgentClient, MlsGroup,
@@ -60,6 +62,7 @@ const AAD_PREFIX_GROUP_PENDING_COMMIT: &[u8] = b"bba-mls-pending-commit-v1:";
 )]
 const AAD_PREFIX_GROUP_RESET: &[u8] = b"bba-mls-reset-v1:";
 const AAD_PREFIX_CORE_TX: &[u8] = b"bba-mls-core-tx-v1:";
+const AAD_PREFIX_GROUP_ANNOUNCE: &[u8] = b"bba-mls-announce-v1:";
 
 /// Injective sibling root directory `<mls-state-filename>.groups/` for per-group MLS state files.
 ///
@@ -103,7 +106,13 @@ fn is_known_group_store_magic(prefix: &[u8]) -> bool {
     prefix.len() >= 8
         && matches!(
             &prefix[..8],
-            b"BBAGIX01" | b"BBAGRP01" | b"BBAMSC01" | b"BBAPCM01" | b"BBARST01" | b"BBACOR01"
+            b"BBAGIX01"
+                | b"BBAGRP01"
+                | b"BBAMSC01"
+                | b"BBAPCM01"
+                | b"BBARST01"
+                | b"BBACOR01"
+                | b"BBAANN01"
         )
 }
 
@@ -114,7 +123,8 @@ fn is_group_store_orphan_tmp_name(name: &str) -> bool {
             || name.starts_with(".bba-msc-")
             || name.starts_with(".bba-pcm-")
             || name.starts_with(".bba-rst-")
-            || name.starts_with(".bba-cor-"))
+            || name.starts_with(".bba-cor-")
+            || name.starts_with(".bba-ann-"))
 }
 
 /// Parse a bare `<canonical_group_id>.enc` filename (excluding `.secrets.enc`, `.pending.enc`,
@@ -678,6 +688,102 @@ impl MlsGroupStore {
     pub fn group_secrets_path(&self, group_id: &str) -> Result<PathBuf, MlsStateError> {
         let canon = canonical_group_id(group_id)?;
         Ok(self.device_dir.join(format!("{canon}.secrets.enc")))
+    }
+
+    /// Return `<mls-state-filename>.groups/<canonical_device_id>/<canonical_group_id>.announce.enc`.
+    pub fn group_announce_path(&self, group_id: &str) -> Result<PathBuf, MlsStateError> {
+        let canon = canonical_group_id(group_id)?;
+        Ok(self.device_dir.join(format!("{canon}.announce.enc")))
+    }
+
+    /// Read this device's announcement verdicts for one group (empty when none were recorded).
+    pub fn read_group_announcement_verdicts(
+        &self,
+        group_id: &str,
+    ) -> Result<GroupAnnouncementVerdictsFileV1, MlsStateError> {
+        let canon = canonical_group_id(group_id)?;
+        let empty = GroupAnnouncementVerdictsFileV1 {
+            schema_version: EXTERNAL_GROUP_STORE_SCHEMA_VERSION,
+            agent_id: self.agent_id.clone(),
+            device_id: self.device_id.clone(),
+            trusted_origin: self.trusted_origin.clone(),
+            group_id_typed: canon.clone(),
+            verdicts: BTreeMap::new(),
+        };
+        if !self.verify_existing_device_dir()? {
+            return Ok(empty);
+        }
+        let path = self.device_dir.join(format!("{canon}.announce.enc"));
+        let Some(raw) = read_bounded_secret_file(
+            &path,
+            MAX_GROUP_ANNOUNCE_FILE_BYTES,
+            "mls group announcements",
+        )?
+        else {
+            return Ok(empty);
+        };
+        let info = self.group_hkdf_info(&canon);
+        let subkey = self.derive_subkey(HKDF_SALT_GROUP_ANNOUNCE_V1, &info)?;
+        let aad = build_scoped_aad(AAD_PREFIX_GROUP_ANNOUNCE, &canon, &self.key_fp);
+        match open_binary_container::<GroupAnnouncementVerdictsFileV1>(
+            &raw,
+            MAGIC_GROUP_ANNOUNCE_V1,
+            &self.key_fp,
+            &subkey,
+            &aad,
+            &path,
+            "mls group announcements",
+        )? {
+            ContainerOpenOutcome::Ok(file)
+                if file.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
+                    && file.agent_id == self.agent_id
+                    && file.device_id == self.device_id
+                    && file.trusted_origin == self.trusted_origin
+                    && file.group_id_typed == canon =>
+            {
+                Ok(file)
+            }
+            ContainerOpenOutcome::Ok(_) => Err(MlsStateError::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "mls group announcements {} identity, group or schema mismatch",
+                    path.display()
+                ),
+            )),
+            // A verdict file sealed under another key belongs to an earlier local state: the
+            // quarantine pass moves it aside, and this device starts with no verdicts.
+            ContainerOpenOutcome::WrongKeyFingerprint => Ok(empty),
+        }
+    }
+
+    /// Atomically write this device's announcement verdicts for one group.
+    pub fn write_group_announcement_verdicts(
+        &self,
+        file: &GroupAnnouncementVerdictsFileV1,
+    ) -> Result<(), MlsStateError> {
+        let canon = canonical_group_id(&file.group_id_typed)?;
+        self.ensure_device_dirs()?;
+        let info = self.group_hkdf_info(&canon);
+        let subkey = self.derive_subkey(HKDF_SALT_GROUP_ANNOUNCE_V1, &info)?;
+        let aad = build_scoped_aad(AAD_PREFIX_GROUP_ANNOUNCE, &canon, &self.key_fp);
+        let sealed = seal_binary_container(
+            MAGIC_GROUP_ANNOUNCE_V1,
+            &self.key_fp,
+            &subkey,
+            &aad,
+            MAX_GROUP_ANNOUNCE_FILE_BYTES,
+            file,
+            "mls group announcements",
+            "",
+        )?;
+        let target = self.device_dir.join(format!("{canon}.announce.enc"));
+        atomic_write_secret_file(
+            &self.device_dir,
+            &target,
+            &format!("ann-{canon}"),
+            &sealed,
+            "mls group announcements",
+        )
     }
 
     /// Return `<mls-state-filename>.groups/<canonical_device_id>/<canonical_group_id>.pending.enc`.
@@ -1762,6 +1868,7 @@ impl MlsGroupStore {
         for grp in &forgetting_ids {
             if dir_exists {
                 for (path, label) in [
+                    (self.group_announce_path(grp)?, "mls group announcements"),
                     (self.group_reset_path(grp)?, "mls group reset"),
                     (self.group_pending_commit_path(grp)?, "mls pending commit"),
                     (self.group_secrets_path(grp)?, "mls group secrets"),

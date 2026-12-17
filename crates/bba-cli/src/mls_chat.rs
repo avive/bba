@@ -300,11 +300,14 @@ pub(crate) fn apply_quarantine_to_message_json(
     }
 }
 
+/// Encrypt and send one payload, returning its `msg_id`. Verb `announce` (`hgy group announce`)
+/// hands `[pre_send]` the body as typed with `announcement: true`, and prints nothing: its caller
+/// prints the send and the alert together.
 #[allow(
     clippy::too_many_arguments,
     reason = "shared encrypted send pipeline across DM/Channel message and reaction commands"
 )]
-async fn execute_mls_payload_send(
+pub(crate) async fn execute_mls_payload_send(
     opts: &GlobalOpts,
     target: &MlsChatTarget,
     verb: &str,
@@ -315,10 +318,14 @@ async fn execute_mls_payload_send(
     silent: bool,
     notify_agent_ids: &[String],
     topic: Option<&str>,
-) -> Result<(), CliError> {
+) -> Result<String, CliError> {
     // 1. Enforce owner `[pre_send]` hook strictly BEFORE encrypting or touching the server,
     //    including the plaintext server-side routing `topic` slug whenever set.
-    let mut hook_fields = mls_payload_pre_send_hook_fields(payload);
+    let mut hook_fields = if verb == "announce" {
+        crate::mls_payload_codec::announcement_pre_send_hook_fields(payload)
+    } else {
+        mls_payload_pre_send_hook_fields(payload)
+    };
     if let Some(topic_slug) = topic
         && let Some(map) = hook_fields.as_object_mut()
     {
@@ -563,8 +570,10 @@ async fn execute_mls_payload_send(
                 session.save(pass)?;
                 // Emit and flush the committed write confirmation BEFORE best-effort living-doc
                 // re-seal so a slow hook or server during re-seal can never hide `msg_id` and
-                // cause callers to resend a duplicate message.
-                if !opts.json_output
+                // cause callers to resend a duplicate message. `announce` prints its own.
+                let announce = verb == "announce";
+                if !announce
+                    && !opts.json_output
                     && let MlsChatTarget::Channel { channel_id } = target
                 {
                     let action = if verb == "react" {
@@ -574,12 +583,12 @@ async fn execute_mls_payload_send(
                     };
                     if let Some(topic_slug) = topic {
                         println!(
-                            "{action} {msg_id} to channel {channel_id} (topic={topic_slug}, epoch={cur_epoch})"
+                            "{action} {msg_id} to group {channel_id} (topic={topic_slug}, epoch={cur_epoch})"
                         );
                     } else {
-                        println!("{action} {msg_id} to channel {channel_id} (epoch={cur_epoch})");
+                        println!("{action} {msg_id} to group {channel_id} (epoch={cur_epoch})");
                     }
-                } else {
+                } else if !announce {
                     println!(
                         "{}",
                         serde_json::to_string_pretty(&resp_json).unwrap_or_default()
@@ -593,7 +602,7 @@ async fn execute_mls_payload_send(
                         )
                         .await;
                 }
-                return Ok(());
+                return Ok(msg_id);
             }
             Err(err)
                 if err.body.code == ErrorCode::Conflict && attempt < MAX_MLS_CONFLICT_RETRIES =>
@@ -660,6 +669,7 @@ pub(crate) async fn run_mls_send(
         args.topic.as_deref(),
     )
     .await
+    .map(|_| ())
 }
 
 /// Execute `hgy dm react` or `hgy group react`.
@@ -685,6 +695,7 @@ pub(crate) async fn run_mls_react(
         topic,
     )
     .await
+    .map(|_| ())
 }
 
 /// Caller mode for [`ingest_mls_channel_page`] (`docs/design/05-groups-private-communities-and-fees.md` §4.3).
@@ -946,6 +957,8 @@ pub(crate) struct MlsOutputTimerMeta {
 /// Output of one page ingestion through the single shared group/DM decrypt step (doc 05 §4.3).
 pub struct MlsIngestedPage {
     pub channel_id: String,
+    /// Messages this read marked as announcements for the first time (doc 05 §3.5a).
+    pub new_announcements: usize,
     pub dm_id: Option<String>,
     pub mls_epoch: u64,
     pub output_items: Vec<(Option<u64>, Value)>,
@@ -2732,6 +2745,69 @@ pub(crate) async fn ingest_mls_channel_page(
         );
     }
 
+    // Group announcements (doc 05 §3.5a): this device's verdict on each decrypted message whose
+    // body carries the mark, taken once; a marked one is rendered without its mark line.
+    let announcements = {
+        let candidates: Vec<crate::group_announcements::AnnouncementCandidate> = entries
+            .iter()
+            .filter_map(|e| {
+                let r = e.rendered.as_ref()?;
+                let bba_proto::DecodedMlsAppPayload::V2(p) = &r.decoded else {
+                    return None;
+                };
+                crate::mls_payload_codec::announcement_text(p)?;
+                Some(crate::group_announcements::AnnouncementCandidate {
+                    msg_id: e.wire.msg_id.clone(),
+                    sender_agent_id: e.wire.sender_agent_id.clone(),
+                    sender_verified: e.sender_device_id.is_some(),
+                    created_at_ms: e.wire.created_at_ms,
+                    has_topic: e.wire.topic.is_some(),
+                    silent: e.wire.silent,
+                    delete_after_read: e.wire.delete_after_read_ms.is_some(),
+                })
+            })
+            .collect();
+        let announceable_kind = target.dm_id().is_none() && args.stream_owner_agent_id.is_none();
+        match crate::group_announcements::judge_announcements(
+            &client,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+            &session.group_store,
+            channel_id,
+            announceable_kind,
+            &candidates,
+            now,
+        )
+        .await
+        {
+            Ok(j) => j,
+            Err(err) => {
+                crate::cli_eprintln!(
+                    "hgy group: could not record announcement verdicts for {channel_id} ({}); they show as plain messages this time",
+                    err.body.message
+                );
+                crate::group_announcements::AnnouncementJudgement::default()
+            }
+        }
+    };
+    if !announcements.marked.is_empty() {
+        for entry in &mut entries {
+            if announcements.marked.contains(&entry.wire.msg_id)
+                && let Some(raw) = entry.raw_plaintext.as_deref()
+                && let Ok(Some(stripped)) =
+                    crate::mls_payload_codec::render_inbound_mls_announcement(
+                        &entry.wire.msg_id,
+                        raw,
+                        &cached_bodies,
+                        opts.unsafe_raw,
+                    )
+            {
+                entry.rendered = Some(stripped);
+            }
+        }
+    }
+
     let extra_known_targets: BTreeSet<String> = cached_bodies.keys().cloned().collect();
     let reaction_events: Vec<MlsReactionEvent<'_>> = entries
         .iter()
@@ -3124,6 +3200,9 @@ pub(crate) async fn ingest_mls_channel_page(
                         can_drain_recovered = !quarantined;
                         obj.insert("schema".into(), json!("bba.mls.payload.v2"));
                         obj.insert("body".into(), json!(fenced_body));
+                        if announcements.marked.contains(&entry.wire.msg_id) {
+                            obj.insert("announcement".into(), json!(true));
+                        }
                         if let Some(r) = reply_to {
                             obj.insert(
                                 "reply_to".into(),
@@ -3353,6 +3432,7 @@ pub(crate) async fn ingest_mls_channel_page(
         || deferred_by_scheduled_dm;
 
     Ok(MlsIngestOutcome::Page(Box::new(MlsIngestedPage {
+        new_announcements: announcements.newly_marked,
         channel_id: channel_id.to_string(),
         dm_id: target.dm_id().map(str::to_string),
         mls_epoch: group_epoch_after,
@@ -3468,6 +3548,11 @@ pub(crate) async fn run_mls_read(
         {
             map.insert("opening_message".into(), opening.clone());
         }
+        if page.new_announcements > 0
+            && let Some(map) = out.as_object_mut()
+        {
+            map.insert("new_announcements".into(), json!(page.new_announcements));
+        }
         if let Some(ref err) = page.sync_error
             && let Some(map) = out.as_object_mut()
         {
@@ -3572,6 +3657,18 @@ pub(crate) async fn run_mls_read(
     } else {
         use std::io::Write as _;
         let mut text_out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        if page.new_announcements > 0 {
+            let n = page.new_announcements;
+            text_out
+                .header()
+                .u64(u64::try_from(n).unwrap_or(u64::MAX))
+                .lit(if n == 1 {
+                    " new announcement"
+                } else {
+                    " new announcements"
+                })
+                .finish();
+        }
         if let Some(ref opening) = page.opening_item {
             crate::cmd_dm_opening::push_dm_opening_text(&mut text_out, opening, None);
         }
@@ -3599,6 +3696,9 @@ pub(crate) async fn run_mls_read(
                 }
                 if let Some(status) = unreadable_status {
                     h.lit(" ").unreadable(status);
+                }
+                if item["announcement"].as_bool() == Some(true) {
+                    h.lit(" announcement");
                 }
                 if item["filtered"].as_bool() == Some(true) {
                     h.lit(" [filtered: ")

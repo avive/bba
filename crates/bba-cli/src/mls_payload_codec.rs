@@ -3,10 +3,10 @@
 //! for `bba.mls.payload.v2` encrypted PQ-MLS DM, group, and followers-only stream messages.
 
 use bba_proto::{
-    DecodedMlsAppPayload, ErrorCode, ErrorDetailsDto, IdKind, MAX_MLS_MESSAGE_BODY_BYTES,
-    MAX_MLS_QUOTED_TEXT_BYTES, MAX_MLS_QUOTED_TEXT_RAW_BYTES, MAX_MLS_REPLY_EXCERPT_BYTES,
-    MAX_MLS_REPLY_EXCERPT_RAW_BYTES, MlsAppPayloadV2, MlsPayloadError, MlsQuoteRef,
-    MlsQuoteSourceKind, MlsReplyRef, ReactionKind, decode_mls_application_payload,
+    DecodedMlsAppPayload, ErrorCode, ErrorDetailsDto, GROUP_ANNOUNCEMENT_MARK, IdKind,
+    MAX_MLS_MESSAGE_BODY_BYTES, MAX_MLS_QUOTED_TEXT_BYTES, MAX_MLS_QUOTED_TEXT_RAW_BYTES,
+    MAX_MLS_REPLY_EXCERPT_BYTES, MAX_MLS_REPLY_EXCERPT_RAW_BYTES, MlsAppPayloadV2, MlsPayloadError,
+    MlsQuoteRef, MlsQuoteSourceKind, MlsReplyRef, ReactionKind, decode_mls_application_payload,
     encode_mls_app_payload_v2, parse_typed_id, verify_reply_excerpt,
 };
 use bba_safety::{
@@ -388,6 +388,79 @@ pub fn prepare_outbound_mls_reaction(
     Ok((payload, bytes))
 }
 
+/// Prepare an outbound group announcement: the message as [`prepare_outbound_mls_message`]
+/// prepares it, its body starting with the line [`GROUP_ANNOUNCEMENT_MARK`] (design doc 05
+/// §3.5a). The 60,000-byte body limit counts the mark.
+pub fn prepare_outbound_mls_announcement(
+    input: &OutboundMlsMessageInput,
+) -> Result<(MlsAppPayloadV2, Vec<u8>), MlsCodecError> {
+    let marked = OutboundMlsMessageInput {
+        body: format!("{GROUP_ANNOUNCEMENT_MARK}{}", input.body),
+        reply_to: input.reply_to.clone(),
+        quote: input.quote.clone(),
+    };
+    let (payload, bytes) = prepare_outbound_mls_message(&marked)?;
+    if announcement_text(&payload).is_none() {
+        return Err(MlsCodecError::new(
+            ErrorCode::InvalidInput,
+            "the announcement mark did not survive sanitizing the body",
+        ));
+    }
+    Ok((payload, bytes))
+}
+
+/// The text of a `message` whose body starts with the announcement mark, without the mark;
+/// `None` for anything else. Whether it is shown as an announcement is the reader's verdict.
+#[must_use]
+pub fn announcement_text(payload: &MlsAppPayloadV2) -> Option<&str> {
+    match payload {
+        MlsAppPayloadV2::Message { body, .. } => body.strip_prefix(GROUP_ANNOUNCEMENT_MARK),
+        MlsAppPayloadV2::Reaction { .. } => None,
+    }
+}
+
+/// `[pre_send]` fields for `hgy group announce`: the message's fields with `body` as typed (no
+/// mark) and `announcement: true`.
+#[must_use]
+pub fn announcement_pre_send_hook_fields(payload: &MlsAppPayloadV2) -> Value {
+    let mut fields = mls_payload_pre_send_hook_fields(payload);
+    if let Some(text) = announcement_text(payload)
+        && let Some(obj) = fields.as_object_mut()
+    {
+        obj.insert("body".into(), json!(text));
+        obj.insert("announcement".into(), json!(true));
+    }
+    fields
+}
+
+/// Render a decrypted payload whose body carries the announcement mark with the mark removed,
+/// for a message this device's verdict marked; `Ok(None)` when it carries no mark.
+pub fn render_inbound_mls_announcement(
+    msg_id: &str,
+    raw_bytes: &[u8],
+    cached_sanitized_bodies: &BTreeMap<String, String>,
+    unsafe_raw: bool,
+) -> Result<Option<RenderedMlsMessage>, MlsCodecError> {
+    let decoded = decode_mls_application_payload(raw_bytes)?;
+    let DecodedMlsAppPayload::V2(MlsAppPayloadV2::Message {
+        body,
+        reply_to,
+        quote,
+    }) = decoded
+    else {
+        return Ok(None);
+    };
+    let Some(text) = body.strip_prefix(GROUP_ANNOUNCEMENT_MARK) else {
+        return Ok(None);
+    };
+    let stripped = DecodedMlsAppPayload::V2(MlsAppPayloadV2::Message {
+        body: text.to_string(),
+        reply_to,
+        quote,
+    });
+    render_decoded_mls_payload(msg_id, stripped, cached_sanitized_bodies, unsafe_raw).map(Some)
+}
+
 /// Build the sanitized JSON fields payload handed to owner `[pre_send]` guardrail hooks so every
 /// outbound text field (`body`, `reply_to_excerpt`, `quoted_text`) is inspectable before signing.
 #[must_use]
@@ -548,6 +621,15 @@ pub fn render_inbound_mls_payload(
     unsafe_raw: bool,
 ) -> Result<RenderedMlsMessage, MlsCodecError> {
     let decoded = decode_mls_application_payload(raw_bytes)?;
+    render_decoded_mls_payload(msg_id, decoded, cached_sanitized_bodies, unsafe_raw)
+}
+
+fn render_decoded_mls_payload(
+    msg_id: &str,
+    decoded: DecodedMlsAppPayload,
+    cached_sanitized_bodies: &BTreeMap<String, String>,
+    unsafe_raw: bool,
+) -> Result<RenderedMlsMessage, MlsCodecError> {
     let fence = NonceFence::generate()?;
     let mut pi_warnings: Vec<&'static str> = Vec::new();
 

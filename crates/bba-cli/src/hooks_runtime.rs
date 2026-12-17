@@ -1883,6 +1883,7 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
             Some("on_account_deletion_quarantined")
         }
         "on_group_key_lost" | "group_key_lost" => Some("on_group_key_lost"),
+        "on_group_announcement" | "group_announcement" => Some("on_group_announcement"),
         "on_pay_notice" | "pay_notice" => Some("on_pay_notice"),
         "on_pay_received" | "pay_received" => Some("on_pay_received"),
         "on_community_welcome" | "community_welcome" => Some("on_community_welcome"),

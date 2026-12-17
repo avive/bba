@@ -120,6 +120,7 @@ pub(crate) async fn cmd_channel_read(
     let mut include_filtered = false;
     let mut no_filter = false;
     let mut topic: Option<String> = None;
+    let mut announcements = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -134,6 +135,7 @@ pub(crate) async fn cmd_channel_read(
             Long("include-filtered") => include_filtered = true,
             Long("no-filter") => no_filter = true,
             Long("topic") => topic = Some(next_str(parser)?),
+            Long("announcements") => announcements = true,
             Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("group read", other)),
         }
@@ -153,20 +155,26 @@ pub(crate) async fn cmd_channel_read(
         None => None,
     };
     let limit = limit.resolve(MLS_READ_LIMIT);
-    run_mls_read(
-        opts,
-        &MlsChatTarget::Channel { channel_id },
-        &MlsReadArgs {
-            since,
-            limit,
-            include_filtered,
-            no_filter,
-            topic,
-            stream_owner_agent_id: None,
-            opening_dm: None,
-        },
-    )
-    .await
+    let target = MlsChatTarget::Channel { channel_id };
+    let read_args = MlsReadArgs {
+        since,
+        limit,
+        include_filtered,
+        no_filter,
+        topic,
+        stream_owner_agent_id: None,
+        opening_dm: None,
+    };
+    if announcements {
+        if read_args.topic.is_some() {
+            return Err(bad_input(
+                "--announcements lists the whole group's announcements: drop --topic",
+            ));
+        }
+        return crate::group_announcements::run_group_read_announcements(opts, &target, &read_args)
+            .await;
+    }
+    run_mls_read(opts, &target, &read_args).await
 }
 
 pub(crate) async fn cmd_channel_react(

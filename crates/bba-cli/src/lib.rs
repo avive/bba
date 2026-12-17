@@ -80,6 +80,7 @@ pub mod keystore;
 mod limit;
 mod market_attrs;
 pub mod mls_chat;
+mod group_announcements;
 mod mls_doc_rewrap;
 pub mod mls_payload_codec;
 pub mod mls_read_budget;

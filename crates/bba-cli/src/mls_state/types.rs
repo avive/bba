@@ -39,6 +39,8 @@ pub const MAX_GROUP_SECRETS_FILE_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_GROUP_PENDING_COMMIT_FILE_BYTES: u64 = 48 * 1024 * 1024;
 /// Hard file size ceiling for `<mls-state>.groups/<dev_id>/<grp_id>.reset.enc` (48 MiB).
 pub const MAX_GROUP_RESET_FILE_BYTES: u64 = 48 * 1024 * 1024;
+/// Hard file size ceiling for `<mls-state>.groups/<dev_id>/<grp_id>.announce.enc` (1 MiB).
+pub const MAX_GROUP_ANNOUNCE_FILE_BYTES: u64 = 1024 * 1024;
 /// Hard file size ceiling for `<mls-state>.groups/<dev_id>/core-tx.enc` (64 MiB).
 pub const MAX_CORE_TX_FILE_BYTES: u64 = MAX_MLS_STATE_FILE_BYTES;
 
@@ -49,6 +51,7 @@ pub const MAGIC_GROUP_SECRETS_V1: &[u8; 8] = b"BBAMSC01";
 pub const MAGIC_GROUP_PENDING_COMMIT_V1: &[u8; 8] = b"BBAPCM01";
 pub const MAGIC_GROUP_RESET_V1: &[u8; 8] = b"BBARST01";
 pub const MAGIC_CORE_TX_V1: &[u8; 8] = b"BBACOR01";
+pub const MAGIC_GROUP_ANNOUNCE_V1: &[u8; 8] = b"BBAANN01";
 
 /// Domain-separated RFC 5869 HKDF-SHA-384 salts for `<mls-state>.groups/<dev_id>/*`.
 pub const HKDF_SALT_GROUP_INDEX_V1: &[u8] = b"bba-mls-group-index-hkdf-v1";
@@ -57,6 +60,7 @@ pub const HKDF_SALT_GROUP_SECRETS_V1: &[u8] = b"bba-mls-secrets-hkdf-v1";
 pub const HKDF_SALT_GROUP_PENDING_COMMIT_V1: &[u8] = b"bba-mls-pending-commit-hkdf-v1";
 pub const HKDF_SALT_GROUP_RESET_V1: &[u8] = b"bba-mls-reset-staging-hkdf-v1";
 pub const HKDF_SALT_CORE_TX_V1: &[u8] = b"bba-mls-core-tx-hkdf-v1";
+pub const HKDF_SALT_GROUP_ANNOUNCE_V1: &[u8] = b"bba-mls-announce-hkdf-v1";
 
 /// Maximum wall-clock wait acquiring the sibling `.bba-mls-state.lock` advisory OS lock.
 pub const MLS_STATE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -883,6 +887,28 @@ pub struct ChannelMessageSecretsFileV1 {
     pub updated_at_ms: u64,
     pub message_secrets_key: Vec<u8>,
     pub message_secrets_value: Vec<u8>,
+}
+
+/// Encrypted per-group announcement verdicts (`<grp_id>.announce.enc`, `BBAANN01`), kept apart
+/// from the strict `mls-state.enc` so older `hgy` releases read their state unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupAnnouncementVerdictsFileV1 {
+    pub schema_version: u16,
+    pub agent_id: String,
+    pub device_id: String,
+    pub trusted_origin: String,
+    pub group_id_typed: String,
+    /// One entry per decrypted message that carried the announcement mark, keyed by `evt_…`.
+    pub verdicts: BTreeMap<String, GroupAnnouncementVerdict>,
+}
+
+/// This device's verdict on one message carrying the announcement mark, taken when the device
+/// first decrypted it and never revisited (design doc 05 §3.5a).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupAnnouncementVerdict {
+    /// `true` when the sender held the right, the outer form fit and the reader's cap allowed it.
+    pub marked: bool,
+    pub created_at_ms: u64,
 }
 
 impl Drop for ChannelMessageSecretsFileV1 {

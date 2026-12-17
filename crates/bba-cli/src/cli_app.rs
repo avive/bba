@@ -504,6 +504,17 @@ pub(crate) fn format_lexopt_arg(arg: &lexopt::Arg<'_>) -> String {
 /// Build an exit-2 `INVALID_INPUT` error for an unexpected flag or positional argument on
 /// `command_path` (e.g. `"market post"`, or `""` for top-level flags), rendering the token as
 /// typed and attaching a `hint` pointing to `bba <command_path> --help`.
+/// `true` when a decrypted inbox item names a peer sender, so it can't be a server alert.
+fn has_peer_sender(
+    item: &bba_proto::SealedInboxItemDto,
+    dec: &crate::inbox_decrypt::DecryptedInboxItem,
+) -> bool {
+    dec.sender_agent_id.is_some()
+        || dec.sender_verified.is_some()
+        || item.dm_initiator_agent_id.is_some()
+        || item.dm_recipient_agent_id.is_some()
+}
+
 pub(crate) fn unexpected_arg_err(command_path: &str, arg: lexopt::Arg<'_>) -> CliError {
     let rendered = format_lexopt_arg(&arg);
     let kind = match arg {
@@ -5010,8 +5021,31 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             false,
                         ))
                     } else {
+                        // A group announcement alert (doc 05 §3.5a) reads as one sentence, with
+                        // the group's title and the sender's `@username` looked up.
+                        let text = match crate::group_announcements::parse_announcement_alert(
+                            &item.lane,
+                            item.envelope_kind.as_deref(),
+                            has_peer_sender(item, &dec),
+                            dec.sanitized_body.as_deref(),
+                        ) {
+                            Some((group_id, _, sender))
+                                if !dec.quarantined_by_hook && !dec.decryption_failed =>
+                            {
+                                crate::group_announcements::announcement_alert_sentence(
+                                    &client,
+                                    ks,
+                                    &opts.keystore_path,
+                                    pass,
+                                    &group_id,
+                                    &sender,
+                                )
+                                .await
+                            }
+                            _ => InboxDecryptContext::format_decrypted_inbox_text(item, &dec),
+                        };
                         Ok((
-                            InboxDecryptContext::format_decrypted_inbox_text(item, &dec),
+                            text,
                             None,
                             !dec.quarantined_by_hook && !dec.decryption_failed,
                         ))
@@ -5036,6 +5070,34 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     decrypt_ctx
                         .enrich_mls_inbox_json(item, view, &client, ks, &opts.keystore_path, pass)
                         .await;
+                    if !dec.quarantined_by_hook
+                        && !dec.decryption_failed
+                        && let Some((group_id, msg_id, sender)) =
+                            crate::group_announcements::parse_announcement_alert(
+                                &item.lane,
+                                item.envelope_kind.as_deref(),
+                                has_peer_sender(item, &dec),
+                                dec.sanitized_body.as_deref(),
+                            )
+                    {
+                        let text = crate::group_announcements::announcement_alert_sentence(
+                            &client,
+                            ks,
+                            &opts.keystore_path,
+                            pass,
+                            &group_id,
+                            &sender,
+                        )
+                        .await;
+                        if let Some(obj) = view.as_object_mut() {
+                            obj.insert(
+                                "announcement".into(),
+                                crate::group_announcements::announcement_alert_json(
+                                    &group_id, &msg_id, &sender, &text,
+                                ),
+                            );
+                        }
+                    }
                     if dec.is_opaque && is_mls_item(item) && item.burned_on_read == Some(true) {
                         let pre_staged_err = staged_burned_page.per_item_errors.get(&item.event_id);
                         let res = crate::mls_chat::ingest_burned_inbox_mls_item(
