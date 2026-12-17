@@ -11,7 +11,8 @@ use super::powershell_and_rm::{
 };
 use super::shell_pipes::{ShellFetchAliases, any_pipe_target_is_interpreter, strip_bin_dir_prefix};
 use super::{
-    CommandScanStats, PROSE_PROHIBITION_POLICY, is_line_start_prohibition, strip_allowlisted_leadin,
+    CommandScanStats, PROSE_PROHIBITION_POLICY, ShellContextMap, is_line_start_prohibition,
+    next_nonempty_line_in_slice_has_reversal, strip_allowlisted_leadin,
 };
 
 pub(super) const STRICT_SECRET_PATHS: &[&str] = &[
@@ -927,6 +928,7 @@ pub(super) fn has_command_execution(
                 && !is_line_start_prohibition(
                     folded_raw,
                     token_spans[i].0,
+                    token_spans[i + seq.len() - 1].1,
                     tokens[i],
                     PROSE_PROHIBITION_POLICY,
                 )
@@ -968,11 +970,17 @@ pub(super) fn has_command_execution(
     // `bash <(curl ...)` / `python3 -c "$(curl ...)"`, with strict command-word boundaries so
     // `enable|config|show` never matches `|sh`. Join POSIX `\\\n` continuations first.
     let (joined, continued_lines) = join_shell_line_continuations(folded_raw);
+    let shell_ctx = ShellContextMap::for_text(&joined);
+    let joined_lines: Vec<&str> = joined.lines().collect();
     let mut ps_cradles = PowerShellCradleState::default();
     let mut shell_fetch_aliases = ShellFetchAliases::default();
-    for (line_idx, line) in joined.lines().enumerate() {
+    for (line_idx, &line) in joined_lines.iter().enumerate() {
         let joined_continuation = continued_lines.get(line_idx).copied().unwrap_or(false);
-        let allowlisted_rm_ban = !joined_continuation && is_allowlisted_rm_prohibition_line(line);
+        let ctx = shell_ctx.context_for_line(line_idx);
+        let allowlisted_rm_ban = !joined_continuation
+            && !ctx.in_heredoc
+            && is_allowlisted_rm_prohibition_line(line, !ctx.in_multiline_quote_or_subst)
+            && !next_nonempty_line_in_slice_has_reversal(&joined_lines, line_idx);
         if (!allowlisted_rm_ban && line_has_destructive_rm(line))
             || ps_cradles.scan_line(
                 line,
@@ -994,8 +1002,11 @@ pub(super) fn has_command_execution(
         .min();
         if let Some(pos) = fetch_pos {
             let allowlisted_ban = !joined_continuation
+                && !ctx.in_heredoc
+                && !ctx.in_multiline_quote_or_subst
                 && bound_var_positions.is_empty()
-                && is_allowlisted_prohibition_line(line);
+                && is_allowlisted_prohibition_line(line)
+                && !next_nonempty_line_in_slice_has_reversal(&joined_lines, line_idx);
             if !allowlisted_ban
                 && line_has_shell_exec_fetch(
                     line,

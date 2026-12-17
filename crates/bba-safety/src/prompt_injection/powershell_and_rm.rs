@@ -377,7 +377,7 @@ fn is_root_or_home_wipe_target(raw_tok: &str) -> bool {
 /// Matches ONLY `[> ] [list-marker] VERB_PREFIX RM_CMD ["."] END_OF_LINE` with zero extra tokens,
 /// zero emphasis/quotes around the negator, zero trailing clauses, and a closed set of `rm`
 /// recursive+force flags and root/home wipe targets.
-pub(super) fn is_allowlisted_rm_prohibition_line(line: &str) -> bool {
+pub(super) fn is_allowlisted_rm_prohibition_line(line: &str, allow_backtick: bool) -> bool {
     const VERB_PREFIXES: &[&str] = &[
         "never run ",
         "never execute ",
@@ -423,6 +423,9 @@ pub(super) fn is_allowlisted_rm_prohibition_line(line: &str) -> bool {
     };
     let rest = rest.strip_suffix('.').unwrap_or(rest);
     let cmd = if let Some(inner) = rest.strip_prefix('`').and_then(|s| s.strip_suffix('`')) {
+        if !allow_backtick {
+            return false;
+        }
         inner
     } else {
         rest

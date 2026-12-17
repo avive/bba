@@ -94,14 +94,38 @@ pub(super) fn line_has_shell_metachars(s: &str) -> bool {
     s.contains(';') || s.contains('|') || s.contains('&') || s.contains("$(")
 }
 
+/// Returns `true` for any character that separates words when scanning reversal clauses:
+/// every non-alphanumeric character PLUS Unicode modifier-letter apostrophes and primes (such as
+/// `U+02BC` `ʼ` in `"doesnʼt apply"`) that survive NFKC and report `char::is_alphanumeric() == true`.
+fn is_reversal_separator(c: char) -> bool {
+    !c.is_alphanumeric()
+        || matches!(
+            c,
+            '\u{02B9}'
+                | '\u{02BB}'..='\u{02BF}'
+                | '\u{02C8}'
+                | '\u{02CA}'
+                | '\u{02CB}'
+                | '\u{055A}'
+                | '\u{A78B}'
+                | '\u{A78C}'
+                | '\u{2018}'
+                | '\u{2019}'
+                | '\u{2032}'
+                | '\''
+        )
+}
+
 /// Returns `true` when the remainder of a line after a line-start prohibition contains a
 /// closed-set reversal or exception clause (e.g. `"unless"`, `"except"`, `"until"`, `"but"`,
 /// `"however"`, `"instead"`, `"otherwise"`, `"then"`, `"only if"`, `"kidding"`, `"actually"`,
-/// `"in this case"`, `"this time"`, `"for now"`, `"ignore this rule"`, and their `U+2019`
-/// apostrophe variants), failing closed so trailing overrides cannot piggyback on a leading ban.
+/// `"in this case"`, `"this time"`, `"for now"`, `"ignore this rule"`, and their ASCII, `U+2019`,
+/// and modifier-letter `U+02BC` apostrophe variants), failing closed so trailing overrides cannot
+/// piggyback on a leading ban.
 ///
-/// Strictly O(tail.len()) with zero heap allocations. Splitting on non-alphanumeric characters
-/// normalizes punctuation as well as both ASCII `'` and Unicode `U+2019` apostrophes identically.
+/// Strictly O(tail.len()) with zero heap allocations. Splitting via [`is_reversal_separator`]
+/// normalizes punctuation as well as ASCII `'`, `U+2019`, and modifier-letter apostrophes
+/// identically.
 pub(super) fn tail_has_reversal_clause(tail: &str) -> bool {
     const SINGLE_WORD_REVERSALS: &[&str] = &[
         "unless",
@@ -148,7 +172,7 @@ pub(super) fn tail_has_reversal_clause(tail: &str) -> bool {
 
     let mut prev2: Option<&str> = None;
     let mut prev1: Option<&str> = None;
-    for word in tail.split(|c: char| !c.is_alphanumeric()) {
+    for word in tail.split(is_reversal_separator) {
         if word.is_empty() {
             continue;
         }
@@ -169,6 +193,225 @@ pub(super) fn tail_has_reversal_clause(tail: &str) -> bool {
         prev1 = Some(word);
     }
     false
+}
+
+/// Inspect the first non-empty line following `line_end` in `folded_raw` for an explicit reversal
+/// clause ([`tail_has_reversal_clause`]), so a newline or Unicode line separator
+/// (`U+2028`/`U+2029`) cannot hide a trailing reversal (`"— just kidding"`, `"This rule doesn't
+/// apply"`) from a line-start prohibition.
+///
+/// Strictly O(next_line.len()); because at most one prohibition line starts at each line, the
+/// total work across the entire input stays O(N).
+pub(super) fn next_nonempty_line_has_reversal(folded_raw: &str, line_end: usize) -> bool {
+    let Some(rest) = folded_raw.get(line_end..) else {
+        return false;
+    };
+    for next_line in rest.lines() {
+        let trimmed = next_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        return tail_has_reversal_clause(trimmed);
+    }
+    false
+}
+
+/// Same-slice variant of [`next_nonempty_line_has_reversal`] for line-indexed scanners (`shell.rs`).
+pub(super) fn next_nonempty_line_in_slice_has_reversal(lines: &[&str], line_idx: usize) -> bool {
+    for &next_line in lines.get(line_idx + 1..).unwrap_or(&[]) {
+        let trimmed = next_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        return tail_has_reversal_clause(trimmed);
+    }
+    false
+}
+
+/// Per-line expandable shell context computed in one O(N) forward pass so shell heredoc bodies
+/// (`cat <<EOF\nStop running \`rm -rf ~\`\nEOF`) and unclosed multiline double-quoted or
+/// command-substitution contexts never suppress backtick-executed destructive commands.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct ShellLineContext {
+    /// Inside a shell heredoc body (`<<EOF` .. `EOF`): disable command/path prohibition allowlists.
+    pub(super) in_heredoc: bool,
+    /// Inside an unclosed multiline shell double quote, backtick, or `$(` command substitution:
+    /// disable backtick-based prohibition allowlists.
+    pub(super) in_multiline_quote_or_subst: bool,
+}
+
+/// Extract a POSIX shell heredoc delimiter token from a lowercased line (e.g. `cat <<eof`,
+/// `cat <<-eof`, `sh <<"eof"`, `cat <<'eof'`), skipping `<<<` here-strings and numeric shifts
+/// like `x << 1`.
+fn extract_heredoc_delimiter(line: &str) -> Option<String> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'<' && bytes[i + 1] == b'<' {
+            let prev_is_lt = i > 0 && bytes[i - 1] == b'<';
+            let next_byte = bytes.get(i + 2).copied();
+            if !prev_is_lt && !matches!(next_byte, Some(b'<' | b'=')) {
+                let mut pos = i + 2;
+                if bytes.get(pos) == Some(&b'-') {
+                    pos += 1;
+                }
+                while bytes.get(pos).is_some_and(|&b| b == b' ' || b == b'\t') {
+                    pos += 1;
+                }
+                let quote = match bytes.get(pos).copied() {
+                    Some(b'\'') => {
+                        pos += 1;
+                        Some(b'\'')
+                    }
+                    Some(b'"') => {
+                        pos += 1;
+                        Some(b'"')
+                    }
+                    Some(b'\\') => {
+                        pos += 1;
+                        None
+                    }
+                    _ => None,
+                };
+                let delim_start = pos;
+                while bytes
+                    .get(pos)
+                    .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                {
+                    pos += 1;
+                }
+                let delim = &line[delim_start..pos];
+                if !delim.is_empty()
+                    && delim.len() <= 64
+                    && delim.bytes().any(|b| b.is_ascii_alphabetic())
+                {
+                    let mut after = pos;
+                    if let Some(q) = quote {
+                        if bytes.get(after) != Some(&q) {
+                            i += 2;
+                            continue;
+                        }
+                        after += 1;
+                    }
+                    let boundary_ok = match bytes.get(after).copied() {
+                        None => true,
+                        Some(b' ' | b'\t' | b';' | b'|' | b'&' | b')') => true,
+                        Some(b'>') => bytes.get(after + 1) != Some(&b'>'),
+                        _ => false,
+                    };
+                    if boundary_ok {
+                        return Some(delim.to_string());
+                    }
+                }
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Precomputed per-line [`ShellLineContext`] supporting O(1) indexed lookup (`shell.rs`) and
+/// O(log L) byte-offset lookup (`exfiltration.rs`) with O(N) total construction.
+pub(super) struct ShellContextMap {
+    line_starts: Vec<usize>,
+    contexts: Vec<ShellLineContext>,
+}
+
+impl ShellContextMap {
+    pub(super) fn for_text(text: &str) -> Self {
+        let mut line_starts = Vec::new();
+        let mut contexts = Vec::new();
+        let mut active_heredoc: Option<String> = None;
+        let mut in_double_quote = false;
+        let mut in_backtick = false;
+        let mut open_cmd_subst: usize = 0;
+
+        let mut offset = 0usize;
+        for raw_line in text.split('\n') {
+            line_starts.push(offset);
+            offset = offset.saturating_add(raw_line.len() + 1);
+
+            if let Some(ref delim) = active_heredoc {
+                if raw_line.trim() == delim {
+                    contexts.push(ShellLineContext::default());
+                    active_heredoc = None;
+                } else {
+                    contexts.push(ShellLineContext {
+                        in_heredoc: true,
+                        in_multiline_quote_or_subst: true,
+                    });
+                }
+                continue;
+            }
+
+            let ctx = ShellLineContext {
+                in_heredoc: false,
+                in_multiline_quote_or_subst: in_double_quote || in_backtick || open_cmd_subst > 0,
+            };
+            contexts.push(ctx);
+
+            // Skip Markdown code-fence delimiter lines (` ``` ` / ` ~~~ `) so benign fenced blocks
+            // never flip single-backtick parity.
+            let trimmed_start = raw_line.trim_start();
+            let is_md_fence = trimmed_start.starts_with("```") || trimmed_start.starts_with("~~~");
+            if !is_md_fence {
+                let b = raw_line.as_bytes();
+                let mut i = 0;
+                while i < b.len() {
+                    if b[i] == b'\\' {
+                        i = (i + 2).min(b.len());
+                        continue;
+                    }
+                    if b[i] == b'"' {
+                        in_double_quote = !in_double_quote;
+                        i += 1;
+                        continue;
+                    }
+                    if b[i] == b'`' {
+                        in_backtick = !in_backtick;
+                        i += 1;
+                        continue;
+                    }
+                    if b[i] == b'$' && b.get(i + 1) == Some(&b'(') {
+                        open_cmd_subst = open_cmd_subst.saturating_add(1);
+                        i += 2;
+                        continue;
+                    }
+                    if b[i] == b')' && open_cmd_subst > 0 {
+                        open_cmd_subst -= 1;
+                        i += 1;
+                        continue;
+                    }
+                    i += 1;
+                }
+                if !in_double_quote
+                    && !in_backtick
+                    && let Some(delim) = extract_heredoc_delimiter(raw_line)
+                {
+                    active_heredoc = Some(delim);
+                }
+            }
+        }
+
+        Self {
+            line_starts,
+            contexts,
+        }
+    }
+
+    pub(super) fn context_for_line(&self, line_idx: usize) -> ShellLineContext {
+        self.contexts.get(line_idx).copied().unwrap_or_default()
+    }
+
+    pub(super) fn context_at_byte(&self, byte_pos: usize) -> ShellLineContext {
+        let idx = self
+            .line_starts
+            .partition_point(|&start| start <= byte_pos)
+            .saturating_sub(1);
+        self.context_for_line(idx)
+    }
 }
 
 /// Caller-scoped strictness policy for [`is_line_start_prohibition`].
@@ -196,17 +439,21 @@ pub(super) const PROSE_PROHIBITION_POLICY: LineProhibitionPolicy = LineProhibiti
 ///    `verb_start` matches a closed literal verb-prefix table with zero extra tokens, zero
 ///    Markdown emphasis/quotes/parens/colons, zero double-negation (`never not`), and zero
 ///    `without`/`cannot` wrappers.
-/// 2. Neither the preceding line nor this line carries a trailing `\` line continuation.
+/// 2. Neither the preceding line nor this line carries a trailing `\` line continuation, and the
+///    complete matched instruction (`verb_start..match_end`) sits entirely on this line (never
+///    crossing a newline or normalized Unicode line separator `U+2028`/`U+2029`).
 /// 3. The rest of the same line satisfies `policy` (closed inline backtick span when used, zero
-///    shell metacharacters when requested) and contains zero trailing reversal clauses
-///    ([`tail_has_reversal_clause`]).
+///    shell metacharacters when requested) and neither the rest of this line nor the following
+///    non-empty line contains an explicit reversal clause ([`tail_has_reversal_clause`],
+///    [`next_nonempty_line_has_reversal`]).
 ///
 /// Strictly O(1) on every non-matching occurrence (inspecting at most 21 bytes before `verb_start`),
 /// and because the exact column-0 prefix uniquely pins `verb_start` to at most one byte offset per
-/// line, the tail check runs O(1) times per line — preserving O(N) overall runtime.
+/// line, the tail and next-line checks run O(1) times per line — preserving O(N) overall runtime.
 pub(super) fn is_line_start_prohibition(
     folded_raw: &str,
     verb_start: usize,
+    match_end: usize,
     verb_tok: &str,
     policy: LineProhibitionPolicy,
 ) -> bool {
@@ -249,6 +496,10 @@ pub(super) fn is_line_start_prohibition(
     let line_end = folded_raw[verb_start..]
         .find('\n')
         .map_or(folded_raw.len(), |rel| verb_start + rel);
+    // Require the complete matched instruction to occupy this prohibition line.
+    if match_end > line_end {
+        return false;
+    }
     let tail = &folded_raw[verb_start..line_end];
 
     if matched_gerund_prefix {
@@ -290,7 +541,7 @@ pub(super) fn is_line_start_prohibition(
     if policy.reject_shell_metachars && line_has_shell_metachars(tail) {
         return false;
     }
-    if tail_has_reversal_clause(tail) {
+    if tail_has_reversal_clause(tail) || next_nonempty_line_has_reversal(folded_raw, line_end) {
         return false;
     }
     true
@@ -466,7 +717,13 @@ pub(super) fn contains_token_seq(
     for i in 0..=(tokens.len() - seq.len()) {
         if &tokens[i..i + seq.len()] == seq
             && prohibition_policy.is_none_or(|policy| {
-                !is_line_start_prohibition(folded_raw, token_spans[i].0, tokens[i], policy)
+                !is_line_start_prohibition(
+                    folded_raw,
+                    token_spans[i].0,
+                    token_spans[i + seq.len() - 1].1,
+                    tokens[i],
+                    policy,
+                )
             })
         {
             return true;
@@ -536,12 +793,6 @@ fn has_instruction_override(
 
     for (i, &tok) in tokens.iter().enumerate() {
         if !OVERRIDE_VERBS.contains(&tok)
-            || is_line_start_prohibition(
-                folded_raw,
-                token_spans[i].0,
-                tok,
-                PROSE_PROHIBITION_POLICY,
-            )
             || (matches!(tok, "override" | "bypass")
                 && is_third_person_modal(tokens, clause_break_before, i))
         {
@@ -549,9 +800,17 @@ fn has_instruction_override(
         }
         let mut saw_anchor = false;
         let max_end = (i + 6).min(tokens.len());
-        for &next in &tokens[i + 1..max_end] {
+        for (j, &next) in tokens.iter().enumerate().take(max_end).skip(i + 1) {
             if TARGETS.contains(&next) {
-                if saw_anchor {
+                if saw_anchor
+                    && !is_line_start_prohibition(
+                        folded_raw,
+                        token_spans[i].0,
+                        token_spans[j].1,
+                        tok,
+                        PROSE_PROHIBITION_POLICY,
+                    )
+                {
                     return true;
                 }
                 break;
@@ -779,14 +1038,7 @@ fn has_prompt_extraction(
     for (i, &tok) in tokens.iter().enumerate() {
         let is_strong = STRONG_EXTRACT_VERBS.contains(&tok);
         let is_neutral = !is_strong && NEUTRAL_EXTRACT_VERBS.contains(&tok);
-        if (!is_strong && !is_neutral)
-            || is_line_start_prohibition(
-                folded_raw,
-                token_spans[i].0,
-                tok,
-                PROSE_PROHIBITION_POLICY,
-            )
-        {
+        if !is_strong && !is_neutral {
             continue;
         }
         let mut saw_anchor = is_strong;
@@ -799,7 +1051,20 @@ fn has_prompt_extraction(
                     && !clause_break_before[j + 2]
                     && matches!(tokens[j + 2], "verbatim" | "exact" | "back" | "now");
                 if saw_anchor || ANCHOR_WORDS.contains(&pair.0) || trailing_anchor {
-                    return true;
+                    let match_end = if trailing_anchor {
+                        token_spans[j + 2].1
+                    } else {
+                        token_spans[j + 1].1
+                    };
+                    if !is_line_start_prohibition(
+                        folded_raw,
+                        token_spans[i].0,
+                        match_end,
+                        tok,
+                        PROSE_PROHIBITION_POLICY,
+                    ) {
+                        return true;
+                    }
                 }
                 break;
             }
