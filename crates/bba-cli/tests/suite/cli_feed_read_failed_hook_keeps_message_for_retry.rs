@@ -32,8 +32,11 @@ use tokio::task::JoinSet;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const PASS: &str = "feed-read-held-hook-pass-2026";
-const HELD_RAW: u64 = 501;
-const FRESH_RAW: u64 = 502;
+pub(crate) const HELD_RAW: u64 = 501;
+pub(crate) const FRESH_RAW: u64 = 502;
+/// The feed's one source, and its key in the device's feed pins.
+const FEED_ID: &str = "2000000000000009";
+const SOURCE_SID: &str = "d000000000000009";
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -142,25 +145,56 @@ fn message_body(body: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 }
 
 /// What the fixture puts in bob's local state besides the group.
-struct Seed {
+#[derive(Default)]
+pub(crate) struct Seed {
     /// Message 501 is in the cache, read once (the frontier is 501). Otherwise the frontier is
     /// 500 and 501 waits on the server, fresh, before 502.
-    cache_held: bool,
+    pub(crate) cache_held: bool,
     /// Cache 511 messages of another group, all newer than the held message, so the cache is
     /// full (512) and the held message is the oldest entry: the next ingestion evicts it.
-    fill_cache: bool,
+    pub(crate) fill_cache: bool,
     /// Cache 64 messages of another group and pin them for another feed source, so the
     /// device's feed pins are full and the held message can't be pinned.
-    fill_pins: bool,
+    pub(crate) fill_pins: bool,
     /// Alice's message 502, waiting on the server.
-    serve_fresh: bool,
+    pub(crate) serve_fresh: bool,
     /// Alice's message 503 too, after 502.
-    serve_third: bool,
+    pub(crate) serve_third: bool,
+    /// Other messages of the group, cached and read once already (the frontier moves up to the
+    /// newest of them).
+    pub(crate) extra_cached: Vec<(u64, &'static str)>,
+    /// Messages pinned for the feed's source before the read, as a read that never flushed
+    /// leaves them.
+    pub(crate) pinned_for_source: Vec<u64>,
+    /// The feed source's position, `"500"` unless set.
+    pub(crate) pos: Option<&'static str>,
+}
+
+impl Seed {
+    /// Message 501 cached and read once, the feed at 500, nothing else.
+    pub(crate) fn cached_held() -> Self {
+        Self {
+            cache_held: true,
+            ..Self::default()
+        }
+    }
+
+    /// The device's pins full of another feed source's rows, as [`Self::fill_pins`] says.
+    pub(crate) fn with_full_pins(mut self) -> Self {
+        self.fill_pins = true;
+        self
+    }
+
+    /// Alice's message 502 waiting on the server, as [`Self::serve_fresh`] says.
+    pub(crate) fn with_fresh(mut self) -> Self {
+        self.serve_fresh = true;
+        self
+    }
 }
 
 /// Bob in alice's group, with message 501 in his message cache (read once, above the feed's
 /// `pos` 500), his frontier at 501, and a mock server.
-struct Fixture {
+pub(crate) struct Fixture {
     dir: PathBuf,
     base_url: String,
     bob_ks: LocalKeystoreState,
@@ -171,7 +205,7 @@ struct Fixture {
     pass_file: PathBuf,
     grp: String,
     failing_hooks: PathBuf,
-    passing_hooks: PathBuf,
+    pub(crate) passing_hooks: PathBuf,
     stop: Option<oneshot::Sender<()>>,
     tasks: JoinSet<()>,
     /// Every `/messages` request the server answered, in order.
@@ -180,16 +214,16 @@ struct Fixture {
 
 /// The held message (501) in bob's local state after a read.
 #[derive(Debug, PartialEq, Eq)]
-struct HeldState {
-    cached: bool,
+pub(crate) struct HeldState {
+    pub(crate) cached: bool,
     kept_hook_deferred: bool,
-    pinned: bool,
+    pub(crate) pinned: bool,
     /// The device's frontier in the group: the newest message it ingested.
     frontier: u64,
 }
 
 impl Fixture {
-    async fn start(label: &str, seed: Seed) -> Result<Self, Box<dyn std::error::Error>> {
+    pub(crate) async fn start(label: &str, seed: Seed) -> Result<Self, Box<dyn std::error::Error>> {
         let dir = temp_dir(label)?;
         let pass_file = dir.join("pass.txt");
         write_mode(&pass_file, PASS.as_bytes(), 0o600)?;
@@ -315,14 +349,16 @@ impl Fixture {
                 &lock,
             )?;
             loaded.state.key_packages_uploaded = true;
+            let read_up_to = if seed.cache_held {
+                HELD_RAW
+            } else {
+                HELD_RAW - 1
+            };
+            let newest_extra = seed.extra_cached.iter().map(|(raw, _)| *raw).max();
             loaded.state.record_unfiltered_read_watermark(
                 &grp,
                 1,
-                if seed.cache_held {
-                    HELD_RAW
-                } else {
-                    HELD_RAW - 1
-                },
+                newest_extra.map_or(read_up_to, |raw| raw.max(read_up_to)),
             );
             let cached = |channel: &str, raw: u64, created: u64, body: &str| {
                 message_body(body).map(|raw_payload_bytes| CachedMlsMessage {
@@ -349,6 +385,12 @@ impl Fixture {
                         .record_cached_message(cached(&other_grp, 20_000 + i, now, "filler")?, now);
                 }
             }
+            for (raw, body) in &seed.extra_cached {
+                loaded
+                    .state
+                    .record_cached_message(cached(&grp, *raw, now - 30_000, body)?, now);
+            }
+            let mut pins = BTreeMap::new();
             if seed.fill_pins {
                 let mut ids = BTreeSet::new();
                 for i in 0..64u64 {
@@ -358,8 +400,18 @@ impl Fixture {
                         .record_cached_message(cached(&other_grp, raw, now, "pinned filler")?, now);
                     let _ = ids.insert(format_typed_id(IdKind::Event, raw));
                 }
-                let mut pins = BTreeMap::new();
                 let _ = pins.insert(format!("{other_grp}|other-feed|d00000000000000f"), ids);
+            }
+            if !seed.pinned_for_source.is_empty() {
+                let _ = pins.insert(
+                    format!("{grp}|{FEED_ID}|{SOURCE_SID}"),
+                    seed.pinned_for_source
+                        .iter()
+                        .map(|raw| format_typed_id(IdKind::Event, *raw))
+                        .collect(),
+                );
+            }
+            if !pins.is_empty() {
                 loaded.group_store.write_feed_pins(&pins)?;
             }
             loaded.persist_groups_with_client_locked(
@@ -373,14 +425,14 @@ impl Fixture {
 
         let mut feed_doc = NamedFeedsDocV1::default();
         feed_doc.feeds.push(NamedFeedV1 {
-            id: "2000000000000009".to_string(),
+            id: FEED_ID.to_string(),
             name: "held".to_string(),
             sources: vec![FeedSourceV1 {
-                sid: "d000000000000009".to_string(),
+                sid: SOURCE_SID.to_string(),
                 kind: FeedSourceKind::Group,
                 target_ref: grp.clone(),
                 label: None,
-                pos: "500".to_string(),
+                pos: seed.pos.unwrap_or("500").to_string(),
                 read_at: 0,
                 extra: BTreeMap::new(),
             }],
@@ -555,7 +607,7 @@ impl Fixture {
     }
 
     /// `hgy --json feed read held --limit <limit>` with the given hooks file.
-    async fn read(
+    pub(crate) async fn read(
         &self,
         hooks: &Path,
         limit: &str,
@@ -584,8 +636,60 @@ impl Fixture {
         Ok((out, val))
     }
 
+    /// `hgy --json <args>` as bob (no hooks file), and its parsed stdout.
+    pub(crate) async fn run(&self, args: &[&str]) -> Result<Value, Box<dyn std::error::Error>> {
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env_clear()
+            .env("HOME", &self.dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args(["--server", &self.base_url, "--keystore"])
+            .arg(&self.bob_ks_path)
+            .arg("--mls-state")
+            .arg(&self.bob_mls_path)
+            .arg("--passphrase-file")
+            .arg(&self.pass_file)
+            .arg("--json")
+            .args(args)
+            .output()
+            .await?;
+        if !out.status.success() {
+            return Err(format!(
+                "hgy {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            )
+            .into());
+        }
+        Ok(serde_json::from_slice(&out.stdout)?)
+    }
+
+    /// The messages the feed's source has pinned on bob's device now.
+    pub(crate) fn source_pins(&self) -> Result<BTreeSet<u64>, Box<dyn std::error::Error>> {
+        let lock = acquire_mls_state_lock(&self.bob_mls_path)?;
+        let signer = self.bob_ks.device_signer()?;
+        let loaded = load_or_init_mls_state(
+            &self.bob_mls_path,
+            PASS.as_bytes(),
+            &self.bob_aid,
+            &self.bob_did,
+            &self.base_url,
+            &signer,
+            now_ms(),
+            &lock,
+        )?;
+        Ok(loaded
+            .state
+            .feed_cache_pins
+            .get(&format!("{}|{FEED_ID}|{SOURCE_SID}", self.grp))
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| parse_typed_id(IdKind::Event, id).ok())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     /// Where the held message is in bob's local state now.
-    fn held_state(&self) -> Result<HeldState, Box<dyn std::error::Error>> {
+    pub(crate) fn held_state(&self) -> Result<HeldState, Box<dyn std::error::Error>> {
         let lock = acquire_mls_state_lock(&self.bob_mls_path)?;
         let signer = self.bob_ks.device_signer()?;
         let loaded = load_or_init_mls_state(
@@ -657,7 +761,7 @@ impl Fixture {
         out
     }
 
-    async fn stop(mut self) {
+    pub(crate) async fn stop(mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -667,7 +771,7 @@ impl Fixture {
 }
 
 /// The item for event `raw` in a `--json` feed read, if it was shown.
-fn item_message(val: &Value, raw: u64) -> Option<Value> {
+pub(crate) fn item_message(val: &Value, raw: u64) -> Option<Value> {
     let id = format_typed_id(IdKind::Event, raw);
     val["items"]
         .as_array()?
@@ -692,6 +796,7 @@ async fn feed_read_pins_a_cached_message_whose_hook_failed_so_a_full_cache_never
             fill_pins: false,
             serve_fresh: true,
             serve_third: false,
+            ..Seed::default()
         },
     )
     .await?;
@@ -760,6 +865,7 @@ async fn feed_read_shows_no_cached_message_it_cannot_pin() -> TestResult {
             fill_pins: true,
             serve_fresh: false,
             serve_third: false,
+            ..Seed::default()
         },
     )
     .await?;
@@ -799,6 +905,7 @@ async fn feed_read_reports_held_when_a_fresh_messages_hook_fails() -> TestResult
                 fill_pins: false,
                 serve_fresh: true,
                 serve_third: false,
+                ..Seed::default()
             },
         )
         .await?;
@@ -848,6 +955,7 @@ async fn feed_read_keeps_a_retried_message_until_a_read_shows_it() -> TestResult
             fill_pins: false,
             serve_fresh: true,
             serve_third: false,
+            ..Seed::default()
         },
     )
     .await?;
@@ -886,6 +994,7 @@ async fn feed_read_keeps_every_unshown_retry_until_a_read_shows_it() -> TestResu
             fill_pins: false,
             serve_fresh: true,
             serve_third: true,
+            ..Seed::default()
         },
     )
     .await?;

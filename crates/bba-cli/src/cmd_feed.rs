@@ -25,9 +25,9 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_feed_resolve::{
     FEEDS_SLOT, HGY_DM_GROUP_ID_EXTRA_KEY, ResolvedFeedSource, commit_feed_mutation,
-    fetch_feeds_doc, fresh_feed_hex_id, map_named_feeds_err, match_existing_source_in_feed,
-    max_ingested_event_id_for_channel, resolve_source_arg, resolve_sources_from_folder,
-    validate_feed_name_arg,
+    drop_gone_feed_pins, fetch_feeds_doc, fresh_feed_hex_id, map_named_feeds_err,
+    match_existing_source_in_feed, max_ingested_event_id_for_feed_source, resolve_source_arg,
+    resolve_sources_from_folder, validate_feed_name_arg,
 };
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::now_unix_ms;
@@ -576,6 +576,7 @@ async fn cmd_feed_remove(
         &op,
     )
     .await?;
+    drop_gone_feed_pins(opts, &ks, pass, &final_doc);
 
     let updated_feed = final_doc.find_by_id(&feed_id);
     if opts.json_output {
@@ -723,7 +724,7 @@ async fn cmd_feed_delete(
         "feed_id": feed_id,
         "name": name,
     });
-    let (_final_doc, final_version, changed) = commit_feed_mutation(
+    let (final_doc, final_version, changed) = commit_feed_mutation(
         opts,
         &client,
         &mut ks,
@@ -734,6 +735,7 @@ async fn cmd_feed_delete(
         &op,
     )
     .await?;
+    drop_gone_feed_pins(opts, &ks, pass, &final_doc);
 
     if opts.json_output {
         let out = json!({
@@ -873,6 +875,17 @@ async fn cmd_feed_mark_read(
                 updates.push((src.sid.clone(), evt_raw, now_ms));
             }
         } else if let Some(ref mls_state) = mls_state_opt {
+            // Never past a cached message a feed read pinned and has not shown (design doc 07 §4).
+            let src_pos = bba_proto::parse_feed_pos_u64(&src.pos).unwrap_or(0);
+            let held_newest = |channel_id: &str| {
+                max_ingested_event_id_for_feed_source(
+                    mls_state,
+                    channel_id,
+                    &format!("{channel_id}|{feed_id}|{}", src.sid),
+                    src_pos,
+                    now_ms,
+                )
+            };
             let newest = if src.kind == FeedSourceKind::Dm {
                 // Prefer the local `dm_ -> grp_` mapping recorded at add time so DM `mark-read`
                 // fetches nothing over the network (Design Doc 07 §1.4).
@@ -881,10 +894,9 @@ async fn cmd_feed_mark_read(
                     .get(HGY_DM_GROUP_ID_EXTRA_KEY)
                     .and_then(JsonValue::as_str)
                 {
-                    max_ingested_event_id_for_channel(mls_state, grp_id, now_ms)
+                    held_newest(grp_id)
                 } else {
-                    let direct =
-                        max_ingested_event_id_for_channel(mls_state, &src.target_ref, now_ms);
+                    let direct = held_newest(&src.target_ref);
                     if direct > 0 {
                         direct
                     } else if let Ok(dm_raw) = parse_typed_id(IdKind::Dm, &src.target_ref) {
@@ -916,9 +928,7 @@ async fn cmd_feed_mark_read(
                                 )
                             })?;
                         match dm.group_id.as_deref() {
-                            Some(grp_id) => {
-                                max_ingested_event_id_for_channel(mls_state, grp_id, now_ms)
-                            }
+                            Some(grp_id) => held_newest(grp_id),
                             None => 0,
                         }
                     } else {
@@ -926,7 +936,7 @@ async fn cmd_feed_mark_read(
                     }
                 }
             } else {
-                max_ingested_event_id_for_channel(mls_state, &src.target_ref, now_ms)
+                held_newest(&src.target_ref)
             };
             if newest > 0 {
                 updates.push((src.sid.clone(), newest, now_ms));

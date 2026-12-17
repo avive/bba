@@ -615,15 +615,16 @@ pub fn load_or_init_mls_state(
         ));
     }
     let group_store = MlsGroupStore::from_state(path, &state)?;
+    // Feed pins live beside the state, never in it: load them before any core-transaction
+    // recovery, which carries them across the state it restores, so neither its save nor the
+    // first prune evicts a pinned row (design doc 07 §4).
+    state.feed_cache_pins = group_store.read_feed_pins();
     // Finish or roll back any interrupted cross-file core transaction (`core-tx.enc`) BEFORE
     // pruning caches, building `MlsAgentClient`, or reconciling `index.enc` so cached decrypted
     // ordinary messages and `unfiltered_read_watermarks` are never lost when a crash occurred
     // after advancing `.secrets.enc`, `<grp>.enc`, or `index.enc` and before renaming
     // `mls-state.enc`.
     let _ = group_store.recover_pending_core_tx(&mut state, passphrase, device_signer, lock)?;
-    // Feed pins live beside the state, never in it: load them after any core-transaction
-    // recovery replaced `state`, and before the first prune, so a pinned row is never evicted.
-    state.feed_cache_pins = group_store.read_feed_pins();
     state.prune_cached_messages(now_ms);
     state.prune_pending_scheduled_dm_requests(now_ms);
     state.prune_expired_pending_undecrypted_messages(now_ms);

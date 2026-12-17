@@ -1671,7 +1671,12 @@ impl MlsGroupStore {
             self.write_index_file(&idx)?;
         }
 
+        // The feed pins live beside the state, never in it: carry the ones loaded before this
+        // recovery across the restored state, so its save never trims a pinned row (design doc
+        // 07 §4).
+        let feed_cache_pins = std::mem::take(&mut state.feed_cache_pins);
         *state = tx.next_state;
+        state.feed_cache_pins = feed_cache_pins;
         state.generation = tx.base_state_generation;
         save_mls_state_core_locked(&self.mls_state_path, passphrase, state, lock)?;
         let _ = self.unlink_core_tx_file()?;

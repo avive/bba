@@ -596,3 +596,54 @@ pub(crate) fn max_ingested_event_id_for_channel(
     }
     frontier
 }
+
+/// [`max_ingested_event_id_for_channel`] for one feed source (`source_key`,
+/// `"{channel_id}|{feed_id}|{sid}"`), also held below the oldest cached message the source still
+/// has pinned above its position `pos` (design doc 07 §4): `hgy feed mark-read` never passes a
+/// row a feed read pinned and has not shown, as it never passes a set-aside message.
+pub(crate) fn max_ingested_event_id_for_feed_source(
+    state: &LocalMlsStateV2,
+    channel_id: &str,
+    source_key: &str,
+    pos: u64,
+    now_ms: u64,
+) -> u64 {
+    let newest = max_ingested_event_id_for_channel(state, channel_id, now_ms);
+    state
+        .feed_pins_for(source_key)
+        .iter()
+        .filter_map(|id| parse_typed_id(IdKind::Event, id).ok())
+        .filter(|raw| *raw > pos)
+        .min()
+        .map_or(newest, |oldest| newest.min(oldest.saturating_sub(1)))
+}
+
+/// Drop this device's feed pins of the feeds and sources the feeds slot marks gone (`doc.gone`:
+/// deleted feed IDs and removed source IDs), so nothing stays pinned for a feed source that can
+/// no longer show or release it (design doc 07 §4). `doc` is the one a write just committed, or
+/// a newer one, and an ID in `gone` is never reused, so a live source's pins are never dropped.
+/// Best effort: a failure leaves the pins until the next write.
+pub(crate) fn drop_gone_feed_pins(
+    opts: &crate::GlobalOpts,
+    ks: &LocalKeystoreState,
+    pass: &[u8],
+    doc: &NamedFeedsDocV1,
+) {
+    if doc.gone.is_empty() {
+        return;
+    }
+    let Ok(Some(mut session)) = crate::mls_sync::MlsSession::open_if_exists(opts, ks, pass) else {
+        return;
+    };
+    let gone: std::collections::HashSet<&str> = doc.gone.iter().map(String::as_str).collect();
+    if session
+        .state
+        .retain_feed_source_pins(|_, feed_id, sid| !gone.contains(feed_id) && !gone.contains(sid))
+        && let Err(err) = session.save_feed_pins()
+    {
+        crate::cli_eprintln!(
+            "warning: could not drop the feed pins of removed feeds and sources ({}); they are dropped at a later write",
+            err.body.message
+        );
+    }
+}

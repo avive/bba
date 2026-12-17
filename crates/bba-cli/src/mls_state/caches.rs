@@ -1429,6 +1429,81 @@ impl LocalMlsStateV2 {
             .unwrap_or_default()
     }
 
+    /// Pin the cached message `id` for the feed source `source_key`, within the device's pin caps
+    /// ([`MAX_FEED_CACHE_PINS`], [`MAX_FEED_CACHE_PINNED_BYTES`]). A message the source pinned
+    /// already takes no new pin, so a full pin set can still show (and then release) its own rows.
+    pub fn try_pin_cached_for_feed(
+        &mut self,
+        source_key: &str,
+        id: &str,
+    ) -> super::types::FeedPinAttempt {
+        use super::types::FeedPinAttempt;
+        let Some(len) = self
+            .cached_messages
+            .get(id)
+            .map(|m| m.raw_payload_bytes.len())
+        else {
+            return FeedPinAttempt::NotCached;
+        };
+        if self
+            .feed_cache_pins
+            .get(source_key)
+            .is_some_and(|ids| ids.contains(id))
+        {
+            return FeedPinAttempt::AlreadyPinned;
+        }
+        let total: usize = self.feed_cache_pins.values().map(BTreeSet::len).sum();
+        let bytes: usize = self
+            .feed_cache_pins
+            .values()
+            .flatten()
+            .filter_map(|pinned| self.cached_messages.get(pinned))
+            .map(|m| m.raw_payload_bytes.len())
+            .sum();
+        if total >= MAX_FEED_CACHE_PINS || bytes.saturating_add(len) > MAX_FEED_CACHE_PINNED_BYTES {
+            return FeedPinAttempt::Refused;
+        }
+        let _ = self
+            .feed_cache_pins
+            .entry(source_key.to_string())
+            .or_default()
+            .insert(id.to_string());
+        FeedPinAttempt::Pinned
+    }
+
+    /// Drop the feed source `source_key`'s pins at or below its read position `pos`, and pins
+    /// whose message left the cache: a row at or below the position was read (here, or on
+    /// another device), so nothing will show or release it. Returns whether anything changed.
+    pub fn drop_feed_pins_through(&mut self, source_key: &str, pos: u64) -> bool {
+        let before: usize = self.feed_cache_pins.values().map(BTreeSet::len).sum();
+        if let Some(ids) = self.feed_cache_pins.get_mut(source_key) {
+            ids.retain(|id| {
+                bba_proto::parse_typed_id(bba_proto::IdKind::Event, id).is_ok_and(|raw| raw > pos)
+            });
+        }
+        self.drop_stale_feed_pins();
+        let after: usize = self.feed_cache_pins.values().map(BTreeSet::len).sum();
+        before != after
+    }
+
+    /// Keep only the feed source pins whose source `keep(channel_id, feed_id, sid)` accepts; a
+    /// feed source's key is `"{channel_id}|{feed_id}|{sid}"`. Every other pin (a dead-letter
+    /// row's, keyed otherwise) is left as it is. Returns whether anything changed.
+    pub fn retain_feed_source_pins(&mut self, keep: impl Fn(&str, &str, &str) -> bool) -> bool {
+        let before: usize = self.feed_cache_pins.values().map(BTreeSet::len).sum();
+        for (key, ids) in &mut self.feed_cache_pins {
+            let parts: Vec<&str> = key.split('|').collect();
+            if let [channel_id, feed_id, sid] = parts.as_slice()
+                && !keep(channel_id, feed_id, sid)
+            {
+                ids.clear();
+            }
+        }
+        self.drop_stale_feed_pins();
+        let after: usize = self.feed_cache_pins.values().map(BTreeSet::len).sum();
+        before != after
+    }
+
     /// Keep only the dead-letter pins whose `(group_id, msg_id)` a row still points at
     /// (`referenced`). Returns whether anything changed.
     pub fn retain_dead_letter_pins(&mut self, referenced: &BTreeSet<(String, String)>) -> bool {

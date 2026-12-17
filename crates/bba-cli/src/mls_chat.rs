@@ -988,14 +988,6 @@ pub struct MlsReadCommitHandle {
     step1_failed: bool,
 }
 
-/// What pinning cached messages for a feed source gave: the pinned IDs, the first candidate the pin
-/// caps refused, and every pin the source now has.
-pub(crate) type FeedPinOutcome = (
-    std::collections::BTreeSet<String>,
-    Option<String>,
-    std::collections::BTreeSet<String>,
-);
-
 impl MlsReadCommitHandle {
     /// Borrow the already-loaded local MLS state held by this commit handle before releasing its
     /// exclusive lock via [`Self::into_deferred_commit`].
@@ -1003,21 +995,16 @@ impl MlsReadCommitHandle {
         &self.session.state
     }
 
-    /// Pin, for a feed source, cached messages it is about to show, under the lock this handle
-    /// still holds (`hgy feed read`, design doc 07 §4), and persist the pins. Returns the pinned
-    /// IDs, the first candidate the pin caps refused, and every pin of that source.
-    pub(crate) fn pin_cached_for_feed(
+    /// Run `select` on the MLS state this handle still holds locked, then save the feed pins
+    /// (`hgy feed read`, design doc 07 §4), so what a feed source selects from the cache and what
+    /// it pins come from one snapshot. Returns `select`'s result, and whether the pins were saved.
+    pub(crate) fn with_feed_pins_locked<R>(
         &mut self,
-        source_key: &str,
-        candidates: &[String],
-    ) -> Result<FeedPinOutcome, CliError> {
-        let (pinned, refused) = self
-            .session
-            .state
-            .pin_cached_for_feed(source_key, candidates);
-        self.session.save_feed_pins()?;
-        let all = self.session.state.feed_pins_for(source_key);
-        Ok((pinned, refused, all))
+        select: impl FnOnce(&mut crate::mls_state::LocalMlsStateV2) -> R,
+    ) -> (R, Result<(), CliError>) {
+        let out = select(&mut self.session.state);
+        let saved = self.session.save_feed_pins();
+        (out, saved)
     }
 
     /// Return the list of disappearing/timer message IDs that must remain in the kept set until

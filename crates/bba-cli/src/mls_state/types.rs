@@ -47,6 +47,20 @@ pub const MAX_FEED_PINS_FILE_BYTES: u64 = 256 * 1024;
 /// bytes: well under the message cache's 512 messages and 4 MiB, so ingestion always has room.
 pub const MAX_FEED_CACHE_PINS: usize = 64;
 pub const MAX_FEED_CACHE_PINNED_BYTES: usize = 1024 * 1024;
+
+/// What one attempt to pin a cached message for a feed source found
+/// ([`LocalMlsStateV2::try_pin_cached_for_feed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeedPinAttempt {
+    /// The source had it pinned already: showing it takes no new pin.
+    AlreadyPinned,
+    /// Pinned now.
+    Pinned,
+    /// The device's pin caps are full: not pinned, so not shown.
+    Refused,
+    /// The message is not in the cache.
+    NotCached,
+}
 /// Hard file size ceiling for `<mls-state>.groups/<dev_id>/core-tx.enc` (64 MiB).
 pub const MAX_CORE_TX_FILE_BYTES: u64 = MAX_MLS_STATE_FILE_BYTES;
 
