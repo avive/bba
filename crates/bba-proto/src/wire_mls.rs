@@ -1064,7 +1064,7 @@ pub struct CreateGroupJoinRequestDto {
     #[serde(default)]
     pub invite_token: Option<String>,
     /// Optional client-side PQ-HPKE sealed applicant message addressed to group admin devices
-    /// (`info = "bba-channel-join-note-v1"`, `aad = "joinreq:{channel_id}:{applicant_id}"`,
+    /// (`info = "bba-channel-join-note-v1"`, `aad = "joinreq:{grp_id}:{applicant_id}"`,
     /// aggregate decoded bytes `<= 64 KiB`, zero operator plaintext).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sealed_note_seals: Vec<DeviceInboxSealDto>,

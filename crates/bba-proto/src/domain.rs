@@ -1080,7 +1080,7 @@ pub enum LivingDocEditPolicy {
 /// Maximum number of explicit named writers allowed on a single Shared Living Markdown Doc.
 pub const MAX_LIVING_DOC_NAMED_WRITERS: usize = 64;
 
-/// Per-document write access mode stored under `living_docs/lda:<channel_id_be8><doc_name_utf8>`.
+/// Per-document write access mode for a Shared Living Markdown Doc.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]

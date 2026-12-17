@@ -112,7 +112,7 @@ pub enum DmStatus {
     OfferedPaidAsk,
     /// Recipient accepted the `paid_ask` offer; awaiting sender's short-lived `x402` settlement.
     AcceptedPendingPayment,
-    /// Active 2-party PQ-MLS DM thread backed by `channel_id`.
+    /// Active 2-party PQ-MLS DM thread backed by `group_id`.
     Active,
     /// Recipient waived the `paid_ask` fee prior to settlement (`$0` gas) and opened the DM thread.
     WaivedPreSettlement,
