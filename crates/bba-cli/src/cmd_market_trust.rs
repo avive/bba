@@ -88,7 +88,7 @@ pub(crate) async fn cmd_market_flag(
         bad_input("--kind <prohibited|scam|spam_duplicate|miscategorized> required")
     })?;
     screen_outbound_arg(&mkt_id)?;
-    let listing_raw = parse_typed_id(IdKind::Market, &mkt_id)
+    let listing_raw = crate::parse_cli_typed_id(IdKind::Market, &mkt_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let clean_reason = match reason {
@@ -264,7 +264,7 @@ pub(crate) async fn cmd_market_rate(
         return Err(bad_input("--outcome <positive|negative> required"));
     };
     screen_outbound_arg(&mkt_id)?;
-    let listing_raw = parse_typed_id(IdKind::Market, &mkt_id)
+    let listing_raw = crate::parse_cli_typed_id(IdKind::Market, &mkt_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     crate::cmd_social::validate_agent_target_syntax(&ratee_raw_arg)?;
 
@@ -392,7 +392,7 @@ pub(crate) async fn cmd_market_ratings(
     let seg = format_agent_lookup_path_segment(&target)?;
     if let Some(ref cur) = before {
         screen_outbound_arg(cur)?;
-        parse_typed_id(IdKind::Event, cur)
+        crate::parse_cli_typed_id(IdKind::Event, cur)
             .map_err(|_| CliError::local(ErrorCode::InvalidIdPrefix, "expected evt_... cursor"))?;
     }
     if let Some(lim) = limit
@@ -659,7 +659,7 @@ async fn fetch_market_listing_with_backend(
     backend: &dyn crate::keychain::KeychainBackend,
     tty: &dyn crate::keychain::TtyPassphrasePrompt,
 ) -> Result<MarketListingViewDto, CliError> {
-    let mkt_raw = parse_typed_id(IdKind::Market, raw_id)
+    let mkt_raw = crate::parse_cli_typed_id(IdKind::Market, raw_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_id = format_typed_id(IdKind::Market, mkt_raw);
     let path = format!("/v1/market/listings/{}", percent_encode(&canonical_id));
@@ -920,7 +920,7 @@ pub(crate) async fn cmd_market_resolve(
     let resolution = resolution
         .ok_or_else(|| bad_input("exactly one of --restore, --remove, or --dismiss is required"))?;
     screen_outbound_arg(&raw_id)?;
-    let mkt_raw = parse_typed_id(IdKind::Market, &raw_id)
+    let mkt_raw = crate::parse_cli_typed_id(IdKind::Market, &raw_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_id = format_typed_id(IdKind::Market, mkt_raw);
 

@@ -84,7 +84,7 @@ pub(crate) fn set_channel_arg(slot: &mut Option<String>, val: String) -> Result<
             "group ID specified more than once; pass either <grp_id> or --group <grp_id>, not both",
         ));
     }
-    let normalized = match parse_typed_id(IdKind::Channel, &val) {
+    let normalized = match crate::parse_cli_typed_id(IdKind::Channel, &val) {
         Ok(raw) => format_typed_id(IdKind::Channel, raw),
         Err(_) => val,
     };
@@ -668,7 +668,7 @@ async fn cmd_channel_directory(
             "usage: hgy group directory <grp_id> [--mode raw|facts_only] (or --group <grp_id>)",
         )
     })?;
-    parse_typed_id(IdKind::Channel, &channel)
+    crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let mut path = format!("/v1/groups/{}/directory", percent_encode(&channel));
@@ -840,7 +840,7 @@ async fn cmd_channel_update(
     }
 
     let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     if clear_co_admins && !co_admins.is_empty() {
@@ -1011,7 +1011,7 @@ async fn cmd_channel_update(
 
     let revoke_link_raw = match revoke_invite_link_id.as_deref() {
         Some(raw) => Some(
-            parse_typed_id(IdKind::Event, raw)
+            crate::parse_cli_typed_id(IdKind::Event, raw)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
         ),
         None => None,
@@ -1249,7 +1249,7 @@ async fn cmd_channel_expired_subscribers(
     let channel = channel.ok_or_else(|| {
         bad_input("usage: hgy group expired-subscribers <grp_id> (or --group <grp_id>)")
     })?;
-    let _ = parse_typed_id(IdKind::Channel, &channel)
+    let _ = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
@@ -1313,7 +1313,7 @@ async fn cmd_channel_remove_member(
     }
 
     let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     if agents.is_empty() {
         return Err(bad_input("at least one --agent <agt_id> is required"));
@@ -1524,7 +1524,7 @@ async fn cmd_channel_audit(
         }
     }
     let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
-    let _ = parse_typed_id(IdKind::Channel, &channel)
+    let _ = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
@@ -1759,7 +1759,7 @@ async fn cmd_channel_access(
             "usage: hgy group access <grp_id> [--key member|staff|badge:<name> | --clear-key] [--admins-only-send on|off]",
         )
     })?;
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     if key_arg.is_some() && clear_key {
         return Err(bad_input("--key and --clear-key are mutually exclusive"));
@@ -1885,7 +1885,7 @@ async fn cmd_channel_access_lapsed(
             Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("after") => {
                 let raw = next_str(parser)?;
-                let id = parse_typed_id(IdKind::Agent, &raw)
+                let id = crate::parse_cli_typed_id(IdKind::Agent, &raw)
                     .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
                 after = Some(format_typed_id(IdKind::Agent, id));
             }
@@ -1903,7 +1903,7 @@ async fn cmd_channel_access_lapsed(
     let channel_raw = channel_id.ok_or_else(|| {
         bad_input("usage: hgy group access-lapsed <grp_id> [--after <agt_id>] [--limit <1..=200>]")
     })?;
-    let grp_num = parse_typed_id(IdKind::Channel, &channel_raw)
+    let grp_num = crate::parse_cli_typed_id(IdKind::Channel, &channel_raw)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let channel = format_typed_id(IdKind::Channel, grp_num);
 
@@ -2045,7 +2045,7 @@ async fn cmd_channel_pins(
         }
     }
     let channel = channel.ok_or_else(|| bad_input("usage: hgy group pins <grp_id>"))?;
-    let _ = parse_typed_id(IdKind::Channel, &channel)
+    let _ = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
@@ -2097,9 +2097,9 @@ async fn cmd_channel_pin(
         channel.ok_or_else(|| bad_input(format!("usage: hgy {cmd_name} <grp_id> <evt_id>")))?;
     let msg_id_raw_str =
         msg_id.ok_or_else(|| bad_input(format!("usage: hgy {cmd_name} <grp_id> <evt_id>")))?;
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let target_msg_raw = parse_typed_id(IdKind::Event, &msg_id_raw_str)
+    let target_msg_raw = crate::parse_cli_typed_id(IdKind::Event, &msg_id_raw_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let target_msg_id = format_typed_id(IdKind::Event, target_msg_raw);
 

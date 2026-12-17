@@ -67,7 +67,7 @@ fn parse_space_arg(raw: &str) -> Result<ParsedSpaceArg, CliError> {
     screen_outbound_arg(raw)?;
     let trimmed = raw.trim();
     if trimmed.starts_with("grp_") {
-        let id = parse_typed_id(IdKind::Channel, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Channel, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok(ParsedSpaceArg::Group {
             raw_id: id,
@@ -75,7 +75,7 @@ fn parse_space_arg(raw: &str) -> Result<ParsedSpaceArg, CliError> {
         });
     }
     if trimmed.starts_with("brd_") {
-        let id = parse_typed_id(IdKind::Board, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Board, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok(ParsedSpaceArg::BoardId {
             raw_id: id,

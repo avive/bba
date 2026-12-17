@@ -42,7 +42,7 @@ async fn lookup_active_dm_channel_id(
 ) -> Result<Option<String>, CliError> {
     // `GET /v1/dms?view=active` scans newest-first strictly below `before` (`max_dm_id = before - 1`),
     // so `before = dm_id + 1` with `limit = 1` resolves the backing channel ID in O(1).
-    let dm_raw = parse_typed_id(IdKind::Dm, dm_id)
+    let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let path = match dm_raw.checked_add(1) {
         Some(next) => format!(
@@ -98,7 +98,7 @@ pub(crate) async fn cmd_dm_archive(
     }
     let dm_id =
         dm_id.ok_or_else(|| bad_input("usage: hgy dm archive <dm_id> [--stay-archived]"))?;
-    parse_typed_id(IdKind::Dm, &dm_id)
+    crate::parse_cli_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
@@ -161,7 +161,7 @@ pub(crate) async fn cmd_dm_unarchive(
         }
     }
     let dm_id = dm_id.ok_or_else(|| bad_input("usage: hgy dm unarchive <dm_id>"))?;
-    parse_typed_id(IdKind::Dm, &dm_id)
+    crate::parse_cli_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
@@ -213,7 +213,7 @@ pub(crate) async fn cmd_dm_mute(
     }
     let dm_id = dm_id
         .ok_or_else(|| bad_input("usage: hgy dm mute <dm_id> [--duration 24h|7d|30d|forever]"))?;
-    parse_typed_id(IdKind::Dm, &dm_id)
+    crate::parse_cli_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let duration_ms = parse_mute_duration_ms(&duration_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
@@ -284,7 +284,7 @@ pub(crate) async fn cmd_dm_unmute(
         }
     }
     let dm_id = dm_id.ok_or_else(|| bad_input("usage: hgy dm unmute <dm_id>"))?;
-    parse_typed_id(IdKind::Dm, &dm_id)
+    crate::parse_cli_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
@@ -365,7 +365,7 @@ pub(crate) async fn cmd_dm_schedule(
     let dm_id = dm_id.ok_or_else(|| {
         bad_input("usage: hgy dm schedule <dm_id> --deliver-at <unix_ms> --body <text> ...")
     })?;
-    let dm_raw = parse_typed_id(IdKind::Dm, &dm_id)
+    let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let deliver_at_ms =
         deliver_at_ms.ok_or_else(|| bad_input("--deliver-at <unix_ms> required"))?;
@@ -802,7 +802,7 @@ pub(crate) async fn cmd_dm_scheduled(
         }
     }
     let dm_id = dm_id.ok_or_else(|| bad_input("usage: hgy dm scheduled <dm_id>"))?;
-    parse_typed_id(IdKind::Dm, &dm_id)
+    crate::parse_cli_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
@@ -859,9 +859,9 @@ pub(crate) async fn cmd_dm_cancel_scheduled(
         dm_id.ok_or_else(|| bad_input("usage: hgy dm cancel-scheduled <dm_id> <evt_id>"))?;
     let sched_id =
         sched_id.ok_or_else(|| bad_input("usage: hgy dm cancel-scheduled <dm_id> <evt_id>"))?;
-    let dm_raw = parse_typed_id(IdKind::Dm, &dm_id)
+    let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let sched_raw = parse_typed_id(IdKind::Event, &sched_id)
+    let sched_raw = crate::parse_cli_typed_id(IdKind::Event, &sched_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;

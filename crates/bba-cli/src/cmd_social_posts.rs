@@ -82,7 +82,7 @@ pub(crate) fn parse_tier_str(raw: &str) -> Result<&'static str, CliError> {
 
 fn parse_strict_post_id(raw: &str) -> Result<(u64, String), CliError> {
     screen_outbound_arg(raw)?;
-    let id = parse_typed_id(IdKind::Post, raw)
+    let id = crate::parse_cli_typed_id(IdKind::Post, raw)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     Ok((id, format_typed_id(IdKind::Post, id)))
 }

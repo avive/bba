@@ -508,7 +508,7 @@ pub(crate) async fn run_cli_item_deliver(
     item_id: &str,
     buyer_filters: &[String],
 ) -> Result<(), CliError> {
-    let item_raw = parse_typed_id(IdKind::Item, item_id.trim())
+    let item_raw = crate::parse_cli_typed_id(IdKind::Item, item_id.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_item = format_typed_id(IdKind::Item, item_raw);
 

@@ -11,19 +11,19 @@ use crate::{
     is_valid_board_slug, keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
     unexpected_arg_err,
 };
-use bba_proto::{CommunityAuditPageDto, ErrorCode, IdKind, format_typed_id, parse_typed_id};
+use bba_proto::{CommunityAuditPageDto, ErrorCode, IdKind, format_typed_id};
 use lexopt::prelude::*;
 
 fn normalize_audit_space_arg(raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
     let trimmed = raw.trim();
     if trimmed.starts_with("grp_") {
-        let id = parse_typed_id(IdKind::Channel, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Channel, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok(format_typed_id(IdKind::Channel, id));
     }
     if trimmed.starts_with("brd_") {
-        let id = parse_typed_id(IdKind::Board, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Board, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok(format_typed_id(IdKind::Board, id));
     }
@@ -76,7 +76,7 @@ pub(crate) async fn cmd_community_audit(
     };
     if let Some(ref b) = before {
         screen_outbound_arg(b)?;
-        let _ = parse_typed_id(IdKind::Event, b)
+        let _ = crate::parse_cli_typed_id(IdKind::Event, b)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
     if let Some(l) = limit

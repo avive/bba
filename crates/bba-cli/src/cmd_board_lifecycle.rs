@@ -47,7 +47,7 @@ async fn resolve_agent_target(
     screen_outbound_arg(raw)?;
     let trimmed = raw.trim();
     if trimmed.starts_with("agt_") {
-        let id = parse_typed_id(IdKind::Agent, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Agent, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok((trimmed.to_string(), id));
     }
@@ -679,7 +679,7 @@ pub(crate) async fn cmd_board_transfer(
         (board.community_id.clone(), view.community.version, false)
     };
 
-    let target_cid_raw = parse_typed_id(IdKind::Community, &target_community_id)
+    let target_cid_raw = crate::parse_cli_typed_id(IdKind::Community, &target_community_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let signed_at_ms = now_unix_ms();
     let nonce = fresh_nonce()?;

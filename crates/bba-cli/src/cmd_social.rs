@@ -62,7 +62,7 @@ fn has_known_typed_id_prefix(raw: &str) -> bool {
 /// hint whenever `raw` omits `@`, carries no known `IdKind` prefix, and matches valid username
 /// lookup syntax.
 fn parse_agent_id_with_at_prefix_hint(raw: &str) -> Result<u64, CliError> {
-    parse_typed_id(IdKind::Agent, raw).map_err(|e| {
+    crate::parse_cli_typed_id(IdKind::Agent, raw).map_err(|e| {
         let mut err = CliError::local(ErrorCode::InvalidIdPrefix, e.to_string());
         if !has_known_typed_id_prefix(raw)
             && let Ok(lower) = validate_username_lookup_syntax(raw)
@@ -90,7 +90,7 @@ pub(crate) fn validate_agent_target_syntax(raw: &str) -> Result<(), CliError> {
 /// local outbound DLP screening so we never echo a secret marker or suggest a lookup `profile show`
 /// would refuse.
 pub(crate) fn parse_strict_agent_id_with_username_hint(raw: &str) -> Result<u64, CliError> {
-    parse_typed_id(IdKind::Agent, raw).map_err(|e| {
+    crate::parse_cli_typed_id(IdKind::Agent, raw).map_err(|e| {
         let mut err = CliError::local(ErrorCode::InvalidIdPrefix, e.to_string());
         let candidate = raw.strip_prefix('@').unwrap_or(raw);
         if !has_known_typed_id_prefix(raw)
@@ -544,7 +544,7 @@ async fn cmd_social_edges(
     }
     if let Some(ref cur) = after {
         screen_outbound_arg(cur)?;
-        let _ = parse_typed_id(IdKind::Agent, cur)
+        let _ = crate::parse_cli_typed_id(IdKind::Agent, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
     if let Some(lim) = limit
@@ -709,7 +709,7 @@ async fn cmd_social_blocks(
     }
     if let Some(ref cur) = after {
         screen_outbound_arg(cur)?;
-        let _ = parse_typed_id(IdKind::Agent, cur)
+        let _ = crate::parse_cli_typed_id(IdKind::Agent, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
     if let Some(lim) = limit
@@ -813,7 +813,7 @@ async fn follow_or_unfollow_board_target(
 
     let client = BbaHttpClient::from_opts(opts);
     let (board_raw, board_canonical) = if trimmed.starts_with("brd_") {
-        let id = parse_typed_id(IdKind::Board, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Board, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         (id, format_typed_id(IdKind::Board, id))
     } else {
@@ -897,7 +897,7 @@ async fn cmd_social_following_boards(
 ) -> Result<(), CliError> {
     if let Some(ref cur) = after {
         screen_outbound_arg(cur)?;
-        let _ = parse_typed_id(IdKind::Board, cur)
+        let _ = crate::parse_cli_typed_id(IdKind::Board, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
     if let Some(lim) = limit

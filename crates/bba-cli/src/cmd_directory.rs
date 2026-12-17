@@ -23,7 +23,7 @@ use crate::{
 };
 use bba_proto::{
     DirectoryEntryDto, DirectoryPageDto, DirectorySearchResponseDto, ErrorCode, IdKind,
-    format_typed_id, parse_typed_id,
+    format_typed_id,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -407,7 +407,7 @@ pub(crate) async fn cmd_directory(
                 Some(trimmed.to_string())
             } else {
                 let expected_kind = id_kind_for_directory_kind(effective_kind);
-                let parsed = parse_typed_id(expected_kind, trimmed)
+                let parsed = crate::parse_cli_typed_id(expected_kind, trimmed)
                     .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
                 Some(format_typed_id(expected_kind, parsed))
             }

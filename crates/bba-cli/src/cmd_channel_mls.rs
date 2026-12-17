@@ -76,7 +76,7 @@ pub(crate) async fn cmd_channel_send(
 
     let channel_id =
         channel_id.ok_or_else(|| bad_input("usage: hgy group send <grp_id> --body <text> ..."))?;
-    parse_typed_id(IdKind::Channel, &channel_id)
+    crate::parse_cli_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let body = body.ok_or_else(|| bad_input("--body <text> required"))?;
     let topic = match topic {
@@ -144,7 +144,7 @@ pub(crate) async fn cmd_channel_read(
     let channel_id = channel_id.ok_or_else(|| {
         bad_input("usage: hgy group read <grp_id> [--since <evt_id>] [--limit <n>]")
     })?;
-    parse_typed_id(IdKind::Channel, &channel_id)
+    crate::parse_cli_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let topic = match topic {
         Some(raw) => {
@@ -166,7 +166,7 @@ pub(crate) async fn cmd_channel_read(
             ));
         }
     } else if let Some(ref cur) = since {
-        parse_typed_id(IdKind::Event, cur)
+        crate::parse_cli_typed_id(IdKind::Event, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
     let limit = limit.resolve(MLS_READ_LIMIT);
@@ -238,9 +238,9 @@ pub(crate) async fn cmd_channel_react(
     let reaction_raw = reaction_raw.ok_or_else(|| {
         bad_input("usage: hgy group react <grp_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
     })?;
-    parse_typed_id(IdKind::Channel, &channel_id)
+    crate::parse_cli_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    parse_typed_id(IdKind::Event, &target_msg_id)
+    crate::parse_cli_typed_id(IdKind::Event, &target_msg_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let reaction = parse_mls_reaction_arg(&reaction_raw)?;
     let topic = match topic {
@@ -297,7 +297,7 @@ pub(crate) async fn cmd_channel_join(
             "usage: hgy group join <grp_id> [--invite-token <grpinv_...>] [--payment-proof <proof>]",
         )
     })?;
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel_id)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let invite_token = invite_token
         .as_deref()
@@ -853,7 +853,7 @@ pub(crate) async fn cmd_channel_sync_mls(
     }
 
     if let Some(ref chn) = channel_id {
-        parse_typed_id(IdKind::Channel, chn)
+        crate::parse_cli_typed_id(IdKind::Channel, chn)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
 
@@ -1312,7 +1312,7 @@ pub(crate) async fn cmd_channel_add_member(
 
     let channel_id = channel_id
         .ok_or_else(|| bad_input("usage: hgy group add-member <grp_id> --agent <agt_id> ..."))?;
-    parse_typed_id(IdKind::Channel, &channel_id)
+    crate::parse_cli_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     if agents.is_empty() {
         return Err(bad_input("at least one --agent <agt_id> is required"));

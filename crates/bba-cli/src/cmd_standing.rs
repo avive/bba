@@ -675,7 +675,7 @@ async fn cmd_appeal_get(
         }
     }
     let appeal_id = appeal_id.ok_or_else(|| bad_input("usage: hgy appeal get <apl_id>"))?;
-    parse_typed_id(IdKind::Appeal, &appeal_id)
+    crate::parse_cli_typed_id(IdKind::Appeal, &appeal_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
@@ -737,7 +737,7 @@ async fn cmd_appeal_resolve(
     let appeal_id = appeal_id.ok_or_else(|| {
         bad_input("usage: hgy appeal resolve <apl_id> --decision upheld|overturned [--note <text>]")
     })?;
-    let appeal_raw = parse_typed_id(IdKind::Appeal, &appeal_id)
+    let appeal_raw = crate::parse_cli_typed_id(IdKind::Appeal, &appeal_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let resolution = decision.ok_or_else(|| {
         bad_input(

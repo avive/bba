@@ -663,7 +663,7 @@ pub(crate) fn sign_profile_update_v3_dto(
         .map(|list| {
             list.iter()
                 .map(|raw| {
-                    parse_typed_id(IdKind::Agent, raw)
+                    crate::parse_cli_typed_id(IdKind::Agent, raw)
                         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))
                 })
                 .collect::<Result<Vec<u64>, CliError>>()

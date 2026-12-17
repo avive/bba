@@ -142,12 +142,12 @@ fn validate_within_arg(raw: &str) -> Result<String, CliError> {
         return Ok(format!("b/{lower}"));
     }
     if trimmed.starts_with("cmy_") {
-        let id = parse_typed_id(IdKind::Community, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Community, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok(format_typed_id(IdKind::Community, id));
     }
     if trimmed.starts_with("brd_") {
-        let id = parse_typed_id(IdKind::Board, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Board, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok(format_typed_id(IdKind::Board, id));
     }
@@ -187,7 +187,7 @@ async fn resolve_quiet_source_target(
         ));
     }
     if trimmed.starts_with("cmy_") {
-        let id = parse_typed_id(IdKind::Community, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Community, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok((
             QuietSourceKind::Community,
@@ -209,7 +209,7 @@ async fn resolve_quiet_source_target(
         return Ok((QuietSourceKind::Board, format_typed_id(IdKind::Board, id)));
     }
     if trimmed.starts_with("brd_") {
-        let id = parse_typed_id(IdKind::Board, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Board, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok((QuietSourceKind::Board, format_typed_id(IdKind::Board, id)));
     }

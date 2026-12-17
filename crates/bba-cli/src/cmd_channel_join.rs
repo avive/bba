@@ -79,7 +79,7 @@ pub(crate) async fn cmd_channel_join_request(
         }
     }
     let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_channel = format_typed_id(IdKind::Channel, channel_raw);
     let invite_token = invite_token
@@ -333,11 +333,11 @@ pub(crate) async fn cmd_channel_join_requests(
         }
     }
     let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_channel = format_typed_id(IdKind::Channel, channel_raw);
     if let Some(ref cur) = after {
-        parse_typed_id(IdKind::Agent, cur)
+        crate::parse_cli_typed_id(IdKind::Agent, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
 
@@ -585,7 +585,7 @@ pub(crate) async fn cmd_channel_resolve_join(
     let Some(agent) = agent else {
         return Err(bad_input("--agent <agt_id> required"));
     };
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let applicant_raw = crate::cmd_social::parse_strict_agent_id_with_username_hint(&agent)?;
 

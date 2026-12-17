@@ -84,14 +84,14 @@ async fn resolve_place_target_online(
 ) -> Result<(String, u64, Option<String>), CliError> {
     match place_kind {
         AccessPlaceKind::Group => {
-            let raw = parse_typed_id(IdKind::Channel, raw_target)
+            let raw = crate::parse_cli_typed_id(IdKind::Channel, raw_target)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             Ok((format_typed_id(IdKind::Channel, raw), raw, None))
         }
         AccessPlaceKind::Community => {
             let norm = normalize_community_target(raw_target)?;
             if norm.starts_with("cmy_") {
-                let raw = parse_typed_id(IdKind::Community, &norm)
+                let raw = crate::parse_cli_typed_id(IdKind::Community, &norm)
                     .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
                 Ok((format_typed_id(IdKind::Community, raw), raw, None))
             } else {
@@ -230,7 +230,7 @@ pub(crate) async fn cmd_access_price(
     // (`INVALID_ID_PREFIX` / `INVALID_INPUT`) even without a local keystore.
     match place_kind {
         AccessPlaceKind::Group => {
-            let _ = parse_typed_id(IdKind::Channel, &raw_target)
+            let _ = crate::parse_cli_typed_id(IdKind::Channel, &raw_target)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         }
         AccessPlaceKind::Community => {
@@ -536,7 +536,7 @@ pub(crate) async fn cmd_access_pay(
     // arguments always exit `2` (`INVALID_ID_PREFIX` / `INVALID_INPUT`).
     let target_lookup = match place_kind {
         AccessPlaceKind::Group => {
-            let raw = parse_typed_id(IdKind::Channel, &raw_target)
+            let raw = crate::parse_cli_typed_id(IdKind::Channel, &raw_target)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             format_typed_id(IdKind::Channel, raw)
         }
@@ -1007,7 +1007,7 @@ pub(crate) async fn cmd_access_membership(
     })?;
     let target_seg = match place_kind {
         AccessPlaceKind::Group => {
-            let raw = parse_typed_id(IdKind::Channel, &raw_target)
+            let raw = crate::parse_cli_typed_id(IdKind::Channel, &raw_target)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             format_typed_id(IdKind::Channel, raw)
         }
@@ -1068,7 +1068,7 @@ pub(crate) async fn cmd_community_memberships(
             }
             Long("after") => {
                 let raw = next_str(parser)?;
-                let id = parse_typed_id(IdKind::Community, &raw)
+                let id = crate::parse_cli_typed_id(IdKind::Community, &raw)
                     .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
                 after = Some(format_typed_id(IdKind::Community, id));
             }

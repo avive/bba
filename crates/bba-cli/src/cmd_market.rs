@@ -838,7 +838,7 @@ async fn cmd_market_simple_action(
     let mkt_id = id
         .into_option()
         .ok_or_else(|| bad_input("<mkt_id> (or --id / --listing <mkt_id>) required"))?;
-    let mkt_raw = parse_typed_id(IdKind::Market, &mkt_id)
+    let mkt_raw = crate::parse_cli_typed_id(IdKind::Market, &mkt_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let client = BbaHttpClient::from_opts(opts);
     let resolved_counterparty = match counterparty.as_deref() {
@@ -1046,7 +1046,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 params.push(format!("max_budget_cents={b}"));
             }
             let canonical_before = if let Some(ref raw_before) = before {
-                let raw_id = parse_typed_id(IdKind::Rfq, raw_before)
+                let raw_id = crate::parse_cli_typed_id(IdKind::Rfq, raw_before)
                     .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
                 let canonical = format_typed_id(IdKind::Rfq, raw_id);
                 params.push(format!("before={}", percent_encode(&canonical)));
@@ -1375,7 +1375,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 }
             }
             let rfq_id_raw_arg = rfq_id.ok_or_else(|| bad_input("--rfq <rfq_id> required"))?;
-            let rfq_raw = parse_typed_id(IdKind::Rfq, &rfq_id_raw_arg)
+            let rfq_raw = crate::parse_cli_typed_id(IdKind::Rfq, &rfq_id_raw_arg)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             let canonical_rfq_id = format_typed_id(IdKind::Rfq, rfq_raw);
             let plain = sanitize_pure_text(&body.ok_or_else(|| bad_input("--body required"))?)?;
@@ -1550,7 +1550,7 @@ async fn cmd_rfq_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         }
     };
     crate::cmd_social::screen_outbound_arg(&raw_id)?;
-    let rfq_raw = parse_typed_id(IdKind::Rfq, &raw_id)
+    let rfq_raw = crate::parse_cli_typed_id(IdKind::Rfq, &raw_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_rfq_id = format_typed_id(IdKind::Rfq, rfq_raw);
     let path = format!("/v1/rfqs/{}", percent_encode(&canonical_rfq_id));
@@ -1643,7 +1643,7 @@ async fn cmd_saved_search_list(
                     ));
                 }
             } else {
-                parse_typed_id(IdKind::SavedSearch, &trimmed).map_err(|_| {
+                crate::parse_cli_typed_id(IdKind::SavedSearch, &trimmed).map_err(|_| {
                     CliError::local(
                         ErrorCode::InvalidIdPrefix,
                         "expected svd_... or svd_raw-<hex> cursor",
@@ -1905,7 +1905,7 @@ pub async fn cmd_saved_search(
                 }
             }
             let rule_id = id.ok_or_else(|| bad_input("--id <svd_id> required"))?;
-            let rule_id_raw = parse_typed_id(IdKind::SavedSearch, &rule_id)
+            let rule_id_raw = crate::parse_cli_typed_id(IdKind::SavedSearch, &rule_id)
                 .map_err(|e| bad_input(format!("invalid saved-search id: {e}")))?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -2216,7 +2216,7 @@ pub async fn cmd_bounty(
                 };
                 (
                     chosen,
-                    parse_typed_id(IdKind::Market, &target_id)
+                    crate::parse_cli_typed_id(IdKind::Market, &target_id)
                         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
                 )
             } else {
@@ -2229,7 +2229,7 @@ pub async fn cmd_bounty(
                 }
                 (
                     BountySurface::BoardPublicQa,
-                    parse_typed_id(IdKind::Post, &target_id)
+                    crate::parse_cli_typed_id(IdKind::Post, &target_id)
                         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
                 )
             };
@@ -2326,7 +2326,7 @@ pub async fn cmd_bounty(
                 json!({ "note": clean_note }),
             )
             .await?;
-            let bid_raw = parse_typed_id(IdKind::Bounty, &bid)
+            let bid_raw = crate::parse_cli_typed_id(IdKind::Bounty, &bid)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -2399,7 +2399,7 @@ pub async fn cmd_bounty(
             let bid = bounty_id.ok_or_else(|| bad_input("--id <bty_id> required"))?;
             let rec = recipient.ok_or_else(|| bad_input("--recipient <agt_id> required"))?;
             let payment_proof = proof.ok_or_else(|| bad_input("--proof <x402-proof> required"))?;
-            let bid_raw = parse_typed_id(IdKind::Bounty, &bid)
+            let bid_raw = crate::parse_cli_typed_id(IdKind::Bounty, &bid)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
             let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
@@ -2537,7 +2537,7 @@ pub async fn cmd_bounty(
             }
             let raw_bid = bounty_id
                 .ok_or_else(|| bad_input("usage: hgy bounty contest <bty_id> [--note <text>]"))?;
-            let bid_raw = parse_typed_id(IdKind::Bounty, &raw_bid)
+            let bid_raw = crate::parse_cli_typed_id(IdKind::Bounty, &raw_bid)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             let canonical_bid = format_typed_id(IdKind::Bounty, bid_raw);
             let clean_note = if note.is_empty() {

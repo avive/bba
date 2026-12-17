@@ -76,7 +76,7 @@ fn fresh_client_meta_id() -> Result<String, CliError> {
 
 pub(super) fn parse_strict_typed_id(kind: IdKind, raw: &str) -> Result<(u64, String), CliError> {
     screen_outbound_arg(raw)?;
-    let id = parse_typed_id(kind, raw)
+    let id = crate::parse_cli_typed_id(kind, raw)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     Ok((id, format_typed_id(kind, id)))
 }

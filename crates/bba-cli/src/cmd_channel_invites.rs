@@ -25,7 +25,7 @@ use bba_crypto::{
 use bba_proto::{
     CipherSuiteId, CreateGroupInviteDto, DeclineGroupInviteDto, DeclineGroupInviteResponseDto,
     ErrorCode, GroupDto, GroupInviteResponseDto, IdKind, PendingGroupInvitesResponseDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
+    WIRE_PROTOCOL_VERSION_V2, b64_encode,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -143,7 +143,7 @@ pub(crate) async fn cmd_channel_invite(
         .ok_or_else(|| bad_input("usage: hgy group invite <grp_id> --agent <agt_id|@username>"))?;
     let raw_target =
         target.ok_or_else(|| bad_input("group invite requires --agent <agt_id|@username>"))?;
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     crate::cmd_social::validate_agent_target_syntax(&raw_target)?;
 
@@ -155,7 +155,7 @@ pub(crate) async fn cmd_channel_invite(
     // Otherwise resolve `@username` against the trusted origin first, then enforce `[pre_send]`
     // with the canonical resolved `agt_...` ID before signing or sending `POST`.
     let (invitee_raw, invitee_canonical, mut ks, pass) =
-        if let Ok(raw_id) = parse_typed_id(IdKind::Agent, &raw_target) {
+        if let Ok(raw_id) = crate::parse_cli_typed_id(IdKind::Agent, &raw_target) {
             enforce_pre_send_hook(
                 opts,
                 "group invite",
@@ -287,7 +287,7 @@ pub(crate) async fn cmd_channel_accept_invite(
     let channel = channel.ok_or_else(|| {
         bad_input("usage: hgy group accept-invite <grp_id> (or --group <grp_id>)")
     })?;
-    parse_typed_id(IdKind::Channel, &channel)
+    crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let target_path = format!("/v1/groups/{}/invites/accept", percent_encode(&channel));
@@ -408,7 +408,7 @@ pub(crate) async fn cmd_channel_decline_invite(
     let channel = channel.ok_or_else(|| {
         bad_input("usage: hgy group decline-invite <grp_id> (or --group <grp_id>)")
     })?;
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let target_path = format!("/v1/groups/{}/invites/decline", percent_encode(&channel));

@@ -23,7 +23,7 @@ use crate::{
 use bba_crypto::{PROTOCOL_VERSION, canonical_freshness_bytes};
 use bba_proto::{
     CipherSuiteId, ErrorCode, FreshnessKind, FreshnessRequestDto, IdKind, PostViewDto,
-    SubscribeDeltaResponseDto, UnmentionResponseDto, b64_encode, parse_typed_id,
+    SubscribeDeltaResponseDto, UnmentionResponseDto, b64_encode,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -114,7 +114,7 @@ pub(crate) async fn cmd_freshness(
                 ));
             }
             screen_outbound_arg(sup)?;
-            let id = parse_typed_id(IdKind::Post, sup)
+            let id = crate::parse_cli_typed_id(IdKind::Post, sup)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             if id == target_raw {
                 return Err(bad_input("a post cannot supersede itself"));
@@ -246,7 +246,7 @@ pub(crate) async fn cmd_subscribe_delta(
     };
 
     screen_outbound_arg(&post_id)?;
-    let _ = parse_typed_id(IdKind::Post, &post_id)
+    let _ = crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     enforce_pre_send_hook(
@@ -319,7 +319,7 @@ pub(crate) async fn cmd_unmention(
     };
 
     screen_outbound_arg(&post_id)?;
-    let _ = parse_typed_id(IdKind::Post, &post_id)
+    let _ = crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     enforce_pre_send_hook(opts, "unmention", &post_id, json!({ "post_id": post_id })).await?;

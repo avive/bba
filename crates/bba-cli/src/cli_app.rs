@@ -1970,7 +1970,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     }
     if let Some(ref cur) = after {
         screen_outbound_arg(cur)?;
-        parse_typed_id(IdKind::Reply, cur).map_err(|_| {
+        crate::parse_cli_typed_id(IdKind::Reply, cur).map_err(|_| {
             CliError::local(
                 ErrorCode::InvalidIdPrefix,
                 format!("--after requires a `rep_...` reply ID, got `{cur}`"),
@@ -2142,7 +2142,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     }
 
     if tree || flat {
-        parse_typed_id(IdKind::Post, &target)
+        crate::parse_cli_typed_id(IdKind::Post, &target)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
 
@@ -4181,11 +4181,11 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
 
     // Top-level post replies target `pst_...` exclusively (matches `/v1/posts/{id}/replies`);
     // nested replies additionally bind an existing `rep_...` on the same post via `bba-reply-v2`.
-    let parent_raw = parse_typed_id(IdKind::Post, &post_id)
+    let parent_raw = crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let parent_reply_raw = match parent_reply_id.as_deref() {
         Some(pr) => Some(
-            parse_typed_id(IdKind::Reply, pr)
+            crate::parse_cli_typed_id(IdKind::Reply, pr)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
         ),
         None => None,
@@ -4320,8 +4320,7 @@ async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             )));
         }
     };
-    let target_raw = parse_typed_id(IdKind::Post, &target)
-        .or_else(|_| parse_typed_id(IdKind::Reply, &target))
+    let (_, target_raw) = crate::parse_cli_typed_id_any_of(&[IdKind::Post, IdKind::Reply], &target)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;

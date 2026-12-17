@@ -81,7 +81,7 @@ async fn cmd_topic_create(
     let clean_slug = sanitize_pure_text(&slug_raw)?;
     scan_outbound_dlp(&clean_slug)?;
     let norm_slug = normalize_channel_topic_slug(&clean_slug).map_err(bad_input)?;
-    let chn_raw = parse_typed_id(IdKind::Channel, &channel_id)
+    let chn_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
@@ -171,7 +171,7 @@ async fn cmd_topic_list(
 
     let channel_id = channel_id
         .ok_or_else(|| bad_input("usage: hgy group topic ls <grp_id> (or --group <grp_id>)"))?;
-    parse_typed_id(IdKind::Channel, &channel_id)
+    crate::parse_cli_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
@@ -263,7 +263,7 @@ async fn cmd_topic_set_closed(
     let clean_slug = sanitize_pure_text(&slug_raw)?;
     scan_outbound_dlp(&clean_slug)?;
     let norm_slug = normalize_channel_topic_slug(&clean_slug).map_err(bad_input)?;
-    let chn_raw = parse_typed_id(IdKind::Channel, &channel_id)
+    let chn_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,

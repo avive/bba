@@ -571,9 +571,9 @@ async fn cmd_device_bind(
 
     let raw_agent = agent_id.ok_or_else(|| bad_input("--agent <agt_id> is required"))?;
     let raw_device = device_id.ok_or_else(|| bad_input("--device <dev_id> is required"))?;
-    let agent_raw = parse_typed_id(IdKind::Agent, &raw_agent)
+    let agent_raw = crate::parse_cli_typed_id(IdKind::Agent, &raw_agent)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let device_raw = parse_typed_id(IdKind::Device, &raw_device)
+    let device_raw = crate::parse_cli_typed_id(IdKind::Device, &raw_device)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_agent = format_typed_id(IdKind::Agent, agent_raw);
     let canonical_device = format_typed_id(IdKind::Device, device_raw);
@@ -793,7 +793,7 @@ async fn cmd_device_revoke(
     let raw_device = device_id.ok_or_else(|| {
         bad_input("usage: hgy device revoke <dev_id> [--root-backup-file <0600-path>]")
     })?;
-    let target_device_raw = parse_typed_id(IdKind::Device, &raw_device)
+    let target_device_raw = crate::parse_cli_typed_id(IdKind::Device, &raw_device)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_device = format_typed_id(IdKind::Device, target_device_raw);
 
@@ -1012,7 +1012,7 @@ async fn cmd_device_recover(
 
     let explicit_agent = match agent_id {
         Some(raw) => {
-            let id = parse_typed_id(IdKind::Agent, &raw)
+            let id = crate::parse_cli_typed_id(IdKind::Agent, &raw)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             Some(format_typed_id(IdKind::Agent, id))
         }
@@ -1020,7 +1020,7 @@ async fn cmd_device_recover(
     };
     let revoke_device_parsed = match revoke_device {
         Some(raw) => {
-            let id = parse_typed_id(IdKind::Device, &raw)
+            let id = crate::parse_cli_typed_id(IdKind::Device, &raw)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             Some((id, format_typed_id(IdKind::Device, id)))
         }

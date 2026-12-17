@@ -19,7 +19,7 @@ use crate::{
 use bba_crypto::{PROTOCOL_VERSION, canonical_community_note_bytes, canonical_note_rate_bytes};
 use bba_proto::{
     CipherSuiteId, CommunityNoteViewDto, CreateCommunityNoteDto, ErrorCode, IdKind,
-    PendingNotesQueueResponseDto, RateNoteDto, b64_encode, parse_typed_id,
+    PendingNotesQueueResponseDto, RateNoteDto, b64_encode,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -93,7 +93,7 @@ async fn cmd_note_create(
     let Some(body) = body else {
         return Err(bad_input("note create requires --body <text>"));
     };
-    let target_raw = parse_typed_id(IdKind::Post, &post_id)
+    let target_raw = crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     scan_outbound_dlp(&body)?;
     let clean_body = sanitize_pure_text(&body)?;
@@ -167,7 +167,7 @@ async fn cmd_note_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     .map_err(parse_arg_err)?
                     .to_string_lossy()
                     .into_owned();
-                parse_typed_id(IdKind::Note, &raw)
+                crate::parse_cli_typed_id(IdKind::Note, &raw)
                     .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
                 after = Some(raw);
             }
@@ -176,7 +176,7 @@ async fn cmd_note_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         }
     }
     let post_id = post_id.ok_or_else(|| bad_input("note list requires <post_id>"))?;
-    parse_typed_id(IdKind::Post, &post_id)
+    crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     const MAX_NOTE_FOLLOW_PAGES: usize = 32;
@@ -340,11 +340,11 @@ async fn cmd_note_pending(
         ));
     }
     if let Some(ref pid) = post_id {
-        parse_typed_id(IdKind::Post, pid)
+        crate::parse_cli_typed_id(IdKind::Post, pid)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
     if let Some(ref cur) = before {
-        parse_typed_id(IdKind::Note, cur)
+        crate::parse_cli_typed_id(IdKind::Note, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
 
@@ -528,7 +528,7 @@ async fn cmd_note_rate(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let note_id = note_id.ok_or_else(|| bad_input("note rate requires <note_id>"))?;
     let helpful =
         helpful.ok_or_else(|| bad_input("note rate requires either --helpful or --not-helpful"))?;
-    let note_raw = parse_typed_id(IdKind::Note, &note_id)
+    let note_raw = crate::parse_cli_typed_id(IdKind::Note, &note_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;

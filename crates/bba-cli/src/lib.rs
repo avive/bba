@@ -1,6 +1,7 @@
 //! Open-source, independently auditable Rust CLI (`hgy`) library exports and command runtime for
 //! **Hyperground** (`hg`). Licensed under `MIT OR Apache-2.0`.
 
+mod canonical_id;
 mod cli_app;
 pub mod client;
 mod cmd_access_pay;
@@ -104,6 +105,10 @@ mod welcome_display;
 pub(crate) use stderr_out::cli_eprintln;
 
 pub(crate) use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
+pub use canonical_id::{
+    is_canonical_crockford_u64, is_canonical_typed_id, parse_cli_any_typed_id, parse_cli_typed_id,
+    parse_cli_typed_id_any_of,
+};
 pub use cli_app::run_from_env;
 pub use cmd_device::{format_device_recover_plain, format_device_revoke_plain};
 pub(crate) use cli_app::{

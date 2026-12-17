@@ -297,7 +297,7 @@ async fn cmd_doc_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
             ));
         }
     };
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel_id)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let channel_id = format_typed_id(IdKind::Channel, channel_raw);
 
@@ -490,7 +490,7 @@ pub(crate) async fn cmd_doc(
     let Some(name) = name else {
         return Err(bad_input("--name <doc> required"));
     };
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let channel = format_typed_id(IdKind::Channel, channel_raw);
 

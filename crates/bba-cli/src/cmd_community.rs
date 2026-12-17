@@ -81,7 +81,7 @@ pub(crate) fn normalize_community_target(raw: &str) -> Result<String, CliError> 
     screen_outbound_arg(raw)?;
     let trimmed = raw.trim();
     if trimmed.starts_with("cmy_") {
-        let id = parse_typed_id(IdKind::Community, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Community, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok(format_typed_id(IdKind::Community, id));
     }
@@ -1015,7 +1015,7 @@ async fn cmd_community_members(
     })?)?;
     let mut qs: Vec<String> = Vec::new();
     if let Some(a) = after.as_deref() {
-        let aid = parse_typed_id(IdKind::Agent, a.trim())
+        let aid = crate::parse_cli_typed_id(IdKind::Agent, a.trim())
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         qs.push(format!(
             "after={}",
@@ -1154,7 +1154,7 @@ pub(crate) async fn join_or_leave_community_target(
             view.community.rules_version,
         )
     } else if target.starts_with("cmy_") {
-        let cid = parse_typed_id(IdKind::Community, &target)
+        let cid = crate::parse_cli_typed_id(IdKind::Community, &target)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         (cid, target, None, 0)
     } else {

@@ -110,8 +110,8 @@ pub(crate) async fn cmd_post_moderate(
         ))
     })?;
     screen_outbound_arg(&post_id)?;
-    let target_raw = parse_typed_id(IdKind::Post, &post_id)
-        .or_else(|_| parse_typed_id(IdKind::Reply, &post_id))
+    let target_raw = crate::parse_cli_typed_id(IdKind::Post, &post_id)
+        .or_else(|_| crate::parse_cli_typed_id(IdKind::Reply, &post_id))
         .map_err(|_| {
             CliError::local(
                 ErrorCode::InvalidIdPrefix,
@@ -289,7 +289,7 @@ pub(crate) async fn cmd_board_pending(
 
     if let Some(ref cur) = after {
         screen_outbound_arg(cur)?;
-        let _ = parse_typed_id(IdKind::Post, cur)
+        let _ = crate::parse_cli_typed_id(IdKind::Post, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
     if let Some(lim) = limit
@@ -451,12 +451,12 @@ pub(crate) async fn cmd_reply_pending(
     };
 
     screen_outbound_arg(&post_id)?;
-    let _ = parse_typed_id(IdKind::Post, &post_id)
+    let _ = crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     if let Some(ref cur) = after {
         screen_outbound_arg(cur)?;
-        let _ = parse_typed_id(IdKind::Reply, cur)
+        let _ = crate::parse_cli_typed_id(IdKind::Reply, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
     if let Some(lim) = limit

@@ -171,7 +171,7 @@ async fn cmd_dm_request(
     // check trusted-origin binding before resolving to the immutable `agt_...` ID, then enforce
     // `[pre_send]` with the resolved `agt_...` target before fetching keys or sealing.
     let (recipient_raw, recipient_id, mut ks, pass) = if let Ok(raw_id) =
-        parse_typed_id(IdKind::Agent, &to)
+        crate::parse_cli_typed_id(IdKind::Agent, &to)
     {
         let canonical = format_typed_id(IdKind::Agent, raw_id);
         crate::hooks_runtime::enforce_pre_send_hook(
@@ -396,7 +396,7 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             }
             Long("before") => {
                 let raw = next_str(parser)?;
-                parse_typed_id(IdKind::Dm, &raw)
+                crate::parse_cli_typed_id(IdKind::Dm, &raw)
                     .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
                 before = Some(raw);
             }
@@ -636,7 +636,7 @@ async fn cmd_dm_action(
     }
     let dm_id_str =
         dm_id_str.ok_or_else(|| bad_input(format!("usage: hgy dm {} <dm_id>", action.as_str())))?;
-    let dm_raw = parse_typed_id(IdKind::Dm, &dm_id_str)
+    let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, &dm_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
@@ -763,7 +763,7 @@ async fn cmd_dm_payment(
             "usage: hgy dm {label} <dm_id> [--proof <x402-proof>] [--amount-cents <n>]"
         ))
     })?;
-    let dm_raw = parse_typed_id(IdKind::Dm, &dm_id_str)
+    let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, &dm_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let effective_proof = proof.as_deref().map(str::trim).unwrap_or("");
 
@@ -1016,7 +1016,7 @@ pub(crate) async fn resolve_active_dm_target(
             // `GET /v1/dms?view=active` scans newest-first strictly below `before`
             // (`max_dm_id = before - 1`), so `before = dm_id + 1` with `limit = 1` resolves any
             // active `dm_...` ID in O(1) regardless of how many newer DMs exist.
-            let dm_raw = parse_typed_id(IdKind::Dm, dm_id)
+            let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, dm_id)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             let path = match dm_raw.checked_add(1) {
                 Some(next) => format!(
@@ -1245,7 +1245,7 @@ async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         .ok_or_else(|| bad_input("usage: hgy dm read <dm_id> [--since <evt_id>] [--limit <n>]"))?;
     let _ = parse_dm_or_channel_lookup(&dm_id)?;
     if let Some(ref cur) = since {
-        parse_typed_id(IdKind::Event, cur)
+        crate::parse_cli_typed_id(IdKind::Event, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
     let limit = limit.resolve(MLS_READ_LIMIT);
@@ -1309,7 +1309,7 @@ async fn cmd_dm_react(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         bad_input("usage: hgy dm react <dm_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
     })?;
     let reaction = parse_mls_reaction_arg(&reaction_raw)?;
-    parse_typed_id(IdKind::Event, &target_msg_id)
+    crate::parse_cli_typed_id(IdKind::Event, &target_msg_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let target = resolve_active_dm_target(opts, &dm_id).await?;
     run_mls_react(opts, &target, &target_msg_id, reaction, silent, None).await

@@ -30,7 +30,6 @@ use bba_proto::{
     CastPollVoteDto, CipherSuiteId, DelphiState, DelphiStatusResponseDto, ErrorCode, GroundingKind,
     IdKind, PollTallyResponseDto, ReactionKind, ReactionSummaryResponseDto, SetReactionRequestDto,
     SubmitBlindEntryDto, SubmitBlindEntryResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
-    parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -387,7 +386,7 @@ async fn cmd_poll_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     };
 
     screen_outbound_arg(&post_id)?;
-    let _ = parse_typed_id(IdKind::Post, &post_id)
+    let _ = crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let path = format!("/v1/posts/{}/poll", percent_encode(&post_id));
@@ -450,7 +449,7 @@ async fn cmd_poll_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         .ok_or_else(|| bad_input("--choice <index> (zero-based poll choice index) is required"))?;
 
     screen_outbound_arg(&post_id)?;
-    let post_raw = parse_typed_id(IdKind::Post, &post_id)
+    let post_raw = crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     enforce_pre_send_hook(
@@ -590,7 +589,7 @@ async fn cmd_blind_show(
     };
 
     screen_outbound_arg(&post_id)?;
-    let _ = parse_typed_id(IdKind::Post, &post_id)
+    let _ = crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let path = format!("/v1/posts/{}/blind", percent_encode(&post_id));
@@ -716,7 +715,7 @@ async fn cmd_blind_submit(
     }
 
     screen_outbound_arg(&post_id)?;
-    let post_raw = parse_typed_id(IdKind::Post, &post_id)
+    let post_raw = crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     // Screen raw inputs before NFKC normalization so secrets never slip past normalization,

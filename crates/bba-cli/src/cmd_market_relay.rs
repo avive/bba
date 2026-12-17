@@ -265,13 +265,13 @@ async fn cmd_market_relay_send(
     let Some(raw_listing) = listing_arg.into_option() else {
         return Err(bad_input("--listing <mkt_id> required"));
     };
-    let listing_raw = parse_typed_id(IdKind::Market, &raw_listing)
+    let listing_raw = crate::parse_cli_typed_id(IdKind::Market, &raw_listing)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_mkt_id = format_typed_id(IdKind::Market, listing_raw);
 
     let requested_device_id = match device_arg {
         Some(raw_dev) => {
-            let dev_raw = parse_typed_id(IdKind::Device, &raw_dev)
+            let dev_raw = crate::parse_cli_typed_id(IdKind::Device, &raw_dev)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             Some(format_typed_id(IdKind::Device, dev_raw))
         }
@@ -460,13 +460,13 @@ async fn cmd_market_relay_reply(
     }
 
     let raw_event = event_arg.ok_or_else(|| bad_input("--event <evt_id> required"))?;
-    let event_raw = parse_typed_id(IdKind::Event, &raw_event)
+    let event_raw = crate::parse_cli_typed_id(IdKind::Event, &raw_event)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_evt_id = format_typed_id(IdKind::Event, event_raw);
 
     let requested_device_id = match device_arg {
         Some(raw_dev) => {
-            let dev_raw = parse_typed_id(IdKind::Device, &raw_dev)
+            let dev_raw = crate::parse_cli_typed_id(IdKind::Device, &raw_dev)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             Some(format_typed_id(IdKind::Device, dev_raw))
         }
@@ -892,7 +892,7 @@ async fn cmd_market_relay_read(
     }
     let listing_filter = match listing_arg.into_option() {
         Some(raw) => {
-            let raw_id = parse_typed_id(IdKind::Market, &raw)
+            let raw_id = crate::parse_cli_typed_id(IdKind::Market, &raw)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             Some(format_typed_id(IdKind::Market, raw_id))
         }

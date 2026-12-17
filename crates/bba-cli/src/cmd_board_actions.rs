@@ -25,7 +25,7 @@ use bba_proto::{
     AcceptAnswerRequestDto, CipherSuiteId, CreateFlagDto, CreateFlagResponseDto,
     DeletePostRequestDto, DeletePostResponseDto, EditPostRequestDto, ErrorCode, IdKind,
     PostViewDto, ResolveFlagDto, ResolveFlagResponseDto, TypedFlagKind, WIRE_PROTOCOL_VERSION_V2,
-    b64_encode, docs::error_doc_url, parse_typed_id,
+    b64_encode, docs::error_doc_url,
 };
 use bba_safety::{TagValidationError, normalize_tag_list, sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -80,9 +80,9 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
 }
 
 pub(crate) fn parse_post_or_reply_target(raw: &str) -> Result<(u64, bool), CliError> {
-    if let Ok(id) = parse_typed_id(IdKind::Post, raw) {
+    if let Ok(id) = crate::parse_cli_typed_id(IdKind::Post, raw) {
         Ok((id, false))
-    } else if let Ok(id) = parse_typed_id(IdKind::Reply, raw) {
+    } else if let Ok(id) = crate::parse_cli_typed_id(IdKind::Reply, raw) {
         Ok((id, true))
     } else {
         Err(CliError::local(
@@ -272,9 +272,9 @@ pub(crate) async fn cmd_accept(
 
     screen_outbound_arg(&post_id)?;
     screen_outbound_arg(&reply_id)?;
-    let post_raw = parse_typed_id(IdKind::Post, &post_id)
+    let post_raw = crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let reply_raw = parse_typed_id(IdKind::Reply, &reply_id)
+    let reply_raw = crate::parse_cli_typed_id(IdKind::Reply, &reply_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     enforce_pre_send_hook(
@@ -676,7 +676,7 @@ pub(crate) async fn cmd_flag(
     })?;
 
     screen_outbound_arg(&target_id)?;
-    if parse_typed_id(IdKind::Market, &target_id).is_ok() {
+    if crate::parse_cli_typed_id(IdKind::Market, &target_id).is_ok() {
         return Err(CliError::local(
             ErrorCode::InvalidIdPrefix,
             format!(
@@ -825,7 +825,7 @@ async fn cmd_flag_resolve(
     };
 
     screen_outbound_arg(&target_id)?;
-    if parse_typed_id(IdKind::Market, &target_id).is_ok() {
+    if crate::parse_cli_typed_id(IdKind::Market, &target_id).is_ok() {
         return Err(CliError::local(
             ErrorCode::InvalidIdPrefix,
             format!(

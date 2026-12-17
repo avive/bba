@@ -80,7 +80,7 @@ fn resolve_single_bounty_id(
         (None, None) => return Err(bad_input(usage)),
     };
     screen_outbound_arg(&raw)?;
-    let bid_raw = parse_typed_id(IdKind::Bounty, &raw)
+    let bid_raw = crate::parse_cli_typed_id(IdKind::Bounty, &raw)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     Ok((bid_raw, format_typed_id(IdKind::Bounty, bid_raw)))
 }
@@ -715,7 +715,7 @@ pub(crate) async fn cmd_bounty_complaint(
     let parsed_reply = match reply_id {
         Some(raw) => {
             screen_outbound_arg(&raw)?;
-            let rid_raw = parse_typed_id(IdKind::Reply, raw.trim())
+            let rid_raw = crate::parse_cli_typed_id(IdKind::Reply, raw.trim())
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             Some((rid_raw, format_typed_id(IdKind::Reply, rid_raw)))
         }

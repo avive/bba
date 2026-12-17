@@ -399,7 +399,7 @@ async fn cmd_board_create(
     let (community_raw, community_canon) = match community.as_deref() {
         Some(raw) => {
             screen_outbound_arg(raw)?;
-            let id = parse_typed_id(IdKind::Community, raw.trim())
+            let id = crate::parse_cli_typed_id(IdKind::Community, raw.trim())
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             (Some(id), Some(format_typed_id(IdKind::Community, id)))
         }
@@ -638,7 +638,7 @@ async fn cmd_board_pin(
         post_id.ok_or_else(|| bad_input(format!("usage: hgy board {label} <slug> <pst_id>")))?;
     let slug = validate_slug_arg(&slug_raw)?;
     screen_outbound_arg(&post_raw_str)?;
-    let post_raw = parse_typed_id(IdKind::Post, &post_raw_str)
+    let post_raw = crate::parse_cli_typed_id(IdKind::Post, &post_raw_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let post_canon = format_typed_id(IdKind::Post, post_raw);
 

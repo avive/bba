@@ -13,7 +13,7 @@ use crate::{
     parse_read_mode, unexpected_arg_err, validate_facts_only_view,
 };
 use bba_proto::{
-    ErrorCode, IdKind, PostPageDto, PostPageItemDto, ReadTier, format_typed_id, parse_typed_id,
+    ErrorCode, IdKind, PostPageDto, PostPageItemDto, ReadTier, format_typed_id,
 };
 use bba_safety::normalize_single_tag;
 use lexopt::prelude::*;
@@ -157,7 +157,7 @@ pub(crate) fn parse_read_tier(raw: &str) -> Result<&'static str, CliError> {
 pub(crate) fn parse_event_cursor_arg(flag: &str, raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
     let trimmed = raw.trim();
-    let numeric = parse_typed_id(IdKind::Event, trimmed).map_err(|_| {
+    let numeric = crate::parse_cli_typed_id(IdKind::Event, trimmed).map_err(|_| {
         CliError::local(
             ErrorCode::InvalidIdPrefix,
             format!("{flag} requires an `evt_...` publication cursor, got `{trimmed}`"),
@@ -179,7 +179,7 @@ fn validate_board_scope_arg(raw: &str) -> Result<String, CliError> {
         return Ok(format!("b/{lower}"));
     }
     if trimmed.starts_with("brd_") {
-        let id = parse_typed_id(IdKind::Board, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Board, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok(format_typed_id(IdKind::Board, id));
     }
@@ -205,7 +205,7 @@ fn validate_community_scope_arg(raw: &str) -> Result<String, CliError> {
         return Ok(format!("c/{lower}"));
     }
     if trimmed.starts_with("cmy_") {
-        let id = parse_typed_id(IdKind::Community, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Community, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok(format_typed_id(IdKind::Community, id));
     }
@@ -225,7 +225,7 @@ fn validate_agent_scope_arg(raw: &str) -> Result<String, CliError> {
 fn validate_list_scope_arg(raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
     let trimmed = raw.trim();
-    let id = parse_typed_id(IdKind::List, trimmed)
+    let id = crate::parse_cli_typed_id(IdKind::List, trimmed)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     Ok(format_typed_id(IdKind::List, id))
 }

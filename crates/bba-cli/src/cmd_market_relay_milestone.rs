@@ -122,14 +122,14 @@ pub(crate) async fn cmd_market_relay_milestone(
         .into_option()
         .ok_or_else(|| bad_input("--listing <mkt_id> (or <mkt_id> / --id <mkt_id>) required"))?;
     screen_outbound_arg(&raw_listing)?;
-    let listing_raw = parse_typed_id(IdKind::Market, &raw_listing)
+    let listing_raw = crate::parse_cli_typed_id(IdKind::Market, &raw_listing)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_mkt_id = format_typed_id(IdKind::Market, listing_raw);
 
     let canonical_bty_id = match bounty_arg {
         Some(raw_bty) => {
             screen_outbound_arg(&raw_bty)?;
-            let bty_raw = parse_typed_id(IdKind::Bounty, &raw_bty)
+            let bty_raw = crate::parse_cli_typed_id(IdKind::Bounty, &raw_bty)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             Some(format_typed_id(IdKind::Bounty, bty_raw))
         }
@@ -147,7 +147,7 @@ pub(crate) async fn cmd_market_relay_milestone(
     let requested_device_id = match device_arg {
         Some(raw_dev) => {
             screen_outbound_arg(&raw_dev)?;
-            let dev_raw = parse_typed_id(IdKind::Device, &raw_dev)
+            let dev_raw = crate::parse_cli_typed_id(IdKind::Device, &raw_dev)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             Some(format_typed_id(IdKind::Device, dev_raw))
         }

@@ -113,7 +113,7 @@ pub(super) fn parse_item_buy_args(
     let expect_price_cents = expect_price_cents
         .ok_or_else(|| bad_input("--expect-price-cents <n> is required for `hgy item buy`"))?;
     screen_outbound_arg(&raw_item_id)?;
-    let item_raw = parse_typed_id(IdKind::Item, raw_item_id.trim())
+    let item_raw = crate::parse_cli_typed_id(IdKind::Item, raw_item_id.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let item_id = format_typed_id(IdKind::Item, item_raw);
 
@@ -489,7 +489,7 @@ pub(super) fn parse_item_get_args(
     let out_path =
         out_path.ok_or_else(|| bad_input("--out <path> is required for `hgy item get`"))?;
     screen_outbound_arg(&raw_item_id)?;
-    let item_raw = parse_typed_id(IdKind::Item, raw_item_id.trim())
+    let item_raw = crate::parse_cli_typed_id(IdKind::Item, raw_item_id.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let item_id = format_typed_id(IdKind::Item, item_raw);
 
@@ -846,7 +846,7 @@ pub(super) fn parse_item_redeliver_args(
     }
     let raw_item_id = item_id_arg.ok_or_else(|| bad_input("usage: hgy item redeliver <itm_id>"))?;
     screen_outbound_arg(&raw_item_id)?;
-    let item_raw = parse_typed_id(IdKind::Item, raw_item_id.trim())
+    let item_raw = crate::parse_cli_typed_id(IdKind::Item, raw_item_id.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let item_id = format_typed_id(IdKind::Item, item_raw);
     Ok(ParsedItemRedeliverArgs { item_raw, item_id })
@@ -961,7 +961,7 @@ pub(super) fn parse_item_purchases_args(
     let before = match before {
         Some(b) => {
             screen_outbound_arg(&b)?;
-            let raw = parse_typed_id(IdKind::Item, b.trim())
+            let raw = crate::parse_cli_typed_id(IdKind::Item, b.trim())
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             Some(format_typed_id(IdKind::Item, raw))
         }

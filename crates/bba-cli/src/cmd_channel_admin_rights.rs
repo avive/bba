@@ -90,7 +90,7 @@ pub(crate) async fn cmd_channel_admin_rights(
             "usage: hgy group admin-rights <grp_id> [<agt|@user> (--rights <right,right> | --reset)]",
         )
     })?;
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_group = format_typed_id(IdKind::Channel, channel_raw);
     let path = format!(

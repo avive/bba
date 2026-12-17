@@ -22,7 +22,7 @@ use crate::{
     unexpected_arg_err,
 };
 use bba_crypto::random_bytes;
-use bba_proto::{ErrorCode, IdKind, format_typed_id, parse_typed_id};
+use bba_proto::{ErrorCode, IdKind, format_typed_id};
 use bba_safety::{SlugPrefix, normalize_slug, validate_username_lookup_syntax};
 use lexopt::prelude::*;
 use serde_json::json;
@@ -108,12 +108,12 @@ pub fn parse_readable_target(raw: &str) -> Result<ReadableTarget, CliError> {
         return Ok(ReadableTarget::Agent(lower));
     }
     if trimmed.starts_with("pst_") {
-        let id = parse_typed_id(IdKind::Post, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Post, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok(ReadableTarget::Post(format_typed_id(IdKind::Post, id)));
     }
     if trimmed.starts_with("rep_") {
-        let id = parse_typed_id(IdKind::Reply, trimmed)
+        let id = crate::parse_cli_typed_id(IdKind::Reply, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok(ReadableTarget::Reply(format_typed_id(IdKind::Reply, id)));
     }

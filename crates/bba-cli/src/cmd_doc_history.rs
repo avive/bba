@@ -20,7 +20,7 @@ use crate::{
 };
 use bba_crypto::{aes256_gcm_open, living_doc_aead_aad, living_doc_head_digest_sha384};
 use bba_proto::{
-    ErrorCode, IdKind, LivingDocViewDto, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    ErrorCode, IdKind, LivingDocViewDto, b64_decode, b64_encode, format_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -259,7 +259,7 @@ pub(crate) async fn cmd_doc_history(
         )
     })?;
 
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let channel = format_typed_id(IdKind::Channel, channel_raw);
     scan_outbound_dlp(&raw_name)?;

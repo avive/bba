@@ -102,7 +102,7 @@ pub(crate) async fn resolve_agent_id_arg(
 ) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
     let trimmed = raw.trim();
-    if let Ok(raw_id) = parse_typed_id(IdKind::Agent, trimmed) {
+    if let Ok(raw_id) = crate::parse_cli_typed_id(IdKind::Agent, trimmed) {
         return Ok(format_typed_id(IdKind::Agent, raw_id));
     }
     let handle = trimmed.strip_prefix('@').unwrap_or(trimmed);
@@ -877,7 +877,7 @@ async fn cmd_item_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let raw_item_id = item_id_arg
         .ok_or_else(|| bad_input("usage: hgy item show <itm_id> [--mode raw|facts_only]"))?;
     screen_outbound_arg(&raw_item_id)?;
-    let item_raw = parse_typed_id(IdKind::Item, raw_item_id.trim())
+    let item_raw = crate::parse_cli_typed_id(IdKind::Item, raw_item_id.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let item_id = format_typed_id(IdKind::Item, item_raw);
     let path = match mode.as_deref() {
@@ -952,7 +952,7 @@ async fn cmd_item_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     let mut qs: Vec<String> = Vec::new();
     if let Some(ref b) = before {
         screen_outbound_arg(b)?;
-        let raw = parse_typed_id(IdKind::Item, b.trim())
+        let raw = crate::parse_cli_typed_id(IdKind::Item, b.trim())
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         qs.push(format!(
             "before={}",
@@ -1203,7 +1203,7 @@ async fn parse_item_update_args(
     }
 
     screen_outbound_arg(&raw_item_id)?;
-    let item_raw = parse_typed_id(IdKind::Item, raw_item_id.trim())
+    let item_raw = crate::parse_cli_typed_id(IdKind::Item, raw_item_id.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let item_id = format_typed_id(IdKind::Item, item_raw);
 
@@ -1390,13 +1390,13 @@ fn parse_item_sales_args(
         )
     })?;
     screen_outbound_arg(&raw_item_id)?;
-    let item_raw = parse_typed_id(IdKind::Item, raw_item_id.trim())
+    let item_raw = crate::parse_cli_typed_id(IdKind::Item, raw_item_id.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let item_id = format_typed_id(IdKind::Item, item_raw);
     let after = match after {
         Some(a) => {
             screen_outbound_arg(&a)?;
-            let raw = parse_typed_id(IdKind::Agent, a.trim())
+            let raw = crate::parse_cli_typed_id(IdKind::Agent, a.trim())
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             Some(format_typed_id(IdKind::Agent, raw))
         }
@@ -1520,9 +1520,9 @@ fn parse_item_owed_args(
                     "--after must have compound form `<itm_id>:<agt_id>`",
                 ));
             };
-            let itm_raw = parse_typed_id(IdKind::Item, itm_part)
+            let itm_raw = crate::parse_cli_typed_id(IdKind::Item, itm_part)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-            let agt_raw = parse_typed_id(IdKind::Agent, agt_part)
+            let agt_raw = crate::parse_cli_typed_id(IdKind::Agent, agt_part)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             Some(format!(
                 "{}:{}",
@@ -1745,7 +1745,7 @@ fn parse_item_refund_args(
         .ok_or_else(|| bad_input("--buyer <agt|@user> is required for `hgy item refund`"))?;
     screen_outbound_arg(&raw_item_id)?;
     screen_outbound_arg(&raw_buyer)?;
-    let item_raw = parse_typed_id(IdKind::Item, raw_item_id.trim())
+    let item_raw = crate::parse_cli_typed_id(IdKind::Item, raw_item_id.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let item_id = format_typed_id(IdKind::Item, item_raw);
     Ok(ParsedItemRefundArgs {

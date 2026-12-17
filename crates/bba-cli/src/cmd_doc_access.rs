@@ -62,7 +62,7 @@ pub(crate) async fn cmd_doc_access(
             "usage: hgy doc {action} <grp_id> <doc> (or --group <grp_id> --name <doc>)"
         ))
     })?;
-    let channel_raw = parse_typed_id(IdKind::Channel, &channel_id)
+    let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let channel_id = format_typed_id(IdKind::Channel, channel_raw);
 

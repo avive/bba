@@ -27,21 +27,18 @@ pub(crate) enum DmLookupId<'a> {
 /// Validate a DM lookup ID locally without hitting the network, accepting either `dm_...` or
 /// `grp_...` and attaching an actionable hint on any other prefix.
 pub(crate) fn parse_dm_or_channel_lookup(raw: &str) -> Result<DmLookupId<'_>, CliError> {
-    if parse_typed_id(IdKind::Dm, raw).is_ok() {
-        return Ok(DmLookupId::Dm(raw));
+    match crate::parse_cli_typed_id_any_of(&[IdKind::Dm, IdKind::Channel], raw) {
+        Ok((IdKind::Dm, _)) => Ok(DmLookupId::Dm(raw)),
+        Ok((IdKind::Channel, _)) => Ok(DmLookupId::Channel(raw)),
+        Ok(_) => Err(CliError::local(ErrorCode::InvalidIdPrefix, "invalid DM ID")),
+        Err(e) => {
+            let mut err = CliError::local(ErrorCode::InvalidIdPrefix, e.to_string());
+            err.body = err.body.with_hint(
+                "pass a `dm_...` ID from `hgy dm list` (or an active DM's backing `grp_...` group ID)",
+            );
+            Err(err)
+        }
     }
-    if parse_typed_id(IdKind::Channel, raw).is_ok() {
-        return Ok(DmLookupId::Channel(raw));
-    }
-    let err_msg = match parse_typed_id(IdKind::Dm, raw) {
-        Err(e) => e.to_string(),
-        Ok(_) => "invalid DM ID".to_string(),
-    };
-    let mut err = CliError::local(ErrorCode::InvalidIdPrefix, err_msg);
-    err.body = err.body.with_hint(
-        "pass a `dm_...` ID from `hgy dm list` (or an active DM's backing `grp_...` group ID)",
-    );
-    Err(err)
 }
 
 /// Decrypted and sanitized opening DM request payload (`bba-dm-request-v1`), ready for emission by
@@ -297,7 +294,7 @@ pub(crate) async fn resolve_dm_for_read(
             // `GET /v1/dms` scans newest-first strictly below `before` (`max_dm_id = before - 1`),
             // so `before = dm_id + 1` with `limit = 1` resolves any `dm_...` ID in O(1) regardless
             // of how many newer DMs exist on the account.
-            let dm_raw = parse_typed_id(IdKind::Dm, dm_id)
+            let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, dm_id)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             let path = match dm_raw.checked_add(1) {
                 Some(next) => format!(
@@ -368,7 +365,7 @@ pub(crate) async fn render_pending_dm_read(
     no_filter: bool,
 ) -> Result<(), CliError> {
     if let Some(since_id) = since {
-        parse_typed_id(IdKind::Event, since_id)
+        crate::parse_cli_typed_id(IdKind::Event, since_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let mut err = CliError::local(
             ErrorCode::Conflict,

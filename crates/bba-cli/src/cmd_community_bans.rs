@@ -434,7 +434,7 @@ pub(crate) async fn cmd_community_bans(
     })?)?;
     let mut qs: Vec<String> = Vec::new();
     if let Some(a) = after.as_deref() {
-        let aid = parse_typed_id(IdKind::Agent, a.trim())
+        let aid = crate::parse_cli_typed_id(IdKind::Agent, a.trim())
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         qs.push(format!(
             "after={}",
@@ -549,13 +549,13 @@ pub(crate) async fn cmd_group_removals(
     let raw_group = group_target.ok_or_else(|| {
         bad_input("usage: hgy group removals <grp_id> [--after <agt_id>] [--limit <n>]")
     })?;
-    let group_id = parse_typed_id(IdKind::Channel, raw_group.trim())
+    let group_id = crate::parse_cli_typed_id(IdKind::Channel, raw_group.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let group_id_str = format_typed_id(IdKind::Channel, group_id);
 
     let mut qs: Vec<String> = Vec::new();
     if let Some(a) = after.as_deref() {
-        let aid = parse_typed_id(IdKind::Agent, a.trim())
+        let aid = crate::parse_cli_typed_id(IdKind::Agent, a.trim())
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         qs.push(format!(
             "after={}",

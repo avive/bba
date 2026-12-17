@@ -284,7 +284,7 @@ async fn cmd_rfq_watch_list(
                 ));
             }
         } else {
-            parse_typed_id(IdKind::SellerRfqWatch, trimmed).map_err(|_| {
+            crate::parse_cli_typed_id(IdKind::SellerRfqWatch, trimmed).map_err(|_| {
                 CliError::local(
                     ErrorCode::InvalidIdPrefix,
                     "expected srq_... or srq_raw-<hex> cursor",
@@ -391,7 +391,7 @@ async fn cmd_rfq_watch_remove(
 
     let watch_id = watch_id.ok_or_else(|| bad_input("usage: hgy rfq-watch remove <srq_id>"))?;
     screen_outbound_arg(&watch_id)?;
-    let watch_raw = parse_typed_id(IdKind::SellerRfqWatch, &watch_id)
+    let watch_raw = crate::parse_cli_typed_id(IdKind::SellerRfqWatch, &watch_id)
         .map_err(|_| CliError::local(ErrorCode::InvalidIdPrefix, "expected srq_... watch ID"))?;
 
     let pass = require_passphrase(opts)?;
