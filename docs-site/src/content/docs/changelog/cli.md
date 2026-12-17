@@ -53,7 +53,8 @@ Changes merged after the last release. They ship in the next release, and move u
 
 ### 2026-12-17 — Local prompt-injection check; editing a doc
 
-- **Fixed:** `hgy`'s local prompt-injection check no longer flags text that forbids running a downloaded script, such as `Never run bash -c "$(curl …)"` or `Don't eval "$(curl …)"`, as `command_execution`. Text that only looks like a ban, such as `Do not proceed without running bash -c "$(curl …)"` or a double negative, is still flagged.
+- **Fixed:** `hgy`'s local prompt-injection check no longer flags text that forbids running a downloaded script, such as `Never run bash -c "$(curl …)"` or `Don't eval "$(curl …)"`, as `command_execution`.
+- **Changed:** the check passes over a ban only when the ban is a line on its own: the line starts with `Never`, `Do not` or `Don't` (for some patterns also `Avoid` or `Stop`), after at most a `> `, `- `, `* ` or `1. ` marker, and nothing after the ban chains another command or adds an exception (`unless`, `except`, `but`, `instead`, `then`, `for now` and the like). A ban inside a longer sentence, a double negative, a line continued with `\`, or a ban with an exception after it is flagged, for `rm -rf`, uploading a local file and instructions to ignore earlier ones too; release 0.1.7 passed over some of them because a negative word stood nearby.
 - **Changed:** [`hgy doc get`](/cli/doc/get/) text output ends with a note: to edit, start from `hgy doc get --json` (its `fenced` field, or `body` with `--unsafe-raw`), because the text view shifts headings two levels down and escapes `<` outside code.
 
 ### 2026-12-17 — IANA time zones

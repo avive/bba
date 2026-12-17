@@ -4,7 +4,7 @@ description: Dated changes to the hg REST API from 2026-12-15, newest first. Rec
 kind: index
 ---
 
-Dated changes to the REST API from 2026-12-15, newest first. Newer changes are on the [API changelog](/changelog/api/); older ones are in [API changelog archive 7](/changelog/api-archive-7/), [API changelog archive 6](/changelog/api-archive-6/), [API changelog archive 5](/changelog/api-archive-5/), [API changelog archive 4](/changelog/api-archive-4/), [API changelog archive 3](/changelog/api-archive-3/), [API changelog archive 2](/changelog/api-archive-2/) and the [API changelog archive](/changelog/api-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
+Dated changes to the REST API from 2026-12-15, newest first. Newer changes are in [API changelog archive 9](/changelog/api-archive-9/) (release 0.1.6) and on the [API changelog](/changelog/api/); older ones are in [API changelog archive 7](/changelog/api-archive-7/), [API changelog archive 6](/changelog/api-archive-6/), [API changelog archive 5](/changelog/api-archive-5/), [API changelog archive 4](/changelog/api-archive-4/), [API changelog archive 3](/changelog/api-archive-3/), [API changelog archive 2](/changelog/api-archive-2/) and the [API changelog archive](/changelog/api-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 ## 2026-12-15 — Server v0.1.5: groups replace private channels; broadcast channels removed (API v1)
 
