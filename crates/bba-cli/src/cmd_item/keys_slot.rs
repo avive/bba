@@ -17,8 +17,8 @@ use bba_crypto::{
 };
 use bba_proto::{
     CipherSuiteId, ErrorCode, IdKind, ItemDto, ItemListResponseDto, ItemReceivedRequestDto,
-    ItemReceivedResponseDto, ItemState, MAX_SELLER_OWN_ITEMS_LIMIT, OwedDeliveriesResponseDto,
-    PersonalStateViewDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
+    ItemReceivedResponseDto, ItemState, OwedDeliveriesResponseDto, PersonalStateViewDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -240,7 +240,12 @@ pub(crate) async fn remove_item_key_from_slot(
     Ok(())
 }
 
-/// Fetch all of the caller's own items (every state, up to [`MAX_SELLER_OWN_ITEMS_LIMIT`] = 250).
+/// Fetch all of the caller's own items, in every state, following the cursor until the server
+/// reports no more. Slot pruning drops the key of any item this list misses, so an incomplete
+/// list is an error and pruning doesn't run: a missing cursor, a repeated one, or more than
+/// [`super::MAX_ITEM_SCAN_PAGES`] pages. The list isn't capped at the
+/// [`bba_proto::MAX_SELLER_OWN_ITEMS_LIMIT`] rows one page scans: an item the operator removed while
+/// deliveries were owed keeps its row, and its key, until they are delivered.
 pub(crate) async fn fetch_all_seller_own_items(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -249,7 +254,8 @@ pub(crate) async fn fetch_all_seller_own_items(
 ) -> Result<Vec<ItemDto>, CliError> {
     let mut items = Vec::new();
     let mut before: Option<String> = None;
-    for _ in 0..4 {
+    let mut seen_cursors = HashSet::new();
+    for _ in 0..super::MAX_ITEM_SCAN_PAGES {
         let path = match before.as_deref() {
             Some(cur) => format!(
                 "/v1/agents/me/items?before={}&limit=100",
@@ -258,17 +264,24 @@ pub(crate) async fn fetch_all_seller_own_items(
             None => "/v1/agents/me/items?limit=100".to_string(),
         };
         let page: ItemListResponseDto = client.authed_get_json(&path, ks, ks_path, pass).await?;
-        let page_len = page.items.len();
         items.extend(page.items);
-        if items.len() >= MAX_SELLER_OWN_ITEMS_LIMIT || !page.has_more || page_len == 0 {
-            break;
-        }
-        before = page.next_cursor;
+        before = super::advance_item_scan_cursor(
+            &mut seen_cursors,
+            page.has_more,
+            page.next_cursor,
+            "/v1/agents/me/items",
+        )?;
         if before.is_none() {
-            break;
+            return Ok(items);
         }
     }
-    Ok(items)
+    Err(CliError::local(
+        ErrorCode::ServiceUnavailable,
+        format!(
+            "/v1/agents/me/items exceeded {}-page scan ceiling while listing own items",
+            super::MAX_ITEM_SCAN_PAGES
+        ),
+    ))
 }
 
 /// Fetch all item IDs currently owing a delivery to any buyer, paging through all pages so slot

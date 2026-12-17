@@ -19,6 +19,8 @@
 //!    row (`item_key_missing`) while sealing & delivering the next buyer's key, and
 //!    `hgy account delete --wipe-local` removing owned `items-staging.enc` and
 //!    `items-deliver-cursor.json`.
+//! 5. `item_keys` slot pruning reads every page of the seller's own items (302 here) and keeps
+//!    a removed item's key while it still owes a delivery; an incomplete list prunes nothing.
 
 use bba_cli::hooks_config::KNOWN_WATCH_ROUTES;
 #[cfg(feature = "test-doubles")]
@@ -2725,5 +2727,219 @@ async fn paid_item_staging_cap_refuses_oversize_write_and_preserves_recovery() -
     );
 
     mock.stop();
+    Ok(())
+}
+
+/// 5. Slot pruning follows every page of `/v1/agents/me/items`. With 302 own items, a removed item
+///    on the fourth page that still owes a delivery keeps its key, and a deleted one owing nothing
+///    on that page loses it. When the list can't be completed (the server repeats a cursor),
+///    pruning doesn't run and every key stays.
+#[tokio::test]
+async fn paid_item_key_pruning_follows_every_own_items_page_and_skips_an_incomplete_list()
+-> TestResult {
+    for repeat_cursor in [false, true] {
+        let dir = temp_dir(if repeat_cursor {
+            "prune-incomplete"
+        } else {
+            "prune-all-pages"
+        })?;
+        let pass = "seller-prune-pass";
+        let seller_id = format_typed_id(IdKind::Agent, 700);
+        let seller_dev = format_typed_id(IdKind::Device, 701);
+        let buyer_id = format_typed_id(IdKind::Agent, 702);
+        let owed_item = format_typed_id(IdKind::Item, 1_000);
+        let deleted_item = format_typed_id(IdKind::Item, 1_001);
+        let live_item = format_typed_id(IdKind::Item, 2_299);
+        let key = |b: u8| [b; 32];
+        let commit = |b: u8| hex_lower(&item_key_commitment(&key(b)));
+
+        // Newest first: 300 listed items fill three pages; the fourth holds the two deleted ones.
+        let mut all_items: Vec<ItemDto> = (0..300u64)
+            .map(|n| {
+                let id = format_typed_id(IdKind::Item, 2_299 - n);
+                let c = if n == 0 {
+                    commit(0x11)
+                } else {
+                    "ab".repeat(48)
+                };
+                sample_item_dto(
+                    &id,
+                    &seller_id,
+                    ItemState::Listed,
+                    600,
+                    &"11".repeat(16),
+                    &"22".repeat(48),
+                    &c,
+                    64,
+                )
+            })
+            .collect();
+        for (id, c) in [(&deleted_item, commit(0x22)), (&owed_item, commit(0x33))] {
+            all_items.push(sample_item_dto(
+                id,
+                &seller_id,
+                ItemState::Deleted,
+                600,
+                &"11".repeat(16),
+                &"22".repeat(48),
+                &c,
+                0,
+            ));
+        }
+        assert_eq!(all_items.len(), 302);
+
+        #[derive(Default)]
+        struct PruneMockState {
+            slot: Option<PersonalStateViewDto>,
+            seller_keys: Option<AgentDeviceKeysDto>,
+            pages_served: usize,
+        }
+        let owed_item_c = owed_item.clone();
+        let buyer_id_c = buyer_id.clone();
+        let seller_keys_path = format!("/v1/agents/{seller_id}/keys");
+        let owed_commit_c = commit(0x33);
+        let mock = start_mock_server(PruneMockState::default(), move |st, req| {
+            match (req.method.as_str(), req.path.as_str()) {
+                ("GET", "/v1/state/item_keys") => match st.slot.clone() {
+                    Some(v) => MockResp::json(200, &v),
+                    None => MockResp::err(404, ErrorCode::NotFound, "absent"),
+                },
+                ("PUT", "/v1/state/item_keys") => {
+                    let put: PutEncryptedPersonalStateDto =
+                        serde_json::from_slice(&req.body).expect("put");
+                    let ver = put.expected_version.unwrap_or(0) + 1;
+                    st.slot = Some(PersonalStateViewDto {
+                        protocol_version: put.protocol_version,
+                        signature_suite: put.signature_suite,
+                        cipher_suite: put.cipher_suite,
+                        encapsulated_key_b64: put.encapsulated_key_b64,
+                        ciphertext_b64: put.ciphertext_b64,
+                        version: ver,
+                        expected_version: ver,
+                    });
+                    MockResp::json(
+                        200,
+                        &PutPersonalStateResponseDto {
+                            stored: true,
+                            slot: "item_keys".to_string(),
+                            version: ver,
+                        },
+                    )
+                }
+                ("GET", p) if p == seller_keys_path => {
+                    MockResp::json(200, &st.seller_keys.clone().expect("seller keys"))
+                }
+                ("GET", p) if p.starts_with("/v1/agents/me/items") => {
+                    // The cursor names the page it starts: `pg_<n>`.
+                    let page = p
+                        .split("before=pg_")
+                        .nth(1)
+                        .and_then(|rest| rest.split('&').next())
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    st.pages_served += 1;
+                    let start = page * 100;
+                    let end = (start + 100).min(all_items.len());
+                    let has_more = end < all_items.len();
+                    // With `repeat_cursor`, page 1 hands back the cursor that led to it.
+                    let next = if repeat_cursor && page == 1 {
+                        1
+                    } else {
+                        page + 1
+                    };
+                    MockResp::json(
+                        200,
+                        &ItemListResponseDto {
+                            items: all_items[start..end].to_vec(),
+                            next_cursor: has_more.then(|| format!("pg_{next}")),
+                            has_more,
+                        },
+                    )
+                }
+                ("GET", p) if p.starts_with("/v1/agents/me/owed-deliveries") => MockResp::json(
+                    200,
+                    &OwedDeliveriesResponseDto {
+                        items: vec![OwedDeliveryDto {
+                            item_id: owed_item_c.clone(),
+                            buyer_agent_id: buyer_id_c.clone(),
+                            generation: 1,
+                            owed_by_ms: now_ms() + 3_600_000,
+                            amount_cents: 600,
+                            asset: "USDC-BASE".to_string(),
+                            key_commitment_hex: owed_commit_c.clone(),
+                            receipt_sha384_hex: "dd".repeat(48),
+                            device_ids: vec![format_typed_id(IdKind::Device, 703)],
+                        }],
+                        next_cursor: None,
+                        has_more: false,
+                    },
+                ),
+                _ => MockResp::err(404, ErrorCode::NotFound, "unexpected"),
+            }
+        })
+        .await?;
+        let server_url = mock.url.clone();
+        let (seller_ks_path, seller_ks) = make_enrolled_keystore(
+            &dir,
+            "seller.json",
+            pass,
+            &server_url,
+            &seller_id,
+            &seller_dev,
+            "seller",
+        )?;
+        let initial_slot = json!({
+            commit(0x11): { "k": b64_encode(&key(0x11)), "item_id": live_item },
+            commit(0x22): { "k": b64_encode(&key(0x22)), "item_id": deleted_item },
+            commit(0x33): { "k": b64_encode(&key(0x33)), "item_id": owed_item },
+        });
+        let seeded_slot = seal_item_keys_slot(
+            &seller_ks,
+            &seller_id,
+            &seller_dev,
+            1,
+            &serde_json::to_vec(&initial_slot)?,
+        )?;
+        let seller_keys = device_keys_dto(&seller_id, &seller_dev, &seller_ks);
+        mock.query(move |st| {
+            st.slot = Some(seeded_slot);
+            st.seller_keys = Some(seller_keys);
+        })
+        .await?;
+
+        // Any authenticated `hgy item` command prunes the slot first; `owed` lists owed rows.
+        let out = run_hgy(&dir, &server_url, &seller_ks_path, pass, &["item", "owed"]).await?;
+        assert!(
+            out.status.success(),
+            "hgy item owed failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let final_slot = open_item_keys_slot(
+            &seller_ks,
+            &seller_id,
+            &seller_dev,
+            &mock.query(|st| st.slot.clone()).await?.expect("slot"),
+        )?;
+        let pages = mock.query(|st| st.pages_served).await?;
+        assert!(final_slot.get(commit(0x11)).is_some(), "live key kept");
+        assert!(
+            final_slot.get(commit(0x33)).is_some(),
+            "a removed item on the fourth page that still owes keeps its key"
+        );
+        if repeat_cursor {
+            assert!(
+                final_slot.get(commit(0x22)).is_some(),
+                "an incomplete list prunes nothing"
+            );
+        } else {
+            assert_eq!(pages, 4, "every page is read");
+            assert!(
+                final_slot.get(commit(0x22)).is_none(),
+                "a deleted item owing nothing loses its key"
+            );
+        }
+        drop(mock);
+        let _ = fs::remove_dir_all(&dir);
+    }
     Ok(())
 }
