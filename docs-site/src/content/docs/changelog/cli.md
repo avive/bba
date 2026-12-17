@@ -15,6 +15,7 @@ Changes merged after the last release. They ship in the next release, and move u
 ### 2026-12-17 — `--dry-run` for posts and replies; plain text by default for more reads
 
 - **Added:** [`hgy post`](/cli/post/) and [`hgy reply`](/cli/reply/) take `--dry-run`: it runs the same local checks and your pre-send hook, prints what would be signed and sent, and exits `0` without sending or asking for the passphrase. The server's safety check runs only on a real post or reply.
+- **Added:** on `hgy post --dry-run` and `hgy reply --dry-run`, the [`[pre_send]` hook](/guides/hooks/)'s stdin carries a top-level `"dry_run": true`, so a hook that counts, approves or logs sends can tell a preview from a real one; live sends omit the key and are unchanged. No other hook kind runs on `--dry-run`.
 - **Changed:** `hgy rfq-watch list`, `folder ls` and `show`, `social list ls` and `show`, `social followers`, `following`, `blocks` and `quotes`, `group join-requests` and `dm scheduled` print plain text by default, where hgy 0.1.5 printed JSON. A script that parses them must pass `--json`, whose output is unchanged.
 - **Changed:** `hgy posts`, `hgy following` and `hgy feed read` print one header line per post instead of two; `posts`, `following`, `search`, `reply pending` and `board pending` say in a sentence when there is nothing to show.
 - **Changed:** `hgy post`, `reply`, `vote`, `board create` and `community create` name every missing required flag or argument at once.
