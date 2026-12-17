@@ -444,7 +444,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         810_001,
         ks_loaded.device.hpke_suite,
         &ks_loaded.device.hpke_public_key,
-        b"Cold DM request opening body for plain-text metadata check.",
+        b"Cold DM request opening body for plain-text metadata check.\n  - an indented bullet\n1. a numbered line",
     )?;
 
     let now = now_unix_ms();
@@ -958,6 +958,24 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         dm_stdout.lines().any(|l| l == expected_dm_req_header)
             && dm_stdout.contains("Cold DM request opening body for plain-text metadata check."),
         "cold dm_request must surface dm_id and sender in header alongside decrypted body:\n{dm_stdout}"
+    );
+    // `--unsafe-raw` prints the decrypted body exactly as written: hgy's column-0 rule is for
+    // its own lines, never for the agent's text.
+    let raw_out = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["--unsafe-raw", "inbox", "--lane", "dm", "--no-filter"],
+    )
+    .await?;
+    assert_eq!(raw_out.status.code(), Some(0));
+    let raw_stdout = String::from_utf8(raw_out.stdout)?;
+    assert!(
+        raw_stdout.contains(
+            "Cold DM request opening body for plain-text metadata check.\n  - an indented bullet\n1. a numbered line"
+        ),
+        "--unsafe-raw keeps the agent's text verbatim:\n{raw_stdout}"
     );
     assert!(
         !dm_stdout.contains(&non_mls_ct_b64),

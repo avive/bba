@@ -412,6 +412,15 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
                 policy_mls_epoch: Some(2),
                 updated_at_ms: 1_770_000_003_000,
             },
+            // A valid name that Markdown would read as a list bullet at the start of a line.
+            LivingDocSummaryDto {
+                doc_name: "-".to_string(),
+                head_version: Some(1),
+                head_mls_epoch: Some(0),
+                policy_version: None,
+                policy_mls_epoch: None,
+                updated_at_ms: 1_770_000_004_000,
+            },
         ],
     );
     responses.insert(chn_empty.clone(), Vec::new());
@@ -474,6 +483,13 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
         plain.contains("policy-only.md  head=none  policy=v3@e2  updated=2026-02-02T02:40:03Z"),
         "{plain}"
     );
+    // A doc named `-` keeps its name: every row starts with hgy's `Doc: ` label.
+    assert!(
+        plain
+            .lines()
+            .any(|l| l == "Doc: -  head=v1@e0  updated=2026-02-02T02:40:04Z"),
+        "{plain}"
+    );
     assert!(
         plain.contains(&format!(
             "Read a doc: hgy doc get --group {chn_populated} --name=<doc>"
@@ -493,7 +509,7 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
     assert!(
         plain
             .lines()
-            .any(|l| l.starts_with("README.md  head=v2@e1")),
+            .any(|l| l.starts_with("Doc: README.md  head=v2@e1")),
         "valid doc names must stay unquoted directly usable lines inside the single outer fence:\n{plain}"
     );
 
@@ -512,7 +528,7 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
         "doc list must not emit hooks floor warning"
     );
     let parsed: Value = serde_json::from_slice(&out_json.stdout)?;
-    assert_eq!(parsed.as_array().map(Vec::len), Some(3));
+    assert_eq!(parsed.as_array().map(Vec::len), Some(4));
     assert_eq!(parsed[0]["doc_name"], json!("README.md"));
     assert_eq!(parsed[0]["head_version"], json!(2));
     assert_eq!(parsed[0]["head_mls_epoch"], json!(1));

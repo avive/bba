@@ -342,8 +342,12 @@ async fn cmd_doc_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
     }
 
     for doc in &docs {
+        // A fixed `Doc: ` prefix: a doc name may start with `-` or `1.`, which at the start of a
+        // line Markdown reads as a list item (and hgy's column-0 rule would drop or escape).
         let mut h = out.header();
-        h.doc_name(PeerFieldLabel::DocName, &doc.doc_name).lit("  ");
+        h.lit("Doc: ")
+            .doc_name(PeerFieldLabel::DocName, &doc.doc_name)
+            .lit("  ");
         match (doc.head_version, doc.head_mls_epoch) {
             (Some(v), Some(e)) => {
                 h.lit("head=v").u64(v).lit("@e").u64(e);

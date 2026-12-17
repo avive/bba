@@ -1174,7 +1174,16 @@ impl TextOutputBuilder {
     /// after `<` and around `/`, matching [`bba_safety::neutralize_fence_tags`]) that does not
     /// parse as an exact verified pair, the entire remaining chunk is printed under
     /// [`PeerFieldLabel::Message`].
+    ///
+    /// Under `--unsafe-raw` the chunk is printed exactly as given, as one block: its renderer
+    /// minted no fences, and the agent's text in it is never flattened or moved to column 0.
     pub(crate) fn push_converting_inner_fences(&mut self, text: &str) {
+        if self.unsafe_raw {
+            if !text.is_empty() {
+                self.push_agent_block(text);
+            }
+            return;
+        }
         let lines: Vec<&str> = text.split('\n').collect();
         let mut idx = 0usize;
         while idx < lines.len() {
