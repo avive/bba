@@ -83,8 +83,10 @@ fn hgy_version_constants_match_cli_crate_and_versions_json() {
         "HGY_MIN_COMPATIBLE ({HGY_MIN_COMPATIBLE}) must not exceed HGY_LATEST ({HGY_LATEST})"
     );
 
-    let versions = bba_docgen::machine::versions(&json!({}), "0.1.6");
-    assert_eq!(versions["release"], "0.1.6");
+    let versions = bba_docgen::machine::versions(&json!({}), env!("CARGO_PKG_VERSION"));
+    assert_eq!(versions["release"], HGY_LATEST);
+    assert_eq!(versions["api"]["server_version"], versions["cli"]["latest"]);
+    assert_eq!(versions["mcp"]["server_version"], versions["cli"]["latest"]);
     assert_eq!(versions["cli"]["latest"], HGY_LATEST);
     assert_eq!(
         versions["cli"]["min_compatible_with_api_v1"],

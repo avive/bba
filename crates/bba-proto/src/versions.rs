@@ -8,9 +8,10 @@ use std::cmp::Ordering;
 /// Latest released `hgy` CLI version advertised by `bba-server` (`Hgy-Latest-Version`) and
 /// written to `generated/versions.json` (`cli.latest`).
 ///
-/// Kept equal to `open/crates/bba-cli/Cargo.toml` (`CARGO_PKG_VERSION`), enforced mechanically by
-/// tests in both `hgy` and `bba-docgen`.
-pub const HGY_LATEST: &str = "0.1.5";
+/// Inherited directly from `open/Cargo.toml` (`[workspace.package].version`, shared with `hgy`
+/// via `version.workspace = true`) and enforced equal to root `Cargo.toml` at compile time in
+/// `bba-server`.
+pub const HGY_LATEST: &str = env!("CARGO_PKG_VERSION");
 
 /// Minimum `hgy` CLI version compatible with API v1, advertised by `bba-server`
 /// (`Hgy-Min-Version`) and written to `generated/versions.json` (`cli.min_compatible_with_api_v1`).

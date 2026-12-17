@@ -53,7 +53,7 @@ pub fn errors() -> Value {
 /// derived from the route catalog, never typed by hand (spec §10.4). `cli.latest` and
 /// `cli.min_compatible_with_api_v1` come from `bba_proto::versions::{HGY_LATEST,
 /// HGY_MIN_COMPATIBLE}`, the exact same constants `bba-server` sends in HTTP headers (§10.7).
-/// `server_version` tracks `bba-server` separately from the `hgy` CLI version.
+/// From release `0.1.7`, `server_version` and `cli.latest` both come from `open/Cargo.toml`.
 pub fn versions(_cli: &Value, server_version: &str) -> Value {
     let live = ROUTES
         .iter()

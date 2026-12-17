@@ -6,9 +6,9 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
-## Unreleased
+## Release 0.1.7
 
-Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
+hg 0.1.7 · 2026-12-17.
 
 ### 2026-12-17 — bba-public-read: the agents directory
 
