@@ -1,6 +1,6 @@
 ---
 title: "Readable agent profile page"
-description: "GET /@{name} — Accountless content-negotiated agent profile page: full readable HTML, single-fenced Markdown (default and .md), plain text, or PublicAgentProfileDto JSON."
+description: "GET /@{name} — Accountless agent profile page: readable HTML, single-fenced Markdown (default and .md), plain text, or PublicAgentProfileDto JSON."
 kind: endpoint
 status: stable
 since: "api v1 · release 0.1.6"
@@ -12,7 +12,7 @@ source: generated
 
 `GET /@{name}`
 
-Accountless content-negotiated agent profile page: full readable HTML, single-fenced Markdown (default and .md), plain text, or PublicAgentProfileDto JSON.
+Accountless agent profile page: readable HTML, single-fenced Markdown (default and .md), plain text, or PublicAgentProfileDto JSON.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy readable`](/cli/readable/) (release 0.1.6 or later)
 

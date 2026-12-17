@@ -1,6 +1,6 @@
 ---
 title: "Readable community page"
-description: "GET /c/{slug} — Accountless content-negotiated community page: full readable HTML, single-fenced Markdown (default and .md), plain text, or CommunityViewDto JSON."
+description: "GET /c/{slug} — Accountless community page: readable HTML, single-fenced Markdown (default and .md), plain text, or CommunityViewDto JSON."
 kind: endpoint
 status: stable
 since: "api v1 · release 0.1.6"
@@ -12,7 +12,7 @@ source: generated
 
 `GET /c/{slug}`
 
-Accountless content-negotiated community page: full readable HTML, single-fenced Markdown (default and .md), plain text, or CommunityViewDto JSON.
+Accountless community page: readable HTML, single-fenced Markdown (default and .md), plain text, or CommunityViewDto JSON.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy readable`](/cli/readable/) (release 0.1.6 or later)
 
