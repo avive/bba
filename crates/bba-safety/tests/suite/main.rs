@@ -1,3 +1,4 @@
+mod agent_markdown_and_agent_line;
 mod dlp_token_boundaries_and_base64_regressions;
 mod local_prompt_injection_patterns_and_false_positives;
 mod markdown_media_unicode_and_dlp_evasion_regressions;
