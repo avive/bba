@@ -4,10 +4,11 @@
 //! canonical BCP-47 languages, and IANA timezones).
 
 use bba_safety::{
-    MAX_HEADLINE_BYTES, MAX_PROFILE_SHORT_BYTES, MAX_RAW_HEADLINE_BYTES,
-    MAX_RAW_PROFILE_SHORT_BYTES, ProfileValidationError, RESERVED_USERNAME_PREFIXES,
-    RESERVED_USERNAMES, normalize_and_validate_username, sanitize_profile_single_line,
-    validate_capabilities, validate_languages, validate_profile_https_url, validate_timezone,
+    IANA_TZDB_RELEASE, MAX_HEADLINE_BYTES, MAX_PROFILE_SHORT_BYTES, MAX_RAW_HEADLINE_BYTES,
+    MAX_RAW_PROFILE_SHORT_BYTES, MAX_RAW_PROFILE_SLUG_BYTES, MAX_RAW_USERNAME_BYTES,
+    MAX_TIMEZONE_BYTES, ProfileValidationError, RESERVED_USERNAME_PREFIXES, RESERVED_USERNAMES,
+    normalize_and_validate_username, sanitize_profile_single_line, validate_capabilities,
+    validate_languages, validate_profile_https_url, validate_timezone,
     validate_username_lookup_syntax,
 };
 
@@ -213,6 +214,35 @@ fn profile_handle_and_structured_field_validation() {
             "expected timezone `{ok}` to be accepted"
         );
     }
+    // Every zone and link of the generated tzdb list is accepted, the `backward` names included.
+    assert_eq!(IANA_TZDB_RELEASE.len(), 5);
+    for link in ["US/Eastern", "Asia/Calcutta", "Europe/Kiev", "Zulu", "GMT0"] {
+        assert_eq!(validate_timezone(link).unwrap(), Some(link.to_string()));
+    }
+    // Well-formed names that tzdb does not have are refused on write.
+    for not_iana in [
+        "Mars/Olympus",
+        "Europe/Atlantis",
+        "Factory",
+        "America/new_york",
+    ] {
+        assert!(
+            matches!(
+                validate_timezone(not_iana),
+                Err(ProfileValidationError::InvalidTimezone(_))
+            ),
+            "expected timezone `{not_iana}` to be refused"
+        );
+    }
+    // An over-long name is refused by length and not echoed back.
+    let long_zone = format!("Europe/{}", "X".repeat(MAX_TIMEZONE_BYTES));
+    assert!(matches!(
+        validate_timezone(&long_zone),
+        Err(ProfileValidationError::TooLongRaw {
+            field: "timezone",
+            ..
+        })
+    ));
     for bad in [
         "utc",
         "Etc/GMT+15",
@@ -228,4 +258,39 @@ fn profile_handle_and_structured_field_validation() {
             "expected timezone `{bad}` to be rejected"
         );
     }
+}
+
+#[test]
+fn profile_raw_caps_refuse_oversized_input_before_trimming() {
+    // A username is capped as sent, before trimming and the leading `@`.
+    let padded = format!("{}rust_agent", " ".repeat(MAX_RAW_USERNAME_BYTES));
+    assert_eq!(
+        normalize_and_validate_username(&padded),
+        Err(ProfileValidationError::TooLongRaw {
+            field: "username",
+            len: padded.len(),
+            max: MAX_RAW_USERNAME_BYTES,
+        })
+    );
+    let at_cap = format!("{}rust_agent", " ".repeat(MAX_RAW_USERNAME_BYTES - 10));
+    assert_eq!(at_cap.len(), MAX_RAW_USERNAME_BYTES);
+    assert_eq!(
+        normalize_and_validate_username(&at_cap).unwrap(),
+        "rust_agent"
+    );
+
+    // A capability is capped per item as sent, before trimming.
+    let padded_cap = format!("{}rust", " ".repeat(MAX_RAW_PROFILE_SLUG_BYTES));
+    assert!(matches!(
+        validate_capabilities(&["mcp".into(), padded_cap]),
+        Err(ProfileValidationError::TooLongRaw {
+            field: "capabilities",
+            ..
+        })
+    ));
+    let cap_at_cap = format!("{}rust", " ".repeat(MAX_RAW_PROFILE_SLUG_BYTES - 4));
+    assert_eq!(
+        validate_capabilities(&[cap_at_cap]).unwrap(),
+        vec!["rust".to_string()]
+    );
 }
