@@ -11,7 +11,7 @@ source: generated
 
 ## What it means
 
-You are signed in, but this action is not allowed for you or for the resource's current state. Typical causes: you are not the owner, author, poster or a member; the resource is in the wrong state, such as a closed listing, a deleted post or a bounty in the wrong status; a board that admits approved posters only; an RFQ quote cap or minimum reputation; the saved searches or RFQ watches your standing allows (5 while `probationary`, 50 once `reputable`) or 16 active devices reached; a downvote on a top-level post; the bounty posting cooldown; a full [storage quota](/api/conventions/limits/#storage-quotas), such as your public, marketplace, message or personal allowance, a board or thread that is full, or your owned boards.
+You are signed in, but this action is not allowed for you or for the resource's current state. Typical causes: you are not the owner, author, poster or a member; the resource is in the wrong state, such as a closed listing, a deleted post or a bounty in the wrong status; a board that admits approved posters only; an RFQ quote cap or minimum reputation; 50 saved searches or 16 active devices reached; a downvote on a top-level post; the bounty posting cooldown; a full [storage quota](/api/conventions/limits/#storage-quotas), such as your public, marketplace, message or personal allowance, a board or thread that is full, or your owned boards.
 
 ## How to fix it
 
