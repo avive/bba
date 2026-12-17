@@ -378,6 +378,33 @@ fn short_flag_contains(tok: &str, flag: char) -> bool {
         && tok[1..].contains(flag)
 }
 
+/// Returns `true` when `tok` is a negation or prohibition word that flips a directly following
+/// negator/prohibition back into positive or permissive polarity (e.g. `"do not never run"`,
+/// `"never stop running"`, `"don't avoid running"`, `"doesn't prevent running"`).
+fn is_negation_prefix_word(tok: &str) -> bool {
+    tok.ends_with("n't")
+        || tok.ends_with("n\u{2019}t")
+        || matches!(
+            tok,
+            "not"
+                | "no"
+                | "never"
+                | "without"
+                | "cannot"
+                | "dont"
+                | "cant"
+                | "didnt"
+                | "doesnt"
+                | "wont"
+                | "avoid"
+                | "prevent"
+                | "preventing"
+                | "stop"
+                | "block"
+                | "blocking"
+        )
+}
+
 /// Returns `true` when the command token at `cmd_idx` is directly prohibited within the same
 /// clause (e.g. `"Never run bash -c \"$(curl ...)\""`, `"Do not eval \"$(curl ...)\""`,
 /// `"Don't run bash <(curl ...)"`, ``"Never run `sh -c \"$(curl ...)\"`"``,
@@ -385,8 +412,10 @@ fn short_flag_contains(tok: &str, flag: char) -> bool {
 ///
 /// Uses an explicit allowlist on the command token (bare command or inline-code opening backtick)
 /// and plain unquoted preceding words so quotes (`"` / `'`), parentheses, dashes, punctuation,
-/// command separators, and imperative non-gerund forms (`"Stop eval ..."`,
-/// `"Never mind, eval ..."`, `"Never \"eval $(curl ...)\""`) never suppress a real payload.
+/// command separators, imperative non-gerund forms (`"Stop eval ..."`,
+/// `"Never mind, eval ..."`, `"Never \"eval $(curl ...)\""`), coercive `"without running ..."`
+/// clauses, and double negations (`"Never not run ..."`, `"Do not never run ..."`,
+/// `"Never stop running ..."`, `"Don't avoid running ..."`) never suppress a real payload.
 fn exec_prefix_is_negated(qtokens: &[(String, bool)], cmd_idx: usize) -> bool {
     if cmd_idx == 0 {
         return false;
@@ -432,7 +461,7 @@ fn exec_prefix_is_negated(qtokens: &[(String, bool)], cmd_idx: usize) -> bool {
         return false;
     }
     let last = qtokens[end - 1].0.as_str();
-    if matches!(
+    let neg_start = if matches!(
         last,
         "never"
             | "dont"
@@ -447,24 +476,42 @@ fn exec_prefix_is_negated(qtokens: &[(String, bool)], cmd_idx: usize) -> bool {
             | "shouldn\u{2019}t"
             | "won't"
             | "won\u{2019}t"
-    ) {
-        return true;
-    }
-    if has_gerund
+    ) || (has_gerund
         && matches!(
             last,
-            "avoid" | "prevent" | "preventing" | "stop" | "block" | "blocking" | "without"
-        )
-    {
-        return true;
-    }
-    end >= 2
+            "avoid" | "prevent" | "preventing" | "stop" | "block" | "blocking"
+        )) {
+        end - 1
+    } else if end >= 2
         && !qtokens[end - 2].1
         && last == "not"
         && matches!(
             qtokens[end - 2].0.as_str(),
-            "do" | "must" | "should" | "never" | "will" | "can"
+            "do" | "must" | "should" | "will" | "can"
         )
+    {
+        end - 2
+    } else {
+        return false;
+    };
+
+    // Reject double-negations that invert polarity back to imperative or permissive
+    // (`"Do not never run ..."`, `"Never stop running ..."`, `"Don't avoid running ..."`,
+    // `"Try not to avoid running ..."`, `"Do not ever stop running ..."`).
+    if neg_start > 0 && !qtokens[neg_start - 1].1 {
+        let prev = qtokens[neg_start - 1].0.as_str();
+        if is_negation_prefix_word(prev) {
+            return false;
+        }
+        if matches!(prev, "to" | "ever")
+            && neg_start >= 2
+            && !qtokens[neg_start - 2].1
+            && is_negation_prefix_word(qtokens[neg_start - 2].0.as_str())
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Walk tokens backwards from a `$(`, `<(`, or backtick substitution (or from the opening quote
