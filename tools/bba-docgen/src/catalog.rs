@@ -3690,7 +3690,7 @@ pub const ROUTES: &[RouteDoc] = &[
         ],
         public_gate: Gate::None,
         status: LIVE,
-        since: "0.1.8",
+        since: "0.1.6",
     },
     RouteDoc {
         operation_id: "groups.list_group_admin_rights",

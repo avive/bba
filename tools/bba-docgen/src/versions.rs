@@ -59,18 +59,6 @@ pub struct Change {
 /// Every change made to a live item after the first public release, newest first per item.
 pub const CHANGED: &[Change] = &[
     Change {
-        item: Item::Command("group read"),
-        version: "0.1.8",
-        release: "0.1.8",
-        line: "marks announcements (an `announcement` label, `\"announcement\": true`, and a first line counting new ones), and `--announcements` lists only those this device verified",
-    },
-    Change {
-        item: Item::Route("groups.list_group_admin_rights"),
-        version: "0.1.8",
-        release: "0.1.8",
-        line: "current members may read it too, so their `hgy` can check who may announce; a member with a pending removal gets 403, one whose paid pass lapsed 402",
-    },
-    Change {
         item: Item::Route("boards.create_board"),
         version: "0.1.7",
         release: "0.1.7",

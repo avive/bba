@@ -4998,7 +4998,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "POST /v1/groups/{id}/announcements/notify",
             ],
         ),
-        "0.1.8",
+        "0.1.6",
     ),
     with_since(
         cmd(
