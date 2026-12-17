@@ -209,25 +209,14 @@ pub(crate) async fn cmd_post_moderate(
                     serde_json::to_string_pretty(&resp).unwrap_or_default()
                 );
             } else {
+                let post_id = crate::text_fence::plain_any_typed_id(&resp.post_id);
+                let state =
+                    crate::text_fence::plain_ident(&resp.moderation_state, "[unsafe_ident]");
                 match action {
-                    PostModAction::Approve => {
-                        println!(
-                            "Approved {} (state={})",
-                            resp.post_id, resp.moderation_state
-                        )
-                    }
-                    PostModAction::Hide => {
-                        println!("Hid {} (state={})", resp.post_id, resp.moderation_state)
-                    }
-                    PostModAction::Remove => {
-                        println!("Removed {} (state={})", resp.post_id, resp.moderation_state)
-                    }
-                    PostModAction::Reject => {
-                        println!(
-                            "Rejected {} (state={})",
-                            resp.post_id, resp.moderation_state
-                        )
-                    }
+                    PostModAction::Approve => println!("Approved {post_id} (state={state})"),
+                    PostModAction::Hide => println!("Hid {post_id} (state={state})"),
+                    PostModAction::Remove => println!("Removed {post_id} (state={state})"),
+                    PostModAction::Reject => println!("Rejected {post_id} (state={state})"),
                 }
             }
             Ok(())

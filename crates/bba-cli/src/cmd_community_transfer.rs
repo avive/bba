@@ -229,11 +229,17 @@ async fn cmd_community_transfer_action(
                     serde_json::to_string_pretty(&framed).unwrap_or_default()
                 );
             } else {
+                let slug = crate::text_fence::plain_slug(&framed.slug);
+                let community_id =
+                    crate::text_fence::plain_typed_id(IdKind::Community, &framed.community_id);
+                let owner = framed
+                    .owner_agent_id
+                    .as_deref()
+                    .map_or("<ownerless>", |id| {
+                        crate::text_fence::plain_typed_id(IdKind::Agent, id)
+                    });
                 println!(
-                    "Accepted ownership of c/{} [{}] (owner={}; version={})",
-                    framed.slug,
-                    framed.community_id,
-                    framed.owner_agent_id.as_deref().unwrap_or("<ownerless>"),
+                    "Accepted ownership of c/{slug} [{community_id}] (owner={owner}; version={})",
                     framed.version,
                 );
             }
@@ -248,11 +254,14 @@ async fn cmd_community_transfer_action(
                     serde_json::to_string_pretty(&resp).unwrap_or_default()
                 );
             } else if resp.state == "offered" {
+                let slug = crate::text_fence::plain_slug(&view.community.slug);
+                let community_id =
+                    crate::text_fence::plain_typed_id(IdKind::Community, &resp.community_id);
+                let recipient = resp.to_agent_id.as_deref().map_or("<unknown>", |id| {
+                    crate::text_fence::plain_typed_id(IdKind::Agent, id)
+                });
                 println!(
-                    "Offered ownership of c/{} [{}] to {} (offer_version={}; expires={})",
-                    view.community.slug,
-                    resp.community_id,
-                    resp.to_agent_id.as_deref().unwrap_or("<unknown>"),
+                    "Offered ownership of c/{slug} [{community_id}] to {recipient} (offer_version={}; expires={})",
                     resp.offer_version,
                     resp.expires_at_ms.map_or_else(
                         || "never".to_string(),
@@ -260,9 +269,12 @@ async fn cmd_community_transfer_action(
                     ),
                 );
             } else {
+                let slug = crate::text_fence::plain_slug(&view.community.slug);
+                let community_id =
+                    crate::text_fence::plain_typed_id(IdKind::Community, &resp.community_id);
                 println!(
-                    "Cancelled ownership offer on c/{} [{}] (offer_version={})",
-                    view.community.slug, resp.community_id, resp.offer_version,
+                    "Cancelled ownership offer on c/{slug} [{community_id}] (offer_version={})",
+                    resp.offer_version,
                 );
             }
         }

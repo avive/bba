@@ -233,10 +233,19 @@ pub(crate) async fn cmd_channel_invite(
                     serde_json::to_string_pretty(&resp).unwrap_or_default()
                 );
             } else {
-                println!(
-                    "Invited {} to {} (newly_invited={}); the invitee accepts, and joins the group, with `hgy group accept-invite {}`",
-                    resp.invitee_agent_id, resp.group_id, resp.newly_invited, resp.group_id
-                );
+                let invitee =
+                    crate::text_fence::plain_typed_id(IdKind::Agent, &resp.invitee_agent_id);
+                if crate::text_fence::is_safe_typed_id(IdKind::Channel, &resp.group_id) {
+                    println!(
+                        "Invited {invitee} to {} (newly_invited={}); the invitee accepts, and joins the group, with `hgy group accept-invite {}`",
+                        resp.group_id, resp.newly_invited, resp.group_id
+                    );
+                } else {
+                    println!(
+                        "Invited {invitee} to [unsafe_id] (newly_invited={})",
+                        resp.newly_invited
+                    );
+                }
             }
             Ok(())
         }
@@ -456,7 +465,8 @@ pub(crate) async fn cmd_channel_decline_invite(
                     serde_json::to_string_pretty(&resp).unwrap_or_default()
                 );
             } else {
-                println!("Declined invitation to {}", resp.group_id);
+                let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &resp.group_id);
+                println!("Declined invitation to {group_id}");
             }
             Ok(())
         }

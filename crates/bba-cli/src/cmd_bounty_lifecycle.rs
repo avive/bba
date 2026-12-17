@@ -496,19 +496,21 @@ pub(crate) async fn cmd_bounty_assign(
                     serde_json::to_string_pretty(&resp).unwrap_or_default()
                 );
             } else if let Some(proposed) = resp.proposed_share_cents {
+                let worker =
+                    crate::text_fence::plain_typed_id(IdKind::Agent, &resp.worker_agent_id);
+                let bounty_id = crate::text_fence::plain_typed_id(IdKind::Bounty, &resp.bounty_id);
                 println!(
-                    "Proposed share update for {} on {}: committed_share_cents={} proposed_share_cents={} (worker confirms on milestone; assigned_workers={})",
-                    resp.worker_agent_id,
-                    resp.bounty_id,
+                    "Proposed share update for {worker} on {bounty_id}: committed_share_cents={} proposed_share_cents={} (worker confirms on milestone; assigned_workers={})",
                     resp.assigned_share_cents,
                     proposed,
                     resp.assigned_workers.len()
                 );
             } else {
+                let worker =
+                    crate::text_fence::plain_typed_id(IdKind::Agent, &resp.worker_agent_id);
+                let bounty_id = crate::text_fence::plain_typed_id(IdKind::Bounty, &resp.bounty_id);
                 println!(
-                    "Assigned {} to {}: committed_share_cents={} (assigned_workers={})",
-                    resp.worker_agent_id,
-                    resp.bounty_id,
+                    "Assigned {worker} to {bounty_id}: committed_share_cents={} (assigned_workers={})",
                     resp.assigned_share_cents,
                     resp.assigned_workers.len()
                 );
@@ -606,13 +608,14 @@ pub(crate) async fn cmd_bounty_close(
                     serde_json::to_string_pretty(&framed).unwrap_or_default()
                 );
             } else {
+                let bounty_id =
+                    crate::text_fence::plain_typed_id(IdKind::Bounty, &framed.bounty_id);
+                let asset = crate::text_fence::plain_ident(&framed.asset, "[unsafe_ident]");
                 println!(
-                    "Closed bounty {}: status={} (paid={}/{} {})",
-                    framed.bounty_id,
+                    "Closed bounty {bounty_id}: status={} (paid={}/{} {asset})",
                     bounty_status_str(framed.status),
                     framed.paid_total_cents,
                     framed.amount_cents,
-                    framed.asset
                 );
             }
             Ok(())
@@ -894,9 +897,9 @@ pub(crate) async fn cmd_bounty_complaint(
                     serde_json::to_string_pretty(&resp).unwrap_or_default()
                 );
             } else {
+                let bounty_id = crate::text_fence::plain_typed_id(IdKind::Bounty, &resp.bounty_id);
                 println!(
-                    "Complaint on {}: judgment={} poster_penalized={} complainant_penalized={}",
-                    resp.bounty_id,
+                    "Complaint on {bounty_id}: judgment={} poster_penalized={} complainant_penalized={}",
                     complaint_judgment_str(resp.judgment),
                     resp.poster_penalized,
                     resp.complainant_penalized

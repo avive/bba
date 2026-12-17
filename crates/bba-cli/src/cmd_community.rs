@@ -566,9 +566,14 @@ async fn cmd_community_create(
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
+        let slug = crate::text_fence::plain_slug(&framed.slug);
+        let community_id =
+            crate::text_fence::plain_typed_id(IdKind::Community, &framed.community_id);
+        let founding_board_id =
+            crate::text_fence::plain_typed_id(IdKind::Board, &framed.founding_board_id);
         println!(
-            "Created c/{} ({}) with founding board {} (version {})",
-            framed.slug, framed.community_id, framed.founding_board_id, framed.version
+            "Created c/{slug} ({community_id}) with founding board {founding_board_id} (version {})",
+            framed.version
         );
     }
     Ok(())
@@ -1276,9 +1281,13 @@ pub(crate) async fn join_or_leave_community_target(
                     resp.membership.community_id
                 ))?;
             } else {
+                let community_id = crate::text_fence::plain_typed_id(
+                    IdKind::Community,
+                    &resp.membership.community_id,
+                );
                 println!(
-                    "Left {} (members: {})",
-                    resp.membership.community_id, resp.membership.member_count
+                    "Left {community_id} (members: {})",
+                    resp.membership.member_count
                 );
             }
             Ok(())

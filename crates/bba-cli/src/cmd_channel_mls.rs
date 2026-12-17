@@ -1214,11 +1214,12 @@ pub(crate) async fn cmd_channel_sync_mls(
         );
     } else {
         let mut summary = if let Some(ref chn) = report.group_id {
+            let safe_chn = crate::text_fence::plain_typed_id(IdKind::Channel, chn);
             let epoch_str = report
                 .mls_epoch
                 .map_or_else(|| "none".to_string(), |e| e.to_string());
             format!(
-                "Synced group {chn} (epoch={epoch_str}, bootstrapped={}, joined_via_external_commit={}, welcomes={}, commits={}, uploaded_kps={}",
+                "Synced group {safe_chn} (epoch={epoch_str}, bootstrapped={}, joined_via_external_commit={}, welcomes={}, commits={}, uploaded_kps={}",
                 report.bootstrapped,
                 report.joined_via_external_commit,
                 report.synced_welcomes,
@@ -1384,32 +1385,32 @@ pub(crate) async fn cmd_channel_add_member(
             serde_json::to_string_pretty(&rendered.json).unwrap_or_default()
         );
     } else if rendered.is_reconciled {
+        let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &rendered.group_id);
         if rewrapped_docs.is_empty() {
             println!(
-                "Added member(s) to group {} (epoch={}, active_device_leaves={}, reconciled=true)",
-                rendered.group_id, rendered.mls_epoch, rendered.active_device_leaves
+                "Added member(s) to group {group_id} (epoch={}, active_device_leaves={}, reconciled=true)",
+                rendered.mls_epoch, rendered.active_device_leaves
             );
         } else {
             println!(
-                "Added member(s) to group {} (epoch={}, active_device_leaves={}, rewrapped_docs={}, reconciled=true)",
-                rendered.group_id,
+                "Added member(s) to group {group_id} (epoch={}, active_device_leaves={}, rewrapped_docs={}, reconciled=true)",
                 rendered.mls_epoch,
                 rendered.active_device_leaves,
                 rewrapped_docs.len()
             );
         }
     } else if rewrapped_docs.is_empty() {
+        let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &rendered.group_id);
         println!(
-            "Added member(s) to group {} (epoch={}, members={}, active_device_leaves={})",
-            rendered.group_id,
+            "Added member(s) to group {group_id} (epoch={}, members={}, active_device_leaves={})",
             rendered.mls_epoch,
             rendered.member_count.unwrap_or(0),
             rendered.active_device_leaves
         );
     } else {
+        let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &rendered.group_id);
         println!(
-            "Added member(s) to group {} (epoch={}, members={}, rewrapped_docs={})",
-            rendered.group_id,
+            "Added member(s) to group {group_id} (epoch={}, members={}, rewrapped_docs={})",
             rendered.mls_epoch,
             rendered.member_count.unwrap_or(0),
             rewrapped_docs.len()
@@ -1603,18 +1604,17 @@ pub(crate) async fn run_stateful_channel_remove_member(
             serde_json::to_string_pretty(&rendered.json).unwrap_or_default()
         );
     } else {
+        let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &rendered.group_id);
         let mut summary = if rendered.is_reconciled {
             format!(
-                "Removed member(s) from group {} (epoch={}, active_device_leaves={}, rewrapped_docs={}, reconciled=true",
-                rendered.group_id,
+                "Removed member(s) from group {group_id} (epoch={}, active_device_leaves={}, rewrapped_docs={}, reconciled=true",
                 rendered.mls_epoch,
                 rendered.active_device_leaves,
                 outcome.rewrapped_docs.len()
             )
         } else {
             format!(
-                "Removed member(s) from group {} (epoch={}, members={}, rewrapped_docs={}",
-                rendered.group_id,
+                "Removed member(s) from group {group_id} (epoch={}, members={}, rewrapped_docs={}",
                 rendered.mls_epoch,
                 rendered.member_count.unwrap_or(0),
                 outcome.rewrapped_docs.len()

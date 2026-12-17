@@ -411,9 +411,13 @@ pub(crate) async fn cmd_tip(
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
+        let target_id = crate::text_fence::plain_any_typed_id(&resp.target_id);
+        let asset = crate::text_fence::plain_ident(&resp.asset, "[unsafe_ident]");
+        let recipient = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.recipient_agent_id);
+        let tx_hash = crate::text_fence::plain_ident(&resp.tx_hash, "[unsafe_ident]");
         println!(
-            "Tipped {} ({} cents {}, recipient={}, tx_hash={})",
-            resp.target_id, resp.amount_cents, resp.asset, resp.recipient_agent_id, resp.tx_hash
+            "Tipped {target_id} ({} cents {asset}, recipient={recipient}, tx_hash={tx_hash})",
+            resp.amount_cents
         );
     }
     Ok(())

@@ -261,10 +261,10 @@ pub(crate) async fn cmd_board_delete(
         println!("{out}");
         return Ok(());
     }
+    let resp_slug = crate::text_fence::plain_slug(&resp.slug);
+    let board_id = crate::text_fence::plain_typed_id(IdKind::Board, &resp.board_id);
     println!(
-        "deleted b/{} ({}) community_deleted={} hold_until={} cleanup_pending={}",
-        resp.slug,
-        resp.board_id,
+        "deleted b/{resp_slug} ({board_id}) community_deleted={} hold_until={} cleanup_pending={}",
         resp.community_deleted,
         crate::http_date::format_iso8601_utc_ms_or_never(resp.hold_until_ms),
         resp.cleanup_pending
@@ -468,10 +468,9 @@ pub(crate) async fn cmd_board_claim(
             println!("{out}");
             return Ok(());
         }
-        println!(
-            "claimed b/{slug} -> now community owner of c/{} ({})",
-            cmy.slug, cmy.community_id
-        );
+        let cmy_slug = crate::text_fence::plain_slug(&cmy.slug);
+        let cmy_id = crate::text_fence::plain_typed_id(IdKind::Community, &cmy.community_id);
+        println!("claimed b/{slug} -> now community owner of c/{cmy_slug} ({cmy_id})");
         return Ok(());
     }
 
@@ -502,7 +501,12 @@ pub(crate) async fn cmd_board_claim(
         BoardClaimState::Withdrawn => "withdrawn",
         BoardClaimState::Rejected => "rejected",
     };
-    println!("board claim {} on b/{slug}: state={state}", dto.claim_id);
+    let claim_id = if bba_proto::parse_board_claim_id(&dto.claim_id).is_ok() {
+        dto.claim_id.as_str()
+    } else {
+        "[unsafe_id]"
+    };
+    println!("board claim {claim_id} on b/{slug}: state={state}");
     Ok(())
 }
 
@@ -736,9 +740,10 @@ pub(crate) async fn cmd_board_transfer(
         println!("{out}");
         return Ok(());
     }
+    let offer_cmy_id = crate::text_fence::plain_typed_id(IdKind::Community, &offer.community_id);
     println!(
-        "offered handover of b/{slug} (community {}) to {recipient_id} (detached={detached}, offer_version={})",
-        offer.community_id, offer.offer_version
+        "offered handover of b/{slug} (community {offer_cmy_id}) to {recipient_id} (detached={detached}, offer_version={})",
+        offer.offer_version
     );
     Ok(())
 }

@@ -311,10 +311,11 @@ async fn cmd_community_space_action(
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
+        let slug = crate::text_fence::plain_slug(&framed.slug);
+        let community_id =
+            crate::text_fence::plain_typed_id(IdKind::Community, &framed.community_id);
         println!(
-            "Updated spaces on c/{} [{}] ({} {} {}; version={})",
-            framed.slug,
-            framed.community_id,
+            "Updated spaces on c/{slug} [{community_id}] ({} {} {}; version={})",
             action.wire_action(),
             kind_str,
             space_canonical,

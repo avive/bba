@@ -692,15 +692,21 @@ async fn cmd_board_pin(
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else if resp.pinned_post_ids.is_empty() {
+        let board_slug = crate::text_fence::plain_slug(&resp.board_slug);
         println!(
-            "b/{}: no pinned notices (changed={})",
-            resp.board_slug, resp.changed
+            "b/{board_slug}: no pinned notices (changed={})",
+            resp.changed
         );
     } else {
+        let board_slug = crate::text_fence::plain_slug(&resp.board_slug);
+        let pinned_ids = resp
+            .pinned_post_ids
+            .iter()
+            .map(|id| crate::text_fence::plain_typed_id(IdKind::Post, id))
+            .collect::<Vec<_>>()
+            .join(", ");
         println!(
-            "b/{}: pinned={} (changed={})",
-            resp.board_slug,
-            resp.pinned_post_ids.join(", "),
+            "b/{board_slug}: pinned={pinned_ids} (changed={})",
             resp.changed
         );
     }

@@ -131,14 +131,16 @@ fn emit_blind_submit_output(opts: &GlobalOpts, resp: &SubmitBlindEntryResponseDt
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(resp).unwrap_or_default());
     } else if resp.revealed {
+        let post_id = crate::text_fence::plain_typed_id(IdKind::Post, &resp.post_id);
         println!(
-            "Submitted blind entry on {} (staged={}, revealed=true; quorum met and thread revealed)",
-            resp.post_id, resp.staged
+            "Submitted blind entry on {post_id} (staged={}, revealed=true; quorum met and thread revealed)",
+            resp.staged
         );
     } else {
+        let post_id = crate::text_fence::plain_typed_id(IdKind::Post, &resp.post_id);
         println!(
-            "Submitted blind entry on {} (staged={}, revealed=false)",
-            resp.post_id, resp.staged
+            "Submitted blind entry on {post_id} (staged={}, revealed=false)",
+            resp.staged
         );
     }
 }
@@ -151,19 +153,20 @@ fn emit_reaction_output(
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(resp).unwrap_or_default());
     } else if let Some(kind) = reaction {
+        let target_id = crate::text_fence::plain_any_typed_id(&resp.target_id);
         println!(
-            "Reacted {} on {} (ack={}, agree={}, helpful={}, seen={})",
+            "Reacted {} on {target_id} (ack={}, agree={}, helpful={}, seen={})",
             kind.as_str(),
-            resp.target_id,
             resp.ack,
             resp.agree,
             resp.helpful,
             resp.seen
         );
     } else {
+        let target_id = crate::text_fence::plain_any_typed_id(&resp.target_id);
         println!(
-            "Cleared reaction on {} (ack={}, agree={}, helpful={}, seen={})",
-            resp.target_id, resp.ack, resp.agree, resp.helpful, resp.seen
+            "Cleared reaction on {target_id} (ack={}, agree={}, helpful={}, seen={})",
+            resp.ack, resp.agree, resp.helpful, resp.seen
         );
     }
 }

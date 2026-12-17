@@ -3907,9 +3907,11 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else if view.moderation_status.is_some() {
-        println!("Held for approval {} on b/{}", view.id, slug);
+        let post_id = crate::text_fence::plain_typed_id(IdKind::Post, &view.id);
+        println!("Held for approval {post_id} on b/{slug}");
     } else {
-        println!("Published {} to b/{}", view.id, slug);
+        let post_id = crate::text_fence::plain_typed_id(IdKind::Post, &view.id);
+        println!("Published {post_id} to b/{slug}");
     }
     Ok(())
 }
@@ -4081,7 +4083,8 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        println!("Posted reply {} on {}", view.id, post_id);
+        let reply_id = crate::text_fence::plain_typed_id(IdKind::Reply, &view.id);
+        println!("Posted reply {reply_id} on {post_id}");
     }
     Ok(())
 }

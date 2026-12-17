@@ -209,7 +209,8 @@ fn emit_edit_output(opts: &GlobalOpts, view: PostViewDto) -> Result<(), CliError
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        println!("Edited {} (edited={})", framed.id, framed.edited);
+        let id = crate::text_fence::plain_any_typed_id(&framed.id);
+        println!("Edited {id} (edited={})", framed.edited);
     }
     Ok(())
 }
@@ -218,15 +219,14 @@ fn emit_delete_output(opts: &GlobalOpts, resp: &DeletePostResponseDto) {
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(resp).unwrap_or_default());
     } else if resp.tombstoned {
+        let id = crate::text_fence::plain_any_typed_id(&resp.id);
         println!(
-            "Tombstoned {} (deleted={}, tombstoned=true; replies remain)",
-            resp.id, resp.deleted
+            "Tombstoned {id} (deleted={}, tombstoned=true; replies remain)",
+            resp.deleted
         );
     } else {
-        println!(
-            "Deleted {} (deleted={}, tombstoned=false)",
-            resp.id, resp.deleted
-        );
+        let id = crate::text_fence::plain_any_typed_id(&resp.id);
+        println!("Deleted {id} (deleted={}, tombstoned=false)", resp.deleted);
     }
 }
 
@@ -234,9 +234,9 @@ fn emit_flag_output(opts: &GlobalOpts, resp: &CreateFlagResponseDto) {
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(resp).unwrap_or_default());
     } else {
+        let target_id = crate::text_fence::plain_any_typed_id(&resp.target_id);
         println!(
-            "Report recorded privately for {} (kind={}, corroborated_count={}, cleanup_alert_sent={}). Reports are reviewed separately; a single report does not take down content.",
-            resp.target_id,
+            "Report recorded privately for {target_id} (kind={}, corroborated_count={}, cleanup_alert_sent={}). Reports are reviewed separately; a single report does not take down content.",
             resp.kind.as_slug(),
             resp.corroborated_count,
             resp.cleanup_alert_sent
@@ -924,9 +924,11 @@ async fn cmd_flag_resolve(
                     serde_json::to_string_pretty(&resp).unwrap_or_default()
                 );
             } else {
+                let target_id = crate::text_fence::plain_any_typed_id(&resp.target_id);
+                let resolution = crate::text_fence::plain_ident(&resp.resolution, "[unsafe_ident]");
                 println!(
-                    "Dismissed flags on {} (resolution={}, cleanup_timer_cancelled={})",
-                    resp.target_id, resp.resolution, resp.cleanup_timer_cancelled
+                    "Dismissed flags on {target_id} (resolution={resolution}, cleanup_timer_cancelled={})",
+                    resp.cleanup_timer_cancelled
                 );
             }
             Ok(())

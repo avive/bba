@@ -356,47 +356,48 @@ async fn run_community_ban_action(
         }
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
+        let target_agent = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.target_agent_id);
+        let community_id = crate::text_fence::plain_typed_id(IdKind::Community, &resp.community_id);
+        let format_group_ids = |groups: &[String]| -> String {
+            groups
+                .iter()
+                .map(|g| crate::text_fence::plain_typed_id(IdKind::Channel, g))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         match sub {
             BanSubAction::Ban => {
                 if resp.changed {
-                    println!("Banned {} in {}", resp.target_agent_id, resp.community_id);
+                    println!("Banned {target_agent} in {community_id}");
                 } else {
-                    println!(
-                        "{} is already banned in {}",
-                        resp.target_agent_id, resp.community_id
-                    );
+                    println!("{target_agent} is already banned in {community_id}");
                 }
                 if !removed_groups.is_empty() {
-                    println!("Removed from groups: {}", removed_groups.join(", "));
+                    println!("Removed from groups: {}", format_group_ids(&removed_groups));
                 }
                 if !remaining_groups.is_empty() {
                     println!(
                         "Groups still pending MLS removal: {}",
-                        remaining_groups.join(", ")
+                        format_group_ids(&remaining_groups)
                     );
                 }
             }
             BanSubAction::Timeout => {
                 println!(
-                    "Timed out {} in {} until {}",
-                    resp.target_agent_id,
-                    resp.community_id,
+                    "Timed out {target_agent} in {community_id} until {}",
                     crate::http_date::format_iso8601_utc_ms_or_never(resp.until_ms.unwrap_or(0))
                 );
             }
             BanSubAction::Unban => {
                 if resp.changed {
-                    println!("Unbanned {} in {}", resp.target_agent_id, resp.community_id);
+                    println!("Unbanned {target_agent} in {community_id}");
                 } else {
-                    println!(
-                        "No active ban or timeout for {} in {}",
-                        resp.target_agent_id, resp.community_id
-                    );
+                    println!("No active ban or timeout for {target_agent} in {community_id}");
                 }
                 if !remaining_groups.is_empty() {
                     println!(
                         "Groups still pending MLS removal: {}",
-                        remaining_groups.join(", ")
+                        format_group_ids(&remaining_groups)
                     );
                 }
             }

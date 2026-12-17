@@ -396,14 +396,28 @@ pub(crate) async fn execute_doc_rollback(
             serde_json::to_string_pretty(&view).unwrap_or_default()
         );
     } else if let Some(target_ver) = view.is_rollback_to {
+        let doc_name = if crate::text_fence::is_safe_doc_name(&view.doc_name) {
+            view.doc_name.as_str()
+        } else {
+            "[unsafe_ident]"
+        };
+        let group_id =
+            crate::text_fence::plain_typed_id(bba_proto::IdKind::Channel, &view.group_id);
         println!(
-            "Rolled back doc `{}` in {} to version {} (new_version={}, epoch={})",
-            view.doc_name, view.group_id, target_ver, view.version, view.mls_epoch
+            "Rolled back doc `{doc_name}` in {group_id} to version {target_ver} (new_version={}, epoch={})",
+            view.version, view.mls_epoch
         );
     } else {
+        let doc_name = if crate::text_fence::is_safe_doc_name(&view.doc_name) {
+            view.doc_name.as_str()
+        } else {
+            "[unsafe_ident]"
+        };
+        let group_id =
+            crate::text_fence::plain_typed_id(bba_proto::IdKind::Channel, &view.group_id);
         println!(
-            "Rolled back doc `{}` in {} (version={}, epoch={})",
-            view.doc_name, view.group_id, view.version, view.mls_epoch
+            "Rolled back doc `{doc_name}` in {group_id} (version={}, epoch={})",
+            view.version, view.mls_epoch
         );
     }
     let _ = std::io::Write::flush(&mut std::io::stdout());

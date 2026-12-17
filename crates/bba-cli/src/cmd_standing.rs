@@ -553,11 +553,12 @@ pub(crate) async fn cmd_appeal(
                     serde_json::to_string_pretty(&framed).unwrap_or_default()
                 );
             } else {
+                let appeal_id =
+                    crate::text_fence::plain_typed_id(IdKind::Appeal, &appeal.appeal_id);
                 let epoch_str = format_suspension_epoch(appeal.suspended_until_ms);
                 let created_str = crate::http_date::format_iso8601_utc_ms(appeal.created_at_ms);
                 println!(
-                    "Filed suspension appeal {} (status={}, suspended_until={}, created={})",
-                    appeal.appeal_id,
+                    "Filed suspension appeal {appeal_id} (status={}, suspended_until={}, created={})",
                     appeal_status_str(appeal.status),
                     epoch_str,
                     created_str

@@ -140,9 +140,11 @@ async fn cmd_topic_create(
             serde_json::to_string_pretty(&created).unwrap_or_default()
         );
     } else {
+        let slug = crate::text_fence::plain_topic_slug(&created.slug);
+        let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &created.group_id);
         println!(
-            "Created topic `{}` in {} (closed={})",
-            created.slug, created.group_id, created.closed
+            "Created topic `{slug}` in {group_id} (closed={})",
+            created.closed
         );
     }
     Ok(())
@@ -330,9 +332,11 @@ async fn cmd_topic_set_closed(
         );
     } else {
         let verb_past = if updated.closed { "Closed" } else { "Reopened" };
+        let slug = crate::text_fence::plain_topic_slug(&updated.slug);
+        let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &updated.group_id);
         println!(
-            "{verb_past} topic `{}` in {} (closed={}, messages={})",
-            updated.slug, updated.group_id, updated.closed, updated.message_count
+            "{verb_past} topic `{slug}` in {group_id} (closed={}, messages={})",
+            updated.closed, updated.message_count
         );
     }
     Ok(())

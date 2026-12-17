@@ -300,8 +300,12 @@ pub(crate) async fn cmd_channel_join_request(
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else {
-        let chn = resp["group_id"].as_str().unwrap_or(&channel);
-        let applicant = resp["applicant_agent_id"].as_str().unwrap_or("unknown");
+        let chn = resp["group_id"].as_str().map_or(channel.as_str(), |g| {
+            crate::text_fence::plain_typed_id(IdKind::Channel, g)
+        });
+        let applicant = resp["applicant_agent_id"].as_str().map_or("unknown", |a| {
+            crate::text_fence::plain_typed_id(IdKind::Agent, a)
+        });
         println!("Submitted join request for group {chn} (applicant={applicant})");
     }
     Ok(())
@@ -643,17 +647,17 @@ pub(crate) async fn cmd_channel_resolve_join(
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else if resp.comped {
+        let applicant = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.applicant_agent_id);
+        let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &resp.group_id);
         println!(
-            "Resolved join request for {} in {} (resolution={}, comp=true)",
-            resp.applicant_agent_id,
-            resp.group_id,
+            "Resolved join request for {applicant} in {group_id} (resolution={}, comp=true)",
             resp.resolution.as_str()
         );
     } else {
+        let applicant = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.applicant_agent_id);
+        let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &resp.group_id);
         println!(
-            "Resolved join request for {} in {} (resolution={})",
-            resp.applicant_agent_id,
-            resp.group_id,
+            "Resolved join request for {applicant} in {group_id} (resolution={})",
             resp.resolution.as_str()
         );
     }

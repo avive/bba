@@ -393,13 +393,14 @@ pub(crate) async fn cmd_community_update(
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
+        let slug = crate::text_fence::plain_slug(&framed.slug);
+        let community_id =
+            crate::text_fence::plain_typed_id(IdKind::Community, &framed.community_id);
+        let posting = crate::text_fence::plain_ident(&framed.posting, "[unsafe_ident]");
         println!(
-            "Updated c/{} [{}] (version={}, rules_version={}, posting={}, unlisted={}, staff={}, badges={})",
-            framed.slug,
-            framed.community_id,
+            "Updated c/{slug} [{community_id}] (version={}, rules_version={}, posting={posting}, unlisted={}, staff={}, badges={})",
             framed.version,
             framed.rules_version,
-            framed.posting,
             framed.unlisted,
             framed.staff.len(),
             framed.badges.len(),
