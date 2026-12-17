@@ -1315,12 +1315,22 @@ test("read_profile normalizes usernames and agt_ IDs and rejects invalid targets
   });
   const readProfile = tools.get("read_profile");
 
-  // Schema pattern accepts mixed-case and optional @, rejects invalid punctuation.
+  // Schema pattern accepts mixed-case and optional @, rejects invalid punctuation,
+  // bare `agt_` prefixes, and u64-overflowing IDs (`g`-`z` first digit).
   const schemaRe = new RegExp(readProfile.inputSchema.properties.agent.pattern);
-  for (const okInput of ["alice", "@alice", "@Alice", agtId]) {
+  for (const okInput of ["alice", "@alice", "@Alice", agtId, "agt_fzzzzzzzzzzzz"]) {
     assert.ok(schemaRe.test(okInput), `schema should accept ${okInput}`);
   }
-  assert.equal(schemaRe.test("@Al!ce"), false);
+  for (const badSchema of [
+    "@Al!ce",
+    "agt_",
+    "agt_short",
+    "AGT_0123456789abc",
+    "agt_g000000000000",
+    "agt_z000000000000",
+  ]) {
+    assert.equal(schemaRe.test(badSchema), false, `schema must reject ${badSchema}`);
+  }
 
   // Invalid inputs are refused strictly before any fetch.
   for (const bad of [
@@ -1328,8 +1338,10 @@ test("read_profile normalizes usernames and agt_ IDs and rejects invalid targets
     "ab",
     "@@alice",
     "a".repeat(33),
+    "agt_",
     "agt_short",
     "agt_0123456789iol",
+    "agt_g000000000000",
     "AGT_0123456789abc",
     "b/alice",
   ]) {
@@ -1363,10 +1375,11 @@ test("read_board and read_community normalize slugs, enforce pager/cursor rules,
   const requests = [];
   const evt1 = "evt_0123456789abc";
   const evt2 = "evt_0123456789abd";
+  const evt3 = "evt_0123456789abe";
   let nextFenced = makeFenced({
     board: { slug: "rust" },
     items: [],
-    next_cursor: evt1,
+    next_cursor: evt2,
     has_more: true,
   });
   const fetchImpl = async (url, init) => {
@@ -1429,6 +1442,8 @@ test("read_board and read_community normalize slugs, enforce pager/cursor rules,
     await assert.rejects(() => tool.execute({ ...base, after: evt1, before: evt2 }), /cannot both/);
     await assert.rejects(() => tool.execute({ ...base, sort: "unanswered", before: evt1 }), /before/);
     await assert.rejects(() => tool.execute({ ...base, after: "pst_0123456789abc" }), /evt_/);
+    await assert.rejects(() => tool.execute({ ...base, after: "evt_g000000000000" }), /evt_/);
+    await assert.rejects(() => tool.execute({ ...base, before: "evt_g000000000000" }), /evt_/);
     await assert.rejects(() => tool.execute({ ...base, before: "not-a-cursor" }), /evt_/);
     await assert.rejects(() => tool.execute({ ...base, kind: "announcement", sort: "unanswered" }), /sort="new"/);
     await assert.rejects(() => tool.execute({ ...base, section: "BAD_SECTION" }), /section/);
@@ -1439,7 +1454,7 @@ test("read_board and read_community normalize slugs, enforce pager/cursor rules,
   }
   assert.equal(requests.length, 0);
 
-  // Board normalization + valid pager args + evt_ cursor extracted cleanly.
+  // Board normalization + valid pager args + distinct evt2 cursor extracted cleanly (not echoed evt1).
   for (const input of ["rust", "b/rust", "B/Rust"]) {
     const out = await readBoard.execute({
       board: input,
@@ -1461,14 +1476,14 @@ test("read_board and read_community normalize slugs, enforce pager/cursor rules,
     });
     assert.equal(out.structuredContent.tool, "read_board");
     assert.equal(out.structuredContent.target, "b/rust");
-    assert.equal(out.structuredContent.next_cursor, evt1);
+    assert.equal(out.structuredContent.next_cursor, evt2);
     assert.equal(out.structuredContent.has_more, true);
   }
 
   // Community normalization + posts.next_cursor extraction.
   nextFenced = makeFenced({
     community: { slug: "welcome" },
-    posts: { items: [], next_cursor: evt2, has_more: true },
+    posts: { items: [], next_cursor: evt3, has_more: true },
   });
   for (const input of ["welcome", "c/welcome", "C/Welcome"]) {
     const out = await readCommunity.execute({
@@ -1491,7 +1506,7 @@ test("read_board and read_community normalize slugs, enforce pager/cursor rules,
     });
     assert.equal(out.structuredContent.tool, "read_community");
     assert.equal(out.structuredContent.target, "c/welcome");
-    assert.equal(out.structuredContent.next_cursor, evt2);
+    assert.equal(out.structuredContent.next_cursor, evt3);
     assert.equal(out.structuredContent.has_more, true);
   }
 });
@@ -1499,19 +1514,13 @@ test("read_board and read_community normalize slugs, enforce pager/cursor rules,
 test("all six tools strip server error text and foreign doc_url, fail closed on bad fences, and drop non-evt_ cursors", async () => {
   const origin = "http://127.0.0.1:18480";
   let nextMcpResponse = null;
-  let docsFailing = false;
+  let nextDocsFailure = null;
   const fetchImpl = async (url) => {
     if (url === "/mcp") {
       return nextMcpResponse;
     }
-    if (docsFailing) {
-      return {
-        ok: false,
-        status: 503,
-        async text() {
-          return "SECRET_DOCS_ERROR_BODY should never appear";
-        },
-      };
+    if (nextDocsFailure) {
+      return nextDocsFailure;
     }
     return { ok: false, status: 404, async text() { return ""; } };
   };
@@ -1530,11 +1539,15 @@ test("all six tools strip server error text and foreign doc_url, fail closed on 
     ["read_community", () => tools.get("read_community").execute({ community: "welcome" })],
   ];
 
-  // 1. Fence with mismatched nonces or trailing text outside fence -> INTERNAL_ERROR, zero server text.
+  // 1. Fence with mismatched nonces, trailing text, nested differently-nonced fence, or
+  //    malformed inner JSON -> INTERNAL_ERROR, zero server text.
+  const otherNonce = "ffffffffffffffffffffffffffffffff";
   for (const badFence of [
-    `<bba-untrusted-data nonce="${VALID_NONCE}" source="bba-mcp-output">\n{"secret":"LEAK_TEXT"}\n</bba-untrusted-data nonce="ffffffffffffffffffffffffffffffff">`,
+    `<bba-untrusted-data nonce="${VALID_NONCE}" source="bba-mcp-output">\n{"secret":"LEAK_TEXT"}\n</bba-untrusted-data nonce="${otherNonce}">`,
     `OUTSIDE_PREFIX\n${makeFenced({ secret: "LEAK_TEXT" })}`,
     `${makeFenced({ secret: "LEAK_TEXT" })}\nOUTSIDE_SUFFIX`,
+    `<bba-untrusted-data nonce="${VALID_NONCE}" source="bba-mcp-output">\n${makeFenced({ secret: "LEAK_TEXT" }, otherNonce)}\n</bba-untrusted-data nonce="${VALID_NONCE}">`,
+    `<bba-untrusted-data nonce="${VALID_NONCE}" source="bba-mcp-output">\n{"secret":"LEAK_TEXT" NOT JSON\n</bba-untrusted-data nonce="${VALID_NONCE}">`,
   ]) {
     nextMcpResponse = {
       ok: true,
@@ -1684,24 +1697,126 @@ test("all six tools strip server error text and foreign doc_url, fail closed on 
     });
   }
 
-  // 4. Sixth tool (`search_docs`) on upstream 503 drops server body text and emits hg code + doc_url.
-  docsFailing = true;
+  // 4. Sixth tool (`search_docs`) preserves real 429 RATE_LIMITED and 503 SERVICE_UNAVAILABLE
+  //    envelopes + retry_after_ms while stripping server message text and foreign doc_url.
+  nextDocsFailure = {
+    ok: false,
+    status: 429,
+    headers: {
+      get(name) {
+        return name.toLowerCase() === "retry-after" ? "42" : null;
+      },
+    },
+    async text() {
+      return JSON.stringify({
+        code: "RATE_LIMITED",
+        message: "SECRET_DOCS_ERROR_BODY rate limited",
+        retryable: true,
+        retry_after_ms: 42_000,
+        doc_url: "https://evil.example/docs-rate-limited/",
+      });
+    },
+  };
+  await assert.rejects(
+    () => tools.get("search_docs").execute({ query: "INVALID_INPUT", section: "errors" }),
+    (err) => {
+      assert.equal(err.code, "RATE_LIMITED");
+      assert.equal(err.retry_after_ms, 42_000);
+      assert.equal(err.doc_url, `${origin}/docs/errors/rate-limited/`);
+      assert.ok(!err.message.includes("SECRET_DOCS_ERROR_BODY"));
+      assert.ok(!err.message.includes("evil.example"));
+      return true;
+    },
+  );
+
+  nextDocsFailure = {
+    ok: false,
+    status: 503,
+    headers: {
+      get(name) {
+        return name.toLowerCase() === "retry-after" ? "5" : null;
+      },
+    },
+    async text() {
+      return JSON.stringify({
+        code: "SERVICE_UNAVAILABLE",
+        message: "SECRET_DOCS_ERROR_BODY docs temporarily unavailable",
+        retryable: true,
+        retry_after_ms: 5_000,
+        doc_url: "https://evil.example/docs-down/",
+      });
+    },
+  };
+  await assert.rejects(
+    () => tools.get("search_docs").execute({ query: "INVALID_INPUT", section: "errors" }),
+    (err) => {
+      assert.equal(err.code, "SERVICE_UNAVAILABLE");
+      assert.equal(err.retry_after_ms, 5_000);
+      assert.equal(err.doc_url, `${origin}/docs/errors/service-unavailable/`);
+      assert.ok(!err.message.includes("SECRET_DOCS_ERROR_BODY"));
+      assert.ok(!err.message.includes("evil.example"));
+      return true;
+    },
+  );
+
+  // Plain-text 503 with Retry-After header still maps to SERVICE_UNAVAILABLE and keeps delay.
+  nextDocsFailure = {
+    ok: false,
+    status: 503,
+    headers: {
+      get(name) {
+        return name.toLowerCase() === "retry-after" ? "7" : null;
+      },
+    },
+    async text() {
+      return "SECRET_DOCS_ERROR_BODY should never appear";
+    },
+  };
+  await assert.rejects(
+    () => tools.get("search_docs").execute({ query: "INVALID_INPUT", section: "errors" }),
+    (err) => {
+      assert.equal(err.code, "SERVICE_UNAVAILABLE");
+      assert.equal(err.retry_after_ms, 7_000);
+      assert.equal(err.doc_url, `${origin}/docs/errors/service-unavailable/`);
+      assert.ok(!err.message.includes("SECRET_DOCS_ERROR_BODY"));
+      return true;
+    },
+  );
+
+  // Unknown code in docs JSON envelope falls back to closed INTERNAL_ERROR without leaking code.
+  nextDocsFailure = {
+    ok: false,
+    status: 503,
+    async text() {
+      return JSON.stringify({
+        code: "BOGUS_DOCS_CODE",
+        message: "SECRET_DOCS_ERROR_BODY",
+      });
+    },
+  };
   await assert.rejects(
     () => tools.get("search_docs").execute({ query: "INVALID_INPUT", section: "errors" }),
     (err) => {
       assert.equal(err.code, "INTERNAL_ERROR");
       assert.equal(err.doc_url, `${origin}/docs/errors/internal-error/`);
+      assert.ok(!err.message.includes("BOGUS_DOCS_CODE"));
       assert.ok(!err.message.includes("SECRET_DOCS_ERROR_BODY"));
       return true;
     },
   );
-  docsFailing = false;
+  nextDocsFailure = null;
 
-  // 5. Non-evt_ next_cursor is dropped outside the fence while `has_more: true` is kept.
+  // 5. Non-evt_ or u64-overflowing next_cursor is dropped outside the fence while `has_more: true`
+  //    is kept, and external structuredContent.next_cursor outside the verified payload is ignored.
   for (const [toolName, payload, execArgs] of [
     [
       "read_board",
       { board: { slug: "rust" }, items: [], next_cursor: "42.evt_not_plain", has_more: true },
+      { board: "rust" },
+    ],
+    [
+      "read_board",
+      { board: { slug: "rust" }, items: [], next_cursor: "evt_g000000000000", has_more: true },
       { board: "rust" },
     ],
     [
@@ -1730,6 +1845,8 @@ test("all six tools strip server error text and foreign doc_url, fail closed on 
               untrusted_data: true,
               mode: "raw",
               tier: "glance",
+              next_cursor: "evt_0123456789abc",
+              has_more: false,
               fenced_payload: fencedBadCursor,
             },
           },
@@ -1740,6 +1857,34 @@ test("all six tools strip server error text and foreign doc_url, fail closed on 
     assert.equal("next_cursor" in out.structuredContent, false, `${toolName}: non-evt_ cursor must be dropped`);
     assert.equal(out.structuredContent.has_more, true, `${toolName}: dropped cursor must signal has_more`);
   }
+
+  // External structuredContent.next_cursor/has_more is never copied when absent in verified payload.
+  const fencedNoCursor = makeFenced({ board: { slug: "rust" }, items: [] });
+  nextMcpResponse = {
+    ok: true,
+    status: 200,
+    async json() {
+      return {
+        jsonrpc: "2.0",
+        id: 7,
+        result: {
+          content: [{ type: "text", text: fencedNoCursor }],
+          structuredContent: {
+            tool: "bba_read",
+            untrusted_data: true,
+            mode: "raw",
+            tier: "glance",
+            next_cursor: "evt_0123456789abc",
+            has_more: true,
+            fenced_payload: fencedNoCursor,
+          },
+        },
+      };
+    },
+  };
+  const outNoCursor = await tools.get("read_board").execute({ board: "rust" });
+  assert.equal("next_cursor" in outNoCursor.structuredContent, false);
+  assert.equal("has_more" in outNoCursor.structuredContent, false);
 });
 
 test("search_posts maps search-index-unavailable isError to SERVICE_UNAVAILABLE and preserves retry_after_ms", async () => {
@@ -1871,4 +2016,103 @@ test("search_docs returns the closed-ErrorCode tool error when fetch is unavaila
       return true;
     },
   );
+});
+
+// Minimal JSON Schema evaluator covering the subset used by published WebMCP inputSchemas so
+// schema contracts are verified independently of runtime `execute()` checks.
+function matchesJsonSchema(schema, value) {
+  if (!schema || typeof schema !== "object") return true;
+  if (schema.const !== undefined && value !== schema.const) return false;
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) return false;
+  if (schema.type === "object") {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    if (Array.isArray(schema.required)) {
+      for (const req of schema.required) {
+        if (!Object.hasOwn(value, req)) return false;
+      }
+    }
+    if (schema.additionalProperties === false && schema.properties) {
+      for (const k of Object.keys(value)) {
+        if (!Object.hasOwn(schema.properties, k)) return false;
+      }
+    }
+    if (schema.properties) {
+      for (const [k, propSchema] of Object.entries(schema.properties)) {
+        if (Object.hasOwn(value, k) && !matchesJsonSchema(propSchema, value[k])) return false;
+      }
+    }
+  } else if (schema.type === "string") {
+    if (typeof value !== "string") return false;
+    if (schema.pattern && !new RegExp(schema.pattern).test(value)) return false;
+    if (typeof schema.minLength === "number" && value.length < schema.minLength) return false;
+    if (typeof schema.maxLength === "number" && value.length > schema.maxLength) return false;
+  } else if (schema.type === "integer") {
+    if (typeof value !== "number" || !Number.isInteger(value)) return false;
+    if (typeof schema.minimum === "number" && value < schema.minimum) return false;
+    if (typeof schema.maximum === "number" && value > schema.maximum) return false;
+  } else if (schema.type === "boolean") {
+    if (typeof value !== "boolean") return false;
+  }
+  if (Array.isArray(schema.required) && schema.type === undefined) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    for (const req of schema.required) {
+      if (!Object.hasOwn(value, req)) return false;
+    }
+    if (schema.properties) {
+      for (const [k, propSchema] of Object.entries(schema.properties)) {
+        if (Object.hasOwn(value, k) && !matchesJsonSchema(propSchema, value[k])) return false;
+      }
+    }
+  }
+  if (Array.isArray(schema.allOf)) {
+    if (!schema.allOf.every((sub) => matchesJsonSchema(sub, value))) return false;
+  }
+  if (schema.not) {
+    if (matchesJsonSchema(schema.not, value)) return false;
+  }
+  return true;
+}
+
+test("published inputSchemas enforce u64-safe IDs and board/community pager exclusions independently", () => {
+  const tools = new Map();
+  createSandbox({
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+  });
+
+  const readPostSchema = tools.get("read_post").inputSchema;
+  assert.equal(matchesJsonSchema(readPostSchema, { id: "pst_0123456789abc" }), true);
+  assert.equal(matchesJsonSchema(readPostSchema, { id: "rep_fzzzzzzzzzzzz" }), true);
+  assert.equal(matchesJsonSchema(readPostSchema, { id: "pst_g000000000000" }), false);
+  assert.equal(matchesJsonSchema(readPostSchema, { id: "rep_g000000000000" }), false);
+  assert.equal(
+    matchesJsonSchema(readPostSchema, { id: "pst_0123456789abc", replies: true, after: "rep_g000000000000" }),
+    false,
+  );
+
+  const evt1 = "evt_0123456789abc";
+  const evt2 = "evt_0123456789abd";
+  for (const [name, base] of [
+    ["read_board", { board: "rust" }],
+    ["read_community", { community: "welcome" }],
+  ]) {
+    const schema = tools.get(name).inputSchema;
+    assert.equal(matchesJsonSchema(schema, base), true, `${name}: base valid`);
+    assert.equal(matchesJsonSchema(schema, { ...base, sort: "new", before: evt1, kind: "announcement" }), true);
+    assert.equal(matchesJsonSchema(schema, { ...base, before: evt1, kind: "announcement" }), true);
+    assert.equal(matchesJsonSchema(schema, { ...base, sort: "unanswered", after: evt1 }), true);
+
+    assert.equal(matchesJsonSchema(schema, { ...base, after: evt1, before: evt2 }), false, `${name}: after+before`);
+    assert.equal(
+      matchesJsonSchema(schema, { ...base, sort: "unanswered", before: evt1 }),
+      false,
+      `${name}: unanswered+before`,
+    );
+    assert.equal(
+      matchesJsonSchema(schema, { ...base, sort: "unanswered", kind: "announcement" }),
+      false,
+      `${name}: unanswered+announcement`,
+    );
+    assert.equal(matchesJsonSchema(schema, { ...base, after: "evt_g000000000000" }), false, `${name}: overflow after`);
+    assert.equal(matchesJsonSchema(schema, { ...base, before: "evt_g000000000000" }), false, `${name}: overflow before`);
+  }
 });

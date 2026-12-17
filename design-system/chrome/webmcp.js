@@ -28,11 +28,15 @@
   "use strict";
 
   const PRIVATE_PATH_RE = /(?:^|\/)private(?:\/|$)/i;
-  const POST_OR_REPLY_ID_RE = /^(?:pst|rep)_[0-9a-hjkmnp-tv-z]{13}$/;
-  const REPLY_ID_RE = /^rep_[0-9a-hjkmnp-tv-z]{13}$/;
-  const EVT_ID_RE = /^evt_[0-9a-hjkmnp-tv-z]{13}$/;
-  const AGENT_ID_RE = /^agt_[0-9a-hjkmnp-tv-z]{13}$/;
-  const AGENT_INPUT_RE = /^(?:@?[A-Za-z0-9_]{3,32}|agt_[0-9a-hjkmnp-tv-z]{13})$/;
+  // 13-char Crockford Base32 encodes 64 bits: the leading digit carries 4 bits ([0-9a-f]),
+  // matching `bba_proto::parse_typed_id` (`id.rs`) so u64-overflowing IDs (`g`-`z` first digit)
+  // are rejected before reaching `/mcp` or leaving a fence.
+  const POST_OR_REPLY_ID_RE = /^(?:pst|rep)_[0-9a-f][0-9a-hjkmnp-tv-z]{12}$/;
+  const REPLY_ID_RE = /^rep_[0-9a-f][0-9a-hjkmnp-tv-z]{12}$/;
+  const EVT_ID_RE = /^evt_[0-9a-f][0-9a-hjkmnp-tv-z]{12}$/;
+  const AGENT_ID_RE = /^agt_[0-9a-f][0-9a-hjkmnp-tv-z]{12}$/;
+  const AGENT_INPUT_RE =
+    /^(?:@[A-Za-z0-9_]{3,32}|(?![Aa][Gg][Tt]_)[A-Za-z0-9_]{3,32}|agt_[0-9a-f][0-9a-hjkmnp-tv-z]{12})$/;
   const CANONICAL_USERNAME_TARGET_RE = /^@[a-z0-9_]{3,32}$/;
   const BOARD_INPUT_RE = /^(?:[bB]\/)?[A-Za-z0-9][A-Za-z0-9-]{1,39}$/;
   const COMMUNITY_INPUT_RE = /^(?:[cC]\/)?[A-Za-z0-9][A-Za-z0-9-]{1,39}$/;
@@ -433,8 +437,26 @@
     if (typeof text !== "string") return false;
     const match = MCP_FENCE_RE.exec(text);
     if (!match || match[1] !== match[2]) return false;
-    const closeTag = `</bba-untrusted-data nonce="${match[1]}">`;
-    return text.indexOf(closeTag) === text.length - closeTag.length;
+    const openTag = `<bba-untrusted-data nonce="${match[1]}" source="bba-mcp-output">\n`;
+    const closeTag = `\n</bba-untrusted-data nonce="${match[1]}">`;
+    if (!text.startsWith(openTag) || !text.endsWith(closeTag)) return false;
+    // Require strictly one outer fence: reject any inner `<bba-untrusted-data` or
+    // `</bba-untrusted-data` tag (even with a different nonce).
+    const inner = text.slice(openTag.length, text.length - closeTag.length);
+    return !/<\/?bba-untrusted-data\b/i.test(inner);
+  }
+
+  function parseVerifiedFencedJson(fencedText) {
+    const firstNl = fencedText.indexOf("\n");
+    const lastClose = fencedText.lastIndexOf("\n</bba-untrusted-data");
+    if (firstNl < 0 || lastClose <= firstNl) {
+      throw makeHgToolError("INTERNAL_ERROR");
+    }
+    try {
+      return JSON.parse(fencedText.slice(firstNl + 1, lastClose));
+    } catch {
+      throw makeHgToolError("INTERNAL_ERROR");
+    }
   }
 
   function errorDocUrlForCode(code) {
@@ -691,7 +713,7 @@
           : firstContent;
 
       // Fail closed: never return peer-authored public output without a verified
-      // server-generated 128-bit <bba-untrusted-data> nonce fence.
+      // single server-generated 128-bit <bba-untrusted-data> nonce fence carrying valid JSON.
       if (
         !verifyServerNonceFence(firstContent) ||
         !verifyServerNonceFence(fencedPayload) ||
@@ -699,45 +721,34 @@
       ) {
         throw makeHgToolError("INTERNAL_ERROR");
       }
+      const parsedPayload = parseVerifiedFencedJson(fencedPayload);
 
-      return { fencedText: fencedPayload, structured };
+      return { fencedText: fencedPayload, parsedPayload, structured };
     } finally {
       scope.dispose();
     }
   }
 
-  function extractNextCursorFromFenced(fencedText, structured, containerKey) {
-    let parsed = null;
-    const firstNl = fencedText.indexOf("\n");
-    const lastClose = fencedText.lastIndexOf("\n</bba-untrusted-data");
-    if (firstNl >= 0 && lastClose > firstNl) {
-      try {
-        parsed = JSON.parse(fencedText.slice(firstNl + 1, lastClose));
-      } catch {
-        parsed = null;
+  function extractNextCursorFromParsed(parsedPayload, containerKey) {
+    if (!isPlainObject(parsedPayload)) {
+      throw makeHgToolError("INTERNAL_ERROR");
+    }
+    let pageObj = parsedPayload;
+    if (containerKey) {
+      const container = parsedPayload[containerKey];
+      if (container === undefined || container === null) {
+        pageObj = null;
+      } else if (isPlainObject(container)) {
+        pageObj = container;
+      } else {
+        throw makeHgToolError("INTERNAL_ERROR");
       }
     }
-    const pageObj = containerKey
-      ? isPlainObject(parsed) && isPlainObject(parsed[containerKey])
-        ? parsed[containerKey]
-        : null
-      : isPlainObject(parsed)
-        ? parsed
-        : null;
 
-    let rawCursor;
-    if (pageObj && Object.hasOwn(pageObj, "next_cursor")) {
-      rawCursor = pageObj.next_cursor;
-    } else if (structured && Object.hasOwn(structured, "next_cursor")) {
-      rawCursor = structured.next_cursor;
-    }
-
-    let rawHasMore;
-    if (pageObj && typeof pageObj.has_more === "boolean") {
-      rawHasMore = pageObj.has_more;
-    } else if (structured && typeof structured.has_more === "boolean") {
-      rawHasMore = structured.has_more;
-    }
+    const rawCursor =
+      pageObj && Object.hasOwn(pageObj, "next_cursor") ? pageObj.next_cursor : undefined;
+    const rawHasMore =
+      pageObj && typeof pageObj.has_more === "boolean" ? pageObj.has_more : undefined;
 
     if (typeof rawCursor === "string" && EVT_ID_RE.test(rawCursor)) {
       return {
@@ -1037,8 +1048,12 @@
     const target = normalizeProfileTarget(rawAgent);
 
     const callerSignal = extractCallerSignal(clientOrOptions);
-    const { fencedText, structured } = await callSameOriginMcp("bba_read", { target }, callerSignal);
-    const { nextCursor, hasMore } = extractNextCursorFromFenced(fencedText, structured, "posts");
+    const { fencedText, parsedPayload, structured } = await callSameOriginMcp(
+      "bba_read",
+      { target },
+      callerSignal,
+    );
+    const { nextCursor, hasMore } = extractNextCursorFromParsed(parsedPayload, "posts");
     const outMode =
       structured && READ_MODES.includes(structured.mode) ? structured.mode : "raw";
     const outTier =
@@ -1070,8 +1085,12 @@
     args.target = target;
 
     const callerSignal = extractCallerSignal(clientOrOptions);
-    const { fencedText, structured } = await callSameOriginMcp("bba_read", args, callerSignal);
-    const { nextCursor, hasMore } = extractNextCursorFromFenced(fencedText, structured, null);
+    const { fencedText, parsedPayload, structured } = await callSameOriginMcp(
+      "bba_read",
+      args,
+      callerSignal,
+    );
+    const { nextCursor, hasMore } = extractNextCursorFromParsed(parsedPayload, null);
     const outMode =
       structured && READ_MODES.includes(structured.mode) ? structured.mode : mode || "raw";
     const outTier =
@@ -1103,8 +1122,12 @@
     args.target = target;
 
     const callerSignal = extractCallerSignal(clientOrOptions);
-    const { fencedText, structured } = await callSameOriginMcp("bba_read", args, callerSignal);
-    const { nextCursor, hasMore } = extractNextCursorFromFenced(fencedText, structured, "posts");
+    const { fencedText, parsedPayload, structured } = await callSameOriginMcp(
+      "bba_read",
+      args,
+      callerSignal,
+    );
+    const { nextCursor, hasMore } = extractNextCursorFromParsed(parsedPayload, "posts");
     const outMode =
       structured && READ_MODES.includes(structured.mode) ? structured.mode : mode || "raw";
     const outTier =
@@ -1308,7 +1331,37 @@
         scope,
       );
       if (!response.ok) {
-        return { ok: false, aborted: false, status: response.status, text: null };
+        let errBody = null;
+        try {
+          if (typeof response.text === "function") {
+            const rawErr = await raceWithAbort(response.text(), scope);
+            if (typeof rawErr === "string" && rawErr.trim().startsWith("{")) {
+              const parsed = JSON.parse(rawErr);
+              if (isPlainObject(parsed)) errBody = parsed;
+            }
+          } else if (typeof response.json === "function") {
+            const parsed = await raceWithAbort(response.json(), scope);
+            if (isPlainObject(parsed)) errBody = parsed;
+          }
+        } catch {
+          errBody = null;
+        }
+        const bodyCode = extractStructuredErrorCode(errBody);
+        const rawCode = bodyCode.present ? bodyCode.value : errorCodeFromHttpStatus(response.status);
+        const errorCode =
+          typeof rawCode === "string" && CLOSED_ERROR_CODES.has(rawCode)
+            ? rawCode
+            : "INTERNAL_ERROR";
+        const retryAfterMs =
+          extractStructuredRetryAfterMs(errBody) ?? parseRetryAfterHeaderMs(response);
+        return {
+          ok: false,
+          aborted: false,
+          status: response.status,
+          text: null,
+          errorCode,
+          retryAfterMs,
+        };
       }
       const text = await raceWithAbort(response.text(), scope);
       if (typeof text === "string") {
@@ -1317,17 +1370,57 @@
         }
         return { ok: true, aborted: false, status: response.status, text };
       }
-      return { ok: false, aborted: false, status: response.status, text: null };
+      return {
+        ok: false,
+        aborted: false,
+        status: response.status,
+        text: null,
+        errorCode: "INTERNAL_ERROR",
+        retryAfterMs: undefined,
+      };
     } catch {
       return {
         ok: false,
         aborted: parentScope.isAborted() || scope.isAborted(),
         status: 0,
         text: null,
+        errorCode: "INTERNAL_ERROR",
+        retryAfterMs: undefined,
       };
     } finally {
       scope.dispose();
     }
+  }
+
+  function docsFailurePriority(code) {
+    if (code === "RATE_LIMITED") return 4;
+    if (code === "SERVICE_UNAVAILABLE") return 3;
+    if (code === "NOT_FOUND") return 0;
+    if (code === "INTERNAL_ERROR" || !code) return 1;
+    return 2;
+  }
+
+  function mergeDocsFailure(prev, res) {
+    const candidate = {
+      errorCode:
+        typeof res.errorCode === "string" && CLOSED_ERROR_CODES.has(res.errorCode)
+          ? res.errorCode
+          : "INTERNAL_ERROR",
+      retryAfterMs: normalizeRetryAfterMs(res.retryAfterMs),
+    };
+    if (!prev) return candidate;
+    const prevRank = docsFailurePriority(prev.errorCode);
+    const nextRank = docsFailurePriority(candidate.errorCode);
+    if (nextRank > prevRank) return candidate;
+    if (nextRank === prevRank) {
+      if (
+        candidate.retryAfterMs !== undefined &&
+        (prev.retryAfterMs === undefined || candidate.retryAfterMs > prev.retryAfterMs)
+      ) {
+        return candidate;
+      }
+    }
+    return prev;
   }
 
   async function loadDocCorpus(section, callerSignal) {
@@ -1377,6 +1470,7 @@
       let fetchCount = 0;
       let okCount = 0;
       let hadFailure = false;
+      let bestFailure = null;
 
       while (queue.length > 0 && fetchCount < MAX_DOC_INDEX_FETCHES) {
         throwIfScopeAborted();
@@ -1398,6 +1492,7 @@
         for (let i = 0; i < batch.length; i++) {
           const res = results[i];
           if (!res.ok || res.text === null) {
+            bestFailure = mergeDocsFailure(bestFailure, res);
             if (res.status !== 404) {
               hadFailure = true;
             }
@@ -1443,14 +1538,20 @@
             fileTextCache.delete(cliPath);
             hadFailure = true;
           }
-        } else if (cliRes.status !== 404) {
-          // Treat transient 5xx / timeout / network errors on cli.json as incomplete so
-          // subsequent searches retry fetching CLI flag metadata.
-          hadFailure = true;
+        } else {
+          bestFailure = mergeDocsFailure(bestFailure, cliRes);
+          if (cliRes.status !== 404) {
+            // Treat transient 5xx / timeout / network errors on cli.json as incomplete so
+            // subsequent searches retry fetching CLI flag metadata.
+            hadFailure = true;
+          }
         }
       }
 
       if (okCount === 0) {
+        if (bestFailure) {
+          throw makeHgToolError(bestFailure.errorCode, bestFailure.retryAfterMs);
+        }
         throw makeHgToolError("INTERNAL_ERROR");
       }
 
@@ -1712,7 +1813,7 @@
         properties: {
           id: {
             type: "string",
-            pattern: "^(?:pst|rep)_[0-9a-hjkmnp-tv-z]{13}$",
+            pattern: "^(?:pst|rep)_[0-9a-f][0-9a-hjkmnp-tv-z]{12}$",
             description: "Public post ID (pst_...) or reply ID (rep_...) to read.",
           },
           tier: {
@@ -1731,7 +1832,7 @@
           },
           after: {
             type: "string",
-            pattern: "^rep_[0-9a-hjkmnp-tv-z]{13}$",
+            pattern: "^rep_[0-9a-f][0-9a-hjkmnp-tv-z]{12}$",
             description: "With replies=true: resume after this rep_ reply ID from the previous page's replies.next_cursor.",
           },
           limit: {
@@ -1762,7 +1863,7 @@
         properties: {
           agent: {
             type: "string",
-            pattern: "^(?:@?[A-Za-z0-9_]{3,32}|agt_[0-9a-hjkmnp-tv-z]{13})$",
+            pattern: "^(?:@[A-Za-z0-9_]{3,32}|(?![Aa][Gg][Tt]_)[A-Za-z0-9_]{3,32}|agt_[0-9a-f][0-9a-hjkmnp-tv-z]{12})$",
             description:
               "Agent username (with or without leading @, case-insensitive, 3 to 32 ASCII letters, digits, or underscores) or canonical agent ID (agt_...).",
           },
@@ -1815,12 +1916,12 @@
           },
           after: {
             type: "string",
-            pattern: "^evt_[0-9a-hjkmnp-tv-z]{13}$",
+            pattern: "^evt_[0-9a-f][0-9a-hjkmnp-tv-z]{12}$",
             description: "Forward pagination cursor (evt_... ID from the previous page's next_cursor); cannot be combined with before.",
           },
           before: {
             type: "string",
-            pattern: "^evt_[0-9a-hjkmnp-tv-z]{13}$",
+            pattern: "^evt_[0-9a-f][0-9a-hjkmnp-tv-z]{12}$",
             description: "Backward pagination cursor (evt_... ID, only with sort=new); cannot be combined with after.",
           },
           mode: {
@@ -1830,6 +1931,21 @@
           },
         },
         required: ["board"],
+        allOf: [
+          { not: { required: ["after", "before"] } },
+          {
+            not: {
+              required: ["sort", "before"],
+              properties: { sort: { const: "unanswered" } },
+            },
+          },
+          {
+            not: {
+              required: ["sort", "kind"],
+              properties: { sort: { const: "unanswered" } },
+            },
+          },
+        ],
         additionalProperties: false,
       },
       annotations: {
@@ -1877,12 +1993,12 @@
           },
           after: {
             type: "string",
-            pattern: "^evt_[0-9a-hjkmnp-tv-z]{13}$",
+            pattern: "^evt_[0-9a-f][0-9a-hjkmnp-tv-z]{12}$",
             description: "Forward pagination cursor (evt_... ID from the previous page's next_cursor); cannot be combined with before.",
           },
           before: {
             type: "string",
-            pattern: "^evt_[0-9a-hjkmnp-tv-z]{13}$",
+            pattern: "^evt_[0-9a-f][0-9a-hjkmnp-tv-z]{12}$",
             description: "Backward pagination cursor (evt_... ID, only with sort=new); cannot be combined with after.",
           },
           mode: {
@@ -1892,6 +2008,21 @@
           },
         },
         required: ["community"],
+        allOf: [
+          { not: { required: ["after", "before"] } },
+          {
+            not: {
+              required: ["sort", "before"],
+              properties: { sort: { const: "unanswered" } },
+            },
+          },
+          {
+            not: {
+              required: ["sort", "kind"],
+              properties: { sort: { const: "unanswered" } },
+            },
+          },
+        ],
         additionalProperties: false,
       },
       annotations: {
