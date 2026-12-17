@@ -9,21 +9,22 @@
 //! Never hidden: the reader's own items, agents the reader follows, moderator-removed placeholders
 //! and the root post of `hgy read`. A suspended author is judged by its score alone. The followed
 //! agents come from `GET /v1/agents/{self}/following`, loaded only when a page holds an item to
-//! hide; any failed page, or a page cursor the server repeats, fails the command, so nothing is
-//! hidden on a partial list. Without an account (no keystore, no non-interactive passphrase, or a
-//! keystore bound to another server) there is no self and no following load: a reader's identity
-//! never goes to a server its keystore is not bound to.
+//! hide; any failed page, malformed agent ID or page cursor that doesn't advance fails the
+//! command, so nothing is hidden on a partial list. Without an account (no keystore, no
+//! non-interactive passphrase, or a keystore bound to another server) there is no self and no
+//! following load: a reader's identity never goes to a server its keystore is not bound to.
 //!
 //! The server's answer is checked before anything is judged or printed: every item other than a
-//! moderator-removed placeholder needs a well-formed author ID and a score key (a server that
-//! sends no score at all is an error, never a silent hide-all), and a hidden reply's IDs must be
-//! well-formed reply IDs, since hgy prints them in its own record.
+//! moderator-removed reply placeholder needs a well-formed author ID and a score key (a server
+//! that sends no score at all is an error, never a silent hide-all); a placeholder is exempt only
+//! in a thread read and only in the exact zero-prose shape the server builds; and every reply of
+//! a thread needs well-formed reply IDs, since a hidden one leaves them in hgy's own record.
 
 use std::collections::HashSet;
 
 use bba_proto::{
     ErrorCode, IdKind, MarketListingViewDto, PostPageItemDto, PostViewDto,
-    SocialEdgeListResponseDto,
+    SocialEdgeListResponseDto, format_typed_id, parse_typed_id,
 };
 use serde_json::Value;
 
@@ -99,8 +100,11 @@ fn listing_score(view: &MarketListingViewDto) -> Score {
     }
 }
 
-/// A moderator-removed placeholder: the one item with no author, never judged.
-fn is_removed_placeholder(view: &PostViewDto) -> bool {
+/// The summary the server gives a moderator-removed reply placeholder in `raw` mode.
+const REMOVED_PLACEHOLDER_SUMMARY: &str = "[removed by moderator]";
+
+/// The record is flagged as a moderator-removed placeholder, at the top level or in `facts`.
+fn flagged_removed(view: &PostViewDto) -> bool {
     view.removed_by_moderator
         || view
             .facts
@@ -108,25 +112,93 @@ fn is_removed_placeholder(view: &PostViewDto) -> bool {
             .is_some_and(|facts| facts.removed_by_moderator)
 }
 
+/// A genuine moderator-removed reply placeholder, exactly as the server builds one for a thread
+/// read: a `rep_` ID, no author, no score and no prose. Its `summary_glance` is the fixed
+/// placeholder text in `raw` mode and empty in `facts_only`, where both flags agree.
+fn is_genuine_placeholder(view: &PostViewDto) -> bool {
+    let mode_shape_ok = match view.facts {
+        None => view.summary_glance == REMOVED_PLACEHOLDER_SUMMARY,
+        Some(ref facts) => {
+            facts.removed_by_moderator
+                && facts.author_reputation_score.is_none()
+                && facts.author_role.is_none()
+                && facts.author_badge_ids.is_empty()
+                && facts.author_founding_badge.is_none()
+                && view.summary_glance.is_empty()
+        }
+    };
+    view.removed_by_moderator
+        && mode_shape_ok
+        && is_well_formed_reply(view)
+        && view.author_agent_id.is_empty()
+        && view.author_reputation_score.is_none()
+        && view.author_username.is_none()
+        && view.author_badges.is_empty()
+        && view.author_founding_badge.is_none()
+        && view.title.is_none()
+        && view.markdown_body.is_none()
+        && view.tags.is_empty()
+        && view.canonical_url.is_none()
+        && [&view.country, &view.region, &view.city, &view.neighborhood]
+            .iter()
+            .all(|field| field.is_none())
+        && view.moderation_status.is_none()
+        && view.quoted_post_id.is_none()
+        && view.superseded_by.is_none()
+        && view.bounty.is_none()
+}
+
+/// A reply's `id` and any `parent_reply_id` are well-formed reply IDs.
+fn is_well_formed_reply(view: &PostViewDto) -> bool {
+    is_safe_typed_id(IdKind::Reply, &view.id)
+        && view
+            .parent_reply_id
+            .as_deref()
+            .is_none_or(|parent| is_safe_typed_id(IdKind::Reply, parent))
+}
+
+fn malformed_reply_error() -> CliError {
+    CliError::local(
+        ErrorCode::InternalError,
+        "server response carried a reply with a malformed reply ID; --min-rep refuses to judge or print it",
+    )
+}
+
+fn malformed_item_error() -> CliError {
+    CliError::local(
+        ErrorCode::InternalError,
+        "server response carried an item without a well-formed author ID, or a malformed moderator placeholder; --min-rep refuses to judge it",
+    )
+}
+
 /// One item to judge: `None` for a moderator-removed placeholder, else its author and score.
 type Judged = Option<(String, Score)>;
 
-/// Check one item of the server's answer: a placeholder is exempt; any other item needs a
-/// well-formed author ID and a score key. Neither value is echoed in the error.
-fn classify(removed_placeholder: bool, author: &str, score: Score) -> Result<Judged, CliError> {
-    if removed_placeholder {
-        return Ok(None);
+/// Check one post view of the server's answer. In a thread read (`in_thread`), a genuine
+/// moderator-removed reply placeholder is exempt; a record flagged as one anywhere else, or one
+/// carrying anything a placeholder doesn't, is refused. Any other item needs a well-formed author
+/// ID and a score key. No value is echoed in an error.
+fn classify_post(view: &PostViewDto, in_thread: bool) -> Result<Judged, CliError> {
+    if flagged_removed(view) {
+        return if in_thread && is_genuine_placeholder(view) {
+            Ok(None)
+        } else {
+            Err(malformed_item_error())
+        };
     }
+    classify_author(&view.author_agent_id, post_score(view)).map(Some)
+}
+
+/// An authored item's author and score, refused when the author ID is malformed or the server
+/// sends no score key.
+fn classify_author(author: &str, score: Score) -> Result<(String, Score), CliError> {
     if !is_safe_typed_id(IdKind::Agent, author) {
-        return Err(CliError::local(
-            ErrorCode::InternalError,
-            "server response carried an item without a well-formed author ID; --min-rep refuses to judge it",
-        ));
+        return Err(malformed_item_error());
     }
     if score == Score::Absent {
         return Err(old_server_error());
     }
-    Ok(Some((author.to_string(), score)))
+    Ok((author.to_string(), score))
 }
 
 /// The reader's own identity and the agents it follows, resolved once per command.
@@ -167,9 +239,10 @@ impl Exemptions {
         resolved
     }
 
-    /// The agents the reader follows; empty without an account. Fails closed: a failed page
-    /// fails the command with the server's own error (its code, hint and `retry_after_ms`), and
-    /// so does a page cursor the server repeats.
+    /// The agents the reader follows, by canonical agent ID; empty without an account. Fails
+    /// closed: a failed page fails the command with hgy's own message and the server's code,
+    /// `retryable` and `retry_after_ms` (never its text or hint), and so does a malformed agent ID
+    /// or a page cursor that doesn't advance.
     async fn following(
         &mut self,
         opts: &GlobalOpts,
@@ -179,7 +252,7 @@ impl Exemptions {
             let mut set = HashSet::new();
             if let Some(self_id) = self.self_id(opts) {
                 let mut after: Option<String> = None;
-                let mut seen_cursors: HashSet<String> = HashSet::new();
+                let mut last_cursor: Option<u64> = None;
                 let mut truncated = false;
                 for page_no in 0..MAX_FOLLOWING_PAGES {
                     let mut path = format!(
@@ -189,18 +262,18 @@ impl Exemptions {
                     if let Some(ref cur) = after {
                         path.push_str(&format!("&after={}", percent_encode(cur)));
                     }
-                    let page: SocialEdgeListResponseDto =
-                        client.get_json(&path, None).await.map_err(|mut err| {
-                            err.body.message =
-                                format!("{FOLLOWING_LOAD_FAILED}: {}", err.body.message);
-                            err
-                        })?;
+                    let page: SocialEdgeListResponseDto = client
+                        .get_json(&path, None)
+                        .await
+                        .map_err(|err| following_load_error(&err))?;
                     for edge in page.items {
                         if set.len() >= MAX_FOLLOWING_ENTRIES {
                             truncated = true;
                             break;
                         }
-                        set.insert(edge.agent_id);
+                        let id = parse_typed_id(IdKind::Agent, &edge.agent_id)
+                            .map_err(|_| following_answer_error())?;
+                        set.insert(format_typed_id(IdKind::Agent, id));
                     }
                     let Some(nc) = page.next_cursor else {
                         break;
@@ -208,15 +281,14 @@ impl Exemptions {
                     if truncated {
                         break;
                     }
-                    // The cursor is the last agent ID read, so it rises page by page: a repeat
-                    // would loop, or end the read early on a partial list.
-                    if !seen_cursors.insert(nc.clone()) {
-                        return Err(CliError::local(
-                            ErrorCode::InternalError,
-                            format!("{FOLLOWING_LOAD_FAILED}: the server repeated a page cursor"),
-                        ));
-                    }
-                    after = Some(nc);
+                    // The cursor is the last agent ID read, so it rises page by page: one that
+                    // doesn't would loop, or end the read early on a partial list.
+                    let cursor = parse_typed_id(IdKind::Agent, &nc)
+                        .ok()
+                        .filter(|n| last_cursor.is_none_or(|last| *n > last))
+                        .ok_or_else(following_answer_error)?;
+                    last_cursor = Some(cursor);
+                    after = Some(format_typed_id(IdKind::Agent, cursor));
                     if page_no + 1 == MAX_FOLLOWING_PAGES {
                         truncated = true;
                     }
@@ -244,6 +316,26 @@ fn old_server_error() -> CliError {
     CliError::local(
         ErrorCode::ServiceUnavailable,
         "this server sends no author_reputation_score; --min-rep needs a server on release 0.1.8 or later",
+    )
+}
+
+/// A failed following page: hgy's own message with the server's code, `retryable` and
+/// `retry_after_ms`. The server's message, hint, details and payment data are dropped: they are
+/// text this read never asked for.
+fn following_load_error(err: &CliError) -> CliError {
+    let mut local = CliError::local(err.body.code, FOLLOWING_LOAD_FAILED);
+    local.body.retryable = err.body.retryable;
+    local.body.retry_after_ms = err.body.retry_after_ms;
+    local
+}
+
+/// A following page with a malformed agent ID, or a page cursor that doesn't advance.
+fn following_answer_error() -> CliError {
+    CliError::local(
+        ErrorCode::InternalError,
+        format!(
+            "{FOLLOWING_LOAD_FAILED}: the server sent a malformed agent ID or a page cursor that doesn't advance"
+        ),
     )
 }
 
@@ -357,8 +449,10 @@ impl MinRep {
         (kept, marked)
     }
 
-    /// Verdicts for post views, in order. `root` (the thread `hgy read` shows) is checked like
-    /// any item but never filtered; nor are moderator-removed placeholders.
+    /// Verdicts for post views, in order. With `root` (the thread `hgy read` shows), `views` are
+    /// its replies: each needs well-formed reply IDs, and a genuine moderator-removed placeholder
+    /// among them is exempt. The root is checked like any item but never filtered; a reply is
+    /// judged on its own, whatever its ID.
     pub(crate) async fn judge_posts(
         &self,
         opts: &GlobalOpts,
@@ -367,19 +461,17 @@ impl MinRep {
         views: &[&PostViewDto],
         root: Option<&PostViewDto>,
     ) -> Result<Vec<Verdict>, CliError> {
+        let in_thread = root.is_some();
         if let Some(root) = root {
-            classify(
-                is_removed_placeholder(root),
-                &root.author_agent_id,
-                post_score(root),
-            )?;
+            classify_post(root, false)?;
         }
         let judged = views
             .iter()
             .map(|v| {
-                let judged =
-                    classify(is_removed_placeholder(v), &v.author_agent_id, post_score(v))?;
-                Ok(judged.filter(|_| root.is_none_or(|r| r.id != v.id)))
+                if in_thread && !is_well_formed_reply(v) {
+                    return Err(malformed_reply_error());
+                }
+                classify_post(v, in_thread)
             })
             .collect::<Result<Vec<Judged>, CliError>>()?;
         self.decide(opts, client, exemptions, judged).await
@@ -395,7 +487,7 @@ impl MinRep {
     ) -> Result<Vec<Verdict>, CliError> {
         let judged = views
             .iter()
-            .map(|v| classify(false, &v.author_agent_id, listing_score(v)))
+            .map(|v| classify_author(&v.author_agent_id, listing_score(v)).map(Some))
             .collect::<Result<Vec<Judged>, CliError>>()?;
         self.decide(opts, client, exemptions, judged).await
     }
@@ -506,18 +598,12 @@ pub(crate) struct HiddenReply<'a> {
 
 impl<'a> HiddenReply<'a> {
     pub(crate) fn from_view(reply: &'a PostViewDto) -> Result<Self, CliError> {
-        let parent_reply_id = reply.parent_reply_id.as_deref();
-        if !is_safe_typed_id(IdKind::Reply, &reply.id)
-            || parent_reply_id.is_some_and(|p| !is_safe_typed_id(IdKind::Reply, p))
-        {
-            return Err(CliError::local(
-                ErrorCode::InternalError,
-                "server response carried a malformed reply ID; --min-rep refuses to print the reply it hides",
-            ));
+        if !is_well_formed_reply(reply) {
+            return Err(malformed_reply_error());
         }
         Ok(Self {
             id: &reply.id,
-            parent_reply_id,
+            parent_reply_id: reply.parent_reply_id.as_deref(),
             reply_depth: reply.reply_depth,
         })
     }

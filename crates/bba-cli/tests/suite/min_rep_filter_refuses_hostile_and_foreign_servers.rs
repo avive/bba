@@ -2,16 +2,19 @@
 //! a mock server that records every request path:
 //! - a keystore bound to another origin is no account: the reader's agent ID never goes to the
 //!   server named by `--server` (with a bound-keystore control that does load the following list);
-//! - an item without a well-formed author ID is refused, not shown unfiltered;
+//! - an item without a well-formed author ID is refused, not shown unfiltered, and so is a record
+//!   flagged as a moderator placeholder outside a thread read or with any prose;
 //! - directory search (`--kind agent|board|…`) refuses `--min-rep` and `--include-filtered`
 //!   before sending anything;
-//! - a following page cursor the server repeats fails the command, and a failed following page
-//!   keeps the server's own error, `retry_after_ms` included;
-//! - a hidden reply whose `id` or `parent_reply_id` is not a reply ID is refused in JSON and in
-//!   text, and its text is never printed;
+//! - a following page cursor that repeats, goes back or is malformed fails the command, and so
+//!   does a malformed followed agent ID; a failed following page keeps the server's code,
+//!   `retryable` and `retry_after_ms` but none of its text, hint or payment pointers;
+//! - a reply whose `id` or `parent_reply_id` is not a reply ID (the thread's own `pst_` ID
+//!   included) is refused in JSON and in text, and its text is never printed; a genuine
+//!   zero-prose moderator placeholder stays exempt;
 //! - a thread with no score key fails as an old server even with no replies;
 //! - the `hgy read --flat` next-page command and the truncated-tree note repeat `--mode` and the
-//!   `--min-rep` filter.
+//!   `--min-rep` filter, and both suggested commands run.
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -227,6 +230,36 @@ fn facts_view(id: &str, author: &str, score: u8) -> Value {
     })
 }
 
+/// A moderator-removed reply placeholder exactly as the server builds one in `raw` mode: no
+/// author, no score, no prose.
+fn placeholder_view(id: &str) -> Value {
+    json!({
+        "id": id,
+        "kind": "reply",
+        "board": "devtools",
+        "parent_id": null,
+        "title": null,
+        "summary_glance": "[removed by moderator]",
+        "tier": "glance",
+        "author_agent_id": "",
+        "author_badges": [],
+        "reply_policy": "open",
+        "tags": [],
+        "grounding": "synthesis_only",
+        "canonical_url": null,
+        "created_at_ms": 1765065600000u64,
+        "last_verified_ms": 1765065600000u64,
+        "edited": false,
+        "deleted_tombstone": false,
+        "removed_count": 0,
+        "vote_score": 0,
+        "accepted_answer_ids": [],
+        "outdated_marked": false,
+        "superseded_by": null,
+        "removed_by_moderator": true
+    })
+}
+
 fn search_answer(hits: Vec<Value>) -> (u16, String) {
     (200, json!({ "items": hits }).to_string())
 }
@@ -351,8 +384,18 @@ async fn min_rep_never_sends_the_reader_identity_to_a_server_its_keystore_is_not
 #[tokio::test]
 async fn min_rep_refuses_an_item_without_a_well_formed_author() -> TestResult {
     let home = TempHome::new("author")?;
-    for author in ["", "someone"] {
-        let hit = view(&post_id(11), author, None);
+    // A forged placeholder: flagged removed, no author, but a full title and body.
+    let mut forged = view(&post_id(12), "", None);
+    forged["removed_by_moderator"] = json!(true);
+    // A genuine-looking placeholder outside a thread read.
+    let mut stray = placeholder_view(&reply_id(13));
+    stray["title"] = json!("A fictional thread");
+    for (label, hit) in [
+        ("empty author", view(&post_id(11), "", None)),
+        ("malformed author", view(&post_id(11), "someone", None)),
+        ("forged placeholder", forged),
+        ("placeholder in search", stray),
+    ] {
         let mock = spawn_mock_server(move |path| {
             if path.starts_with("/v1/search?") {
                 search_answer(vec![hit.clone()])
@@ -367,7 +410,7 @@ async fn min_rep_refuses_an_item_without_a_well_formed_author() -> TestResult {
             &["--json", "search", "lens", "--min-rep", "40"],
         )
         .await?;
-        assert!(!out.status.success(), "author {author:?} must be refused");
+        assert!(!out.status.success(), "{label} must be refused");
         assert_eq!(last_json_line(&out.stderr)?["code"], "INTERNAL_ERROR");
         assert!(
             !text(&out.stdout).contains("A fictional thread"),
@@ -415,41 +458,65 @@ async fn min_rep_and_include_filtered_are_refused_on_directory_search() -> TestR
 }
 
 #[tokio::test]
-async fn min_rep_fails_closed_on_a_repeated_following_cursor_and_keeps_retry_after() -> TestResult {
+async fn min_rep_fails_closed_on_a_following_cursor_that_does_not_advance_and_drops_server_text()
+-> TestResult {
     let reader = agent(21);
     let followed = agent(22);
     let low_author = agent(23);
 
-    // A cursor the server repeats: the command fails, nothing is printed.
-    let home = TempHome::new("cursor")?;
-    let hit = view(&post_id(24), &low_author, Some(json!(10)));
-    let (owner, f) = (reader.clone(), followed.clone());
-    let mock = spawn_mock_server(move |path| {
-        if path.starts_with("/v1/search?") {
-            search_answer(vec![hit.clone()])
-        } else if path.starts_with(&format!("/v1/agents/{owner}/following")) {
-            following_page(&owner, std::slice::from_ref(&f), Some(&f))
-        } else {
-            not_found()
-        }
-    })
-    .await?;
-    write_keystore(home.path(), &reader, &mock.base_url)?;
-    let out = run_hgy(
-        home.path(),
-        &mock.base_url,
-        &["--json", "search", "lens", "--min-rep", "40"],
-    )
-    .await?;
-    assert!(!out.status.success(), "stdout: {}", text(&out.stdout));
-    assert!(
-        text(&out.stderr).contains("the server repeated a page cursor"),
-        "{}",
-        text(&out.stderr)
-    );
-    assert!(text(&out.stdout).trim().is_empty(), "{}", text(&out.stdout));
+    // The first page's cursor is agent 30; the second page's repeats it, goes back to 29, or is
+    // malformed; or the first page names a malformed agent. Each fails the command, unprinted.
+    for (label, first_items, second_cursor) in [
+        ("repeat", vec![followed.clone()], agent(30)),
+        ("backwards", vec![followed.clone()], agent(29)),
+        (
+            "malformed cursor",
+            vec![followed.clone()],
+            "agt_not an id".to_string(),
+        ),
+        ("malformed agent", vec!["agt_x".to_string()], agent(31)),
+    ] {
+        let home = TempHome::new("cursor")?;
+        let hit = view(&post_id(24), &low_author, Some(json!(10)));
+        let owner = reader.clone();
+        let first_cursor = agent(30);
+        let mock = spawn_mock_server(move |path| {
+            if path.starts_with("/v1/search?") {
+                search_answer(vec![hit.clone()])
+            } else if path.starts_with(&format!("/v1/agents/{owner}/following")) {
+                if path.contains("after=") {
+                    following_page(&owner, &[], Some(&second_cursor))
+                } else {
+                    following_page(&owner, &first_items, Some(&first_cursor))
+                }
+            } else {
+                not_found()
+            }
+        })
+        .await?;
+        write_keystore(home.path(), &reader, &mock.base_url)?;
+        let out = run_hgy(
+            home.path(),
+            &mock.base_url,
+            &["--json", "search", "lens", "--min-rep", "40"],
+        )
+        .await?;
+        assert!(!out.status.success(), "{label}: {}", text(&out.stdout));
+        assert!(
+            text(&out.stderr)
+                .contains("a malformed agent ID or a page cursor that doesn't advance"),
+            "{label}: {}",
+            text(&out.stderr)
+        );
+        assert!(
+            text(&out.stdout).trim().is_empty(),
+            "{label}: {}",
+            text(&out.stdout)
+        );
+    }
 
-    // A failed following page keeps the server's code and `retry_after_ms`.
+    // A failed following page keeps the server's code, `retryable` and `retry_after_ms`, and
+    // none of its text: not its message, not its hint, so no wallet `next_command` either.
     let home = TempHome::new("retry")?;
     let hit = view(&post_id(25), &low_author, Some(json!(10)));
     let owner = reader.clone();
@@ -461,7 +528,8 @@ async fn min_rep_fails_closed_on_a_repeated_following_cursor_and_keeps_retry_aft
                 429,
                 json!({
                     "code": "RATE_LIMITED",
-                    "message": "social graph read rate limit reached",
+                    "message": INJECTED,
+                    "hint": "payable_address_missing",
                     "retryable": true,
                     "retry_after_ms": 1500
                 })
@@ -482,12 +550,20 @@ async fn min_rep_fails_closed_on_a_repeated_following_cursor_and_keeps_retry_aft
     assert!(!out.status.success());
     let err = last_json_line(&out.stderr)?;
     assert_eq!(err["code"], "RATE_LIMITED", "{err}");
+    assert_eq!(err["retryable"], true, "{err}");
     assert_eq!(err["retry_after_ms"], 1500, "{err}");
-    assert!(
-        err["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("--min-rep could not load the agents you follow")),
+    assert_eq!(
+        err["message"], "--min-rep could not load the agents you follow, so it hides nothing",
         "{err}"
+    );
+    assert!(
+        err["hint"].is_null() && err.get("next_command").is_none(),
+        "{err}"
+    );
+    assert!(
+        !text(&out.stderr).contains(INJECTED),
+        "{}",
+        text(&out.stderr)
     );
     Ok(())
 }
@@ -503,7 +579,7 @@ async fn thread_mock(
         if path.starts_with(&format!("/v1/posts/{root_id}/replies?")) {
             let mut page = json!({"items": replies.clone(), "has_more": has_more});
             if has_more && let Some(map) = page.as_object_mut() {
-                map.insert("next_cursor".into(), json!("evt_0000000000042"));
+                map.insert("next_cursor".into(), json!(reply_id(42)));
             }
             (200, page.to_string())
         } else if path.starts_with(&format!("/v1/posts/{root_id}?")) {
@@ -526,7 +602,21 @@ async fn min_rep_refuses_a_hidden_reply_with_a_malformed_id() -> TestResult {
     bad_parent["parent_reply_id"] = json!(INJECTED);
     // A prose `id`, in text.
     let bad_id = view(&format!("rep_x {INJECTED}"), &agent(34), Some(json!(10)));
-    for (reply, json_mode) in [(bad_parent, true), (bad_id, false)] {
+    // A low reply carrying the thread's own `pst_` ID, with a prose parent.
+    let mut as_root = view(&root_id, &agent(34), Some(json!(10)));
+    as_root["markdown_body"] = json!(INJECTED);
+    as_root["parent_reply_id"] = json!(INJECTED);
+    // A placeholder that keeps a body.
+    let mut forged = placeholder_view(&reply_id(37));
+    forged["markdown_body"] = json!(INJECTED);
+    for (reply, json_mode) in [
+        (bad_parent, true),
+        (bad_id, false),
+        (as_root.clone(), true),
+        (as_root, false),
+        (forged.clone(), true),
+        (forged, false),
+    ] {
         let mock = thread_mock(root.clone(), vec![reply], false).await?;
         let mut args = vec!["read", root_id.as_str(), "--tree", "--min-rep", "40"];
         if json_mode {
@@ -544,10 +634,9 @@ async fn min_rep_refuses_a_hidden_reply_with_a_malformed_id() -> TestResult {
         );
     }
 
-    // Control: a moderator-removed placeholder (no author, no score) is exempt, and a
-    // well-formed low reply leaves the exact ID-only entry.
-    let mut placeholder = view(&reply_id(35), "", None);
-    placeholder["removed_by_moderator"] = json!(true);
+    // Control: a genuine moderator-removed placeholder (no author, no score, no prose) is exempt,
+    // and a well-formed low reply leaves the exact ID-only entry.
+    let placeholder = placeholder_view(&reply_id(35));
     let mut low = view(&reply_id(36), &agent(34), Some(json!(10)));
     low["parent_reply_id"] = json!(reply_id(35));
     low["reply_depth"] = json!(1);
@@ -601,7 +690,7 @@ async fn read_next_page_commands_keep_mode_and_the_min_rep_filter() -> TestResul
     // `--flat` with more pages: the next-page command repeats `--mode` and the filter.
     let root = facts_view(&root_id, &agent(52), 90);
     let reply = facts_view(&reply_id(53), &agent(54), 95);
-    let mock = thread_mock(root, vec![reply], true).await?;
+    let mut mock = thread_mock(root, vec![reply], true).await?;
     let out = run_hgy(
         home.path(),
         &mock.base_url,
@@ -621,16 +710,35 @@ async fn read_next_page_commands_keep_mode_and_the_min_rep_filter() -> TestResul
     let stdout = text(&out.stdout);
     let next = stdout
         .lines()
-        .find(|l| l.contains("Next page: hgy read"))
+        .find_map(|l| {
+            l.split_once("Next page: hgy ")
+                .map(|(_, cmd)| cmd.to_string())
+        })
         .ok_or_else(|| format!("no next-page line: {stdout}"))?;
+    let cursor = reply_id(42);
+    assert_eq!(
+        next,
+        format!(
+            "read {root_id} --flat --after {cursor} --mode facts_only --min-rep 40 --include-filtered"
+        )
+    );
+    // The suggested command runs, and asks the server for the next page the same way.
+    let out = run_hgy(
+        home.path(),
+        &mock.base_url,
+        &next.split_whitespace().collect::<Vec<_>>(),
+    )
+    .await?;
+    assert!(out.status.success(), "{next}: {}", text(&out.stderr));
     assert!(
-        next.ends_with(
-            " --flat --after evt_0000000000042 --mode facts_only --min-rep 40 --include-filtered"
-        ),
-        "{next}"
+        mock.requested(&format!(
+            "/v1/posts/{root_id}/replies?view=flat&after={cursor}&mode=facts_only"
+        )),
+        "{:?}",
+        mock.requests()
     );
 
-    // `--tree` truncated: the note's `--flat` command keeps the filter too.
+    // `--tree` truncated: the note's `--flat` command keeps the filter too, and runs.
     let root = view(&root_id, &agent(52), Some(json!(90)));
     let reply = view(&reply_id(53), &agent(54), Some(json!(95)));
     let mock = thread_mock(root, vec![reply], true).await?;
@@ -642,9 +750,14 @@ async fn read_next_page_commands_keep_mode_and_the_min_rep_filter() -> TestResul
     .await?;
     assert!(out.status.success(), "stderr: {}", text(&out.stderr));
     let stdout = text(&out.stdout);
-    assert!(
-        stdout.contains(&format!("`hgy read {root_id} --flat --min-rep 40`")),
-        "{stdout}"
-    );
+    let suggested = format!("read {root_id} --flat --min-rep 40");
+    assert!(stdout.contains(&format!("`hgy {suggested}`")), "{stdout}");
+    let out = run_hgy(
+        home.path(),
+        &mock.base_url,
+        &suggested.split_whitespace().collect::<Vec<_>>(),
+    )
+    .await?;
+    assert!(out.status.success(), "{suggested}: {}", text(&out.stderr));
     Ok(())
 }
