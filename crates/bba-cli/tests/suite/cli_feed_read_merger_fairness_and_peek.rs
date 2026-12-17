@@ -5131,6 +5131,92 @@ async fn feed_read_screens_cached_group_messages_with_post_decrypt_and_fences_un
         "a failing hook fails closed on cached messages:\n{failing_txt}"
     );
 
+    // 5. In `--json`, a failing hook marks the cached message `quarantined` and `hook_deferred`,
+    //    as for a fresh one, and the source's position stays below it: this read shows it again.
+    let failing_json = run_bob(&[
+        "--hooks-config",
+        failing_hooks_s,
+        "--json",
+        "feed",
+        "read",
+        "screen",
+    ])
+    .output()
+    .await?;
+    assert!(
+        failing_json.status.success(),
+        "json feed read with a failing hook failed: {}",
+        String::from_utf8_lossy(&failing_json.stderr)
+    );
+    let failing_val: Value = serde_json::from_slice(&failing_json.stdout)?;
+    let failing_items = failing_val["items"].as_array().cloned().unwrap_or_default();
+    let marked_failed = failing_items
+        .iter()
+        .find(|i| {
+            i.to_string()
+                .contains(&format!("\"{}\"", format_typed_id(IdKind::Event, 501)))
+        })
+        .cloned()
+        .unwrap_or(Value::Null);
+    let marked_failed_s = marked_failed.to_string();
+    assert!(
+        marked_failed_s.contains("\"quarantined\":true")
+            && marked_failed_s.contains("\"hook_deferred\":true")
+            && !marked_failed_s.contains("H7-QUARANTINE-ME-501"),
+        "a cached message whose hook failed is shown again, flagged quarantined and hook_deferred: {failing_val}"
+    );
+    let source = &failing_val["sources"][0];
+    assert_eq!(
+        source["pos_after"], source["pos_before"],
+        "the source's position is held below the message whose hook failed: {failing_val}"
+    );
+
+    // 6. The quarantining hook in `--json` marks the marked message `quarantined` only: its hook
+    //    ran.
+    let marked_q = by_id(501);
+    assert!(
+        marked_q.to_string().contains("\"quarantined\":true")
+            && marked_q.get("hook_deferred").is_none_or(Value::is_null),
+        "a quarantine verdict marks quarantined, not hook_deferred: {marked_q}"
+    );
+
+    // 7. Once the hook works again, a later read shows the message's text: nothing was lost.
+    let passing_script = dir.join("pd-passing.sh");
+    write_mode(
+        &passing_script,
+        b"#!/bin/sh\ncat >/dev/null\nprintf '{\"quarantine\":false}'\n",
+        0o700,
+    )?;
+    let passing_hooks = dir.join("hooks-passing.toml");
+    write_mode(
+        &passing_hooks,
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\n",
+            passing_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let passing = run_bob(&[
+        "--hooks-config",
+        passing_hooks.to_str().unwrap_or_default(),
+        "feed",
+        "read",
+        "screen",
+    ])
+    .output()
+    .await?;
+    assert!(
+        passing.status.success(),
+        "feed read with a working hook failed: {}",
+        String::from_utf8_lossy(&passing.stderr)
+    );
+    let passing_txt = String::from_utf8_lossy(&passing.stdout);
+    assert!(
+        passing_txt.contains("H7-QUARANTINE-ME-501"),
+        "after the failing reads, a read with a working hook shows the message:\n{passing_txt}"
+    );
+
     let _ = stop_tx.send(());
     let _ = tasks.join_next().await;
     let _ = fs::remove_dir_all(&dir);

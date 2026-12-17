@@ -281,11 +281,13 @@ const QUARANTINED_FIELD_MARKER: &str = "[quarantined by post_decrypt hook]";
 
 /// Rewrite a rendered message's JSON for a quarantine verdict, the same way for every reader:
 /// the fenced quarantine notice replaces `body`, a reply excerpt and quoted text become
-/// [`QUARANTINED_FIELD_MARKER`], and the excerpt is no longer marked verified.
+/// [`QUARANTINED_FIELD_MARKER`], the excerpt is no longer marked verified, and the message is
+/// marked `quarantined`.
 pub(crate) fn apply_quarantine_to_message_json(
     obj: &mut serde_json::Map<String, Value>,
     quarantine_body: String,
 ) {
+    obj.insert("quarantined".into(), json!(true));
     obj.insert("body".into(), json!(quarantine_body));
     if let Some(reply) = obj.get_mut("reply_to").and_then(Value::as_object_mut) {
         if reply.get("excerpt").is_some_and(|e| !e.is_null()) {
@@ -4461,37 +4463,19 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
         });
     }
 
-    // Evaluate `[post_decrypt]` hook across ALL Stage-0-sanitized text fields.
-    let mut hook_parts: Vec<&str> = Vec::new();
-    if let Some(ref clean_body) = rendered.sanitized_body {
-        hook_parts.push(clean_body.as_str());
-    }
-    if let Some(ref clean_ex) = rendered.sanitized_reply_excerpt {
-        hook_parts.push(clean_ex.as_str());
-    }
-    if let Some(ref clean_q) = rendered.sanitized_quoted_text {
-        hook_parts.push(clean_q.as_str());
-    }
-    let mut quarantined = false;
-    let mut hook_failed = false;
-    let mut fenced_body_final: Option<String> = None;
-    if !hook_parts.is_empty() {
-        let combined_text = hook_parts.join("\n---\n");
-        let pd = crate::hooks_runtime::apply_post_decrypt_hook(
-            post_decrypt_cfg,
-            &item.event_id,
-            &item.lane,
-            &format!("{channel_id}:{}", item.event_id),
-            &combined_text,
-            &rendered.pi_warnings,
-        )
-        .await?;
-        hook_failed = pd.hook_failed;
-        quarantined = pd.quarantined || pd.hook_failed;
-        if quarantined {
-            fenced_body_final = Some(pd.fenced_body);
-        }
-    }
+    // Evaluate `[post_decrypt]` across ALL Stage-0-sanitized text fields, through the one
+    // display screen every reader of decrypted MLS text shares.
+    let screen = screen_for_display(
+        post_decrypt_cfg,
+        &item.event_id,
+        &item.lane,
+        channel_id,
+        DisplayScreenInput::from_rendered(&rendered).as_ref(),
+    )
+    .await?;
+    let quarantined = screen.quarantined;
+    let hook_failed = screen.hook_failed;
+    let fenced_body_final: Option<String> = screen.quarantine_body;
 
     // Recheck deadline immediately after `[post_decrypt]` in case a slow hook carried the message
     // past its expiry.

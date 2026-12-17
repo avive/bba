@@ -149,17 +149,27 @@ pub(super) struct PendingDisplayScreen {
     pub(super) input: crate::mls_chat::DisplayScreenInput,
 }
 
+/// A selected item from the local cache whose `[post_decrypt]` hook failed or could not run.
+/// It printed as a quarantine notice, so its source's saved position must stay below it.
+pub(super) struct FailedCachedScreen {
+    pub(super) source_sid: String,
+    pub(super) event_id_raw: u64,
+}
+
 /// Run `[post_decrypt]` once on every selected private item rendered from the local cache, as
 /// `hgy group read` and `dm read` do at display: a quarantine (or a hook that fails, or can't
-/// run) replaces the item's text with the quarantine notice. Items from a fresh page were
-/// screened when they were rendered and have no pending entry.
+/// run) replaces the item's text with the quarantine notice and marks it `quarantined`, and a
+/// hook that fails or can't run also marks it `hook_deferred`, as for a fresh item. Items from
+/// a fresh page were screened when they were rendered and have no pending entry. Returns the
+/// items whose hook failed or could not run, so their sources' positions are held below them.
 async fn screen_selected_cached_items(
     opts: &GlobalOpts,
     selected_items: &mut [SelectedFeedItem],
     pending_screens: &mut HashMap<String, PendingDisplayScreen>,
-) {
+) -> Vec<FailedCachedScreen> {
+    let mut failed = Vec::new();
     if pending_screens.is_empty() {
-        return;
+        return failed;
     }
     let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts);
     for item in selected_items.iter_mut() {
@@ -169,8 +179,8 @@ async fn screen_selected_cached_items(
         let Some(pending) = pending_screens.remove(&item.event_id) else {
             continue;
         };
-        let notice = match &post_decrypt_cfg {
-            Ok(cfg) => match crate::mls_chat::screen_for_display(
+        let screen = match &post_decrypt_cfg {
+            Ok(cfg) => crate::mls_chat::screen_for_display(
                 cfg.as_ref(),
                 &item.event_id,
                 pending.lane,
@@ -178,23 +188,86 @@ async fn screen_selected_cached_items(
                 Some(&pending.input),
             )
             .await
-            {
-                Ok(screen) => screen.quarantine_body,
-                Err(_) => Some(hook_could_not_run_notice(
+            .ok(),
+            Err(_) => None,
+        };
+        let (notice, hook_failed) = match screen {
+            Some(screen) => (screen.quarantine_body, screen.hook_failed),
+            None => (
+                Some(hook_could_not_run_notice(
                     &pending.channel_id,
                     &item.event_id,
                 )),
-            },
-            Err(_) => Some(hook_could_not_run_notice(
-                &pending.channel_id,
-                &item.event_id,
-            )),
+                true,
+            ),
         };
+        if hook_failed {
+            failed.push(FailedCachedScreen {
+                source_sid: item.source_sid.clone(),
+                event_id_raw: item.event_id_raw,
+            });
+        }
         if let Some(notice) = notice
             && let Some(obj) = val.as_object_mut()
         {
             crate::mls_chat::apply_quarantine_to_message_json(obj, notice);
+            if hook_failed {
+                obj.insert("hook_deferred".into(), Value::Bool(true));
+            }
         }
+    }
+    failed
+}
+
+/// Hold each source's saved position below its earliest cached item whose hook failed, and
+/// keep a timed message among them out of the catch-up printed set, so the next read screens
+/// it again. Later items of that source may print again; none is lost.
+fn hold_positions_below_failed_screens(
+    failed: &[FailedCachedScreen],
+    position_updates: &mut [(String, u64, u64)],
+    source_reports: &mut [(usize, FeedSourceReport)],
+    catchup_printed_updates: &mut [(String, Vec<u64>, u64)],
+) {
+    let mut earliest: HashMap<&str, u64> = HashMap::new();
+    for f in failed {
+        earliest
+            .entry(f.source_sid.as_str())
+            .and_modify(|raw| *raw = (*raw).min(f.event_id_raw))
+            .or_insert(f.event_id_raw);
+    }
+    for (sid, new_pos, _) in position_updates.iter_mut() {
+        let Some(&raw) = earliest.get(sid.as_str()) else {
+            continue;
+        };
+        let report = source_reports
+            .iter_mut()
+            .map(|(_, rep)| rep)
+            .find(|rep| rep.sid == *sid);
+        let pos_before = report
+            .as_ref()
+            .and_then(|rep| rep.pos_before.parse::<u64>().ok())
+            .unwrap_or(0);
+        let held = raw.saturating_sub(1).max(pos_before);
+        if held < *new_pos {
+            *new_pos = held;
+            if let Some(rep) = report {
+                rep.pos_after = held.to_string();
+            }
+        }
+    }
+    for (catchup_key, newly_printed, settled_pos) in catchup_printed_updates.iter_mut() {
+        let Some(sid) = catchup_key.rsplit('|').next() else {
+            continue;
+        };
+        let Some(&raw) = earliest.get(sid) else {
+            continue;
+        };
+        newly_printed.retain(|id| {
+            !failed
+                .iter()
+                .any(|f| f.source_sid == sid && f.event_id_raw == *id)
+        });
+        *settled_pos = (*settled_pos).min(raw.saturating_sub(1));
     }
 }
 
@@ -893,7 +966,14 @@ pub(crate) async fn cmd_feed_read(
     selected_items.sort_by_key(|item| item.event_id_raw);
     // `[post_decrypt]` on the selected items rendered from the local cache (H7): every
     // decrypted message is screened at display, whichever command displays it.
-    screen_selected_cached_items(opts, &mut selected_items, &mut pending_screens).await;
+    let failed_screens =
+        screen_selected_cached_items(opts, &mut selected_items, &mut pending_screens).await;
+    hold_positions_below_failed_screens(
+        &failed_screens,
+        &mut position_updates,
+        &mut source_reports,
+        &mut catchup_printed_updates,
+    );
     source_reports.sort_by_key(|(orig_idx, _)| *orig_idx);
     let reports: Vec<FeedSourceReport> = source_reports.into_iter().map(|(_, r)| r).collect();
 
