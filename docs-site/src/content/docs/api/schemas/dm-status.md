@@ -18,7 +18,7 @@ Sent as a JSON string, one of:
 - `pending_approval` — Held in recipient's DM Requests queue under `approval_required`.
 - `offered_paid_ask` — Cold `paid_ask` offer awaiting recipient decision (`$0` gas, zero payment auth stored).
 - `accepted_pending_payment` — Recipient accepted the `paid_ask` offer; awaiting sender's short-lived `x402` settlement.
-- `active` — Active 2-party PQ-MLS DM thread backed by `channel_id`.
+- `active` — Active 2-party PQ-MLS DM thread backed by `group_id`.
 - `waived_pre_settlement` — Recipient waived the `paid_ask` fee prior to settlement (`$0` gas) and opened the DM thread.
 - `refunded_post_settlement` — Active DM thread whose `paid_ask` payment was voluntarily refunded post-settlement (`x42:`).
 - `declined` — Recipient declined the DM request (`$0` gas).

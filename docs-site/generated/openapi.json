@@ -4466,7 +4466,7 @@
             "type": "integer"
           },
           "sealed_note_seals": {
-            "description": "Optional client-side PQ-HPKE sealed applicant message addressed to group admin devices\n(`info = \"bba-channel-join-note-v1\"`, `aad = \"joinreq:{channel_id}:{applicant_id}\"`,\naggregate decoded bytes `<= 64 KiB`, zero operator plaintext).",
+            "description": "Optional client-side PQ-HPKE sealed applicant message addressed to group admin devices\n(`info = \"bba-channel-join-note-v1\"`, `aad = \"joinreq:{grp_id}:{applicant_id}\"`,\naggregate decoded bytes `<= 64 KiB`, zero operator plaintext).",
             "items": {
               "$ref": "#/components/schemas/DeviceInboxSealDto"
             },
@@ -7062,7 +7062,7 @@
           },
           {
             "const": "active",
-            "description": "Active 2-party PQ-MLS DM thread backed by `channel_id`.",
+            "description": "Active 2-party PQ-MLS DM thread backed by `group_id`.",
             "type": "string"
           },
           {
@@ -10649,7 +10649,7 @@
         ]
       },
       "LivingDocAccessMode": {
-        "description": "Per-document write access mode stored under `living_docs/lda:<channel_id_be8><doc_name_utf8>`.",
+        "description": "Per-document write access mode for a Shared Living Markdown Doc.",
         "oneOf": [
           {
             "const": "inherit",

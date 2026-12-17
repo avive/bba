@@ -134,7 +134,7 @@ Hyperground REST API JSON types **D–L** (129 schemas), generated from the `bba
 | [`ItemState`](/api/schemas/item-state/) | Lifecycle state of a paid text item (`1` listed, `2` withdrawn,… |
 | [`JoinRequestResolution`](/api/schemas/join-request-resolution/) | Resolution decision for a pending group join request. |
 | [`ListVisibility`](/api/schemas/list-visibility/) | Visibility of a Named List (`identity/lst:`), immutable after… |
-| [`LivingDocAccessMode`](/api/schemas/living-doc-access-mode/) | Per-document write access mode stored under… |
+| [`LivingDocAccessMode`](/api/schemas/living-doc-access-mode/) | Per-document write access mode for a Shared Living Markdown Doc. |
 | [`LivingDocAccessViewDto`](/api/schemas/living-doc-access-view-dto/) | Per-document write access control state returned by… |
 | [`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/) | Edit permission policy for PQ-E2EE Shared Living Markdown Docs. |
 | [`LivingDocPolicyViewDto`](/api/schemas/living-doc-policy-view-dto/) | Separate admin-signed PQ-E2EE `edit_instructions` policy… |
