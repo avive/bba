@@ -6,6 +6,7 @@ mod markdown_media_unicode_and_dlp_evasion_regressions;
 mod market_attr_filters;
 mod mentions_extraction_and_bounds;
 mod nonce_fence_neutralizes_forged_fence_tags;
+mod off_platform_signals;
 mod paid_item_whole_text_safety_and_deceptive_control;
 mod place_normalization_and_sanitization;
 mod profile_handle_and_structured_field_validation;

@@ -96,6 +96,7 @@ fn build_callback_payload(dec: &DecryptedInboxItem) -> Value {
     {
         obj.insert("sender_agent_id".into(), json!(sender));
     }
+    crate::off_platform_notice::insert_json(&mut payload, &dec.off_platform);
     payload
 }
 

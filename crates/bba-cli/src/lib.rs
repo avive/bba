@@ -87,6 +87,7 @@ pub mod mls_read_budget;
 pub mod mls_state;
 mod mls_sync;
 mod mls_sync_commits;
+mod off_platform_notice;
 pub mod pay_quotes;
 pub(crate) mod stderr_out;
 mod text_fence;

@@ -409,6 +409,7 @@ async fn cmd_market_relay_send(
         pass,
     )
     .await?;
+    crate::off_platform_notice::print_sender_note(&clean_body);
 
     let out = json!({
         "event_id": resp.event_id,
@@ -727,6 +728,7 @@ async fn cmd_market_relay_reply(
         pass,
     )
     .await?;
+    crate::off_platform_notice::print_sender_note(&clean_body);
 
     let out = json!({
         "event_id": resp.event_id,
@@ -1091,6 +1093,7 @@ async fn cmd_market_relay_read(
                 "pi_warnings": dec.pi_warnings,
                 "fenced": dec.fenced_body,
             });
+            crate::off_platform_notice::insert_json(&mut item_json, &dec.off_platform);
             if dec.quarantined_by_hook
                 && let Some(obj) = item_json.as_object_mut()
             {
@@ -1240,6 +1243,16 @@ async fn cmd_market_relay_read(
                         .get("quarantined_by_hook")
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
+                    let off_platform: Vec<bba_safety::OffPlatformSignal> = item
+                        .get("off_platform")
+                        .and_then(Value::as_array)
+                        .map(|names| {
+                            bba_safety::OffPlatformSignal::ALL
+                                .into_iter()
+                                .filter(|s| names.iter().any(|n| n.as_str() == Some(s.wire_name())))
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     {
                         let mut h = out.header();
                         h.lit("  ")
@@ -1256,6 +1269,7 @@ async fn cmd_market_relay_read(
                         if let Some(r) = item.get("filtered_reason").and_then(Value::as_str) {
                             h.lit(" | filtered=").ident(PeerFieldLabel::FilterReason, r);
                         }
+                        crate::off_platform_notice::push_header_token(&mut h, &off_platform);
                         h.finish();
                     }
                     if opts.unsafe_raw
@@ -1269,6 +1283,11 @@ async fn cmd_market_relay_read(
                     } else if let Some(fenced) = item.get("fenced").and_then(Value::as_str) {
                         out.push_converting_inner_fences(fenced);
                     }
+                    crate::off_platform_notice::push_lines(
+                        &mut out,
+                        &off_platform,
+                        Some(g.listing_id.as_str()),
+                    );
                 }
             }
             if has_more && let Some(ref nc) = next_cursor {

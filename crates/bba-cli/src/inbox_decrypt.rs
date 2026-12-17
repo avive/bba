@@ -99,6 +99,10 @@ pub struct DecryptedInboxItem {
     /// the fenced sealed envelope it had before, which is what a failed callback's dead-letter
     /// row keeps. The decrypted text never goes to disk; a replay decrypts again.
     pub sealed_fenced_body: Option<String>,
+    /// Requests to continue the deal off hg found in a decrypted listing relay or quote on a
+    /// request for quotes (`bba_safety::scan_off_platform`); empty for every other item, and when
+    /// the body failed to decrypt or a hook quarantined it.
+    pub off_platform: Vec<bba_safety::OffPlatformSignal>,
 }
 
 /// Result of rendering an `mls_channel` inbox envelope for plain-text output.
@@ -516,6 +520,12 @@ impl InboxDecryptContext {
             (fence.wrap(&fence_source, &opaque_json), false)
         };
 
+        let off_platform = match decrypted_text.as_deref() {
+            Some(body) if !decryption_failed && !quarantined_by_hook => {
+                crate::off_platform_notice::signals_for(item.envelope_kind.as_deref(), body)
+            }
+            _ => Vec::new(),
+        };
         Ok(DecryptedInboxItem {
             event_id: item.event_id.clone(),
             lane: item.lane.clone(),
@@ -536,6 +546,7 @@ impl InboxDecryptContext {
             quarantined_by_hook,
             decryption_failed,
             sealed_fenced_body: None,
+            off_platform,
         })
     }
 
@@ -903,7 +914,18 @@ impl InboxDecryptContext {
             }
         };
 
-        format!("{header}\n{}", dec.fenced_body)
+        // Off-platform signals (listing relays and quotes on a request for quotes): a token on the
+        // header, which stays the heading above the message, and the warning lines right after
+        // it; the flag line names the listing of a listing relay only.
+        if dec.off_platform.is_empty() {
+            return format!("{header}\n{}", dec.fenced_body);
+        }
+        let flag_listing = (item.envelope_kind.as_deref() == Some("listing_relay"))
+            .then_some(item.context_id.as_deref())
+            .flatten();
+        let token = crate::off_platform_notice::header_token(&dec.off_platform);
+        let warning = crate::off_platform_notice::text_lines(&dec.off_platform, flag_listing);
+        format!("{header}{token}\n{}\n{warning}", dec.fenced_body)
     }
 
     /// Format a plain-text display representation for an `mls_channel` inbox item.
@@ -1831,6 +1853,7 @@ pub fn decrypted_item_to_inbox_json(
         "pi_warnings": dec.pi_warnings,
         "fenced": fenced_opt,
     });
+    crate::off_platform_notice::insert_json(&mut entry, &dec.off_platform);
     if let Some(burned) = item.burned_on_read
         && let Some(obj) = entry.as_object_mut()
     {

@@ -1404,6 +1404,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     pass,
                 )
                 .await?;
+            crate::off_platform_notice::print_sender_note(&plain);
             println!(
                 "{}",
                 serde_json::to_string_pretty(&resp).unwrap_or_default()

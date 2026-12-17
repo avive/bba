@@ -10,6 +10,7 @@ pub mod attrs;
 pub mod casefold;
 mod html_data_uri;
 pub mod mentions;
+mod off_platform;
 pub mod place;
 pub mod profile;
 mod prompt_injection;
@@ -28,6 +29,7 @@ pub use attrs::{
 };
 pub use casefold::unicode_casefold;
 pub use mentions::{MAX_EXTRACTED_MENTIONS, extract_mentions};
+pub use off_platform::{OffPlatformSignal, scan_off_platform};
 pub use place::{
     MAX_PLACE_BYTES, MAX_RAW_PLACE_BYTES, PlaceValidationError, normalize_place_key,
     sanitize_place_component,

@@ -1,0 +1,279 @@
+//! Tokens, clauses, windows and negation (NEG1, NEG2) over one normalized copy.
+
+/// A cue's byte span and the index of its first token (for NEG1).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Cue {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) first_tok: usize,
+}
+
+/// One normalized copy, with its tokens and the clause index of every byte.
+pub(super) struct Text<'a> {
+    pub(super) s: &'a str,
+    /// Clause index per byte (and one past the end).
+    clause: Vec<u32>,
+    /// Token byte spans, in order.
+    toks: Vec<(usize, usize)>,
+}
+
+/// A token character: a letter or digit (any script), `$`, `'` or `&`.
+fn is_tok_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '$' | '\'' | '&')
+}
+
+/// Characters that end a clause: a negator before them governs nothing after them.
+fn is_clause_break(b: u8, next: Option<u8>) -> bool {
+    matches!(b, b';' | b'!' | b'?' | b'\n')
+        || (b == b'.' && next.is_none_or(|n| n.is_ascii_whitespace()))
+}
+
+impl<'a> Text<'a> {
+    pub(super) fn new(s: &'a str) -> Self {
+        let bytes = s.as_bytes();
+        let mut clause = Vec::with_capacity(bytes.len() + 1);
+        let mut id = 0u32;
+        for (i, &b) in bytes.iter().enumerate() {
+            clause.push(id);
+            if is_clause_break(b, bytes.get(i + 1).copied()) {
+                id = id.saturating_add(1);
+            }
+        }
+        clause.push(id);
+
+        // Tokens: runs of token characters, with an inner `-` between two alphanumerics kept
+        // (so `whatsapp-compatible` and `e-mail` are one token), and `'` trimmed at both ends.
+        let chars: Vec<(usize, char)> = s.char_indices().collect();
+        let mut toks = Vec::new();
+        let mut k = 0;
+        while k < chars.len() {
+            let Some(&(start, c)) = chars.get(k) else {
+                break;
+            };
+            if !is_tok_char(c) {
+                k += 1;
+                continue;
+            }
+            let mut m = k + 1;
+            loop {
+                match chars.get(m) {
+                    Some(&(_, c2)) if is_tok_char(c2) => m += 1,
+                    Some(&(_, '-'))
+                        if chars.get(m - 1).is_some_and(|&(_, p)| p.is_alphanumeric())
+                            && chars.get(m + 1).is_some_and(|&(_, n)| n.is_alphanumeric()) =>
+                    {
+                        m += 1;
+                    }
+                    _ => break,
+                }
+            }
+            let end = chars.get(m).map_or(s.len(), |&(i, _)| i);
+            let mut ts = start;
+            let mut te = end;
+            while ts < te && s.as_bytes().get(ts) == Some(&b'\'') {
+                ts += 1;
+            }
+            while te > ts && s.as_bytes().get(te - 1) == Some(&b'\'') {
+                te -= 1;
+            }
+            if ts < te {
+                toks.push((ts, te));
+            }
+            k = m;
+        }
+        Self { s, clause, toks }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.toks.len()
+    }
+
+    /// Token `i`'s text (empty past the end).
+    pub(super) fn tok(&self, i: usize) -> &'a str {
+        self.toks
+            .get(i)
+            .and_then(|&(a, b)| self.s.get(a..b))
+            .unwrap_or("")
+    }
+
+    /// Token `i`'s text compared without ASCII case.
+    pub(super) fn tok_is(&self, i: usize, words: &[&str]) -> bool {
+        let t = self.tok(i);
+        !t.is_empty() && words.iter().any(|w| t.eq_ignore_ascii_case(w))
+    }
+
+    pub(super) fn span(&self, i: usize) -> (usize, usize) {
+        self.toks
+            .get(i)
+            .copied()
+            .unwrap_or((self.s.len(), self.s.len()))
+    }
+
+    /// The text between token `i - 1` and token `i` (the start of the text for `i == 0`).
+    pub(super) fn gap_before(&self, i: usize) -> &'a str {
+        let from = if i == 0 { 0 } else { self.span(i - 1).1 };
+        let to = self.span(i).0;
+        self.s.get(from..to).unwrap_or("")
+    }
+
+    /// Whitespace only, and at least one character, between tokens `i - 1` and `i`.
+    pub(super) fn ws_gap(&self, i: usize) -> bool {
+        let g = self.gap_before(i);
+        i > 0 && !g.is_empty() && g.chars().all(char::is_whitespace)
+    }
+
+    pub(super) fn clause_at(&self, byte: usize) -> u32 {
+        self.clause
+            .get(byte)
+            .or_else(|| self.clause.last())
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn tok_clause(&self, i: usize) -> u32 {
+        self.clause_at(self.span(i).0)
+    }
+
+    /// The text after `byte` starts with optional whitespace and a `:`.
+    pub(super) fn colon_after(&self, byte: usize) -> Option<usize> {
+        let rest = self.s.get(byte..)?;
+        let trimmed = rest.trim_start();
+        trimmed
+            .starts_with(':')
+            .then(|| byte + (rest.len() - trimmed.len()) + 1)
+    }
+
+    /// NEG1 may reach across the gap before token `i`: same clause, and none of
+    /// `, — – - :` nor a clause break in it.
+    fn neg_gap_ok(&self, i: usize) -> bool {
+        if i == 0 || self.tok_clause(i - 1) != self.tok_clause(i) {
+            return false;
+        }
+        !self.gap_before(i).chars().any(|c| {
+            matches!(
+                c,
+                ',' | '\u{2014}' | '\u{2013}' | '-' | ':' | ';' | '!' | '?' | '\n'
+            )
+        })
+    }
+
+    /// A negator (one word, or `instead of` / `rather than`) ends at token `j`.
+    fn negator_ends_at(&self, j: usize) -> bool {
+        if j >= self.len() {
+            return false;
+        }
+        if self.tok_is(
+            j,
+            &[
+                "no", "not", "never", "don't", "dont", "won't", "wont", "without", "avoid",
+                "cannot", "can't", "cant", "except", "nor",
+            ],
+        ) {
+            return true;
+        }
+        j >= 1
+            && self.neg_gap_ok(j)
+            && ((self.tok_is(j - 1, &["instead"]) && self.tok_is(j, &["of"]))
+                || (self.tok_is(j - 1, &["rather"]) && self.tok_is(j, &["than"])))
+    }
+
+    /// A negator governs token `i` from directly before it, or across one adverb.
+    fn negated_directly(&self, i: usize) -> bool {
+        if i == 0 || !self.neg_gap_ok(i) {
+            return false;
+        }
+        if self.negator_ends_at(i - 1) {
+            return true;
+        }
+        i >= 2
+            && self.tok_is(i - 1, &["ever", "just", "really", "please", "even"])
+            && self.neg_gap_ok(i - 1)
+            && self.negator_ends_at(i - 2)
+    }
+
+    /// NEG1: a cue, method or verb starting at token `i` is void when a negator directly
+    /// governs it, or governs it through the bridge `ask|request [you|anyone|buyers|people] to`.
+    pub(super) fn governed(&self, i: usize) -> bool {
+        if self.negated_directly(i) {
+            return true;
+        }
+        if i == 0 || !self.neg_gap_ok(i) || !self.tok_is(i - 1, &["to"]) {
+            return false;
+        }
+        let mut j = i - 1;
+        if j >= 1
+            && self.neg_gap_ok(j)
+            && self.tok_is(j - 1, &["you", "anyone", "buyers", "people"])
+        {
+            j -= 1;
+        }
+        j >= 1
+            && self.neg_gap_ok(j)
+            && self.tok_is(j - 1, &["ask", "request"])
+            && self.negated_directly(j - 1)
+    }
+
+    /// NEG2 (payment methods): `not isn't isnt aren't arent never` among the 3 tokens after
+    /// token `end_tok - 1`, in the same clause.
+    pub(super) fn negated_after(&self, end_tok: usize) -> bool {
+        let Some(last) = end_tok.checked_sub(1) else {
+            return false;
+        };
+        let clause = self.tok_clause(last);
+        (end_tok..end_tok.saturating_add(3))
+            .take_while(|&k| k < self.len() && self.tok_clause(k) == clause)
+            .any(|k| self.tok_is(k, &["not", "isn't", "isnt", "aren't", "arent", "never"]))
+    }
+
+    /// Same clause as token `i`.
+    pub(super) fn same_clause_tok(&self, i: usize, j: usize) -> bool {
+        self.tok_clause(i) == self.tok_clause(j)
+    }
+
+    /// A live cue near `anchor`: same clause, within `before` bytes ahead of it or `after` bytes
+    /// behind it, and not governed by NEG1.
+    pub(super) fn cue_near(
+        &self,
+        cues: &[Cue],
+        anchor: (usize, usize),
+        before: usize,
+        after: usize,
+    ) -> bool {
+        let anchor_clause = self.clause_at(anchor.0);
+        cues.iter().any(|c| {
+            let in_window = if c.start >= anchor.1 {
+                c.start - anchor.1 <= after
+            } else if c.end <= anchor.0 {
+                anchor.0 - c.end <= before
+            } else {
+                true
+            };
+            in_window && self.clause_at(c.start) == anchor_clause && !self.governed(c.first_tok)
+        })
+    }
+
+    /// Tokens `i..` match `pattern` (one set of alternatives per position), joined by whitespace
+    /// only. Returns the end token index (exclusive).
+    pub(super) fn phrase(&self, i: usize, pattern: &[&[&str]]) -> Option<usize> {
+        for (k, alts) in pattern.iter().enumerate() {
+            let t = i + k;
+            if t >= self.len() || !self.tok_is(t, alts) || (k > 0 && !self.ws_gap(t)) {
+                return None;
+            }
+        }
+        Some(i + pattern.len())
+    }
+
+    /// The first of `patterns` that matches at token `i`.
+    pub(super) fn any_phrase(&self, i: usize, patterns: &[&[&[&str]]]) -> Option<usize> {
+        patterns.iter().find_map(|p| self.phrase(i, p))
+    }
+
+    pub(super) fn cue(&self, first_tok: usize, end_tok: usize) -> Cue {
+        Cue {
+            start: self.span(first_tok).0,
+            end: self.span(end_tok.saturating_sub(1)).1,
+            first_tok,
+        }
+    }
+}
