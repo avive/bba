@@ -848,20 +848,23 @@ const FENCE_TAG_NAME: &str = "bba-untrusted-data";
 
 /// Replace the `<` of every fence-shaped tag in `text` with `&lt;`: an opening
 /// `<bba-untrusted-data` or a closing `</bba-untrusted-data`, matched ASCII
-/// case-insensitively and allowing ASCII whitespace after `<` and around `/`. All other text,
-/// including other `<` characters, is left byte-for-byte unchanged, so a legitimate body that
-/// quotes the tag still reads naturally (`&lt;bba-untrusted-data ...`).
+/// case-insensitively and allowing ASCII whitespace, the vertical tab included, after `<` and
+/// around `/`. All other text, including other `<` characters, is left byte-for-byte unchanged,
+/// so a legitimate body that quotes the tag still reads naturally (`&lt;bba-untrusted-data ...`).
 #[must_use]
 pub fn neutralize_fence_tags(text: &str) -> std::borrow::Cow<'_, str> {
     let bytes = text.as_bytes();
+    // `u8::is_ascii_whitespace` leaves out the vertical tab (`\v`, 0x0B), which a reader may
+    // still skip; count it, so a tag split by one is neutralized too.
+    let is_tag_space = |b: u8| b.is_ascii_whitespace() || b == 0x0B;
     let is_fence_tag_at = |lt: usize| -> bool {
         let mut i = lt + 1;
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        while i < bytes.len() && is_tag_space(bytes[i]) {
             i += 1;
         }
         if i < bytes.len() && bytes[i] == b'/' {
             i += 1;
-            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            while i < bytes.len() && is_tag_space(bytes[i]) {
                 i += 1;
             }
         }
