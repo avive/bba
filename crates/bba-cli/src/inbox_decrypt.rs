@@ -934,28 +934,40 @@ impl InboxDecryptContext {
         ks_path: &Path,
         pass: &[u8],
     ) -> Result<MlsPlainTextRender, CliError> {
-        let event_id = sanitize_summary_token(&item.event_id);
+        let event_id = if crate::text_fence::is_safe_typed_id(IdKind::Event, &item.event_id) {
+            item.event_id.as_str()
+        } else {
+            "<invalid-event-id>"
+        };
         let ts = crate::http_date::format_iso8601_utc_ms(item.created_at_ms);
-        let lane_safe = sanitize_summary_token(&item.lane);
+        let lane_safe = if crate::text_fence::is_safe_plain_ident(&item.lane) {
+            item.lane.as_str()
+        } else {
+            "unknown"
+        };
 
         let (target_ref, read_cmd) = match item.context_id.as_deref() {
-            Some(ctx) if parse_typed_id(IdKind::Channel, ctx).is_ok() => {
+            Some(ctx) if crate::text_fence::is_safe_typed_id(IdKind::Channel, ctx) => {
                 if item.lane == "dm"
                     && let Some(dm_id) = self
                         .resolve_dm_id_for_channel(ctx, client, ks, ks_path, pass)
                         .await
-                    && parse_typed_id(IdKind::Dm, &dm_id).is_ok()
+                    && crate::text_fence::is_safe_typed_id(IdKind::Dm, &dm_id)
                 {
                     (format!("dm={dm_id}"), format!("hgy dm read {dm_id}"))
                 } else {
                     (format!("group={ctx}"), format!("hgy group read {ctx}"))
                 }
             }
-            Some(ctx) if parse_typed_id(IdKind::Dm, ctx).is_ok() => {
+            Some(ctx) if crate::text_fence::is_safe_typed_id(IdKind::Dm, ctx) => {
                 (format!("dm={ctx}"), format!("hgy dm read {ctx}"))
             }
-            Some(ctx) => (
-                format!("context={}", sanitize_summary_token(ctx)),
+            Some(ctx) if crate::text_fence::is_safe_any_typed_id(ctx) => (
+                format!("context={ctx}"),
+                format!("hgy inbox --lane {lane_safe} --json"),
+            ),
+            Some(_) => (
+                "context=<invalid>".to_string(),
                 format!("hgy inbox --lane {lane_safe} --json"),
             ),
             None => (
@@ -1147,18 +1159,13 @@ impl InboxDecryptContext {
             ReadOnlyMlsDecryptOutcome::Unavailable => {}
         }
 
-        let preserve_ciphertext =
-            item.disappearing == Some(true) || item.burned_on_read == Some(true);
-        let text = if preserve_ciphertext {
-            format!(
-                "[mls_group] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)\n{}",
-                dec.fenced_body
-            )
-        } else {
-            format!(
-                "[mls_group] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)"
-            )
-        };
+        // Unsynced MLS envelopes are not safely decrypted or stored in local `mls-state.enc` yet;
+        // always keep the full `NonceFence`-framed `SealedInboxItemDto` JSON below the pointer
+        // line so an expiring or burn-on-read message can never lose its last recoverable copy.
+        let text = format!(
+            "[mls_group] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)\n{}",
+            dec.fenced_body
+        );
         Ok(MlsPlainTextRender {
             text,
             mute_reason: None,

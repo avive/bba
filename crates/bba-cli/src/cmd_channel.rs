@@ -1126,11 +1126,27 @@ async fn cmd_channel_update(
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else {
+        let canonical_group_id = format_typed_id(IdKind::Channel, channel_raw);
+        let confirmed_group_id =
+            if crate::text_fence::is_safe_typed_id(IdKind::Channel, &resp.group.group_id)
+                && parse_typed_id(IdKind::Channel, &resp.group.group_id).ok() == Some(channel_raw)
+            {
+                canonical_group_id.as_str()
+            } else {
+                return Err(CliError::local(
+                    ErrorCode::InternalError,
+                    "server returned an invalid or mismatched group_id in group update response",
+                ));
+            };
+        let now_ms = now_unix_ms();
         let active_link_ids: Vec<&str> = resp
             .invite_links
             .iter()
             .filter(|l| {
-                l.revoked_at_ms.is_none() && parse_typed_id(IdKind::Event, &l.link_id).is_ok()
+                l.revoked_at_ms.is_none()
+                    && l.expires_at_ms.is_none_or(|exp| exp > now_ms)
+                    && l.max_uses.is_none_or(|max| l.uses < max)
+                    && crate::text_fence::is_safe_typed_id(IdKind::Event, &l.link_id)
             })
             .map(|l| l.link_id.as_str())
             .collect();
@@ -1140,19 +1156,23 @@ async fn cmd_channel_update(
             format!(", invite_link_ids={}", active_link_ids.join(","))
         };
         if let Some(ref token) = resp.created_invite_token {
+            let safe_token = match crate::cmd_channel_join::validate_channel_invite_token(token) {
+                Ok(valid) if valid == *token => valid,
+                _ => "<invalid>".to_string(),
+            };
             println!(
                 "Updated group {} (epoch={}, members={}, invite_links={}{}, invite_token={})",
-                resp.group.group_id,
+                confirmed_group_id,
                 resp.group.mls_epoch,
                 resp.group.member_agent_ids.len(),
                 resp.invite_links.len(),
                 ids_part,
-                token
+                safe_token
             );
         } else {
             println!(
                 "Updated group {} (epoch={}, members={}, invite_links={}{})",
-                resp.group.group_id,
+                confirmed_group_id,
                 resp.group.mls_epoch,
                 resp.group.member_agent_ids.len(),
                 resp.invite_links.len(),
