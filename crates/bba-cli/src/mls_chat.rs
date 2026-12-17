@@ -4357,6 +4357,9 @@ pub(crate) struct BurnedInboxIngestResult {
     pub expired_dropped: bool,
     /// `true` strictly when usable unquarantined plaintext was emitted into `view`.
     pub decrypted_usable_plaintext: bool,
+    /// `true` when the `[post_decrypt]` hook quarantined the item by its own verdict (a non-zero
+    /// exit), not when it timed out or crashed: the item is done, and its kept copy was dropped.
+    pub hook_quarantined: bool,
     /// `(channel_id, msg_id)` to remove from `pending_undecrypted_messages` in Step 4 ONLY after
     /// stdout flushes cleanly (`stdout_ok == true`).
     pub pending_flush_drop: Option<(String, String)>,
@@ -4796,6 +4799,7 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
         output_deadline: rec_deadline,
         expired_dropped: false,
         decrypted_usable_plaintext: false,
+        hook_quarantined: false,
         pending_flush_drop: None,
         save_error: pre_staged_err.cloned(),
     };
@@ -4815,6 +4819,7 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                 output_deadline: rec_deadline,
                 expired_dropped: false,
                 decrypted_usable_plaintext: false,
+                hook_quarantined: false,
                 pending_flush_drop: None,
                 save_error: Some(pre_staged_err.cloned().unwrap_or(err)),
             });
@@ -4842,6 +4847,7 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                     output_deadline: rec_deadline,
                     expired_dropped: false,
                     decrypted_usable_plaintext: false,
+                    hook_quarantined: false,
                     pending_flush_drop: None,
                     save_error: Some(pre_staged_err.cloned().unwrap_or(err)),
                 });
@@ -5000,6 +5006,7 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                     output_deadline,
                     expired_dropped: false,
                     decrypted_usable_plaintext: false,
+                    hook_quarantined: false,
                     pending_flush_drop: None,
                     save_error: step1_failed_write_err,
                 });
@@ -5023,6 +5030,7 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                     output_deadline,
                     expired_dropped: false,
                     decrypted_usable_plaintext: false,
+                    hook_quarantined: false,
                     pending_flush_drop: None,
                     save_error: step1_failed_write_err,
                 });
@@ -5067,6 +5075,7 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                         output_deadline,
                         expired_dropped: false,
                         decrypted_usable_plaintext: false,
+                        hook_quarantined: false,
                         pending_flush_drop: None,
                         save_error: step1_failed_write_err,
                     });
@@ -5111,6 +5120,7 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                     output_deadline,
                     expired_dropped: false,
                     decrypted_usable_plaintext: false,
+                    hook_quarantined: false,
                     pending_flush_drop: None,
                     save_error,
                 });
@@ -5133,6 +5143,7 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
             output_deadline,
             expired_dropped: true,
             decrypted_usable_plaintext: false,
+            hook_quarantined: false,
             pending_flush_drop: None,
             save_error,
         });
@@ -5169,6 +5180,7 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
             output_deadline,
             expired_dropped: true,
             decrypted_usable_plaintext: false,
+            hook_quarantined: false,
             pending_flush_drop: None,
             save_error,
         });
@@ -5344,6 +5356,7 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
         output_deadline,
         expired_dropped: false,
         decrypted_usable_plaintext,
+        hook_quarantined: quarantined && !hook_failed,
         pending_flush_drop,
         save_error,
     })

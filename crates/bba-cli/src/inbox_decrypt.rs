@@ -126,6 +126,10 @@ pub struct MlsPlainTextRender {
     /// unsupported-version notice, or undecryptable ciphertext fallbacks so the encrypted recovery
     /// copy stays retained until usable display or expiry.
     pub decrypted_usable_plaintext: bool,
+    /// `true` when the `[post_decrypt]` hook ran and quarantined the message by its own verdict (a
+    /// non-zero exit), not when it timed out, crashed or ran out of time: a burned item quarantined
+    /// this way is done, as `hgy inbox --json` drops it, while a failed hook keeps it for a retry.
+    pub hook_quarantined: bool,
 }
 
 /// Result of evaluating client-side MLS mutes read-only in memory for `hgy inbox --json`.
@@ -1065,6 +1069,7 @@ impl InboxDecryptContext {
                     state_unavailable: false,
                     fingerprint_hex,
                     decrypted_usable_plaintext: false,
+                    hook_quarantined: false,
                 });
             }
             ReadOnlyMlsDecryptOutcome::AlreadyDecryptedLocally => {
@@ -1078,6 +1083,7 @@ impl InboxDecryptContext {
                     state_unavailable: false,
                     fingerprint_hex,
                     decrypted_usable_plaintext: false,
+                    hook_quarantined: false,
                 });
             }
             ReadOnlyMlsDecryptOutcome::Decrypted {
@@ -1114,9 +1120,11 @@ impl InboxDecryptContext {
                         state_unavailable: false,
                         fingerprint_hex: Some(dec_fp),
                         decrypted_usable_plaintext: false,
+                        hook_quarantined: false,
                     });
                 }
                 let mut quarantined_fenced: Option<String> = None;
+                let mut hook_quarantined = false;
                 if !hook_parts.is_empty() {
                     let combined = hook_parts.join("\n---\n");
                     let pd = apply_post_decrypt_hook(
@@ -1130,6 +1138,7 @@ impl InboxDecryptContext {
                     .await?;
                     if pd.quarantined || pd.hook_failed {
                         quarantined_fenced = Some(pd.fenced_body);
+                        hook_quarantined = pd.quarantined && !pd.hook_failed;
                     }
                 }
                 let pi_suffix = if ren.pi_warnings.is_empty() {
@@ -1152,6 +1161,7 @@ impl InboxDecryptContext {
                         // failed (e.g., transient hook timeout) so fixing the hook and retrying
                         // before expiry can still read the message.
                         decrypted_usable_plaintext: false,
+                        hook_quarantined,
                     });
                 }
                 match ren.rendered {
@@ -1177,6 +1187,7 @@ impl InboxDecryptContext {
                             state_unavailable: false,
                             fingerprint_hex: Some(dec_fp),
                             decrypted_usable_plaintext: true,
+                            hook_quarantined: false,
                         });
                     }
                     RenderedMlsPayload::UnsupportedVersion { fenced_notice, .. } => {
@@ -1190,6 +1201,7 @@ impl InboxDecryptContext {
                             // Retain unsupported-version rows so upgrading `hgy` within the
                             // retention window can still decode and read them.
                             decrypted_usable_plaintext: false,
+                            hook_quarantined: false,
                         });
                     }
                     RenderedMlsPayload::Reaction {
@@ -1208,6 +1220,7 @@ impl InboxDecryptContext {
                                 state_unavailable: false,
                                 fingerprint_hex: Some(dec_fp),
                                 decrypted_usable_plaintext: true,
+                                hook_quarantined: false,
                             });
                         }
                         let fence = NonceFence::generate()?;
@@ -1222,6 +1235,7 @@ impl InboxDecryptContext {
                             state_unavailable: false,
                             fingerprint_hex: Some(dec_fp),
                             decrypted_usable_plaintext: true,
+                            hook_quarantined: false,
                         });
                     }
                 }
@@ -1254,6 +1268,7 @@ impl InboxDecryptContext {
             state_unavailable: true,
             fingerprint_hex,
             decrypted_usable_plaintext: false,
+            hook_quarantined: false,
         })
     }
 

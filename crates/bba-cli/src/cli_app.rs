@@ -5830,10 +5830,15 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 &mut newly_suppressed_mls_fps,
                             );
                         }
+                        // A burned item the hook quarantined by its own verdict is done, as `--json`
+                        // drops it; one shown only as a notice because the hook timed out or
+                        // crashed stays kept for the next read.
+                        let burned_quarantined =
+                            rendered.hook_quarantined && item.burned_on_read == Some(true);
                         Ok((
                             rendered.text,
                             mls_mute_reason,
-                            rendered.decrypted_usable_plaintext,
+                            rendered.decrypted_usable_plaintext || burned_quarantined,
                         ))
                     } else if dec.is_opaque {
                         // Plain-text mode only prints a one-line summary (`inspect with --json`) for
@@ -5892,7 +5897,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             // Enrich opaque MLS `--json` views with `dm_id` and `next_command` (retained items),
             // and decrypt burned-on-read (`burned_on_read == Some(true)`) MLS items inline via the
             // unified crash-safe kept-set -> decrypt -> `[post_decrypt]` -> ratchet pipeline.
-            // Returns `(effective_deadline, expired_dropped, decrypted_usable_plaintext)`.
+            // Returns `(effective_deadline, expired_dropped, burned_done)`: `burned_done` when a
+            // burned item was shown with usable plaintext or its hook quarantined it by verdict.
             let enrich_and_maybe_decrypt_burned_json =
                 async |decrypt_ctx: &mut InboxDecryptContext,
                        ks: &mut crate::keystore::LocalKeystoreState,
@@ -5968,14 +5974,19 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             (Some(a), Some(b)) => Some(a.min(b)),
                             (a, b) => a.or(b),
                         };
-                        return Ok((eff_deadline, false, res.decrypted_usable_plaintext));
+                        return Ok((
+                            eff_deadline,
+                            false,
+                            res.decrypted_usable_plaintext || res.hook_quarantined,
+                        ));
                     }
                     Ok((item_deadline, false, false))
                 };
 
             // Text output: a burned item staged in this device's MLS state (or merged back from it)
-            // is dropped there once it was shown with usable text; one shown only as a notice (a
-            // failed hook, an unsupported version) stays kept for the next read, until its clamp.
+            // is dropped there once it was shown with usable text or its hook quarantined it by
+            // verdict, as in `--json`; one shown only as a notice (a hook that timed out or
+            // crashed, an unsupported version) stays kept for the next read, until its clamp.
             let note_text_burned_shown =
                 |can_drain: bool, burned_printed_drops: &mut Vec<(String, String)>| {
                     if !opts.json_output
@@ -6059,7 +6070,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     }
                     let effective_mute_reason = mls_mute_reason.or(recovered_reason);
                     if no_filter {
-                        let (eff_deadline, expired_dropped, burned_usable) =
+                        let (eff_deadline, expired_dropped, burned_done) =
                             enrich_and_maybe_decrypt_burned_json(
                                 &mut decrypt_ctx,
                                 &mut ks,
@@ -6074,7 +6085,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             visible_text_items.push((eff_deadline, None, text_repr));
                             note_text_burned_shown(can_drain, &mut burned_printed_drops);
                             record_recovered_drain_or_note(
-                                can_drain || burned_usable,
+                                can_drain || burned_done,
                                 eff_deadline,
                                 &mut recovered_displayed_ids,
                                 &mut burned_printed_drops,
@@ -6102,7 +6113,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     }),
                                 );
                             }
-                            let (eff_deadline, expired_dropped, burned_usable) =
+                            let (eff_deadline, expired_dropped, burned_done) =
                                 enrich_and_maybe_decrypt_burned_json(
                                     &mut decrypt_ctx,
                                     &mut ks,
@@ -6120,7 +6131,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     text_repr,
                                 ));
                                 record_recovered_drain_or_note(
-                                    can_drain || burned_usable,
+                                    can_drain || burned_done,
                                     eff_deadline,
                                     &mut recovered_displayed_ids,
                                     &mut burned_printed_drops,
@@ -6130,7 +6141,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             newly_suppressed.push((item.clone(), mute_reason.to_string()));
                         }
                     } else {
-                        let (eff_deadline, expired_dropped, burned_usable) =
+                        let (eff_deadline, expired_dropped, burned_done) =
                             enrich_and_maybe_decrypt_burned_json(
                                 &mut decrypt_ctx,
                                 &mut ks,
@@ -6146,7 +6157,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             note_text_burned_shown(can_drain, &mut burned_printed_drops);
                             if delivery_retry {
                                 record_recovered_drain_or_note(
-                                    can_drain || burned_usable,
+                                    can_drain || burned_done,
                                     eff_deadline,
                                     &mut recovered_displayed_ids,
                                     &mut burned_printed_drops,
@@ -6170,7 +6181,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         )
                         .await?;
                         apply_json_mls_plaintext(json_mls_plain, &mut view).await?;
-                        let (eff_deadline, expired_dropped, burned_usable) =
+                        let (eff_deadline, expired_dropped, burned_done) =
                             enrich_and_maybe_decrypt_burned_json(
                                 &mut decrypt_ctx,
                                 &mut ks,
@@ -6184,7 +6195,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             decoded_views.push((eff_deadline, view));
                             visible_text_items.push((eff_deadline, None, text_repr));
                             record_recovered_drain_or_note(
-                                can_drain || burned_usable,
+                                can_drain || burned_done,
                                 eff_deadline,
                                 &mut recovered_displayed_ids,
                                 &mut burned_printed_drops,
@@ -6219,7 +6230,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             )
                             .await?;
                             apply_json_mls_plaintext(json_mls_plain, &mut view).await?;
-                            let (eff_deadline, expired_dropped, burned_usable) =
+                            let (eff_deadline, expired_dropped, burned_done) =
                                 enrich_and_maybe_decrypt_burned_json(
                                     &mut decrypt_ctx,
                                     &mut ks,
@@ -6237,7 +6248,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     text_repr,
                                 ));
                                 record_recovered_drain_or_note(
-                                    can_drain || burned_usable,
+                                    can_drain || burned_done,
                                     eff_deadline,
                                     &mut recovered_displayed_ids,
                                     &mut burned_printed_drops,
