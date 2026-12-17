@@ -290,11 +290,8 @@ pub(crate) async fn cmd_board_pending(
         bad_input("usage: hgy board pending <b/slug> [--after <pst_id>] [--limit <1..=100>]")
     })?;
     screen_outbound_arg(&raw_slug)?;
-    let slug = raw_slug
-        .trim()
-        .strip_prefix("b/")
-        .unwrap_or(raw_slug.trim())
-        .to_ascii_lowercase();
+    let lowered = raw_slug.trim().to_ascii_lowercase();
+    let slug = lowered.strip_prefix("b/").unwrap_or(&lowered).to_string();
     if !is_valid_board_slug(&slug) {
         return Err(bad_input(
             "board slug must be 2..=40 lowercase ASCII alphanumeric or hyphen characters",

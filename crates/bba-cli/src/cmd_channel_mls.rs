@@ -1511,6 +1511,14 @@ pub(crate) async fn execute_stateful_channel_remove_member(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    if let Some(self_id_str) = ks.agent_id.as_deref()
+        && let Ok(self_id) = parse_typed_id(IdKind::Agent, self_id_str)
+        && remove_ids.contains(&self_id)
+    {
+        return Err(bad_input(
+            "cannot remove yourself with `hgy group remove-member`: RFC 9420 forbids committing a Remove for your own MLS leaf, and hg has no self-leave group command; ask the group owner or another admin to remove you",
+        ));
+    }
     let client = BbaHttpClient::from_opts(opts);
     let mut session = MlsSession::open(opts, &ks, pass)?;
     let mut hook_breaker = crate::mls_doc_rewrap::HookPassBreaker::new();

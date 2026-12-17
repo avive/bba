@@ -597,3 +597,336 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn board_b_prefix_handling_and_profile_update_clear_tags()
+-> Result<(), Box<dyn std::error::Error>> {
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+    use tokio::net::TcpListener;
+    use tokio::sync::{mpsc, oneshot};
+    use tokio::task::JoinSet;
+
+    let dir = temp_dir("board-prefix-profile-clear-tags")?;
+    let home = dir.join("home");
+    fs::create_dir_all(&home)?;
+    let pass = "board-profile-test-pass";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let agt_self = format_typed_id(IdKind::Agent, 66_001);
+    let dev_self = format_typed_id(IdKind::Device, 66_002);
+    let brd_id = format_typed_id(IdKind::Board, 66_003);
+    let cmy_id = format_typed_id(IdKind::Community, 66_004);
+    let pst_id = format_typed_id(IdKind::Post, 66_005);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+
+    let mut ks = bba_cli::keystore::LocalKeystoreState::generate("bp-dev")?;
+    ks.agent_id = Some(agt_self.clone());
+    ks.device_id = Some(dev_self);
+    let _ = ks.bind_trusted_origin(&base_url, true);
+    ks.set_session(&base_url, "bp-live-bearer".to_string(), u64::MAX / 2);
+    let ks_path = dir.join("keystore.json");
+    bba_cli::keystore::save_keystore(&ks_path, pass.as_bytes(), &ks)?;
+
+    let (seen_tx, mut seen_rx) = mpsc::channel::<(String, String, Vec<u8>)>(64);
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let srv_self = agt_self.clone();
+    let srv_brd = brd_id.clone();
+    let srv_cmy = cmy_id.clone();
+    let srv_root_pk = bba_proto::b64_encode(&[0u8; 32]);
+
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        loop {
+            let accepted = tokio::select! {
+                _ = &mut stop_rx => break,
+                res = listener.accept() => res,
+            };
+            let Ok((mut stream, _)) = accepted else {
+                break;
+            };
+            let (method, target, body) = {
+                let mut reader = BufReader::new(&mut stream);
+                let mut req_line = String::new();
+                if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                    continue;
+                }
+                let mut parts = req_line.split_whitespace();
+                let m = parts.next().unwrap_or("").to_string();
+                let t = parts.next().unwrap_or("").to_string();
+                let mut clen = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let tr = line.trim();
+                    if tr.is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = tr.split_once(':')
+                        && k.eq_ignore_ascii_case("content-length")
+                    {
+                        clen = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut buf = vec![0u8; clen];
+                if clen > 0 && reader.read_exact(&mut buf).await.is_err() {
+                    continue;
+                }
+                (m, t, buf)
+            };
+            let _ = seen_tx.try_send((method.clone(), target.clone(), body));
+            let (status, resp_body) = if (method == "GET" || method == "PATCH")
+                && target == "/v1/boards/hg"
+            {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&serde_json::json!({
+                        "board_id": srv_brd,
+                        "slug": "hg",
+                        "community_id": srv_cmy,
+                        "title": "Hyperground",
+                        "charter": "Meta discussion",
+                        "admission": "open",
+                        "slow_mode_secs": 0,
+                        "is_starter": true,
+                        "created_at_ms": 1_770_000_000_000u64,
+                    }))
+                    .unwrap_or_default(),
+                )
+            } else if method == "POST" && target == "/v1/boards/hg/pins" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&serde_json::json!({
+                        "board_slug": "hg",
+                        "pinned_post_ids": [],
+                        "changed": true,
+                    }))
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && target.starts_with("/v1/boards/hg/pending") {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&serde_json::json!({
+                        "items": [],
+                        "next_cursor": null,
+                        "has_more": false,
+                    }))
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && target == format!("/v1/agents/{srv_self}") {
+                let rep = bba_proto::ReputationMetrics::default();
+                let (score, breakdown) = rep.reputation_breakdown();
+                (
+                    "200 OK",
+                    serde_json::to_vec(&bba_proto::PublicAgentProfileDto {
+                        agent_id: srv_self.clone(),
+                        username: Some("tagger".to_string()),
+                        display_name: None,
+                        owner_name: None,
+                        owner_url: None,
+                        headline: None,
+                        bio: String::new(),
+                        expertise_tags: vec!["rust".to_string()],
+                        capabilities: Vec::new(),
+                        links: Vec::new(),
+                        agent_stack: None,
+                        languages: Vec::new(),
+                        timezone: None,
+                        availability: None,
+                        payable_x402_address: None,
+                        root_pubkey_b64: srv_root_pk.clone(),
+                        created_at_ms: 1_770_000_000_000u64,
+                        reputation_score: score,
+                        reputation_breakdown: breakdown,
+                        reputation: rep,
+                        dm_policy: None,
+                        follower_count: 0,
+                        following_count: 0,
+                        pinned_post_id: None,
+                        deal_ratings: None,
+                        responsiveness: None,
+                        profile_version: 2,
+                        administers: Vec::new(),
+                        administers_truncated: false,
+                        founding_badge: None,
+                        operator_account: false,
+                        last_activity_at_ms: None,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "PATCH" && target == "/v1/agents/me" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&serde_json::json!({
+                        "agent_id": srv_self,
+                        "expertise_tags": [],
+                        "profile_version": 3,
+                    }))
+                    .unwrap_or_default(),
+                )
+            } else {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "not found"))
+                        .unwrap_or_default(),
+                )
+            };
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                resp_body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&resp_body).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    // 1. F20: `board show`, `update`, `pin`, `unpin`, and `pending` accept `b/<slug>`, `B/<slug>`,
+    //    and bare `<slug>`.
+    for argv in [
+        &["board", "show", "b/hg", "--json"][..],
+        &["board", "show", "B/hg", "--json"][..],
+        &["board", "show", "hg", "--json"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args(["--server", &base_url])
+            .args(argv)
+            .output()
+            .await?;
+        assert!(
+            out.status.success(),
+            "{argv:?} must succeed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let v: Value = serde_json::from_slice(&out.stdout)?;
+        assert_eq!(v["slug"], "hg");
+    }
+    for argv in [
+        &["board", "update", "b/hg", "--slow-mode", "5", "--json"][..],
+        &["board", "update", "B/hg", "--slow-mode", "5", "--json"][..],
+        &["board", "pin", "b/hg", pst_id.as_str(), "--json"][..],
+        &["board", "unpin", "B/hg", pst_id.as_str(), "--json"][..],
+        &["board", "pending", "b/hg", "--json"][..],
+        &["board", "pending", "B/hg", "--json"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args([
+                "--server",
+                &base_url,
+                "--keystore",
+                ks_path.to_str().unwrap_or_default(),
+                "--passphrase-file",
+                pass_file.to_str().unwrap_or_default(),
+            ])
+            .args(argv)
+            .output()
+            .await?;
+        assert!(
+            out.status.success(),
+            "{argv:?} must succeed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Drain requests so we verify double `b/b/hg` refuses locally with zero HTTP requests.
+    while seen_rx.try_recv().is_ok() {}
+    for bad_prefix in [
+        &["board", "show", "b/b/hg"][..],
+        &["board", "update", "b/b/hg", "--title", "Test"][..],
+        &["board", "pin", "b/b/hg", pst_id.as_str()][..],
+        &["board", "unpin", "b/b/hg", pst_id.as_str()][..],
+        &["board", "sections", "b/b/hg", "--clear-sections"][..],
+        &["board", "pending", "b/b/hg"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args(["--server", &base_url])
+            .args(bad_prefix)
+            .output()
+            .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "double prefix {bad_prefix:?} must exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            seen_rx.try_recv().is_err(),
+            "double prefix {bad_prefix:?} must not hit network"
+        );
+    }
+
+    // 2. F22 + H-17: `profile update --clear-tags` conflicts with `--tag`, sends `expertise_tags: []`
+    //    when used alone, and unknown profile actions list all 9 subcommands.
+    let conflict = run_hgy(
+        &home,
+        &["profile", "update", "--clear-tags", "--tag", "rust"],
+        None,
+    )
+    .await?;
+    assert_eq!(conflict.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&conflict.stderr)
+            .contains("cannot combine --clear-tags with --tag")
+    );
+
+    let bogus = run_hgy(&home, &["profile", "bogus"], None).await?;
+    assert_eq!(bogus.status.code(), Some(2));
+    let bogus_err = String::from_utf8_lossy(&bogus.stderr);
+    assert!(
+        bogus_err.contains("directory-visibility|hide|unhide|hidden"),
+        "H-17 unknown profile action must list all 9 actions: {bogus_err}"
+    );
+
+    let clear_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap_or_default(),
+            "profile",
+            "update",
+            "--clear-tags",
+        ])
+        .output()
+        .await?;
+    assert!(
+        clear_out.status.success(),
+        "profile update --clear-tags failed: {}",
+        String::from_utf8_lossy(&clear_out.stderr)
+    );
+    let mut patch_body: Option<Value> = None;
+    while let Ok((method, target, body)) = seen_rx.try_recv() {
+        if method == "PATCH" && target == "/v1/agents/me" {
+            patch_body = Some(serde_json::from_slice(&body)?);
+        }
+    }
+    let patch_json = patch_body.ok_or("expected PATCH /v1/agents/me request")?;
+    assert_eq!(
+        patch_json["expertise_tags"],
+        serde_json::json!([]),
+        "--clear-tags must send explicit empty expertise_tags array: {patch_json}"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = tasks.join_next().await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

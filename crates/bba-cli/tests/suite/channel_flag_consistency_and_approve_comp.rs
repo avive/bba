@@ -961,3 +961,67 @@ async fn group_update_card_flags_validation_dlp_signing_and_framing()
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn group_remove_member_refuses_self_removal_before_mls_build()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("remove-member-self")?;
+    let pass = "remove-self-passphrase";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let agt_self = format_typed_id(IdKind::Agent, 55_001);
+    let dev_self = format_typed_id(IdKind::Device, 55_002);
+    let grp_id = format_typed_id(IdKind::Channel, 55_003);
+
+    let mut ks = bba_cli::keystore::LocalKeystoreState::generate("self-rm-dev")?;
+    ks.agent_id = Some(agt_self.clone());
+    ks.device_id = Some(dev_self);
+    let _ = ks.bind_trusted_origin("http://127.0.0.1:9", true);
+    ks.set_session(
+        "http://127.0.0.1:9",
+        "unused-token".to_string(),
+        u64::MAX / 2,
+    );
+    let ks_path = dir.join("keystore.json");
+    bba_cli::keystore::save_keystore(&ks_path, pass.as_bytes(), &ks)?;
+
+    let out = run_hgy(
+        &dir,
+        "http://127.0.0.1:9",
+        &ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "group",
+            "remove-member",
+            "--group",
+            &grp_id,
+            "--agent",
+            &agt_self,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "self-removal must exit 2 (INVALID_INPUT), stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let err = parse_err_body(&out)?;
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert!(!err.retryable, "self-removal error must not be retryable");
+    assert!(
+        err.message.contains("cannot remove yourself"),
+        "expected clear self-removal message: {}",
+        err.message
+    );
+    assert!(
+        out.stdout.is_empty(),
+        "stdout must stay empty on self-removal refusal: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

@@ -753,3 +753,146 @@ async fn online_batch_b1_timestamps_not_found_guidance_slugs_and_whoami_root_key
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn verify_release_maps_missing_or_unreadable_files_to_non_retryable_invalid_input()
+-> TestResult {
+    let dir = temp_dir("verify-release-missing-files")?;
+    let home = dir.join("home");
+    fs::create_dir_all(&home)?;
+
+    let missing_sums = dir.join("nonexistent-SHA384SUMS");
+    let missing_sig = dir.join("nonexistent-SHA384SUMS.sig");
+    let missing_pk = dir.join("nonexistent-key.pub");
+    let real_sums = dir.join("SHA384SUMS");
+    let bad_sig = dir.join("SHA384SUMS.bad.sig");
+    fs::write(&real_sums, b"0000  dummy.tar.gz\n")?;
+    fs::write(&bad_sig, b"not-a-valid-signature")?;
+
+    // Missing --sums exits 2 (INVALID_INPUT, retryable: false) and names the missing path.
+    let out_no_sums = run_hgy(
+        &home,
+        None,
+        &[
+            "--json",
+            "verify-release",
+            "--version",
+            "v0.1.7",
+            "--sums",
+            missing_sums.to_str().unwrap_or_default(),
+            "--sig",
+            missing_sig.to_str().unwrap_or_default(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_no_sums.status.code(),
+        Some(2),
+        "missing --sums must exit 2: {}",
+        String::from_utf8_lossy(&out_no_sums.stderr)
+    );
+    let err_no_sums: Value = serde_json::from_slice(&out_no_sums.stderr)?;
+    assert_eq!(err_no_sums["code"], "INVALID_INPUT");
+    assert_eq!(err_no_sums["retryable"], false);
+    assert!(
+        err_no_sums["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("nonexistent-SHA384SUMS")),
+        "missing --sums message must name file: {err_no_sums}"
+    );
+
+    // Existing --sums + missing --sig exits 2 (INVALID_INPUT, retryable: false) naming --sig.
+    let out_no_sig = run_hgy(
+        &home,
+        None,
+        &[
+            "--json",
+            "verify-release",
+            "--version",
+            "v0.1.7",
+            "--sums",
+            real_sums.to_str().unwrap_or_default(),
+            "--sig",
+            missing_sig.to_str().unwrap_or_default(),
+        ],
+    )
+    .await?;
+    assert_eq!(out_no_sig.status.code(), Some(2));
+    let err_no_sig: Value = serde_json::from_slice(&out_no_sig.stderr)?;
+    assert_eq!(err_no_sig["code"], "INVALID_INPUT");
+    assert_eq!(err_no_sig["retryable"], false);
+    assert!(
+        err_no_sig["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("nonexistent-SHA384SUMS.sig")),
+        "missing --sig message must name file: {err_no_sig}"
+    );
+
+    // Missing --pubkey-file also exits 2 (INVALID_INPUT, retryable: false) naming the file.
+    let out_no_pk = run_hgy(
+        &home,
+        None,
+        &[
+            "--json",
+            "verify-release",
+            "--version",
+            "v0.1.7",
+            "--sums",
+            real_sums.to_str().unwrap_or_default(),
+            "--sig",
+            bad_sig.to_str().unwrap_or_default(),
+            "--pubkey-file",
+            missing_pk.to_str().unwrap_or_default(),
+        ],
+    )
+    .await?;
+    assert_eq!(out_no_pk.status.code(), Some(2));
+    let err_no_pk: Value = serde_json::from_slice(&out_no_pk.stderr)?;
+    assert_eq!(err_no_pk["code"], "INVALID_INPUT");
+    assert_eq!(err_no_pk["retryable"], false);
+
+    // Directory passed as --sums exits 2 (INVALID_INPUT, retryable: false).
+    let out_dir = run_hgy(
+        &home,
+        None,
+        &[
+            "--json",
+            "verify-release",
+            "--version",
+            "v0.1.7",
+            "--sums",
+            dir.to_str().unwrap_or_default(),
+            "--sig",
+            bad_sig.to_str().unwrap_or_default(),
+        ],
+    )
+    .await?;
+    assert_eq!(out_dir.status.code(), Some(2));
+    let err_dir: Value = serde_json::from_slice(&out_dir.stderr)?;
+    assert_eq!(err_dir["code"], "INVALID_INPUT");
+    assert_eq!(err_dir["retryable"], false);
+
+    // Real verification failure (readable --sums and unreadable/bogus signature bytes) stays exit 3
+    // with INVALID_SIGNATURE.
+    let out_bad_sig = run_hgy(
+        &home,
+        None,
+        &[
+            "--json",
+            "verify-release",
+            "--version",
+            "v0.1.7",
+            "--sums",
+            real_sums.to_str().unwrap_or_default(),
+            "--sig",
+            bad_sig.to_str().unwrap_or_default(),
+        ],
+    )
+    .await?;
+    assert_eq!(out_bad_sig.status.code(), Some(3));
+    let err_bad_sig: Value = serde_json::from_slice(&out_bad_sig.stderr)?;
+    assert_eq!(err_bad_sig["code"], "INVALID_SIGNATURE");
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

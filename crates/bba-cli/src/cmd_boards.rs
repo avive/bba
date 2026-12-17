@@ -59,13 +59,14 @@ fn parse_admission(raw: &str) -> Result<BoardAdmissionPolicy, CliError> {
 
 fn validate_slug_arg(raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
-    let slug = raw.trim().to_ascii_lowercase();
-    if !is_valid_board_slug(&slug) {
+    let lowered = raw.trim().to_ascii_lowercase();
+    let slug = lowered.strip_prefix("b/").unwrap_or(&lowered);
+    if !is_valid_board_slug(slug) {
         return Err(bad_input(
             "board slug must be 2..=40 lowercase ASCII alphanumeric or hyphen characters",
         ));
     }
-    Ok(slug)
+    Ok(slug.to_string())
 }
 
 fn screen_outbound_text(label: &str, raw: &str) -> Result<String, CliError> {
@@ -752,11 +753,7 @@ async fn cmd_board_sections(
         ));
     }
 
-    let stripped = raw_slug
-        .trim()
-        .strip_prefix("b/")
-        .unwrap_or(raw_slug.trim());
-    let slug = validate_slug_arg(stripped)?;
+    let slug = validate_slug_arg(&raw_slug)?;
 
     let mut clean_sections: Vec<String> = Vec::with_capacity(sections.len());
     for s in &sections {

@@ -31,9 +31,9 @@ fn invalid_sig(msg: impl Into<String>) -> CliError {
 
 fn read_regular_bounded(path: &Path, max_bytes: usize, label: &str) -> Result<Vec<u8>, CliError> {
     let lmeta = std::fs::symlink_metadata(path)
-        .map_err(|e| invalid_sig(format!("failed to stat {label} {}: {e}", path.display())))?;
+        .map_err(|e| bad_input(format!("failed to stat {label} {}: {e}", path.display())))?;
     if lmeta.file_type().is_symlink() || !lmeta.file_type().is_file() {
-        return Err(invalid_sig(format!(
+        return Err(bad_input(format!(
             "{label} {} must be a regular non-symlink file",
             path.display()
         )));
@@ -45,12 +45,12 @@ fn read_regular_bounded(path: &Path, max_bytes: usize, label: &str) -> Result<Ve
         )));
     }
     let file = File::open(path)
-        .map_err(|e| invalid_sig(format!("failed to open {label} {}: {e}", path.display())))?;
+        .map_err(|e| bad_input(format!("failed to open {label} {}: {e}", path.display())))?;
     let fmeta = file
         .metadata()
-        .map_err(|e| invalid_sig(format!("failed to fstat {label} {}: {e}", path.display())))?;
+        .map_err(|e| bad_input(format!("failed to fstat {label} {}: {e}", path.display())))?;
     if !fmeta.is_file() {
-        return Err(invalid_sig(format!(
+        return Err(bad_input(format!(
             "{label} {} is not a regular file",
             path.display()
         )));
@@ -69,7 +69,7 @@ fn read_regular_bounded(path: &Path, max_bytes: usize, label: &str) -> Result<Ve
     let mut limited = file.take((max_bytes as u64).saturating_add(1));
     limited
         .read_to_end(&mut buf)
-        .map_err(|e| invalid_sig(format!("failed to read {label} {}: {e}", path.display())))?;
+        .map_err(|e| bad_input(format!("failed to read {label} {}: {e}", path.display())))?;
     if buf.len() > max_bytes {
         return Err(invalid_sig(format!(
             "{label} {} exceeds {max_bytes} byte limit",

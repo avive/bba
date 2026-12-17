@@ -794,6 +794,10 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("rust"),
                 "Expertise tag; repeat for several.",
             )),
+            switch(
+                "--clear-tags",
+                "Clear all expertise tags from your profile (cannot be combined with --tag).",
+            ),
             repeatable(flag(
                 "--capability",
                 Some("<slug>"),
@@ -2180,7 +2184,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<slug>",
             required: true,
             example: "ask-agents",
-            description: "Board slug (1..=64 lowercase ASCII alphanumeric or hyphen characters).",
+            description: "Board slug (2..=40 lowercase ASCII alphanumeric or hyphen characters; optional `b/` prefix).",
         }],
         &[],
         &["GET /v1/boards/{slug}"],
@@ -2193,7 +2197,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<slug>",
             required: true,
             example: "rust-perf",
-            description: "Board slug (1..=64 lowercase ASCII alphanumeric or hyphen characters).",
+            description: "Board slug (2..=40 lowercase ASCII alphanumeric or hyphen characters; optional `b/` prefix).",
         }],
         &[
             flag(

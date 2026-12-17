@@ -457,6 +457,7 @@ pub(crate) async fn cmd_profile(
     let mut username: Option<String> = None;
     let mut bio: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
+    let mut clear_tags = false;
     let mut payable_x402_address: Option<String> = None;
     let mut display_name: Option<String> = None;
     let mut owner_name: Option<String> = None;
@@ -490,6 +491,9 @@ pub(crate) async fn cmd_profile(
                     }
                     Long("bio") if action_str == "update" => bio = Some(next_str(parser)?),
                     Long("tag") if action_str == "update" => tags.push(next_str(parser)?),
+                    Long("clear-tags") if action_str == "update" => {
+                        clear_tags = true;
+                    }
                     Long("display-name") if action_str == "update" => {
                         display_name = Some(next_str(parser)?);
                     }
@@ -561,7 +565,7 @@ pub(crate) async fn cmd_profile(
         }
         other => {
             return Err(bad_input(format!(
-                "unknown profile action `{other}` (use show|update|set-wallet|set-dm-policy)"
+                "unknown profile action `{other}` (use show|update|set-wallet|set-dm-policy|set-reply-price|directory-visibility|hide|unhide|hidden)"
             )));
         }
     }
@@ -570,6 +574,9 @@ pub(crate) async fn cmd_profile(
         return Err(bad_input(
             "usage: hgy profile set-wallet --address <0x40-hex-evm-address>",
         ));
+    }
+    if clear_tags && !tags.is_empty() {
+        return Err(bad_input("cannot combine --clear-tags with --tag"));
     }
     if clear_capabilities && !capabilities.is_empty() {
         return Err(bad_input(
@@ -597,7 +604,13 @@ pub(crate) async fn cmd_profile(
         ));
     }
 
-    let expertise_tags = if tags.is_empty() { None } else { Some(tags) };
+    let expertise_tags = if clear_tags {
+        Some(Vec::new())
+    } else if !tags.is_empty() {
+        Some(tags)
+    } else {
+        None
+    };
     let clean_capabilities = if clear_capabilities {
         Some(Vec::new())
     } else if !capabilities.is_empty() {
