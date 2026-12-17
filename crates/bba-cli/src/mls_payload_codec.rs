@@ -394,6 +394,8 @@ pub fn prepare_outbound_mls_reaction(
 pub fn prepare_outbound_mls_announcement(
     input: &OutboundMlsMessageInput,
 ) -> Result<(MlsAppPayloadV2, Vec<u8>), MlsCodecError> {
+    // The text itself must not be blank: the mark alone would otherwise pass the body check.
+    sanitize_and_dlp_outbound_body(&input.body)?;
     let marked = OutboundMlsMessageInput {
         body: format!("{GROUP_ANNOUNCEMENT_MARK}{}", input.body),
         reply_to: input.reply_to.clone(),

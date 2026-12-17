@@ -14,10 +14,10 @@
 
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::mls_state::{
-    LocalFileWipeOutcome, MlsStateRotationOutcome, PendingCommitReplayPayload,
-    PendingLocalMlsCommit, acquire_mls_state_lock, canonical_device_id, canonical_group_id,
-    device_groups_dir, load_or_init_mls_state, rotate_mls_state_for_device_recovery,
-    save_mls_state_locked, wipe_mls_state_if_owned,
+    GroupAnnouncementVerdict, LocalFileWipeOutcome, MlsStateRotationOutcome,
+    PendingCommitReplayPayload, PendingLocalMlsCommit, acquire_mls_state_lock, canonical_device_id,
+    canonical_group_id, device_groups_dir, load_or_init_mls_state,
+    rotate_mls_state_for_device_recovery, save_mls_state_locked, wipe_mls_state_if_owned,
 };
 use bba_crypto::{
     AccountDeletionReceiptV1SignInput, ExpectedMlsDeviceIdentity, MlsAgentClient,
@@ -340,6 +340,20 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
         loaded
             .group_store
             .write_pending_commit(&chn_b, &pending, &payload)?;
+        // And an owned announcement verdicts file (`<grp>.announce.enc`).
+        let mut verdicts = loaded
+            .group_store
+            .read_group_announcement_verdicts(&chn_b)?;
+        verdicts.verdicts.insert(
+            "evt_0000000000001".to_string(),
+            GroupAnnouncementVerdict {
+                marked: true,
+                created_at_ms: 20_060,
+            },
+        );
+        loaded
+            .group_store
+            .write_group_announcement_verdicts(&verdicts)?;
     }
 
     let foreign_index_path = dev_dir.join("index.enc.foreign-20000");
@@ -373,7 +387,8 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
     assert!(!dev_dir.join(format!("{canon_b}.enc")).exists());
     assert!(!dev_dir.join(format!("{canon_b}.secrets.enc")).exists());
     assert!(!dev_dir.join(format!("{canon_b}.pending.enc")).exists());
-    assert_eq!(report.removed_group_files.len(), 4);
+    assert!(!dev_dir.join(format!("{canon_b}.announce.enc")).exists());
+    assert_eq!(report.removed_group_files.len(), 5);
 
     assert!(dev_dir.exists(), "non-empty device dir must be preserved");
     assert_eq!(fs::read(&foreign_index_path)?, foreign_index_bytes);

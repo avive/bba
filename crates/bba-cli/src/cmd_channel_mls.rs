@@ -155,7 +155,9 @@ pub(crate) async fn cmd_channel_read(
         None => None,
     };
     let limit = limit.resolve(MLS_READ_LIMIT);
-    let target = MlsChatTarget::Channel { channel_id };
+    let target = MlsChatTarget::Channel {
+        channel_id: channel_id.clone(),
+    };
     let read_args = MlsReadArgs {
         since,
         limit,
@@ -171,8 +173,12 @@ pub(crate) async fn cmd_channel_read(
                 "--announcements lists the whole group's announcements: drop --topic",
             ));
         }
-        return crate::group_announcements::run_group_read_announcements(opts, &target, &read_args)
-            .await;
+        if read_args.since.is_some() {
+            return Err(bad_input(
+                "--announcements lists this device's own history: drop --since",
+            ));
+        }
+        return crate::group_announcements::run_group_read_announcements(opts, &channel_id).await;
     }
     run_mls_read(opts, &target, &read_args).await
 }

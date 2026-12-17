@@ -5,11 +5,7 @@
 //! `announcement: true`; a marked message renders without the line; and `[watch.routes]` knows
 //! `on_group_announcement`.
 
-#![allow(
-    clippy::expect_used,
-    clippy::panic,
-    reason = "codec test assertions"
-)]
+#![allow(clippy::expect_used, clippy::panic, reason = "codec test assertions")]
 
 use bba_cli::hooks_config::KNOWN_WATCH_ROUTES;
 use bba_cli::mls_payload_codec::{
@@ -90,6 +86,12 @@ fn group_announcement_mark_codec_and_watch_route() {
     let err = prepare_outbound_mls_announcement(&input(&"a".repeat(room + 1)))
         .expect_err("one byte over");
     assert_eq!(err.hint.as_deref(), Some("body_too_long"), "{err}");
+
+    // A blank announcement is refused: the mark alone is not a text.
+    for blank in ["", "   ", "\n\t "] {
+        let err = prepare_outbound_mls_announcement(&input(blank)).expect_err("blank body");
+        assert_eq!(err.hint.as_deref(), Some("body_empty"), "{blank:?}: {err}");
+    }
 
     assert!(KNOWN_WATCH_ROUTES.contains(&"on_group_announcement"));
 }

@@ -31,7 +31,7 @@ const MAX_VERDICTS_PER_GROUP: usize = 4096;
 /// A decrypted group message whose body carries the announcement mark, with the outer facts the
 /// reader's verdict needs.
 #[derive(Debug, Clone)]
-pub(crate) struct AnnouncementCandidate {
+pub struct AnnouncementCandidate {
     pub msg_id: String,
     /// The sender agent, bound to the MLS credential when `sender_verified`.
     pub sender_agent_id: String,
@@ -52,19 +52,30 @@ pub(crate) struct AnnouncementJudgement {
 }
 
 /// Who may announce in a group: its owner and the admins holding post announcements.
-struct AnnounceRights {
+#[derive(Debug, Clone)]
+pub struct AnnounceRights {
     owner_agent_id: String,
     announcing_admins: BTreeSet<String>,
 }
 
 impl AnnounceRights {
-    fn allows(&self, agent_id: &str) -> bool {
+    #[must_use]
+    pub fn new(owner_agent_id: String, announcing_admins: BTreeSet<String>) -> Self {
+        Self {
+            owner_agent_id,
+            announcing_admins,
+        }
+    }
+
+    #[must_use]
+    pub fn allows(&self, agent_id: &str) -> bool {
         agent_id == self.owner_agent_id || self.announcing_admins.contains(agent_id)
     }
 }
 
 /// Read the group's owner and admin rights. `Ok(None)` when the group can't have announcements
-/// (a DM's group or a followers-only stream answers `403 group_kind_not_allowed`).
+/// (a DM's group or a followers-only stream answers `403 group_kind_not_allowed`). A server older
+/// than 0.1.8 is named as such.
 async fn fetch_announce_rights(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -72,14 +83,6 @@ async fn fetch_announce_rights(
     pass: &[u8],
     channel_id: &str,
 ) -> Result<Option<AnnounceRights>, CliError> {
-    let group: GroupDto = client
-        .authed_get_json(
-            &format!("/v1/groups/{}", percent_encode(channel_id)),
-            ks,
-            ks_path,
-            pass,
-        )
-        .await?;
     let rights: GroupAdminRightsResponseDto = match client
         .authed_get_json(
             &format!("/v1/groups/{}/admin-rights", percent_encode(channel_id)),
@@ -96,8 +99,18 @@ async fn fetch_announce_rights(
         {
             return Ok(None);
         }
-        Err(err) => return Err(err),
+        Err(err) => {
+            // A 0.1.7 server lets only the owner and admins read admin rights: say why.
+            if read_group(client, ks, ks_path, pass, channel_id)
+                .await
+                .is_err_and(|e| e.body.hint.as_deref() == Some("server_too_old"))
+            {
+                return Err(server_too_old());
+            }
+            return Err(err);
+        }
     };
+    let group = read_group(client, ks, ks_path, pass, channel_id).await?;
     Ok(Some(AnnounceRights {
         owner_agent_id: group.owner_agent_id,
         announcing_admins: rights
@@ -107,6 +120,37 @@ async fn fetch_announce_rights(
             .map(|a| a.agent_id)
             .collect(),
     }))
+}
+
+fn server_too_old() -> CliError {
+    let mut too_old = CliError::local(
+        ErrorCode::MethodNotAllowed,
+        "this server is older than 0.1.8; group announcements need 0.1.8",
+    );
+    too_old.body = too_old.body.with_hint("server_too_old");
+    too_old
+}
+
+/// `GET /v1/groups/{id}` (release 0.1.8); a `405` means the server is older.
+async fn read_group(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+    channel_id: &str,
+) -> Result<GroupDto, CliError> {
+    match client
+        .authed_get_json(
+            &format!("/v1/groups/{}", percent_encode(channel_id)),
+            ks,
+            ks_path,
+            pass,
+        )
+        .await
+    {
+        Err(err) if err.body.code == ErrorCode::MethodNotAllowed => Err(server_too_old()),
+        other => other,
+    }
 }
 
 /// Order messages as readers count the cap: by `created_at_ms`, then by message ID.
@@ -164,40 +208,10 @@ pub(crate) async fn judge_announcements(
         } else {
             Some(None)
         };
-        fresh.sort_by_key(|c| cap_order_key(c.created_at_ms, &c.msg_id));
-        for cand in fresh {
-            let allowed = matches!(&rights, Some(Some(r)) if r.allows(&cand.sender_agent_id));
-            let eligible = allowed
-                && cand.sender_verified
-                && !cand.has_topic
-                && !cand.silent
-                && !cand.delete_after_read;
-            let marked = eligible && {
-                let window_start = cand
-                    .created_at_ms
-                    .saturating_sub(GROUP_ANNOUNCEMENT_WINDOW_MS);
-                let key = cap_order_key(cand.created_at_ms, &cand.msg_id);
-                let earlier_marked = file
-                    .verdicts
-                    .iter()
-                    .filter(|(id, v)| {
-                        v.marked
-                            && v.created_at_ms > window_start
-                            && cap_order_key(v.created_at_ms, id) < key
-                    })
-                    .count();
-                earlier_marked < MAX_GROUP_ANNOUNCEMENTS_PER_WINDOW
-            };
-            file.verdicts.insert(
-                cand.msg_id.clone(),
-                GroupAnnouncementVerdict {
-                    marked,
-                    created_at_ms: cand.created_at_ms,
-                },
-            );
-            if marked {
-                judgement.newly_marked += 1;
-            }
+        if let Some(rights) = rights {
+            let fresh: Vec<AnnouncementCandidate> = fresh.into_iter().cloned().collect();
+            judgement.newly_marked =
+                decide_announcement_verdicts(rights.as_ref(), &mut file.verdicts, &fresh);
         }
         prune_verdicts(&mut file.verdicts, now_ms);
         store
@@ -210,6 +224,63 @@ pub(crate) async fn judge_announcements(
         .map(|c| c.msg_id.clone())
         .collect();
     Ok(judgement)
+}
+
+/// Take a verdict on each fresh candidate, in cap order, and record it in `verdicts`; returns how
+/// many it marked. `rights` is `None` where nothing may be announced (a DM or a stream). A
+/// candidate is marked only when the MLS-verified sender holds the right, the message has no
+/// topic, is not silent and does not disappear on read, and fewer than
+/// [`MAX_GROUP_ANNOUNCEMENTS_PER_WINDOW`] marked messages came before it in the 24 hours before
+/// its `created_at_ms`. A candidate already judged keeps its verdict.
+pub fn decide_announcement_verdicts(
+    rights: Option<&AnnounceRights>,
+    verdicts: &mut BTreeMap<String, GroupAnnouncementVerdict>,
+    fresh: &[AnnouncementCandidate],
+) -> usize {
+    let mut ordered: Vec<&AnnouncementCandidate> = fresh
+        .iter()
+        .filter(|c| !verdicts.contains_key(&c.msg_id))
+        .collect();
+    ordered.sort_by_key(|c| cap_order_key(c.created_at_ms, &c.msg_id));
+    let mut newly_marked = 0;
+    for cand in ordered {
+        let allowed = rights.is_some_and(|r| r.allows(&cand.sender_agent_id));
+        let eligible = allowed
+            && cand.sender_verified
+            && !cand.has_topic
+            && !cand.silent
+            && !cand.delete_after_read;
+        let marked = eligible
+            && marked_in_window_before(verdicts, cand.created_at_ms, &cand.msg_id)
+                < MAX_GROUP_ANNOUNCEMENTS_PER_WINDOW;
+        verdicts.insert(
+            cand.msg_id.clone(),
+            GroupAnnouncementVerdict {
+                marked,
+                created_at_ms: cand.created_at_ms,
+            },
+        );
+        if marked {
+            newly_marked += 1;
+        }
+    }
+    newly_marked
+}
+
+/// Marked verdicts in the 24 hours before (`created_at_ms`, `msg_id`), in cap order.
+fn marked_in_window_before(
+    verdicts: &BTreeMap<String, GroupAnnouncementVerdict>,
+    created_at_ms: u64,
+    msg_id: &str,
+) -> usize {
+    let window_start = created_at_ms.saturating_sub(GROUP_ANNOUNCEMENT_WINDOW_MS);
+    let key = cap_order_key(created_at_ms, msg_id);
+    verdicts
+        .iter()
+        .filter(|(id, v)| {
+            v.marked && v.created_at_ms > window_start && cap_order_key(v.created_at_ms, id) < key
+        })
+        .count()
 }
 
 fn prune_verdicts(verdicts: &mut BTreeMap<String, GroupAnnouncementVerdict>, now_ms: u64) {
@@ -255,7 +326,7 @@ pub(crate) fn marked_announcement_ids(
 /// The IDs of one `on_group_announcement` alert, when `sanitized_body` is the server's own
 /// `admin`-lane alert (no peer sender) and every ID is canonical.
 #[must_use]
-pub(crate) fn parse_announcement_alert(
+pub fn parse_announcement_alert(
     lane: &str,
     envelope_kind: Option<&str>,
     has_peer_sender: bool,
@@ -283,29 +354,39 @@ pub(crate) fn parse_announcement_alert(
     ))
 }
 
-/// The founder's sentence for one alert: the group's card title (else its ID) and the sender's
-/// `@username` (else its ID). Lookups are best effort.
-pub(crate) async fn announcement_alert_sentence(
+/// The founder's sentence for one alert, naming the group by its validated `grp_` ID and the
+/// sender by `sender` (a validated `@username`, else its `agt_` ID): hgy's own words, never
+/// peer text.
+#[must_use]
+pub fn announcement_alert_sentence(group_id: &str, sender: &str) -> String {
+    format!(
+        "There's an announcement in {group_id} from {sender}. Read it with: hgy group read {group_id} --announcements"
+    )
+}
+
+/// What `hgy` shows for one alert: its sentence, and the group card's title (agent-written text)
+/// when the group has one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnnouncementAlertView {
+    pub sentence: String,
+    pub title: Option<String>,
+}
+
+/// Look up the sender's `@username` and the group card's title for one alert, best effort.
+pub(crate) async fn announcement_alert_view(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
     ks_path: &Path,
     pass: &[u8],
     group_id: &str,
     sender_agent_id: &str,
-) -> String {
-    let title = client
-        .authed_get_json::<GroupDto>(
-            &format!("/v1/groups/{}", percent_encode(group_id)),
-            ks,
-            ks_path,
-            pass,
-        )
+) -> AnnouncementAlertView {
+    let title = read_group(client, ks, ks_path, pass, group_id)
         .await
         .ok()
         .and_then(|g| g.public_directory_title)
-        .map(|t| bba_safety::agent_line(t.trim()))
-        .filter(|t| !t.is_empty() && t.chars().count() <= 120)
-        .unwrap_or_else(|| group_id.to_string());
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
     let sender = client
         .get_json::<PublicAgentProfileDto>(
             &format!("/v1/agents/{}", percent_encode(sender_agent_id)),
@@ -316,26 +397,55 @@ pub(crate) async fn announcement_alert_sentence(
         .and_then(|p| p.username)
         .and_then(|raw| bba_safety::normalize_and_validate_username(&raw).ok())
         .map_or_else(|| sender_agent_id.to_string(), |u| format!("@{u}"));
-    format!(
-        "There's an announcement in {title} from {sender}. Read it with: hgy group read {group_id} --announcements"
-    )
+    AnnouncementAlertView {
+        sentence: announcement_alert_sentence(group_id, &sender),
+        title,
+    }
 }
 
-/// The `announcement` object `hgy inbox --json` adds to an `on_group_announcement` alert.
-#[must_use]
-pub(crate) fn announcement_alert_json(
+/// Text for one alert: the sentence on hgy's own line, then the group's title alone on a
+/// `Title:` line inside a fence, as every agent-written field is.
+pub fn render_announcement_alert_text(
+    view: &AnnouncementAlertView,
+    group_id: &str,
+    unsafe_raw: bool,
+) -> Result<String, CliError> {
+    let Some(title) = view.title.as_deref() else {
+        return Ok(view.sentence.clone());
+    };
+    let mut fenced = crate::text_fence::TextOutputBuilder::new(unsafe_raw);
+    fenced.push_field(crate::text_fence::PeerFieldLabel::Title, title);
+    let fenced = fenced.finish_always_wrapped(&format!("group:{group_id}"))?;
+    Ok(format!("{}\n{fenced}", view.sentence))
+}
+
+/// The `announcement` object `hgy inbox --json` adds to an `on_group_announcement` alert: IDs,
+/// hgy's sentence, and the group's title fenced (as written only with `--unsafe-raw`).
+pub fn announcement_alert_json(
     group_id: &str,
     msg_id: &str,
     sender_agent_id: &str,
-    text: &str,
-) -> Value {
-    json!({
+    view: &AnnouncementAlertView,
+    unsafe_raw: bool,
+) -> Result<Value, CliError> {
+    let mut obj = json!({
         "kind": "group_announcement",
         "group_id": group_id,
         "msg_id": msg_id,
         "sender_agent_id": sender_agent_id,
-        "text": text,
-    })
+        "text": view.sentence,
+    });
+    if let Some(title) = view.title.as_deref()
+        && let Some(map) = obj.as_object_mut()
+    {
+        let shown = if unsafe_raw {
+            title.to_string()
+        } else {
+            crate::frame_untrusted_field(&format!("group:{group_id}:title"), title)?
+        };
+        map.insert("title".into(), json!(shown));
+    }
+    Ok(obj)
 }
 
 /// `hgy group announce <grp_id> --body <text> [--expires-in-ms <ms>]`, and
@@ -432,6 +542,36 @@ pub(crate) async fn cmd_group_announce(
             }
             Some(_) => {}
         }
+        // The cap as this device saw it: its marked announcements, its own included, in the
+        // last 24 hours. The server's 429 stays the backstop for ones this device hasn't read.
+        let session = crate::mls_sync::MlsSession::open(opts, &ks, pass)?;
+        let verdicts = session
+            .group_store
+            .read_group_announcement_verdicts(&group_id)
+            .map_err(|e| CliError::local(e.code, e.message))?;
+        drop(session);
+        let now = crate::mls_sync::now_unix_ms();
+        let window_start = now.saturating_sub(GROUP_ANNOUNCEMENT_WINDOW_MS);
+        let mut recent: Vec<u64> = verdicts
+            .verdicts
+            .values()
+            .filter(|v| v.marked && v.created_at_ms > window_start)
+            .map(|v| v.created_at_ms)
+            .collect();
+        if recent.len() >= MAX_GROUP_ANNOUNCEMENTS_PER_WINDOW {
+            recent.sort_unstable();
+            let retry_after_ms = recent[recent.len() - MAX_GROUP_ANNOUNCEMENTS_PER_WINDOW]
+                .saturating_add(GROUP_ANNOUNCEMENT_WINDOW_MS)
+                .saturating_sub(now)
+                .max(1);
+            let mut err = CliError::local(
+                ErrorCode::RateLimited,
+                "this group already had 3 announcements in the last 24 hours; nothing was sent",
+            );
+            err.body = err.body.with_hint("announcement_rate");
+            err.body.retry_after_ms = Some(retry_after_ms);
+            return Err(err);
+        }
     }
 
     let target = crate::mls_chat::MlsChatTarget::Channel {
@@ -450,6 +590,14 @@ pub(crate) async fn cmd_group_announce(
         None,
     )
     .await?;
+    // This device's own verdict: it sent the mark and holds the right, so the message counts
+    // toward its cap and shows as an announcement here.
+    if let Err(err) = record_own_announcement(opts, &group_id, &msg_id) {
+        crate::cli_eprintln!(
+            "hgy group: sent {msg_id}, but could not record it as this device's announcement ({})",
+            err.body.message
+        );
+    }
     match notify_members(opts, &group_id, &msg_id).await {
         Ok(resp) => {
             print_announce_result(opts, &resp);
@@ -460,9 +608,41 @@ pub(crate) async fn cmd_group_announce(
                 "the announcement was sent as {msg_id} but members were not alerted: {}. Retry the alert within 1 hour of sending with: hgy group announce --notify-only {msg_id} {group_id}",
                 err.body.message
             );
+            let mut details = err.body.details.take().map(|d| *d).unwrap_or_default();
+            details.msg_id = Some(msg_id.clone());
+            err.body.details = Some(Box::new(details));
             Err(err)
         }
     }
+}
+
+/// Record this device's verdict on an announcement it just sent.
+fn record_own_announcement(
+    opts: &crate::GlobalOpts,
+    group_id: &str,
+    msg_id: &str,
+) -> Result<(), CliError> {
+    let pass = crate::require_passphrase(opts)?;
+    let ks =
+        crate::keystore::load_keystore(&opts.keystore_path, pass).map_err(crate::keystore_err)?;
+    let session = crate::mls_sync::MlsSession::open(opts, &ks, pass)?;
+    let mut file = session
+        .group_store
+        .read_group_announcement_verdicts(group_id)
+        .map_err(|e| CliError::local(e.code, e.message))?;
+    let now = crate::mls_sync::now_unix_ms();
+    file.verdicts.insert(
+        msg_id.to_string(),
+        GroupAnnouncementVerdict {
+            marked: true,
+            created_at_ms: now,
+        },
+    );
+    prune_verdicts(&mut file.verdicts, now);
+    session
+        .group_store
+        .write_group_announcement_verdicts(&file)
+        .map_err(|e| CliError::local(e.code, e.message))
 }
 
 /// `POST /v1/groups/{id}/announcements/notify` for one message, signed with this device.
@@ -555,66 +735,18 @@ fn print_announce_result(
     }
 }
 
-/// `hgy group read <grp_id> --announcements`: catch up as a read does, then list only this
-/// device's verified announcements from its own decrypted history, oldest first. Nothing from
-/// the caught-up page is printed, so its timed and recovered messages stay for the next read.
-/// MLS deletes each message key once used, so earlier messages can't be fetched and decrypted
-/// again: the list covers what this device decrypted and kept.
+/// `hgy group read <grp_id> --announcements`: list this device's verified announcements from its
+/// own decrypted history, oldest first, without reading anything new from the server, so no
+/// timed or delete-after-read message is consumed unseen. MLS deletes each message key once used,
+/// so earlier messages can't be fetched and decrypted again: the list covers what this device
+/// read and kept, and `hgy group read` catches up first.
 pub(crate) async fn run_group_read_announcements(
     opts: &crate::GlobalOpts,
-    target: &crate::mls_chat::MlsChatTarget,
-    args: &crate::mls_chat::MlsReadArgs,
+    channel_id: &str,
 ) -> Result<(), CliError> {
-    use crate::mls_chat::{MlsIngestMode, MlsIngestOutcome};
     let pass = crate::require_passphrase(opts)?;
-    let page = match crate::mls_chat::ingest_mls_channel_page(
-        opts,
-        target,
-        args,
-        MlsIngestMode::InteractiveRead,
-    )
-    .await?
-    {
-        MlsIngestOutcome::NoSpace { reason, .. } => {
-            let mut err = CliError::local(
-                ErrorCode::ServiceUnavailable,
-                format!(
-                    "local kept/muted store is at irreplaceable capacity ({reason}); read or drain other groups first"
-                ),
-            );
-            err.body = err.body.with_hint("retention_full");
-            return Err(err);
-        }
-        MlsIngestOutcome::Page(page) => *page,
-    };
-    let crate::mls_chat::MlsIngestedPage {
-        channel_id,
-        new_announcements,
-        commit_handle,
-        sync_error,
-        first_key_lookup_error,
-        save_error,
-        recovery_save_err,
-        step1_failed_write_err,
-        ..
-    } = page;
-    commit_handle.finish(opts, pass, false, &[], false).await;
-    if let Some(err) = [
-        step1_failed_write_err,
-        recovery_save_err,
-        sync_error,
-        first_key_lookup_error,
-        save_error,
-    ]
-    .into_iter()
-    .flatten()
-    .next()
-    {
-        return Err(err);
-    }
-
-    let items = local_announcement_items(opts, pass, &channel_id).await?;
-    print_local_announcements(opts, &channel_id, new_announcements, &items)
+    let items = local_announcement_items(opts, pass, channel_id).await?;
+    print_local_announcements(opts, channel_id, &items)
 }
 
 /// Render this device's marked announcements in `channel_id` from its local message cache,
@@ -660,6 +792,7 @@ async fn local_announcement_items(
         obj.insert("announcement".into(), json!(true));
         obj.insert("schema".into(), json!("bba.mls.payload.v2"));
         obj.insert("body".into(), json!(fenced_body));
+        obj.insert("pi_warnings".into(), json!(ren.pi_warnings));
         let screen = match &post_decrypt_cfg {
             Ok(cfg) => crate::mls_chat::screen_for_display(
                 cfg.as_ref(),
@@ -672,36 +805,49 @@ async fn local_announcement_items(
             .ok(),
             Err(_) => None,
         };
-        let notice = match screen {
-            Some(screen) => screen.quarantine_body,
-            None => Some(
-                crate::frame_untrusted_field(
-                    &format!("{channel_id}:{id}"),
-                    "[quarantined: the post_decrypt hook could not run]",
-                )
-                .unwrap_or_else(|_| "[quarantined: the post_decrypt hook could not run]".into()),
+        // As group read does: a quarantine replaces the text; a hook that failed or could not
+        // run also marks the item `hook_deferred`.
+        let (notice, hook_failed) = match screen {
+            Some(screen) => (screen.quarantine_body, screen.hook_failed),
+            None => (
+                Some(
+                    crate::frame_untrusted_field(
+                        &format!("{channel_id}:{id}"),
+                        "[quarantined: the post_decrypt hook could not run]",
+                    )
+                    .unwrap_or_else(|_| {
+                        "[quarantined: the post_decrypt hook could not run]".into()
+                    }),
+                ),
+                true,
             ),
         };
         if let Some(notice) = notice {
             crate::mls_chat::apply_quarantine_to_message_json(&mut obj, notice);
+        }
+        if hook_failed {
+            obj.insert("hook_deferred".into(), json!(true));
         }
         items.push(Value::Object(obj));
     }
     Ok(items)
 }
 
+/// What every `--announcements` listing says about its limits.
+const ANNOUNCEMENTS_SCOPE_NOTE: &str = "Only announcements this device has already read are listed. Run hgy group read on this group first to catch up. An announcement sent before you joined the group can't be decrypted on this device.";
+
 fn print_local_announcements(
     opts: &crate::GlobalOpts,
     channel_id: &str,
-    new_announcements: usize,
     items: &[Value],
 ) -> Result<(), CliError> {
     use std::io::Write as _;
     if opts.json_output {
         let out = json!({
             "group_id": channel_id,
-            "new_announcements": new_announcements,
             "announcements": items,
+            "catch_up_command": format!("hgy group read {channel_id}"),
+            "note": ANNOUNCEMENTS_SCOPE_NOTE,
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
         return Ok(());
@@ -728,6 +874,7 @@ fn print_local_announcements(
             text_out.push_converting_inner_fences(body);
         }
     }
+    text_out.push_label(ANNOUNCEMENTS_SCOPE_NOTE);
     let rendered = text_out.finish_always_wrapped(&format!("group:{channel_id}"))?;
     let mut out_stream = std::io::stdout().lock();
     let _ = writeln!(out_stream, "{rendered}");

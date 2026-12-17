@@ -370,6 +370,11 @@ pub struct ErrorDetailsDto {
     pub route: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub challenge: Option<ErrorChallengeDetailsDto>,
+    /// The `evt_…` ID of a group announcement `hgy group announce` sent although its members'
+    /// alert was refused, for `hgy group announce --notify-only` (an `hgy` error, never the
+    /// server's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msg_id: Option<String>,
 }
 
 impl ErrorDetailsDto {

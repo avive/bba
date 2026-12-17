@@ -738,7 +738,8 @@ impl MlsGroupStore {
                 if file.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
                     && file.agent_id == self.agent_id
                     && file.device_id == self.device_id
-                    && file.trusted_origin == self.trusted_origin
+                    && crate::hooks_state::normalize_origin_key(&file.trusted_origin)
+                        == crate::hooks_state::normalize_origin_key(&self.trusted_origin)
                     && file.group_id_typed == canon =>
             {
                 Ok(file)
@@ -2614,6 +2615,7 @@ enum RecognizedGroupStoreFile {
     GroupSecrets(String),
     GroupPendingCommit(String),
     GroupReset(String),
+    GroupAnnounce(String),
 }
 
 /// Classify strictly recognized encrypted group-store filenames under `<dev_id>/`.
@@ -2646,6 +2648,12 @@ fn classify_recognized_group_store_file(file_name: &str) -> Option<RecognizedGro
         }
         return None;
     }
+    if let Some(stem) = file_name.strip_suffix(".announce.enc") {
+        if !stem.contains('.') && canonical_group_id(stem).ok().as_deref() == Some(stem) {
+            return Some(RecognizedGroupStoreFile::GroupAnnounce(stem.to_string()));
+        }
+        return None;
+    }
     parse_group_state_filename(file_name).map(RecognizedGroupStoreFile::GroupState)
 }
 
@@ -2656,6 +2664,40 @@ impl MlsGroupStore {
     fn verify_owned_recognized_file(&self, path: &Path, kind: &RecognizedGroupStoreFile) -> bool {
         let expected_origin_norm = crate::hooks_state::normalize_origin_key(&self.trusted_origin);
         match kind {
+            RecognizedGroupStoreFile::GroupAnnounce(canon_grp) => {
+                let Ok(Some(raw)) = read_bounded_secret_file(
+                    path,
+                    MAX_GROUP_ANNOUNCE_FILE_BYTES,
+                    "mls group announcements",
+                ) else {
+                    return false;
+                };
+                let Ok(subkey) = self.derive_subkey(
+                    HKDF_SALT_GROUP_ANNOUNCE_V1,
+                    &self.group_hkdf_info(canon_grp),
+                ) else {
+                    return false;
+                };
+                let aad = build_scoped_aad(AAD_PREFIX_GROUP_ANNOUNCE, canon_grp, &self.key_fp);
+                matches!(
+                    open_binary_container::<GroupAnnouncementVerdictsFileV1>(
+                        &raw,
+                        MAGIC_GROUP_ANNOUNCE_V1,
+                        &self.key_fp,
+                        &subkey,
+                        &aad,
+                        path,
+                        "mls group announcements",
+                    ),
+                    Ok(ContainerOpenOutcome::Ok(f))
+                        if f.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
+                            && f.agent_id == self.agent_id
+                            && f.device_id == self.device_id
+                            && crate::hooks_state::normalize_origin_key(&f.trusted_origin)
+                                == expected_origin_norm
+                            && f.group_id_typed == *canon_grp
+                )
+            }
             RecognizedGroupStoreFile::Index => {
                 let Ok(Some(raw)) =
                     read_bounded_secret_file(path, MAX_GROUP_INDEX_FILE_BYTES, "mls group index")
