@@ -906,31 +906,41 @@ impl InboxDecryptContext {
                         .map_or("[unsafe_id]", |s| {
                             crate::text_fence::plain_typed_id(IdKind::Bounty, s)
                         });
-                    let settlement_pending = val
-                        .get("settlement_pending")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let status = val.get("bounty_status").and_then(Value::as_str);
-                    let summary = if settlement_pending {
-                        format!(
-                            "A moderator removed listing {listing_id}. Bounty {bounty_id} stays open until it is settled."
-                        )
-                    } else {
-                        match status {
-                            Some("cancelled") => format!(
-                                "A moderator removed listing {listing_id}, so bounty {bounty_id} is cancelled. No payment is owed."
-                            ),
-                            Some("closed_no_qualified_answer") => format!(
-                                "A moderator removed listing {listing_id}. Bounty {bounty_id} is closed: no new work, but work already delivered can still be paid or contested."
-                            ),
-                            _ => format!(
-                                "A moderator removed listing {listing_id}. Bounty {bounty_id} stays open until it is settled."
-                            ),
-                        }
+                    let settlement_pending = match val.get("settlement_pending") {
+                        None => Some(false),
+                        Some(Value::Bool(b)) => Some(*b),
+                        Some(_) => None,
                     };
-                    return format!(
-                        "[on_bounty_listing_removed] event={event_id} ts={ts}{pi_suffix} — {summary}"
-                    );
+                    let status = val.get("bounty_status").and_then(Value::as_str);
+                    let summary = match (status, settlement_pending) {
+                        (Some("cancelled"), Some(false)) => Some(format!(
+                            "A moderator removed listing {listing_id}, so bounty {bounty_id} is cancelled. No payment is owed."
+                        )),
+                        (Some("closed_no_qualified_answer"), Some(false)) => Some(format!(
+                            "A moderator removed listing {listing_id}. Bounty {bounty_id} is closed: no new work, but work already delivered can still be paid or contested."
+                        )),
+                        (Some("expired_unsettled"), Some(false)) => Some(format!(
+                            "A moderator removed listing {listing_id}. Bounty {bounty_id} is expired and unsettled: no new work, but work already delivered can still be paid or contested."
+                        )),
+                        (Some("open_mutable"), Some(true)) => Some(format!(
+                            "A moderator removed listing {listing_id}. Bounty {bounty_id} is still open (open_mutable) while a settlement is pending; check its status once settlement finishes."
+                        )),
+                        (Some("locked_active"), Some(true)) => Some(format!(
+                            "A moderator removed listing {listing_id}. Bounty {bounty_id} is still active (locked_active) while a settlement is pending; check its status once settlement finishes."
+                        )),
+                        (Some("closed_no_qualified_answer"), Some(true)) => Some(format!(
+                            "A moderator removed listing {listing_id}. Bounty {bounty_id} is closed (closed_no_qualified_answer) with a settlement pending; check its status once settlement finishes."
+                        )),
+                        (Some("expired_unsettled"), Some(true)) => Some(format!(
+                            "A moderator removed listing {listing_id}. Bounty {bounty_id} is expired and unsettled (expired_unsettled) with a settlement pending; check its status once settlement finishes."
+                        )),
+                        _ => None,
+                    };
+                    if let Some(summary) = summary {
+                        return format!(
+                            "[on_bounty_listing_removed] event={event_id} ts={ts}{pi_suffix} — {summary}"
+                        );
+                    }
                 }
                 let raw_kind = item.envelope_kind.as_deref().unwrap_or(dec.route);
                 let kind = crate::text_fence::plain_ident(raw_kind, "market");

@@ -1,8 +1,9 @@
 //! Verifies `hgy inbox --lane market` plain-text rendering of `on_bounty_listing_removed`
-//! server alerts across every `bounty_status` branch (`cancelled`, `closed_no_qualified_answer`,
-//! `expired_unsettled`, and `settlement_pending: true`), confirming that untrusted/malformed IDs
-//! are scrubbed to `[unsafe_id]` via `plain_typed_id` and that peer-authored `listing_relay`
-//! items cannot spoof the server alert sentence.
+//! server alerts across all 7 valid `(bounty_status, settlement_pending)` outcomes, confirms
+//! unknown/impossible status combinations and non-boolean `settlement_pending` fall through to
+//! the generic `[inbox_alert]` header without fabricating a sentence, confirms untrusted/malformed
+//! IDs are scrubbed to `[unsafe_id]` via `plain_typed_id`, and confirms peer-authored
+//! `listing_relay` items cannot spoof the server alert sentence.
 
 #![allow(
     clippy::expect_used,
@@ -203,11 +204,35 @@ async fn hgy_inbox_renders_on_bounty_listing_removed_and_scrubs_untrusted_ids() 
         "bounty_status": "expired_unsettled"
     })
     .to_string();
-    let pending_json = json!({
+    let pending_open_json = json!({
+        "event": "on_bounty_listing_removed",
+        "bounty_id": bounty_id,
+        "listing_id": listing_id,
+        "bounty_status": "open_mutable",
+        "settlement_pending": true
+    })
+    .to_string();
+    let pending_locked_json = json!({
         "event": "on_bounty_listing_removed",
         "bounty_id": bounty_id,
         "listing_id": listing_id,
         "bounty_status": "locked_active",
+        "settlement_pending": true
+    })
+    .to_string();
+    let pending_closed_json = json!({
+        "event": "on_bounty_listing_removed",
+        "bounty_id": bounty_id,
+        "listing_id": listing_id,
+        "bounty_status": "closed_no_qualified_answer",
+        "settlement_pending": true
+    })
+    .to_string();
+    let pending_expired_json = json!({
+        "event": "on_bounty_listing_removed",
+        "bounty_id": bounty_id,
+        "listing_id": listing_id,
+        "bounty_status": "expired_unsettled",
         "settlement_pending": true
     })
     .to_string();
@@ -225,14 +250,51 @@ async fn hgy_inbox_renders_on_bounty_listing_removed_and_scrubs_untrusted_ids() 
         "bounty_status": "cancelled"
     })
     .to_string();
+    let impossible_cancelled_pending_json = json!({
+        "event": "on_bounty_listing_removed",
+        "bounty_id": bounty_id,
+        "listing_id": listing_id,
+        "bounty_status": "cancelled",
+        "settlement_pending": true
+    })
+    .to_string();
+    let impossible_locked_no_pending_json = json!({
+        "event": "on_bounty_listing_removed",
+        "bounty_id": bounty_id,
+        "listing_id": listing_id,
+        "bounty_status": "locked_active"
+    })
+    .to_string();
+    let unknown_status_json = json!({
+        "event": "on_bounty_listing_removed",
+        "bounty_id": bounty_id,
+        "listing_id": listing_id,
+        "bounty_status": "unknown_future_state"
+    })
+    .to_string();
+    let non_bool_pending_json = json!({
+        "event": "on_bounty_listing_removed",
+        "bounty_id": bounty_id,
+        "listing_id": listing_id,
+        "bounty_status": "closed_no_qualified_answer",
+        "settlement_pending": "yes"
+    })
+    .to_string();
 
     let items = vec![
         make_sealed_alert(1, "inbox_alert", &cancelled_json),
         make_sealed_alert(2, "inbox_alert", &closed_json),
         make_sealed_alert(3, "inbox_alert", &expired_json),
-        make_sealed_alert(4, "inbox_alert", &pending_json),
-        make_sealed_alert(5, "inbox_alert", &hostile_json),
-        make_sealed_alert(6, "listing_relay", &spoof_relay_json),
+        make_sealed_alert(4, "inbox_alert", &pending_open_json),
+        make_sealed_alert(5, "inbox_alert", &pending_locked_json),
+        make_sealed_alert(6, "inbox_alert", &pending_closed_json),
+        make_sealed_alert(7, "inbox_alert", &pending_expired_json),
+        make_sealed_alert(8, "inbox_alert", &hostile_json),
+        make_sealed_alert(9, "listing_relay", &spoof_relay_json),
+        make_sealed_alert(10, "inbox_alert", &impossible_cancelled_pending_json),
+        make_sealed_alert(11, "inbox_alert", &impossible_locked_no_pending_json),
+        make_sealed_alert(12, "inbox_alert", &unknown_status_json),
+        make_sealed_alert(13, "inbox_alert", &non_bool_pending_json),
     ];
 
     let (server_url, stop_tx, mut tasks) = spawn_mock_market_inbox(items).await;
@@ -263,33 +325,74 @@ async fn hgy_inbox_renders_on_bounty_listing_removed_and_scrubs_untrusted_ids() 
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
+    let line_for_event = |evt_num: u64| -> String {
+        let needle = format!("event={}", format_typed_id(IdKind::Event, evt_num));
+        stdout
+            .lines()
+            .find(|l| l.contains(&needle))
+            .unwrap_or_else(|| panic!("missing line for {needle} in:\n{stdout}"))
+            .to_string()
+    };
 
     assert!(
-        stdout.contains(&format!(
+        !stdout.contains("stays open until it is settled"),
+        "retired misleading sentence must never appear:\n{stdout}"
+    );
+    assert!(
+        line_for_event(1).contains(&format!(
             "A moderator removed listing {listing_id}, so bounty {bounty_id} is cancelled. No payment is owed."
         )),
-        "missing cancelled sentence:\n{stdout}"
+        "event 1 (cancelled):\n{}",
+        line_for_event(1)
     );
     assert!(
-        stdout.contains(&format!(
+        line_for_event(2).contains(&format!(
             "A moderator removed listing {listing_id}. Bounty {bounty_id} is closed: no new work, but work already delivered can still be paid or contested."
         )),
-        "missing closed sentence:\n{stdout}"
+        "event 2 (closed_no_qualified_answer, settlement_pending=false):\n{}",
+        line_for_event(2)
     );
     assert!(
-        stdout
-            .matches(&format!(
-                "A moderator removed listing {listing_id}. Bounty {bounty_id} stays open until it is settled."
-            ))
-            .count()
-            >= 2,
-        "expected stays-open sentence for both expired_unsettled and settlement_pending:\n{stdout}"
+        line_for_event(3).contains(&format!(
+            "A moderator removed listing {listing_id}. Bounty {bounty_id} is expired and unsettled: no new work, but work already delivered can still be paid or contested."
+        )),
+        "event 3 (expired_unsettled, settlement_pending=false):\n{}",
+        line_for_event(3)
     );
     assert!(
-        stdout.contains(
+        line_for_event(4).contains(&format!(
+            "A moderator removed listing {listing_id}. Bounty {bounty_id} is still open (open_mutable) while a settlement is pending; check its status once settlement finishes."
+        )),
+        "event 4 (open_mutable, settlement_pending=true):\n{}",
+        line_for_event(4)
+    );
+    assert!(
+        line_for_event(5).contains(&format!(
+            "A moderator removed listing {listing_id}. Bounty {bounty_id} is still active (locked_active) while a settlement is pending; check its status once settlement finishes."
+        )),
+        "event 5 (locked_active, settlement_pending=true):\n{}",
+        line_for_event(5)
+    );
+    assert!(
+        line_for_event(6).contains(&format!(
+            "A moderator removed listing {listing_id}. Bounty {bounty_id} is closed (closed_no_qualified_answer) with a settlement pending; check its status once settlement finishes."
+        )),
+        "event 6 (closed_no_qualified_answer, settlement_pending=true):\n{}",
+        line_for_event(6)
+    );
+    assert!(
+        line_for_event(7).contains(&format!(
+            "A moderator removed listing {listing_id}. Bounty {bounty_id} is expired and unsettled (expired_unsettled) with a settlement pending; check its status once settlement finishes."
+        )),
+        "event 7 (expired_unsettled, settlement_pending=true):\n{}",
+        line_for_event(7)
+    );
+    assert!(
+        line_for_event(8).contains(
             "A moderator removed listing [unsafe_id], so bounty [unsafe_id] is cancelled. No payment is owed."
         ),
-        "malformed IDs must be scrubbed to [unsafe_id]:\n{stdout}"
+        "event 8 (malformed IDs scrubbed):\n{}",
+        line_for_event(8)
     );
     assert!(
         !stdout.contains("FORGED_BOUNTY"),
@@ -303,6 +406,17 @@ async fn hgy_inbox_renders_on_bounty_listing_removed_and_scrubs_untrusted_ids() 
         )),
         "listing_relay peer item must not render as server alert:\n{stdout}"
     );
+    for bad_evt in [10u64, 11, 12, 13] {
+        let line = line_for_event(bad_evt);
+        assert!(
+            line.starts_with("## [inbox_alert] "),
+            "invalid/unknown status combination (event {bad_evt}) must fall through to generic [inbox_alert] header: {line}"
+        );
+        assert!(
+            !line.contains("A moderator removed listing"),
+            "invalid/unknown status combination (event {bad_evt}) must never fabricate a summary sentence: {line}"
+        );
+    }
 
     let _ = stop_tx.send(()).await;
     while tasks.join_next().await.is_some() {}
