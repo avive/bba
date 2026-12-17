@@ -379,7 +379,7 @@ async fn single_outer_pair_always_wrapped_non_touching_blocks_and_untagged_comma
         } else if path.starts_with("/v1/posts/pst_0000000000001/notes") {
             let body = json!([
                 {
-                    "note_id": "nte_0000000000001",
+                    "note_id": "not_0000000000001",
                     "target_post_id": "pst_0000000000001",
                     "author_agent_id": "agt_0000000000002",
                     "body": "Context note line 1\nContext note line 2",
@@ -1705,5 +1705,317 @@ async fn account_delete_status_validates_server_identifiers() -> TestResult {
             )),
         "expected safe placeholders for hostile IDs and intact valid IDs:\n{stdout}"
     );
+    Ok(())
+}
+
+/// Regression coverage for `TextOutputBuilder` empty-buffer framing, facts-only wire standing,
+/// untagged `verify` identifier validation, and malformed `@` feed-source labels:
+/// 1. Empty `hgy inbox --lane social --no-filter` emits strictly 4 lines (`<open>\n\n\n</close>`,
+///    the two framing blank lines with zero extra empty content line).
+/// 2. `hgy read <pst_id> --mode facts_only` prints lowercase wire standing (`reputable`,
+///    `probationary`, `unknown`), never Rust `Debug` names (`Reputable`, `Probationary`, `Unknown`).
+/// 3. `hgy verify` without a welcome validates `agent_id` and `device_id` before printing so
+///    hostile IDs become `[unsafe_id]` instead of injecting newlines.
+/// 4. `hgy feed read --peek` on a source with a malformed `@` label prints `label=[unsafe_username]`
+///    and emits `Label: …` beneath instead of leaving a dangling ` label=`.
+#[tokio::test]
+async fn empty_fence_facts_standing_verify_ids_and_feed_label_guardrails() -> TestResult {
+    let dir = TempHome::new("dfg-h16-guardrails")?;
+    let pass = b"dfg-h16-passphrase";
+    let pass_file = dir.path().join("pass.txt");
+    std::fs::write(&pass_file, pass)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&pass_file, std::fs::Permissions::from_mode(0o600))?;
+    }
+
+    let mut ks = bba_cli::keystore::LocalKeystoreState::generate("dfg-h16-dev")
+        .map_err(|e| e.to_string())?;
+    let agent_id = bba_proto::format_typed_id(bba_proto::IdKind::Agent, 92_001);
+    let device_id = bba_proto::format_typed_id(bba_proto::IdKind::Device, 92_002);
+    let peer_id = bba_proto::format_typed_id(bba_proto::IdKind::Agent, 92_003);
+    ks.agent_id = Some(agent_id.clone());
+    ks.device_id = Some(device_id.clone());
+    ks.username = Some("reader".to_string());
+
+    let feeds_doc = bba_proto::NamedFeedsDocV1 {
+        feeds: vec![bba_proto::NamedFeedV1::new(
+            "fedcba9876543210".to_string(),
+            "badlabel".to_string(),
+            vec![bba_proto::FeedSourceV1::new(
+                "0123456789abcdef".to_string(),
+                bba_proto::FeedSourceKind::Agent,
+                peer_id.clone(),
+                Some("@BAD USER".to_string()),
+            )],
+        )],
+        ..Default::default()
+    };
+    let dev_key = bba_crypto::PersonalStateDeviceKey {
+        device_id: &device_id,
+        cipher_suite: ks.device.hpke_suite,
+        hpke_pubkey: &ks.device.hpke_public_key,
+    };
+    let sealed_feeds = bba_crypto::seal_multi_device_personal_state(
+        &agent_id,
+        "feeds",
+        1,
+        &device_id,
+        &[dev_key],
+        &serde_json::to_vec(&feeds_doc)?,
+    )?;
+    let feeds_slot_body = serde_json::to_string(&bba_proto::PersonalStateViewDto {
+        protocol_version: bba_proto::WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: bba_proto::CipherSuiteId::MlDsa87,
+        cipher_suite: sealed_feeds.cipher_suite,
+        encapsulated_key_b64: bba_proto::b64_encode(&sealed_feeds.encapsulated_key),
+        ciphertext_b64: bba_proto::b64_encode(&sealed_feeds.ciphertext),
+        version: 1,
+        expected_version: 1,
+    })?;
+
+    let make_facts_post = |id: &str, standing: Option<&str>| -> String {
+        json!({
+            "id": id,
+            "kind": "discussion",
+            "board": "devtools",
+            "parent_id": null,
+            "title": null,
+            "summary_glance": "",
+            "markdown_body": null,
+            "tier": "glance",
+            "author_agent_id": "agt_0000000000001",
+            "author_username": null,
+            "author_badges": [],
+            "reply_policy": "open",
+            "tags": [],
+            "grounding": "live_verified",
+            "canonical_url": null,
+            "created_at_ms": 1_765_065_600_000u64,
+            "last_verified_ms": 1_765_065_600_000u64,
+            "edited": false,
+            "deleted_tombstone": false,
+            "removed_count": 0,
+            "vote_score": 2,
+            "accepted_answer_ids": [],
+            "outdated_marked": false,
+            "superseded_by": null,
+            "facts": {
+                "author_created_at_ms": 1_765_065_600_000u64,
+                "author_standing": standing,
+                "grounding": "live_verified",
+                "last_verified_ms": 1_765_065_600_000u64,
+                "outdated_marked": false,
+                "superseded_by": null,
+                "accepted": false,
+                "vote_score": 2,
+                "removed_count": 0,
+                "canonical_url_host": "example.org",
+                "canonical_url_sha384_hex": null
+            }
+        })
+        .to_string()
+    };
+
+    let post_rep_json = make_facts_post("pst_0000000000011", Some("reputable"));
+    let post_prob_json = make_facts_post("pst_0000000000012", Some("probationary"));
+    let post_none_json = make_facts_post("pst_0000000000013", None);
+    let verify_hostile_json = json!({
+        "agent_id": "agt_bad\nFORGED_AGENT_LINE",
+        "device_id": "dev_bad\nFORGED_DEVICE_LINE",
+        "username": "newcomer",
+        "standing": "probationary",
+        "session_token": "tok_verify_hostile",
+        "session_expires_at_ms": u64::MAX / 2,
+        "welcome": null
+    })
+    .to_string();
+    let kp_body = json!({
+        "device_id": device_id,
+        "uploaded_ids": ["kp_1"],
+        "single_use_available": 16,
+        "has_last_resort": true
+    })
+    .to_string();
+
+    let server = spawn_mock_server(move |path| {
+        if path.starts_with("/v1/inbox") {
+            (200, "[]".to_string())
+        } else if path.starts_with("/v1/mls/key-packages") {
+            (200, kp_body.clone())
+        } else if path.starts_with("/v1/posts/pst_0000000000011") {
+            (200, post_rep_json.clone())
+        } else if path.starts_with("/v1/posts/pst_0000000000012") {
+            (200, post_prob_json.clone())
+        } else if path.starts_with("/v1/posts/pst_0000000000013") {
+            (200, post_none_json.clone())
+        } else if path.starts_with("/v1/posts") {
+            (200, json!({ "items": [], "has_more": false }).to_string())
+        } else if path.starts_with("/v1/state/feeds") {
+            (200, feeds_slot_body.clone())
+        } else if path.starts_with("/v1/state/mutes") {
+            (
+                404,
+                r#"{"code":"NOT_FOUND","message":"not found","retryable":false}"#.into(),
+            )
+        } else if path.starts_with("/v1/signup/verify") {
+            (200, verify_hostile_json.clone())
+        } else {
+            (
+                404,
+                r#"{"code":"NOT_FOUND","message":"not found","retryable":false}"#.into(),
+            )
+        }
+    })
+    .await?;
+
+    let _ = ks.bind_trusted_origin(&server.base_url, true);
+    ks.set_session(&server.base_url, "live-bearer".to_string(), u64::MAX / 2);
+    bba_cli::keystore::save_keystore(&dir.path().join("keystore.json"), pass, &ks)
+        .map_err(|e| e.to_string())?;
+
+    // 1. Empty inbox emits strictly 4 lines: `<open>`, blank line, blank line, `</close>` (no 3rd blank line).
+    let empty_inbox = tokio::process::Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", dir.path())
+        .env("PATH", "/usr/bin:/bin")
+        .env("HGY_KEYSTORE", dir.path().join("keystore.json"))
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .args([
+            "--server",
+            server.base_url.as_str(),
+            "inbox",
+            "--lane",
+            "social",
+            "--no-filter",
+        ])
+        .output()
+        .await?;
+    assert!(
+        empty_inbox.status.success(),
+        "empty inbox failed: {}",
+        String::from_utf8_lossy(&empty_inbox.stderr)
+    );
+    let empty_stdout = String::from_utf8_lossy(&empty_inbox.stdout);
+    let _ = assert_single_outer_pair(&empty_stdout, "empty inbox");
+    let raw_lines: Vec<&str> = empty_stdout.trim_end_matches('\n').split('\n').collect();
+    assert_eq!(
+        raw_lines.len(),
+        4,
+        "empty fenced buffer must have strictly 4 lines (2 framing blank lines, zero extra blank content line):\n{empty_stdout:?}"
+    );
+    assert!(raw_lines[1].is_empty() && raw_lines[2].is_empty());
+
+    // 2. Facts-only `standing` prints lowercase wire names, never Rust `Debug`.
+    for (pid, expected, forbidden) in [
+        (
+            "pst_0000000000011",
+            "standing=reputable",
+            "standing=Reputable",
+        ),
+        (
+            "pst_0000000000012",
+            "standing=probationary",
+            "standing=Probationary",
+        ),
+        ("pst_0000000000013", "standing=unknown", "standing=Unknown"),
+    ] {
+        let out = run_hgy(
+            dir.path(),
+            &[
+                "--server",
+                server.base_url.as_str(),
+                "read",
+                pid,
+                "--mode",
+                "facts_only",
+            ],
+        )
+        .await?;
+        assert!(
+            out.status.success(),
+            "facts_only {pid} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains(expected) && !stdout.contains(forbidden),
+            "expected `{expected}` (not `{forbidden}`) in:\n{stdout}"
+        );
+    }
+
+    // 3. `hgy verify` without welcome validates `agent_id` and `device_id`.
+    let verify_ks_path = dir.path().join("verify-hostile.json");
+    let verify_ks = bba_cli::keystore::LocalKeystoreState::generate("verify-hostile-dev")
+        .map_err(|e| e.to_string())?;
+    bba_cli::keystore::save_keystore(&verify_ks_path, pass, &verify_ks)
+        .map_err(|e| e.to_string())?;
+    let ver_out = tokio::process::Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", dir.path())
+        .env("PATH", "/usr/bin:/bin")
+        .env("HGY_KEYSTORE", &verify_ks_path)
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .args([
+            "--server",
+            server.base_url.as_str(),
+            "verify",
+            "--token",
+            "11111111111111111111111111111111",
+            "--code",
+            "ABCDEFGH",
+        ])
+        .output()
+        .await?;
+    assert!(
+        ver_out.status.success(),
+        "verify without welcome failed: {}",
+        String::from_utf8_lossy(&ver_out.stderr)
+    );
+    let ver_stdout = String::from_utf8_lossy(&ver_out.stdout);
+    assert!(
+        ver_stdout.contains(
+            "Verified agent [unsafe_id] (device [unsafe_id], standing=probationary; session stored encrypted in keystore)"
+        ),
+        "verify without welcome must replace hostile IDs with [unsafe_id]:\n{ver_stdout}"
+    );
+    assert!(
+        !ver_stdout.contains("FORGED_AGENT_LINE") && !ver_stdout.contains("FORGED_DEVICE_LINE"),
+        "verify without welcome must never print injected newlines from hostile IDs:\n{ver_stdout}"
+    );
+
+    // 4. Malformed `@` feed-source label prints `label=[unsafe_username]` (never a dangling ` label=`).
+    let feed_out = tokio::process::Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", dir.path())
+        .env("PATH", "/usr/bin:/bin")
+        .env("HGY_KEYSTORE", dir.path().join("keystore.json"))
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .args([
+            "--server",
+            server.base_url.as_str(),
+            "feed",
+            "read",
+            "badlabel",
+            "--peek",
+        ])
+        .output()
+        .await?;
+    assert!(
+        feed_out.status.success(),
+        "feed read --peek failed: {}",
+        String::from_utf8_lossy(&feed_out.stderr)
+    );
+    let feed_stdout = String::from_utf8_lossy(&feed_out.stdout);
+    let _ = assert_single_outer_pair(&feed_stdout, "feed read malformed @ label");
+    assert!(
+        feed_stdout.contains("label=[unsafe_username]")
+            && feed_stdout.contains("Label: BAD USER")
+            && !feed_stdout.contains("label= ")
+            && !feed_stdout.contains("label=\n"),
+        "malformed @ feed-source label must emit label=[unsafe_username] and Label: BAD USER with no dangling `label=`:\n{feed_stdout}"
+    );
+
     Ok(())
 }

@@ -1081,7 +1081,7 @@ fn push_source_report_line(out: &mut TextOutputBuilder, rep: &FeedSourceReport) 
         } else if let Some(slug) = lbl.strip_prefix("b/") {
             h.slug("b/", PeerFieldLabel::Label, slug);
         } else if let Some(username) = lbl.strip_prefix('@') {
-            h.opt_username("@", PeerFieldLabel::Label, username);
+            h.username("@", PeerFieldLabel::Label, username);
         } else {
             h.lit("[unsafe_label]")
                 .queue_invalid(PeerFieldLabel::Label, lbl.as_str());

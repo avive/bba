@@ -2977,12 +2977,130 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             err_legacy_recover.body.message
         );
 
+        // C8 regression: default text-mode `hgy device add` wraps output in one `device:add` fence
+        // with `Added device dev_… | issued=…`, `Label: …`, SHA-384 key fingerprints, the
+        // `--out-keystore` notice, and neutralizes hostile Markdown/HTML in the label.
+        let ks_text_add = dir.join("ks-device-add-text.json");
+        let out_add_text = run_bba_env(
+            &dir,
+            &server_url,
+            &ks1_path,
+            &pass_file,
+            &[("BBA_TEST_PASSWD_HOME", passwd_home.to_str().unwrap_or(""))],
+            &[
+                "device",
+                "add",
+                "--label",
+                "worker-text-c8",
+                "--out-keystore",
+                ks_text_add.to_str().unwrap_or(""),
+                "--out-passphrase-file",
+                worker_pass_file.to_str().unwrap_or(""),
+                "--root-backup-file",
+                root_backup.to_str().unwrap_or(""),
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out_add_text.status.code(),
+            Some(0),
+            "plain-text device add failed: {}",
+            String::from_utf8_lossy(&out_add_text.stderr)
+        );
+        let add_text_s = String::from_utf8_lossy(&out_add_text.stdout);
+        let add_text_lines: Vec<&str> = add_text_s.trim_end_matches('\n').split('\n').collect();
+        assert!(
+            add_text_lines.len() >= 4
+                && add_text_lines[0].starts_with("<bba-untrusted-data nonce=\"")
+                && add_text_lines[0].contains("source=\"device:add\"")
+                && add_text_lines[1].is_empty()
+                && add_text_lines[add_text_lines.len() - 2].is_empty()
+                && add_text_lines[add_text_lines.len() - 1]
+                    .starts_with("</bba-untrusted-data nonce=\""),
+            "plain-text device add must emit one outer device:add fence with blank framing lines:\n{add_text_s}"
+        );
+        assert_eq!(add_text_s.matches("<bba-untrusted-data ").count(), 1);
+        assert_eq!(add_text_s.matches("</bba-untrusted-data ").count(), 1);
+        assert!(
+            add_text_lines
+                .iter()
+                .any(|l| l.starts_with("Added device dev_") && l.contains(" | issued="))
+                && add_text_lines.contains(&"Label: worker-text-c8")
+                && add_text_lines.iter().any(|l| {
+                    l.strip_prefix("device_signing_pubkey_sha384=")
+                        .is_some_and(|fp| fp.len() == 96)
+                })
+                && add_text_lines.iter().any(|l| {
+                    l.strip_prefix("device_hpke_pubkey_sha384=")
+                        .is_some_and(|fp| fp.len() == 96)
+                })
+                && add_text_lines
+                    .contains(&"Wrote a device-only keystore to the --out-keystore path."),
+            "plain-text device add missing expected lines:\n{add_text_s}"
+        );
+
+        let ks_hostile_add = dir.join("ks-device-add-hostile.json");
+        let out_add_hostile = run_bba_env(
+            &dir,
+            &server_url,
+            &ks1_path,
+            &pass_file,
+            &[("BBA_TEST_PASSWD_HOME", passwd_home.to_str().unwrap_or(""))],
+            &[
+                "device",
+                "add",
+                "--label",
+                "box <script>x</script> [a]: https://evil.example",
+                "--out-keystore",
+                ks_hostile_add.to_str().unwrap_or(""),
+                "--out-passphrase-file",
+                worker_pass_file.to_str().unwrap_or(""),
+                "--root-backup-file",
+                root_backup.to_str().unwrap_or(""),
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out_add_hostile.status.code(),
+            Some(0),
+            "plain-text device add with hostile label failed: {}",
+            String::from_utf8_lossy(&out_add_hostile.stderr)
+        );
+        let hostile_s = String::from_utf8_lossy(&out_add_hostile.stdout);
+        let hostile_lines: Vec<&str> = hostile_s.trim_end_matches('\n').split('\n').collect();
+        let hostile_inner = hostile_lines[1..hostile_lines.len() - 1].join("\n");
+        for opts in [
+            pulldown_cmark::Options::all(),
+            pulldown_cmark::Options::empty(),
+        ] {
+            let parser = pulldown_cmark::Parser::new_ext(&hostile_inner, opts);
+            assert!(
+                parser.reference_definitions().iter().next().is_none(),
+                "hostile device add label must not define a link ref ({opts:?}):\n{hostile_inner}"
+            );
+            for event in parser {
+                assert!(
+                    !matches!(
+                        event,
+                        pulldown_cmark::Event::Html(_)
+                            | pulldown_cmark::Event::InlineHtml(_)
+                            | pulldown_cmark::Event::Start(
+                                pulldown_cmark::Tag::HtmlBlock
+                                    | pulldown_cmark::Tag::Link { .. }
+                                    | pulldown_cmark::Tag::Image { .. }
+                            )
+                    ),
+                    "hostile device add label produced live HTML/link/image ({event:?}):\n{hostile_inner}"
+                );
+            }
+        }
+
         let _ = stop_tx.send(());
         let st = srv_tasks
             .join_next()
             .await
             .ok_or("mock server task missing")??;
-        assert_eq!(st.verified_add_count, 2);
+        assert_eq!(st.verified_add_count, 4);
         assert_eq!(st.verified_revoke_ids.len(), 2);
         assert_eq!(st.verified_recover_count, 13);
         // Expected revocations during recovery:

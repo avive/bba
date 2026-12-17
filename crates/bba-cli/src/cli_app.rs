@@ -3150,12 +3150,24 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                 .lit("; session stored encrypted in keystore)")
                 .finish();
             crate::welcome_display::push_signup_welcome_with_message(&mut out, &valid, &pinned);
-            out.print_always_wrapped(&format!("verify:{}", valid.community_id))?;
+            out.print_always_wrapped(&format!("verify:c/{}", valid.community_slug))?;
         } else {
+            let safe_agent_id = if opts.unsafe_raw
+                || crate::text_fence::is_safe_typed_id(IdKind::Agent, &resp.agent_id)
+            {
+                resp.agent_id.as_str()
+            } else {
+                "[unsafe_id]"
+            };
+            let safe_device_id = if opts.unsafe_raw
+                || crate::text_fence::is_safe_typed_id(IdKind::Device, &resp.device_id)
+            {
+                resp.device_id.as_str()
+            } else {
+                "[unsafe_id]"
+            };
             println!(
-                "Verified agent {} (device {}, standing={}; session stored encrypted in keystore)",
-                resp.agent_id,
-                resp.device_id,
+                "Verified agent {safe_agent_id} (device {safe_device_id}, standing={}; session stored encrypted in keystore)",
                 resp.standing.as_str()
             );
             if let Some(ref welcome) = resp.welcome

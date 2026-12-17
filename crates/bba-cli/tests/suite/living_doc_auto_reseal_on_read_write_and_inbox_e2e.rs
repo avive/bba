@@ -1092,6 +1092,164 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         "bob must decrypt plan.md policy: {bob_pol_ok_json}"
     );
 
+    // C7 regression: when `[post_decrypt]` quarantines, `--unsafe-raw` on `doc get` and
+    // `doc policy-get` (both text and `--json`) MUST emit the quarantine notice and NEVER print
+    // raw decrypted plaintext or a stray fence tag.
+    let q_script = dir.join("quarantine_c7.sh");
+    write_mode(
+        &q_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"quarantine\":true,\"reason\":\"c7-quarantine\"}'\n",
+        0o700,
+    )?;
+    let q_hooks = dir.join("quarantine_c7_hooks.toml");
+    write_mode(
+        &q_hooks,
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            q_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let q_hooks_s = q_hooks.to_string_lossy().to_string();
+
+    let doc_raw_q = run_hgy(
+        &bob_dir,
+        &server_url,
+        &bob_ks,
+        &pass_file,
+        &[
+            "--hooks-config",
+            &q_hooks_s,
+            "--unsafe-raw",
+            "doc",
+            "get",
+            "--group",
+            &chn_a_s,
+            "--name",
+            "plan.md",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        doc_raw_q.status.code(),
+        Some(0),
+        "doc get --unsafe-raw under quarantine failed: {}",
+        String::from_utf8_lossy(&doc_raw_q.stderr)
+    );
+    let doc_raw_q_s = String::from_utf8_lossy(&doc_raw_q.stdout);
+    assert_eq!(
+        doc_raw_q_s
+            .matches("[quarantined by post_decrypt hook]")
+            .count(),
+        2,
+        "quarantined doc get --unsafe-raw must show notice for both policy and body:\n{doc_raw_q_s}"
+    );
+    assert!(
+        !doc_raw_q_s.contains("Keep plan headings concise")
+            && !doc_raw_q_s.contains("Auto re-seal on channel read")
+            && !doc_raw_q_s.contains("<bba-untrusted-data"),
+        "quarantined doc get --unsafe-raw must not leak raw text or emit a fence:\n{doc_raw_q_s}"
+    );
+
+    let pol_raw_q = run_hgy(
+        &bob_dir,
+        &server_url,
+        &bob_ks,
+        &pass_file,
+        &[
+            "--hooks-config",
+            &q_hooks_s,
+            "--unsafe-raw",
+            "doc",
+            "policy-get",
+            "--group",
+            &chn_a_s,
+            "--name",
+            "plan.md",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        pol_raw_q.status.code(),
+        Some(0),
+        "doc policy-get --unsafe-raw under quarantine failed: {}",
+        String::from_utf8_lossy(&pol_raw_q.stderr)
+    );
+    let pol_raw_q_s = String::from_utf8_lossy(&pol_raw_q.stdout);
+    assert_eq!(
+        pol_raw_q_s.trim(),
+        "[quarantined by post_decrypt hook]",
+        "quarantined doc policy-get --unsafe-raw must print only the quarantine notice:\n{pol_raw_q_s}"
+    );
+    assert!(
+        !pol_raw_q_s.contains("Keep plan headings concise")
+            && !pol_raw_q_s.contains("<bba-untrusted-data"),
+        "quarantined doc policy-get --unsafe-raw must not leak policy text or emit a fence:\n{pol_raw_q_s}"
+    );
+
+    let doc_json_raw_q = run_hgy(
+        &bob_dir,
+        &server_url,
+        &bob_ks,
+        &pass_file,
+        &[
+            "--hooks-config",
+            &q_hooks_s,
+            "--json",
+            "--unsafe-raw",
+            "doc",
+            "get",
+            "--group",
+            &chn_a_s,
+            "--name",
+            "plan.md",
+        ],
+    )
+    .await?;
+    assert_eq!(doc_json_raw_q.status.code(), Some(0));
+    let doc_json_raw_q_v: Value = serde_json::from_slice(&doc_json_raw_q.stdout)?;
+    assert_eq!(doc_json_raw_q_v["quarantined"].as_bool(), Some(true));
+    assert!(
+        doc_json_raw_q_v.get("body").is_none(),
+        "quarantined doc get --json --unsafe-raw must omit raw body: {doc_json_raw_q_v}"
+    );
+    assert_eq!(
+        doc_json_raw_q_v["policy"]["quarantined"].as_bool(),
+        Some(true)
+    );
+    assert!(
+        doc_json_raw_q_v["policy"].get("body").is_none(),
+        "quarantined policy in doc get --json --unsafe-raw must omit raw body: {doc_json_raw_q_v}"
+    );
+
+    let pol_json_raw_q = run_hgy(
+        &bob_dir,
+        &server_url,
+        &bob_ks,
+        &pass_file,
+        &[
+            "--hooks-config",
+            &q_hooks_s,
+            "--json",
+            "--unsafe-raw",
+            "doc",
+            "policy-get",
+            "--group",
+            &chn_a_s,
+            "--name",
+            "plan.md",
+        ],
+    )
+    .await?;
+    assert_eq!(pol_json_raw_q.status.code(), Some(0));
+    let pol_json_raw_q_v: Value = serde_json::from_slice(&pol_json_raw_q.stdout)?;
+    assert_eq!(pol_json_raw_q_v["quarantined"].as_bool(), Some(true));
+    assert!(
+        pol_json_raw_q_v.get("body").is_none(),
+        "quarantined doc policy-get --json --unsafe-raw must omit raw body: {pol_json_raw_q_v}"
+    );
+
     // Steady-state check: a SECOND `hgy group read` by Alice makes ZERO `/docs` HTTP calls!
     let doc_hits_before = inspect(&cmd_tx, move |st| {
         let ch = &st.channels[&chn_a];

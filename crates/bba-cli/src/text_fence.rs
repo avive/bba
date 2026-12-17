@@ -584,6 +584,26 @@ impl HeaderLine<'_> {
         self
     }
 
+    /// Append a required validated username (`untrusted_fields::is_valid_plain_username`), prefixed
+    /// with `prefix` (e.g. `"@"`). Unlike [`Self::opt_username`], emits `"[unsafe_username]"`
+    /// inline when invalid so a preceding `key=` label is never left dangling, and queues
+    /// `(label, raw)` for its own `Label: value` line below the header.
+    pub(crate) fn username(
+        &mut self,
+        prefix: &'static str,
+        label: PeerFieldLabel,
+        raw: &str,
+    ) -> &mut Self {
+        if self.out.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(raw) {
+            self.line.push_str(prefix);
+            self.line.push_str(raw);
+        } else {
+            self.line.push_str("[unsafe_username]");
+            self.bad.push((label, raw.to_string()));
+        }
+        self
+    }
+
     /// Append a validated CAIP-2 chain ID (`is_safe_caip2_chain_id`), such as `eip155:8453`.
     pub(crate) fn caip2(&mut self, label: PeerFieldLabel, raw: &str) -> &mut Self {
         if self.out.unsafe_raw || is_safe_caip2_chain_id(raw) {
@@ -807,10 +827,10 @@ impl HeaderLine<'_> {
         self.lit("standing=");
         match facts.author_standing {
             Some(s) => {
-                self.ident(PeerFieldLabel::Standing, &format!("{s:?}"));
+                self.lit(s.as_str());
             }
             None => {
-                self.lit("Unknown");
+                self.lit("unknown");
             }
         }
         self.lit(" | grounding=")
@@ -908,8 +928,8 @@ impl TextOutputBuilder {
         }
     }
 
-    /// Whether this builder prints raw text (`--unsafe-raw`): no fence, no `> ` quoting and no
-    /// trusted post metadata.
+    /// Whether this builder prints raw text (`--unsafe-raw`): no fence, no Markdown rewriting and
+    /// no trusted post metadata.
     #[must_use]
     pub(crate) fn unsafe_raw(&self) -> bool {
         self.unsafe_raw
@@ -951,7 +971,7 @@ impl TextOutputBuilder {
         }
     }
 
-    /// Emit a validated list of typed IDs on one plain line (`{prefix}id1, id2`), quoting EACH
+    /// Emit a validated list of typed IDs on one plain line (`{prefix}id1, id2`), emitting EACH
     /// invalid element individually under `label` below the line.
     pub(crate) fn push_id_list(
         &mut self,
@@ -963,7 +983,7 @@ impl TextOutputBuilder {
         self.push_validated_list(prefix, "", ", ", label, ids, |s| is_safe_typed_id(kind, s));
     }
 
-    /// Emit a validated list of generic typed IDs on one plain line, quoting EACH invalid element
+    /// Emit a validated list of generic typed IDs on one plain line, emitting EACH invalid element
     /// individually under `label` below the line.
     pub(crate) fn push_any_id_list(
         &mut self,
@@ -975,7 +995,7 @@ impl TextOutputBuilder {
     }
 
     /// Emit a validated list of canonical slugs on one plain line (`{prefix}{item_prefix}s1, ...`),
-    /// quoting EACH invalid element individually under `label` below the line.
+    /// emitting EACH invalid element individually under `label` below the line.
     pub(crate) fn push_slug_list(
         &mut self,
         prefix: &'static str,
@@ -1146,12 +1166,14 @@ impl TextOutputBuilder {
     /// `<bba-untrusted-data nonce="N" source="...">\nINNER\n</bba-untrusted-data nonce="N">`
     /// blocks (e.g. `inbox_decrypt` / `mls_payload_codec` / `cmd_doc_history` / `cmd_feed_read`),
     /// stripping each verified matching inner pair, mapping inner source suffixes to fixed
-    /// [`PeerFieldLabel`]s (`Body:`, `Reply excerpt:`, `Quoted text:`, etc.), and quoting `INNER`
-    /// without re-running 64 KiB `sanitize_pure_text`.
+    /// [`PeerFieldLabel`]s (`Body:`, `Reply excerpt:`, `Quoted text:`, etc.), and emitting `INNER`
+    /// as plain Markdown without re-running 64 KiB `sanitize_pure_text`.
     ///
-    /// Fails closed (M2): if any line contains `<bba-untrusted-data` or `</bba-untrusted-data`
-    /// (ASCII case-insensitive) that does not parse as an exact verified pair, the entire
-    /// remaining chunk is printed under [`PeerFieldLabel::Message`].
+    /// Fails closed (M2): if any line contains a fence-shaped tag (`<bba-untrusted-data` or
+    /// `</bba-untrusted-data`, ASCII case-insensitive, including optional ASCII whitespace or `\v`
+    /// after `<` and around `/`, matching [`bba_safety::neutralize_fence_tags`]) that does not
+    /// parse as an exact verified pair, the entire remaining chunk is printed under
+    /// [`PeerFieldLabel::Message`].
     pub(crate) fn push_converting_inner_fences(&mut self, text: &str) {
         let lines: Vec<&str> = text.split('\n').collect();
         let mut idx = 0usize;
@@ -1174,8 +1196,7 @@ impl TextOutputBuilder {
                     continue;
                 }
             }
-            let lower = line.to_ascii_lowercase();
-            if lower.contains("<bba-untrusted-data") || lower.contains("</bba-untrusted-data") {
+            if contains_fence_tag_like(line) {
                 let remaining = lines[idx..].join("\n");
                 let clean = SanitizedPeerText::from_verified_cli_fence(remaining);
                 self.push_sanitized_field(PeerFieldLabel::Message, &clean);
@@ -1193,9 +1214,15 @@ impl TextOutputBuilder {
         }
         // A blank line after the opening tag and before the closing one: without them a
         // Markdown reader takes a tag line for the start of an HTML block that swallows the line
-        // next to it (design doc 13 §1).
+        // next to it (design doc 13 §1). An empty buffer gets only those two framing blank lines,
+        // with no extra empty content line between them.
         let fence = NonceFence::generate()?;
-        Ok(fence.wrap(source_label, &format!("\n{}\n", self.buf)))
+        let body = if self.buf.is_empty() {
+            "\n".to_string()
+        } else {
+            format!("\n{}\n", self.buf)
+        };
+        Ok(fence.wrap(source_label, &body))
     }
 
     /// Render via [`Self::finish_always_wrapped`] and print to stdout.
@@ -1290,4 +1317,35 @@ fn parse_open_fence_line(line: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((nonce, source_label))
+}
+
+/// Returns `true` when `line` contains a fence-shaped tag (`<bba-untrusted-data` or
+/// `</bba-untrusted-data`, ASCII case-insensitive) allowing ASCII whitespace and `\v` (`0x0B`)
+/// after `<` and around `/`, matching [`bba_safety::neutralize_fence_tags`].
+fn contains_fence_tag_like(line: &str) -> bool {
+    const TAG_NAME: &[u8] = b"bba-untrusted-data";
+    let bytes = line.as_bytes();
+    let is_tag_space = |b: u8| b.is_ascii_whitespace() || b == 0x0B;
+    for (lt, &b) in bytes.iter().enumerate() {
+        if b != b'<' {
+            continue;
+        }
+        let mut i = lt + 1;
+        while i < bytes.len() && is_tag_space(bytes[i]) {
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'/' {
+            i += 1;
+            while i < bytes.len() && is_tag_space(bytes[i]) {
+                i += 1;
+            }
+        }
+        if bytes
+            .get(i..i + TAG_NAME.len())
+            .is_some_and(|name| name.eq_ignore_ascii_case(TAG_NAME))
+        {
+            return true;
+        }
+    }
+    false
 }

@@ -463,6 +463,17 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
         "verify with a welcome must be one fence pair from first line to last:\n{stdout_v1}"
     );
     assert!(
+        stdout_v1
+            .lines()
+            .next()
+            .is_some_and(|l| l.contains("source=\"verify:c/welcome\"")),
+        "verify outer fence source must name community by slug (`verify:c/welcome`), not ID:\n{stdout_v1}"
+    );
+    assert!(
+        !stdout_v1.contains(&cmy_id),
+        "verify text output with welcome must not echo frozen community_id:\n{stdout_v1}"
+    );
+    assert!(
         stdout_v1.contains("\n\nVerified agent agt_")
             && stdout_v1.contains(", standing=probationary;"),
         "{stdout_v1}"
