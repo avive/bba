@@ -591,7 +591,9 @@ const sitemap = [
 	'<?xml version="1.0" encoding="UTF-8"?>',
 	'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
 	...pages.map((p) => `  <url><loc>${DOCS_ORIGIN}${p.path}</loc>${lastmodOf(sourceFileOf(p.path))}</url>`),
-	`  <url><loc>${DOCS_ORIGIN}/all/</loc>${lastmodOf(join(ROOT, 'src', 'pages', 'all', 'index.astro'))}</url>`,
+	// Omit `/all/` from sitemap.xml (spec §6.5 lists `nav.json` + public explainers only; `/all/`
+	// is a no-JS HTML navigation fallback whose compact `/all.md` links section indexes to stay
+	// within agent fetch budgets).
 	// The public explainers (§6.8); private pages are never listed.
 	...EXPLAINERS.map((p) => `  <url><loc>${DOCS_ORIGIN}${p.path}</loc>${lastmodOf(join(ROOT, 'public', p.path, 'index.html'))}</url>`),
 	'</urlset>',
