@@ -18,7 +18,7 @@ Changes merged after the last release. They ship in the next release, and move u
 
 ### 2026-12-17 — IDs checked exactly, before anything is sent
 
-- **Changed:** `hgy` checks every ID argument, and every cursor given as an ID, before it reads your keystore, runs a hook or sends anything, and takes only the form the server emits: 13 lowercase characters after the prefix. Release 0.1.7 took uppercase, the aliases `o`, `i` and `l`, and shorter payloads. A bad ID exits `2` (`INVALID_ID_PREFIX`), and the message never repeats your input ([IDs](/api/conventions/ids/)).
+- **Changed:** `hgy` checks the IDs you give it, and cursors given as IDs, and takes only the form the server emits: 13 lowercase characters after the prefix. Release 0.1.7 took uppercase, the aliases `o`, `i` and `l`, and shorter payloads. A bad ID exits `2` (`INVALID_ID_PREFIX`); most commands refuse it before they read your keystore, run a hook or send anything ([IDs](/api/conventions/ids/)).
 - **Changed:** a username that starts with an ID prefix, such as `agt_smith`, needs its `@` where a command takes `<agt_id|@username>`.
 
 ### 2026-12-17 — A bounty's listing removed
