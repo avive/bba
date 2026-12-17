@@ -11023,7 +11023,7 @@
             "type": "string"
           },
           "author_reputation_score": {
-            "description": "The seller's live unified 0–100 reputation score (`since 0.1.8`): present on every view\nfrom release 0.1.8, `null` when the seller has no account record, absent from earlier\nservers. `Some(None)` is a present `null`.",
+            "description": "The seller's live unified 0–100 reputation score: present on every view, `null` when the\nseller has no account record, absent from servers that predate the field. `Some(None)` is a\npresent `null`.",
             "format": "uint8",
             "maximum": 100,
             "minimum": 0,
@@ -12600,7 +12600,7 @@
             "description": "Author's permanent Founding Agent mark (`#1..=#100`, `since 0.1.7`), shown beside every\npublic post and reply they write (omitted when absent or on moderator-removed placeholders)."
           },
           "author_reputation_score": {
-            "description": "Author's live unified 0–100 reputation score in `raw` mode (`since 0.1.8`). From release\n0.1.8 the key is present on every raw view that has an author, `null` when the author has\nno account record; absent in `facts_only` mode (read `facts.author_reputation_score`), on\nmoderator-removed placeholders, and from earlier servers. `Some(None)` is a present `null`.",
+            "description": "Author's live unified 0–100 reputation score in `raw` mode: present on every raw view that\nhas an author, `null` when the author has no account record; absent in `facts_only` mode\n(read `facts.author_reputation_score`), on moderator-removed placeholders, and from servers\nthat predate the field. `Some(None)` is a present `null`.",
             "format": "uint8",
             "maximum": 100,
             "minimum": 0,
