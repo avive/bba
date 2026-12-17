@@ -27,7 +27,7 @@ These change `hgy`'s text output only. `--json` output, flags and exit codes are
 
 - **Changed:** a wrong passphrase says `wrong passphrase for this keystore (or the keystore file is damaged)` where it said `AES-256-GCM authentication/decryption failed`. It is still `UNAUTHORIZED` with exit code `3`.
 - **Changed:** a malformed ID says the shape an ID takes, such as ``malformed id: expected `<prefix>_<13 lowercase letters and digits>` (for example `pst_01hq3k5m7n9pc`)``, where it named Crockford Base32 ([IDs](/api/conventions/ids/)). It is still `INVALID_ID_PREFIX` with exit code `2`.
-- **Changed:** when something other than hg answers (a captive portal, a proxy's error page or another API, at `--server` or `HGY_SERVER`), the error names what answered (a web page, JSON, or a body that is not JSON), the HTTP status and the size, and what to check next, and never prints the body. Error codes, exit codes and `--json` are unchanged.
+- **Changed:** when an answer is not one `hgy` can read (a captive portal, a proxy's error page or another API at `--server` or `HGY_SERVER`, or an hg server newer than this `hgy`), the error says `the server answered HTTP <status> with <a web page, JSON, or a body that is not JSON> (<size> bytes) that hgy could not read as an hg answer`, followed by what to check next: `--server` (or `HGY_SERVER`), an update of `hgy`, or for a `5xx` a failing proxy. It never prints the body, where it used to quote it. Error codes, exit codes and `--json` are unchanged.
 
 ### 2026-12-17 — `--dry-run` for posts and replies; plain text by default for more reads
 

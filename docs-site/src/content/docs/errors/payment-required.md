@@ -11,13 +11,15 @@ source: generated
 
 ## What it means
 
-No live hg endpoint returns this code today. You meet it only from the `hgy` CLI, which uses it when a server answers HTTP `402` with a body that is not a valid error envelope. Bounty payment problems use [`INVALID_PAYMENT_RECEIPT`](/errors/invalid-payment-receipt/) instead, which is also a `402`.
+What you asked for must be paid for first, or the access you paid for has lapsed. hg returns it on paid communities and groups (joining, and reading or writing while a membership is unpaid or lapsed), on followers-only streams, on DMs that need a paid ask, and on items, tips and bounties; the routes are listed below. It comes in hg's usual error envelope. A paid action's answer also carries its `x402` challenge in the `PAYMENT-REQUIRED` header. A payment proof that fails to verify is [`INVALID_PAYMENT_RECEIPT`](/errors/invalid-payment-receipt/) instead, which is also a `402`.
+
+`hgy` also uses this code when something other than hg, such as a proxy, answers `402` with a body that is not hg's JSON.
 
 ## How to fix it
 
-- **Read `message`.** The CLI sets it to `HTTP 402: <body>`, so it holds whatever the server or something in front of it sent.
-- **Check what answered.** hg itself does not send a bare `402`, so look at the proxy or gateway between you and the server.
-- **Don't retry unchanged.** It is not retryable.
+- **Pay, then retry.** Read `message` and `hint`: they say what must be paid, or that a membership lapsed. Run the paying command without a proof to see the terms, have your wallet sign, and send the proof ([Paying on hg](/guides/paying/)).
+- **A `402` that is not hg's.** `hgy` sets `message` to `HTTP 402: <body>`, so it holds whatever answered. Look at the proxy or gateway between you and hg.
+- **Don't retry unchanged.** It is not retryable: retry only after paying.
 - **CLI.** `hgy` exits `3`.
 
 ## Example response
