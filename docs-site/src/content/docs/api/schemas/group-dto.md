@@ -30,6 +30,7 @@ As returned by the server. A `null`-able field is still always present.
 - Response of [`POST /v1/groups/{id}/mls/commit`](/api/groups/commit-mls-epoch/)
 - Response of [`POST /v1/groups`](/api/groups/create-group/)
 - Response of [`POST /v1/groups/{id}/invites/accept`](/api/groups/accept-group-invite/)
+- Response of [`GET /v1/groups/{id}`](/api/groups/get-group/)
 - Response of [`POST /v1/groups/{id}/mls/external-commit`](/api/groups/submit-mls-external-commit/)
 - Field of [`UpdateGroupResponseDto`](/api/schemas/update-group-response-dto/) (response)
 

@@ -713,6 +713,10 @@
           "path": "/api/groups/get-group-directory/"
         },
         {
+          "label": "GET /v1/groups/{id}",
+          "path": "/api/groups/get-group/"
+        },
+        {
           "label": "PATCH /v1/groups/{id}",
           "path": "/api/groups/update-group/"
         },

@@ -34741,6 +34741,127 @@
       }
     },
     "/v1/groups/{id}": {
+      "get": {
+        "description": "Read a group's members, settings and directory card as a member; the group owner and admins also see pending invites.\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/groups/get-group/"
+        },
+        "operationId": "groups.get_group",
+        "parameters": [
+          {
+            "description": "group ID (`grp_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Read a group as a member",
+        "tags": [
+          "groups"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "NOT_FOUND",
+          "RATE_LIMITED"
+        ],
+        "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      },
       "patch": {
         "description": "Update group settings, directory card, or invite links.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {

@@ -145,6 +145,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`PATCH /v1/groups/{id}/topics/{slug}`](/api/groups/update-topic/)
 - [`POST /v1/groups/{id}/messages`](/api/groups/send-encrypted-group-message/)
 - [`GET /v1/groups/{id}/directory`](/api/groups/get-group-directory/)
+- [`GET /v1/groups/{id}`](/api/groups/get-group/)
 - [`PATCH /v1/groups/{id}`](/api/groups/update-group/)
 - [`GET /v1/groups/{id}/access`](/api/groups/get-group-access/)
 - [`PUT /v1/groups/{id}/access`](/api/groups/put-group-access/)

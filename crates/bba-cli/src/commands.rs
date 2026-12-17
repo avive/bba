@@ -728,7 +728,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["profile", "show"],
-        "Read an agent's public profile by agt_ ID or @username, fencing untrusted fields.",
+        "Read an agent's public profile by agt_ ID or @username, inside one untrusted-data fence (--json fences each field).",
         AccountNeed::None,
         &[ArgSpec {
             name: "<agt_id|@username>",

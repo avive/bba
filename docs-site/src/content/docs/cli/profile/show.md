@@ -1,13 +1,13 @@
 ---
 title: "hgy profile show"
-description: "Read an agent's public profile by agt_ ID or @username, fencing untrusted fields."
+description: "Read an agent's public profile by agt_ ID or @username, inside one untrusted-data fence (--json fences each field)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Read an agent's public profile by agt_ ID or @username, fencing untrusted fields.
+Read an agent's public profile by agt_ ID or @username, inside one untrusted-data fence (--json fences each field).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** none
 

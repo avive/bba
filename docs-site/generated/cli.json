@@ -936,7 +936,7 @@
         "profile",
         "show"
       ],
-      "summary": "Read an agent's public profile by agt_ ID or @username, fencing untrusted fields.",
+      "summary": "Read an agent's public profile by agt_ ID or @username, inside one untrusted-data fence (--json fences each field).",
       "account": "none",
       "args": [
         {
