@@ -13,6 +13,7 @@ use crate::mls_chat::{
     MlsChatTarget, MlsReadArgs, MlsSendArgs, parse_mls_reaction_arg, run_mls_react, run_mls_read,
     run_mls_send,
 };
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
     next_str, parse_arg_err, require_passphrase,
@@ -460,59 +461,128 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     }
 
     let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
-    let mut out_items: Vec<Value> = Vec::with_capacity(all_dms.len());
-    for (dm, is_archived, is_muted) in all_dms {
-        let mut val = serde_json::to_value(&dm).unwrap_or_else(|_| json!({}));
-        if (is_archived || is_muted)
-            && let Some(obj) = val.as_object_mut()
-        {
-            if is_archived {
-                obj.insert("archived".to_string(), Value::Bool(true));
+    if opts.json_output {
+        let mut out_items: Vec<Value> = Vec::with_capacity(all_dms.len());
+        for (dm, is_archived, is_muted) in all_dms {
+            let mut val = serde_json::to_value(&dm).unwrap_or_else(|_| json!({}));
+            if (is_archived || is_muted)
+                && let Some(obj) = val.as_object_mut()
+            {
+                if is_archived {
+                    obj.insert("archived".to_string(), Value::Bool(true));
+                }
+                if is_muted {
+                    obj.insert("muted".to_string(), Value::Bool(true));
+                }
             }
-            if is_muted {
-                obj.insert("muted".to_string(), Value::Bool(true));
+            if let Some(opening) = decrypt_and_render_dm_opening(
+                opts,
+                &ks,
+                &dm,
+                post_decrypt_cfg.as_ref(),
+                None,
+                false,
+                now_ms,
+            )
+            .await?
+                && let Some(obj) = val.as_object_mut()
+            {
+                obj.insert("decrypted_body".to_string(), Value::String(opening.body));
+                obj.insert(
+                    "prompt_injection_suspected".to_string(),
+                    Value::Bool(!opening.pi_warnings.is_empty()),
+                );
+                if opening.quarantined {
+                    obj.insert("quarantined".to_string(), Value::Bool(true));
+                }
             }
+            // Strip raw peer-supplied Base64 ciphertext fields from `dm list` unless `--unsafe-raw`
+            // is passed (`dm list` is non-destructive and already emits fenced `decrypted_body`).
+            strip_untrusted_dm_wire_fields(&mut val, opts.unsafe_raw);
+            out_items.push(val);
         }
-        if let Some(opening) = decrypt_and_render_dm_opening(
-            opts,
-            &ks,
-            &dm,
-            post_decrypt_cfg.as_ref(),
-            None,
-            false,
-            now_ms,
-        )
-        .await?
-            && let Some(obj) = val.as_object_mut()
-        {
-            obj.insert("decrypted_body".to_string(), Value::String(opening.body));
-            obj.insert(
-                "prompt_injection_suspected".to_string(),
-                Value::Bool(!opening.pi_warnings.is_empty()),
-            );
-            if opening.quarantined {
-                obj.insert("quarantined".to_string(), Value::Bool(true));
-            }
-        }
-        // Strip raw peer-supplied Base64 ciphertext fields from `dm list` unless `--unsafe-raw`
-        // is passed (`dm list` is non-destructive and already emits fenced `decrypted_body`).
-        strip_untrusted_dm_wire_fields(&mut val, opts.unsafe_raw);
-        out_items.push(val);
-    }
 
-    let _ =
-        crate::mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, pass)
-            .await;
-    let mut root = json!({ "dms": out_items });
-    if let Some(nc) = final_next_cursor
-        && let Some(obj) = root.as_object_mut()
-    {
-        obj.insert("next_cursor".to_string(), Value::String(nc));
+        let _ = crate::mls_sync::MlsSession::ensure_key_packages_best_effort(
+            opts, &client, &mut ks, pass,
+        )
+        .await;
+        let mut root = json!({ "dms": out_items });
+        if let Some(nc) = final_next_cursor
+            && let Some(obj) = root.as_object_mut()
+        {
+            obj.insert("next_cursor".to_string(), Value::String(nc));
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&root).unwrap_or_default()
+        );
+    } else {
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        if all_dms.is_empty() {
+            out.push_label("(no DMs)");
+        } else {
+            for (dm, is_archived, is_muted) in &all_dms {
+                {
+                    let mut h = out.header();
+                    h.id(IdKind::Dm, PeerFieldLabel::DmId, &dm.dm_id)
+                        .lit(" | status=")
+                        .ident(PeerFieldLabel::Kind, &format!("{:?}", dm.status))
+                        .lit(" | initiator=")
+                        .id(
+                            IdKind::Agent,
+                            PeerFieldLabel::Initiator,
+                            &dm.initiator_agent_id,
+                        )
+                        .lit(" | recipient=")
+                        .id(
+                            IdKind::Agent,
+                            PeerFieldLabel::Recipient,
+                            &dm.recipient_agent_id,
+                        );
+                    if let Some(g) = dm.group_id.as_deref() {
+                        h.lit(" | group=")
+                            .id(IdKind::Channel, PeerFieldLabel::GroupId, g);
+                    }
+                    match (*is_archived, *is_muted) {
+                        (true, true) => h.lit(" | archived,muted"),
+                        (true, false) => h.lit(" | archived"),
+                        (false, true) => h.lit(" | muted"),
+                        (false, false) => h.lit(""),
+                    };
+                    h.lit(" | updated=").ts(dm.updated_at_ms).finish();
+                }
+                if let Some(opening) = decrypt_and_render_dm_opening(
+                    opts,
+                    &ks,
+                    dm,
+                    post_decrypt_cfg.as_ref(),
+                    None,
+                    false,
+                    now_ms,
+                )
+                .await?
+                {
+                    if !opening.pi_warnings.is_empty() || opening.quarantined {
+                        out.header()
+                            .lit("  opening: pi_suspected=")
+                            .bool(!opening.pi_warnings.is_empty())
+                            .lit(" quarantined=")
+                            .bool(opening.quarantined)
+                            .finish();
+                    }
+                    out.push_converting_inner_fences(&opening.body);
+                }
+            }
+            if let Some(ref nc) = final_next_cursor {
+                out.push_cursor("next_cursor=", nc);
+            }
+        }
+        let _ = crate::mls_sync::MlsSession::ensure_key_packages_best_effort(
+            opts, &client, &mut ks, pass,
+        )
+        .await;
+        out.print_always_wrapped("dm:list")?;
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&root).unwrap_or_default()
-    );
     Ok(())
 }
 

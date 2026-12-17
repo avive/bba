@@ -23,6 +23,7 @@ use crate::cmd_social::{
     resolve_target_agent_id, screen_outbound_arg, validate_agent_target_syntax,
 };
 use crate::keystore::{LocalKeystoreState, OptionalSessionState, load_keystore};
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     keystore_err, next_str, parse_arg_err, parse_read_mode, require_passphrase,
@@ -443,27 +444,36 @@ async fn cmd_list_create(
 }
 
 fn push_named_list_plain(
-    out: &mut crate::text_fence::TextOutputBuilder,
+    out: &mut TextOutputBuilder,
     view: &NamedListViewDto,
     ks: Option<&LocalKeystoreState>,
     facts_only: bool,
     show_members: bool,
-    unsafe_raw: bool,
 ) {
     let vis = match view.visibility {
         ListVisibility::Public => "public",
         ListVisibility::Private => "private",
     };
-    out.push_label(format!(
-        "{} | owner={} | visibility={vis} | v{} | members={} | updated={}",
-        view.list_id,
-        view.owner_agent_id,
-        view.version,
-        view.member_count,
-        crate::http_date::format_iso8601_utc_ms_or_never(view.updated_at_ms)
-    ));
+    out.header()
+        .id(IdKind::List, PeerFieldLabel::ListId, &view.list_id)
+        .lit(" | owner=")
+        .id(IdKind::Agent, PeerFieldLabel::Owner, &view.owner_agent_id)
+        .lit(" | visibility=")
+        .lit(vis)
+        .lit(" | v")
+        .u64(view.version)
+        .lit(" | members=")
+        .usize(view.member_count)
+        .lit(" | updated=")
+        .ts_or_never(view.updated_at_ms)
+        .finish();
     if show_members && !view.member_agent_ids.is_empty() {
-        out.push_label(format!("  members: {}", view.member_agent_ids.join(", ")));
+        out.push_id_list(
+            "  members: ",
+            IdKind::Agent,
+            PeerFieldLabel::AgentId,
+            &view.member_agent_ids,
+        );
     }
     if facts_only {
         return;
@@ -487,12 +497,12 @@ fn push_named_list_plain(
     if let Some(t) = title.as_deref()
         && !t.is_empty()
     {
-        out.push_peer_text(Some("Title:"), t, unsafe_raw);
+        out.push_field(PeerFieldLabel::Title, t);
     }
     if let Some(d) = description.as_deref()
         && !d.is_empty()
     {
-        out.push_peer_text(Some("Description:"), d, unsafe_raw);
+        out.push_field(PeerFieldLabel::Description, d);
     }
 }
 
@@ -533,15 +543,15 @@ async fn cmd_list_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         }
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if resp.items.is_empty() {
             out.push_label("No lists found.");
         } else {
             for item in &resp.items {
-                push_named_list_plain(&mut out, item, Some(&ks), false, false, opts.unsafe_raw);
+                push_named_list_plain(&mut out, item, Some(&ks), false, false);
             }
         }
-        out.print_always_wrapped("social:list:ls", opts.unsafe_raw)?;
+        out.print_always_wrapped("social:list:ls")?;
     }
     Ok(())
 }
@@ -598,12 +608,9 @@ async fn cmd_list_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 serde_json::to_string_pretty(&resp).unwrap_or_default()
             );
         } else {
-            let mut out = crate::text_fence::TextOutputBuilder::new();
-            push_named_list_plain(&mut out, &resp, ks.as_ref(), true, true, opts.unsafe_raw);
-            out.print_always_wrapped(
-                &format!("social:list:show:{}", resp.list_id),
-                opts.unsafe_raw,
-            )?;
+            let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+            push_named_list_plain(&mut out, &resp, ks.as_ref(), true, true);
+            out.print_always_wrapped(&format!("social:list:show:{}", resp.list_id))?;
         }
         return Ok(());
     }
@@ -625,12 +632,9 @@ async fn cmd_list_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         }
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
-        push_named_list_plain(&mut out, &resp, ks.as_ref(), false, true, opts.unsafe_raw);
-        out.print_always_wrapped(
-            &format!("social:list:show:{}", resp.list_id),
-            opts.unsafe_raw,
-        )?;
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        push_named_list_plain(&mut out, &resp, ks.as_ref(), false, true);
+        out.print_always_wrapped(&format!("social:list:show:{}", resp.list_id))?;
     }
     Ok(())
 }

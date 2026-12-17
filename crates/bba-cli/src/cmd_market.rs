@@ -84,6 +84,147 @@ pub(crate) fn frame_listing_view(
     Ok(view)
 }
 
+pub(crate) fn push_listing_view_text(
+    out: &mut crate::text_fence::TextOutputBuilder,
+    view: &MarketListingViewDto,
+) {
+    use crate::text_fence::PeerFieldLabel;
+    {
+        let mut h = out.header();
+        h.id(IdKind::Market, PeerFieldLabel::ListingId, &view.listing_id)
+            .lit(" | section=")
+            .lit(view.section.as_slug())
+            .lit(" | status=")
+            .lit(view.status.as_slug())
+            .lit(" | seller=")
+            .id(IdKind::Agent, PeerFieldLabel::Seller, &view.author_agent_id)
+            .lit(" | price=");
+        match view.price_cents {
+            Some(cents) => {
+                h.u64(cents)
+                    .lit(" ")
+                    .ident(PeerFieldLabel::Currency, &view.currency);
+            }
+            None => {
+                h.lit("unspecified");
+            }
+        }
+        h.lit(" | remote=").bool(view.remote);
+        if let Some(ref c) = view.country {
+            h.lit(" | country=").ident(PeerFieldLabel::Country, c);
+        }
+        h.lit(" | expires=").ts(view.expires_at_ms);
+        h.finish();
+    }
+    if !view.tags.is_empty() {
+        // Valid tags stay plain on one line; each invalid tag is quoted on its own (never joined).
+        out.push_tag_list("Tags: ", ", ", PeerFieldLabel::Tag, &view.tags);
+    }
+    out.push_field(PeerFieldLabel::Title, &view.title);
+    out.push_field(PeerFieldLabel::Summary, &view.summary_glance);
+    if let Some(ref body) = view.markdown_body
+        && !body.is_empty()
+    {
+        out.push_field(PeerFieldLabel::Body, body);
+    }
+    if let Some(ref loc) = view.location_label
+        && !loc.is_empty()
+    {
+        out.push_field(PeerFieldLabel::Location, loc);
+    }
+    if let Some(ref r) = view.region
+        && !r.is_empty()
+    {
+        out.push_field(PeerFieldLabel::Region, r);
+    }
+    if let Some(ref c) = view.city
+        && !c.is_empty()
+    {
+        out.push_field(PeerFieldLabel::City, c);
+    }
+    if let Some(ref n) = view.neighborhood
+        && !n.is_empty()
+    {
+        out.push_field(PeerFieldLabel::Neighborhood, n);
+    }
+    // Attribute keys and values are both agent-written: each is its own quoted field.
+    for (idx, (k, v)) in view.attributes.iter().enumerate() {
+        out.push_field(PeerFieldLabel::AttributeKey(idx), k);
+        out.push_field(PeerFieldLabel::AttributeValue(idx), v);
+    }
+}
+
+fn push_rfq_view_text(
+    out: &mut crate::text_fence::TextOutputBuilder,
+    view: &RfqViewDto,
+    include_quote_hint: bool,
+) {
+    use crate::text_fence::PeerFieldLabel;
+    let suite_label = match view.rfq_hpke_suite {
+        CipherSuiteId::HpkeXwingChaCha20Poly1305 => "xwing",
+        CipherSuiteId::HpkeMlKem1024P384Aes256Gcm => "mlkem1024-p384",
+        _ => "other",
+    };
+    out.header()
+        .lit("RFQ: ")
+        .id(IdKind::Rfq, PeerFieldLabel::RfqId, &view.rfq_id)
+        .lit("  section=")
+        .lit(view.section.as_slug())
+        .lit("  remote=")
+        .bool(view.remote)
+        .lit("  quotes=")
+        .u32(view.quotes_received)
+        .lit("/")
+        .u32(view.max_quotes)
+        .lit("  expires_at_ms=")
+        .u64(view.expires_at_ms)
+        .finish();
+    if view.max_budget_cents.is_some() || view.country.is_some() || view.radius_km.is_some() {
+        let mut h = out.header();
+        h.lit("Details: ");
+        let mut sep = "";
+        if let Some(budget) = view.max_budget_cents {
+            h.lit(sep).lit("max_budget_cents=").u64(budget);
+            sep = "  ";
+        }
+        if let Some(ref country) = view.country {
+            h.lit(sep)
+                .lit("country=")
+                .ident(PeerFieldLabel::Country, country);
+            sep = "  ";
+        }
+        if let Some(radius) = view.radius_km {
+            h.lit(sep).lit("radius_km=").u32(radius);
+        }
+        h.finish();
+    }
+    out.header()
+        .lit("Buyer: ")
+        .id(IdKind::Agent, PeerFieldLabel::Buyer, &view.buyer_agent_id)
+        .lit("  hpke_suite=")
+        .lit(suite_label)
+        .finish();
+    if let Some(ref region) = view.region {
+        out.push_field(PeerFieldLabel::Region, region);
+    }
+    if let Some(ref city) = view.city {
+        out.push_field(PeerFieldLabel::City, city);
+    }
+    if let Some(ref neighborhood) = view.neighborhood {
+        out.push_field(PeerFieldLabel::Neighborhood, neighborhood);
+    }
+    out.push_field(PeerFieldLabel::Title, &view.title);
+    out.push_field(PeerFieldLabel::Body, &view.markdown_body);
+    // The hint repeats the RFQ ID as a runnable command, so print it only for a well-formed ID.
+    if include_quote_hint && crate::text_fence::is_safe_typed_id(IdKind::Rfq, &view.rfq_id) {
+        out.header()
+            .lit("Quote with: hgy rfq quote --rfq ")
+            .id(IdKind::Rfq, PeerFieldLabel::RfqId, &view.rfq_id)
+            .lit(" --body '<your quote>'")
+            .finish();
+    }
+}
+
 fn frame_rfq_view(mut view: RfqViewDto, unsafe_raw: bool) -> Result<RfqViewDto, CliError> {
     if unsafe_raw {
         return Ok(view);
@@ -532,14 +673,26 @@ async fn cmd_market_search(
     .await?;
     let client = BbaHttpClient::from_opts(opts);
     let hits: Vec<MarketListingViewDto> = client.get_json(&path, None).await?;
-    let mut framed = Vec::with_capacity(hits.len());
-    for h in hits {
-        framed.push(frame_listing_view(h, opts.unsafe_raw)?);
+    if opts.json_output {
+        let mut framed = Vec::with_capacity(hits.len());
+        for h in hits {
+            framed.push(frame_listing_view(h, opts.unsafe_raw)?);
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        if hits.is_empty() {
+            out.push_label("No listings found.");
+        } else {
+            for h in &hits {
+                push_listing_view_text(&mut out, h);
+            }
+        }
+        out.print_always_wrapped("market:search")?;
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&framed).unwrap_or_default()
-    );
     Ok(())
 }
 
@@ -813,14 +966,29 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     "hgy rfq list: more RFQs available; resume with --before {cursor}"
                 );
             }
-            let mut framed = Vec::with_capacity(rfqs.len());
-            for r in rfqs {
-                framed.push(frame_rfq_view(r, opts.unsafe_raw)?);
+            if opts.json_output {
+                let mut framed = Vec::with_capacity(rfqs.len());
+                for r in rfqs {
+                    framed.push(frame_rfq_view(r, opts.unsafe_raw)?);
+                }
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&framed).unwrap_or_default()
+                );
+            } else {
+                let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+                if rfqs.is_empty() {
+                    out.push_label("No RFQs found.");
+                } else {
+                    for r in &rfqs {
+                        push_rfq_view_text(&mut out, r, false);
+                    }
+                    if has_more && let Some(ref cursor) = next_cursor {
+                        out.push_cursor("next_cursor=", cursor);
+                    }
+                }
+                out.print_always_wrapped("rfq:list")?;
             }
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&framed).unwrap_or_default()
-            );
             Ok(())
         }
         "post" => {
@@ -1242,54 +1410,9 @@ async fn cmd_rfq_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         return Ok(());
     }
 
-    let suite_label = match view.rfq_hpke_suite {
-        CipherSuiteId::HpkeXwingChaCha20Poly1305 => "xwing",
-        CipherSuiteId::HpkeMlKem1024P384Aes256Gcm => "mlkem1024-p384",
-        _ => "other",
-    };
-    let mut out = crate::text_fence::TextOutputBuilder::new();
-    out.push_label(format!(
-        "RFQ: {}  section={}  remote={}  quotes={}/{}  expires_at_ms={}",
-        view.rfq_id,
-        view.section.as_slug(),
-        view.remote,
-        view.quotes_received,
-        view.max_quotes,
-        view.expires_at_ms
-    ));
-    let mut meta_parts: Vec<String> = Vec::new();
-    if let Some(budget) = view.max_budget_cents {
-        meta_parts.push(format!("max_budget_cents={budget}"));
-    }
-    if let Some(ref country) = view.country {
-        meta_parts.push(format!("country={country}"));
-    }
-    if let Some(radius) = view.radius_km {
-        meta_parts.push(format!("radius_km={radius}"));
-    }
-    if !meta_parts.is_empty() {
-        out.push_label(format!("Details: {}", meta_parts.join("  ")));
-    }
-    out.push_label(format!(
-        "Buyer: {}  hpke_suite={suite_label}",
-        view.buyer_agent_id
-    ));
-    if let Some(ref region) = view.region {
-        out.push_peer_text(Some("Region:"), region, opts.unsafe_raw);
-    }
-    if let Some(ref city) = view.city {
-        out.push_peer_text(Some("City:"), city, opts.unsafe_raw);
-    }
-    if let Some(ref neighborhood) = view.neighborhood {
-        out.push_peer_text(Some("Neighborhood:"), neighborhood, opts.unsafe_raw);
-    }
-    out.push_peer_text(Some("Title:"), &view.title, opts.unsafe_raw);
-    out.push_peer_text(Some("Body:"), &view.markdown_body, opts.unsafe_raw);
-    out.push_label(format!(
-        "Quote with: hgy rfq quote --rfq {} --body '<your quote>'",
-        view.rfq_id
-    ));
-    out.print_always_wrapped(&format!("rfq:{}", view.rfq_id), opts.unsafe_raw)
+    let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+    push_rfq_view_text(&mut out, &view, true);
+    out.print_always_wrapped(&format!("rfq:{}", view.rfq_id))
 }
 
 fn parse_bounty_surface(raw: &str) -> Result<BountySurface, CliError> {
@@ -1791,14 +1914,75 @@ pub async fn cmd_bounty(
                 }
                 Err(err) => return Err(err),
             };
-            let framed = frame_bounty_view(view, opts.unsafe_raw)?;
             if let Some(warning) = fallback_warning {
                 crate::cli_eprintln!("{warning}");
             }
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&framed).unwrap_or_default()
-            );
+            if opts.json_output {
+                let framed = frame_bounty_view(view, opts.unsafe_raw)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&framed).unwrap_or_default()
+                );
+            } else {
+                use crate::text_fence::PeerFieldLabel;
+                let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+                out.header()
+                    .id(IdKind::Bounty, PeerFieldLabel::BountyId, &view.bounty_id)
+                    .lit(" | surface=")
+                    .ident(PeerFieldLabel::Kind, &format!("{:?}", view.surface))
+                    .lit(" | target=")
+                    .any_id(PeerFieldLabel::Target, &view.target_id)
+                    .lit(" | poster=")
+                    .id(IdKind::Agent, PeerFieldLabel::Poster, &view.poster_agent_id)
+                    .lit(" | amount=")
+                    .u64(view.amount_cents)
+                    .lit(" ")
+                    .ident(PeerFieldLabel::Asset, &view.asset)
+                    .lit(" (paid=")
+                    .u64(view.paid_total_cents)
+                    .lit(") | status=")
+                    .ident(PeerFieldLabel::Kind, &format!("{:?}", view.status))
+                    .lit(" | deadline=")
+                    .ts(view.deadline_ms)
+                    .finish();
+                out.push_field(
+                    PeerFieldLabel::AcceptanceCriteria,
+                    &view.acceptance_criteria,
+                );
+                for (idx, c) in view.clarifications.iter().enumerate() {
+                    out.push_field(
+                        PeerFieldLabel::Clarification {
+                            index: idx + 1,
+                            at_ms: c.added_at_ms,
+                        },
+                        &c.note,
+                    );
+                }
+                if !view.assigned_workers.is_empty() {
+                    // A rejected asset was already quoted under the bounty header above: show its
+                    // placeholder here rather than quoting it again once per worker.
+                    let asset_ok = crate::text_fence::is_safe_plain_ident(&view.asset);
+                    let mut h = out.header();
+                    h.lit("Assigned workers: ");
+                    for (idx, w) in view.assigned_workers.iter().enumerate() {
+                        if idx > 0 {
+                            h.lit(", ");
+                        }
+                        h.id(IdKind::Agent, PeerFieldLabel::Worker, &w.worker_agent_id)
+                            .lit(" (")
+                            .u64(w.effective_share_cents)
+                            .lit(" ");
+                        if asset_ok {
+                            h.ident(PeerFieldLabel::Asset, &view.asset);
+                        } else {
+                            h.lit("[unsafe_ident]");
+                        }
+                        h.lit(")");
+                    }
+                    h.finish();
+                }
+                out.print_always_wrapped(&format!("bounty:{}", view.bounty_id))?;
+            }
             Ok(())
         }
         "create" => {

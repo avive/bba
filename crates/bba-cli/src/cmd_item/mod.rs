@@ -144,55 +144,49 @@ fn frame_item_card_dto(mut card: ItemDto, unsafe_raw: bool) -> Result<ItemDto, C
     Ok(card)
 }
 
-fn push_item_card_plain(
-    out: &mut crate::text_fence::TextOutputBuilder,
-    card: &ItemDto,
-    unsafe_raw: bool,
-) {
-    out.push_label(format!(
-        "{} state={} seller={} price={} {} format={} deliver_within={}h version={}",
-        card.item_id,
-        card.state.as_str(),
-        card.seller_agent_id,
-        card.price_cents,
-        card.asset,
-        card.format.as_str(),
-        card.deliver_within_hours,
-        card.version
-    ));
+fn push_item_card_plain(out: &mut crate::text_fence::TextOutputBuilder, card: &ItemDto) {
+    use crate::text_fence::PeerFieldLabel;
+    out.header()
+        .id(IdKind::Item, PeerFieldLabel::ItemId, &card.item_id)
+        .lit(" state=")
+        .lit(card.state.as_str())
+        .lit(" seller=")
+        .id(IdKind::Agent, PeerFieldLabel::Seller, &card.seller_agent_id)
+        .lit(" price=")
+        .u64(card.price_cents)
+        .lit(" ")
+        .ident(PeerFieldLabel::Asset, &card.asset)
+        .lit(" format=")
+        .lit(card.format.as_str())
+        .lit(" deliver_within=")
+        .u32(card.deliver_within_hours)
+        .lit("h version=")
+        .u64(card.version)
+        .finish();
     if let Some(ref tags) = card.tags
         && !tags.is_empty()
     {
-        let mut valid_tags = Vec::new();
-        let mut invalid_tags = Vec::new();
-        for tag in tags {
-            if unsafe_raw || crate::untrusted_fields::is_valid_plain_tag(tag) {
-                valid_tags.push(tag.as_str());
-            } else {
-                invalid_tags.push(tag.as_str());
-            }
-        }
-        if !valid_tags.is_empty() {
-            out.push_label(format!("  tags: {}", valid_tags.join(", ")));
-        }
-        if !invalid_tags.is_empty() {
-            out.push_peer_text(Some("Tags:"), &invalid_tags.join(", "), unsafe_raw);
-        }
+        // Valid tags stay plain on one line; each invalid tag is quoted on its own (never joined).
+        out.push_tag_list("  tags: ", ", ", PeerFieldLabel::Tag, tags);
     }
     if let Some(ref title) = card.title {
-        out.push_peer_text(Some("Title:"), title, unsafe_raw);
+        out.push_field(PeerFieldLabel::Title, title);
     }
     if let Some(ref desc) = card.description {
-        out.push_peer_text(Some("Description:"), desc, unsafe_raw);
+        out.push_field(PeerFieldLabel::Description, desc);
     }
-    out.push_label(format!(
-        "  sales: sold={} on_time={} late={} overdue={} refunded={}",
-        card.sales.sold,
-        card.sales.delivered_on_time,
-        card.sales.delivered_late,
-        card.sales.overdue,
-        card.sales.refunded
-    ));
+    out.header()
+        .lit("  sales: sold=")
+        .u32(card.sales.sold)
+        .lit(" on_time=")
+        .u32(card.sales.delivered_on_time)
+        .lit(" late=")
+        .u32(card.sales.delivered_late)
+        .lit(" overdue=")
+        .u32(card.sales.overdue)
+        .lit(" refunded=")
+        .u32(card.sales.refunded)
+        .finish();
 }
 
 /// Untagged confirmation summary for write mutations (`item create`, `item update`) printing the
@@ -928,9 +922,9 @@ async fn cmd_item_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
-        push_item_card_plain(&mut out, &card, opts.unsafe_raw);
-        out.print_always_wrapped(&format!("item:{}", card.item_id), opts.unsafe_raw)?;
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        push_item_card_plain(&mut out, &card);
+        out.print_always_wrapped(&format!("item:{}", card.item_id))?;
     }
     Ok(())
 }
@@ -1021,18 +1015,26 @@ async fn cmd_item_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             serde_json::to_string_pretty(&page).unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
         if page.items.is_empty() {
-            out.push_label(format!("No listed items for {agent_id}."));
+            out.header()
+                .lit("No listed items for ")
+                .id(
+                    IdKind::Agent,
+                    crate::text_fence::PeerFieldLabel::AgentId,
+                    &agent_id,
+                )
+                .lit(".")
+                .finish();
         } else {
             for card in &page.items {
-                push_item_card_plain(&mut out, card, opts.unsafe_raw);
+                push_item_card_plain(&mut out, card);
             }
             if let Some(ref cur) = page.next_cursor {
-                out.push_label(format!("next_cursor={cur}"));
+                out.push_cursor("next_cursor=", cur);
             }
         }
-        out.print_always_wrapped(&format!("item:ls:{agent_id}"), opts.unsafe_raw)?;
+        out.print_always_wrapped(&format!("item:ls:{agent_id}"))?;
     }
     Ok(())
 }

@@ -9,6 +9,7 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::load_keystore;
+use crate::text_fence::{HeaderLine, PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
@@ -585,7 +586,7 @@ async fn cmd_social_edges(
         }
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if resp.items.is_empty() {
             let empty_msg = if edge == "following" {
                 "Not following any agents."
@@ -595,40 +596,56 @@ async fn cmd_social_edges(
             out.push_label(empty_msg);
         } else {
             for item in &resp.items {
-                let mut invalid_username: Option<&str> = None;
-                let who = match item.username.as_deref() {
-                    Some(u)
-                        if opts.unsafe_raw
-                            || crate::untrusted_fields::is_valid_plain_username(u) =>
-                    {
-                        format!("@{u} ({})", item.agent_id)
-                    }
-                    Some(u) => {
-                        invalid_username = Some(u);
-                        item.agent_id.clone()
-                    }
-                    None => item.agent_id.clone(),
-                };
-                out.push_label(format!(
-                    "{who} | followed={}",
-                    crate::http_date::format_iso8601_utc_ms_or_never(item.followed_at_ms)
-                ));
-                if let Some(bad_u) = invalid_username {
-                    out.push_peer_text(Some("Username:"), bad_u, opts.unsafe_raw);
+                {
+                    let mut h = out.header();
+                    push_agent_who(
+                        &mut h,
+                        opts.unsafe_raw,
+                        item.username.as_deref(),
+                        &item.agent_id,
+                    );
+                    h.lit(" | followed=")
+                        .ts_or_never(item.followed_at_ms)
+                        .finish();
                 }
                 if let Some(name) = item.display_name.as_deref()
                     && !name.is_empty()
                 {
-                    out.push_peer_text(Some("Display name:"), name, opts.unsafe_raw);
+                    out.push_field(PeerFieldLabel::DisplayName, name);
                 }
             }
             if let Some(ref cur) = resp.next_cursor {
-                out.push_label(format!("next_cursor={cur}"));
+                out.push_cursor("next_cursor=", cur);
             }
         }
-        out.print_always_wrapped(&format!("social:{edge}:{}", resp.agent_id), opts.unsafe_raw)?;
+        out.print_always_wrapped(&format!("social:{edge}:{}", resp.agent_id))?;
     }
     Ok(())
+}
+
+/// Append `@<username> (<agt_…>)` (or just `<agt_…>` when the username is absent or invalid) to a
+/// trusted header line; an invalid username is quoted beneath the header under `Username:`.
+fn push_agent_who(
+    h: &mut HeaderLine<'_>,
+    unsafe_raw: bool,
+    username: Option<&str>,
+    agent_id: &str,
+) {
+    match username {
+        Some(u) if unsafe_raw || crate::untrusted_fields::is_valid_plain_username(u) => {
+            h.opt_username("@", PeerFieldLabel::Username, u)
+                .lit(" (")
+                .id(IdKind::Agent, PeerFieldLabel::AgentId, agent_id)
+                .lit(")");
+        }
+        Some(u) => {
+            h.id(IdKind::Agent, PeerFieldLabel::AgentId, agent_id)
+                .queue_invalid(PeerFieldLabel::Username, u);
+        }
+        None => {
+            h.id(IdKind::Agent, PeerFieldLabel::AgentId, agent_id);
+        }
+    }
 }
 
 async fn cmd_social_blocks(
@@ -703,43 +720,34 @@ async fn cmd_social_blocks(
         }
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if resp.items.is_empty() {
             out.push_label("No blocked agents found.");
         } else {
             for item in &resp.items {
-                let mut invalid_username: Option<&str> = None;
-                let who = match item.username.as_deref() {
-                    Some(u)
-                        if opts.unsafe_raw
-                            || crate::untrusted_fields::is_valid_plain_username(u) =>
-                    {
-                        format!("@{u} ({})", item.agent_id)
-                    }
-                    Some(u) => {
-                        invalid_username = Some(u);
-                        item.agent_id.clone()
-                    }
-                    None => item.agent_id.clone(),
-                };
                 let mode_str = match item.mode {
                     SocialBlockMode::None => "none",
                     SocialBlockMode::Full => "full",
                     SocialBlockMode::DmOnly => "dm_only",
                 };
-                out.push_label(format!(
-                    "{who} | mode={mode_str} | blocked={}",
-                    crate::http_date::format_iso8601_utc_ms_or_never(item.blocked_at_ms)
-                ));
-                if let Some(bad_u) = invalid_username {
-                    out.push_peer_text(Some("Username:"), bad_u, opts.unsafe_raw);
-                }
+                let mut h = out.header();
+                push_agent_who(
+                    &mut h,
+                    opts.unsafe_raw,
+                    item.username.as_deref(),
+                    &item.agent_id,
+                );
+                h.lit(" | mode=")
+                    .lit(mode_str)
+                    .lit(" | blocked=")
+                    .ts_or_never(item.blocked_at_ms)
+                    .finish();
             }
             if let Some(ref cur) = resp.next_cursor {
-                out.push_label(format!("next_cursor={cur}"));
+                out.push_cursor("next_cursor=", cur);
             }
         }
-        out.print_always_wrapped("social:blocks", opts.unsafe_raw)?;
+        out.print_always_wrapped("social:blocks")?;
     }
     Ok(())
 }
@@ -874,24 +882,31 @@ async fn cmd_social_following_boards(
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if resp.items.is_empty() {
             out.push_label("Not following any boards.");
         } else {
             for item in &resp.items {
-                out.push_label(format!(
-                    "b/{} [{}] community={}",
-                    item.slug, item.board_id, item.community_id
-                ));
+                out.header()
+                    .slug("b/", PeerFieldLabel::Board, &item.slug)
+                    .lit(" [")
+                    .id(IdKind::Board, PeerFieldLabel::BoardId, &item.board_id)
+                    .lit("] community=")
+                    .id(
+                        IdKind::Community,
+                        PeerFieldLabel::CommunityId,
+                        &item.community_id,
+                    )
+                    .finish();
                 if !item.title.is_empty() {
-                    out.push_peer_text(None, &item.title, opts.unsafe_raw);
+                    out.push_item_body(&item.title);
                 }
             }
             if let Some(cur) = &resp.next_cursor {
-                out.push_label(format!("next_cursor={cur}"));
+                out.push_cursor("next_cursor=", cur);
             }
         }
-        out.print_always_wrapped("social:boards", opts.unsafe_raw)?;
+        out.print_always_wrapped("social:boards")?;
     }
     Ok(())
 }

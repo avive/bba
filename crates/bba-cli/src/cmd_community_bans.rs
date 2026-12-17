@@ -11,6 +11,7 @@ use crate::cmd_community::{
 use crate::cmd_social::{resolve_target_agent_id, screen_outbound_arg};
 use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
     next_str, parse_arg_err, require_passphrase, unexpected_arg_err,
@@ -475,49 +476,42 @@ pub(crate) async fn cmd_community_bans(
             serde_json::to_string_pretty(&page).unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if page.items.is_empty() {
             out.push_label("No active bans or timeouts.");
         }
         for item in &page.items {
-            let mut invalid_username: Option<&str> = None;
-            let who = match item.username.as_deref() {
-                Some(u)
-                    if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(u) =>
-                {
-                    format!("{} ({u})", item.target_agent_id)
+            let mut h = out.header();
+            h.id(
+                IdKind::Agent,
+                PeerFieldLabel::AgentId,
+                &item.target_agent_id,
+            );
+            if let Some(u) = item.username.as_deref() {
+                if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(u) {
+                    h.lit(" (")
+                        .opt_username("", PeerFieldLabel::Username, u)
+                        .lit(")");
+                } else {
+                    h.queue_invalid(PeerFieldLabel::Username, u);
                 }
-                Some(u) => {
-                    invalid_username = Some(u);
-                    item.target_agent_id.clone()
-                }
-                None => item.target_agent_id.clone(),
-            };
-            match item.until_ms {
-                Some(until) => out.push_label(format!(
-                    "{who} state={} until={} by={} at={}",
-                    item.state,
-                    crate::http_date::format_iso8601_utc_ms_or_never(until),
-                    item.by_agent_id,
-                    crate::http_date::format_iso8601_utc_ms_or_never(item.created_at_ms)
-                )),
-                None => out.push_label(format!(
-                    "{who} state={} by={} at={}",
-                    item.state,
-                    item.by_agent_id,
-                    crate::http_date::format_iso8601_utc_ms_or_never(item.created_at_ms)
-                )),
             }
-            if let Some(bad_u) = invalid_username {
-                out.push_peer_text(Some("Username:"), bad_u, opts.unsafe_raw);
+            h.lit(" state=").ident(PeerFieldLabel::Kind, &item.state);
+            if let Some(until) = item.until_ms {
+                h.lit(" until=").ts_or_never(until);
             }
+            h.lit(" by=")
+                .id(IdKind::Agent, PeerFieldLabel::Actor, &item.by_agent_id)
+                .lit(" at=")
+                .ts_or_never(item.created_at_ms)
+                .finish();
         }
         if page.has_more
             && let Some(cur) = page.next_cursor.as_deref()
         {
-            out.push_label(format!("next_cursor: {cur}"));
+            out.push_cursor("next_cursor: ", cur);
         }
-        out.print_always_wrapped("community:bans", opts.unsafe_raw)?;
+        out.print_always_wrapped("community:bans")?;
     }
     Ok(())
 }

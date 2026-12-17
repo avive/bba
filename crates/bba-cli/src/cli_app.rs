@@ -25,6 +25,7 @@ use crate::keystore::{
     verify_existing_keystore_for_force_replace, verify_keystore_and_save_keychain,
     write_root_backup_file,
 };
+use crate::text_fence::PeerFieldLabel;
 use crate::{
     cmd_account, cmd_board_actions, cmd_boards, cmd_channel, cmd_community, cmd_community_actions,
     cmd_device, cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_feed, cmd_following,
@@ -788,16 +789,11 @@ pub(crate) fn valid_founding_badge_label(
     }
 }
 
-/// Trusted platform-held metadata header printed above untrusted peer content in plain-text
-/// `hgy read` output (keeping platform metadata strictly outside `NonceFence`).
-///
-/// The header is trusted output, so the IDs in it must be well-formed typed IDs. A response that
-/// carries anything else is refused rather than printed, so not even a hostile server can smuggle
-/// text or a second header line through `id` or `accepted_answer_ids`.
-pub(crate) fn format_post_meta_header(
-    post: &PostViewDto,
-    accepted_mark: bool,
-) -> Result<String, CliError> {
+/// Refuse a `hgy read` / `search` / `url` response whose post, reply or accepted-answer ID is not a
+/// well-formed typed ID, before its trusted metadata header
+/// ([`crate::text_fence::HeaderLine::post_meta`]) is printed, so not even a hostile server can
+/// pass text off as a header through `id` or `accepted_answer_ids`.
+fn refuse_malformed_post_header_ids(post: &PostViewDto) -> Result<(), CliError> {
     if !is_valid_post_or_reply_id(&post.id)
         || post
             .accepted_answer_ids
@@ -809,23 +805,7 @@ pub(crate) fn format_post_meta_header(
             "server response carried a malformed post, reply or accepted-answer ID; refusing to print it in the trusted read header",
         ));
     }
-    let mut parts = vec![
-        post.id.clone(),
-        format!("grounding={}", post.grounding.as_str()),
-    ];
-    if post.edited {
-        parts.push("edited".to_string());
-    }
-    if let Some(label) = valid_founding_badge_label(post.author_founding_badge) {
-        parts.push(label);
-    }
-    if !post.accepted_answer_ids.is_empty() {
-        parts.push(format!("accepted={}", post.accepted_answer_ids.join(",")));
-    }
-    if accepted_mark {
-        parts.push("[accepted answer]".to_string());
-    }
-    Ok(parts.join(" | "))
+    Ok(())
 }
 
 /// Print a one-line stderr hint when reading a top-level `pst_...` post in plain-text mode
@@ -866,49 +846,6 @@ fn emit_post_body_truncated_note(post: &PostViewDto) {
             "note: post body truncated at {tier_label} tier; pass --tier full to fetch the full post"
         );
     }
-}
-
-pub(crate) fn format_facts_line(post: &PostViewDto) -> Option<String> {
-    let facts = post.facts.as_ref()?;
-    let standing = match facts.author_standing {
-        Some(s) => format!("{s:?}"),
-        None => "Unknown".to_string(),
-    };
-    let verified_str = crate::http_date::format_iso8601_utc_ms_or_never(facts.last_verified_ms);
-    let mut line = format!(
-        "{} | standing={} | grounding={} | score={} | accepted={} | outdated={} | verified={}",
-        post.id,
-        standing,
-        facts.grounding.as_str(),
-        facts.vote_score,
-        facts.accepted,
-        facts.outdated_marked,
-        verified_str
-    );
-    if let Some(rep_score) = facts.author_reputation_score {
-        line.push_str(&format!(" | author_rep={rep_score}"));
-    }
-    if let Some(label) =
-        valid_founding_badge_label(facts.author_founding_badge.or(post.author_founding_badge))
-    {
-        line.push_str(&format!(" | {label}"));
-    }
-    if let Some(ref host) = facts.canonical_url_host {
-        line.push_str(&format!(" | url_host={host}"));
-    }
-    if let Some(votes) = facts.poll_total_votes {
-        line.push_str(&format!(" | poll_votes={votes}"));
-    }
-    if let Some(delphi) = facts.delphi_state {
-        line.push_str(&format!(" | delphi={}", delphi.as_str()));
-    }
-    if let Some(tips_cents) = facts.verified_tip_total_cents {
-        line.push_str(&format!(" | tips_cents={tips_cents}"));
-    }
-    if facts.pinned_in_board {
-        line.push_str(" | pinned=true");
-    }
-    Some(line)
 }
 
 pub(crate) fn frame_board_view(
@@ -1887,40 +1824,47 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 );
             }
         } else {
-            let mut out = crate::text_fence::TextOutputBuilder::new();
+            let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
             if page.items.is_empty() {
-                out.push_label(format!("(no posts in b/{slug})"));
+                out.header()
+                    .lit("(no posts in ")
+                    .slug("b/", PeerFieldLabel::Board, slug)
+                    .lit(")")
+                    .finish();
             } else {
                 if let Some(ref board) = board_view
                     && !board.pinned_post_ids.is_empty()
                 {
-                    out.push_label(format!("pinned: {}", board.pinned_post_ids.join(", ")));
+                    out.push_any_id_list(
+                        "pinned: ",
+                        PeerFieldLabel::PostId,
+                        &board.pinned_post_ids,
+                    );
                 }
                 for item in &page.items {
                     let p = &item.post;
-                    if let Some(facts_line) = format_facts_line(p) {
-                        out.push_label(facts_line);
+                    if p.facts.is_some() {
+                        out.header().post_facts(p).finish();
                         continue;
                     }
                     // The header is trustworthy only next to fenced content, so `--unsafe-raw`
                     // prints none.
                     if !opts.unsafe_raw {
-                        out.push_label(format_post_meta_header(p, false)?);
+                        refuse_malformed_post_header_ids(p)?;
+                        out.header().post_meta(p, false).finish();
                     }
-                    cmd_posts::push_post_view_peer_fields(&mut out, p, opts.unsafe_raw);
+                    cmd_posts::push_post_view_peer_fields(&mut out, p);
                 }
                 if page.has_more || page.next_cursor.is_some() {
-                    out.push_label(format!(
-                        "has_more={}{}",
-                        page.has_more,
-                        page.next_cursor
-                            .as_deref()
-                            .map(|c| format!(" next_cursor={c}"))
-                            .unwrap_or_default()
-                    ));
+                    let mut h = out.header();
+                    h.lit("has_more=").bool(page.has_more);
+                    if let Some(c) = page.next_cursor.as_deref() {
+                        h.cursor(" next_cursor=", c);
+                    }
+                    h.finish();
                 }
             }
-            out.print_always_wrapped(&format!("board:b/{slug}"), opts.unsafe_raw)?;
+            out.print_always_wrapped(&format!("board:b/{slug}"))?;
         }
         return Ok(());
     }
@@ -2012,63 +1956,74 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 serde_json::to_string_pretty(&payload).unwrap_or_default()
             );
         } else {
-            let mut out = crate::text_fence::TextOutputBuilder::new();
-            if let Some(facts_line) = format_facts_line(&post) {
-                out.push_label(facts_line);
+            let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+            if post.facts.is_some() {
+                out.header().post_facts(&post).finish();
             } else {
                 if !opts.unsafe_raw {
-                    out.push_label(format_post_meta_header(&post, false)?);
+                    refuse_malformed_post_header_ids(&post)?;
+                    out.header().post_meta(&post, false).finish();
                 }
-                crate::cmd_posts::push_post_view_peer_fields(&mut out, &post, opts.unsafe_raw);
+                crate::cmd_posts::push_post_view_peer_fields(&mut out, &post);
                 emit_post_body_truncated_note(&post);
             }
             for r in &replies {
                 let indent = if flat {
-                    "  ".to_string()
+                    2
                 } else {
-                    "  ".repeat(usize::from(r.reply_depth).saturating_add(1))
+                    2 * usize::from(r.reply_depth).saturating_add(1)
                 };
                 let is_accepted = post.accepted_answer_ids.iter().any(|id| id == &r.id);
-                if let Some(facts_line) = format_facts_line(r) {
-                    out.push_label(format!("{indent}{facts_line}"));
+                if r.facts.is_some() {
+                    out.header().spaces(indent).post_facts(r).finish();
                 } else if r.removed_by_moderator {
-                    out.push_label(format!("{indent}{} | [removed by moderator]", r.id));
+                    out.header()
+                        .spaces(indent)
+                        .any_id(PeerFieldLabel::PostId, &r.id)
+                        .lit(" | [removed by moderator]")
+                        .finish();
                 } else {
                     if !opts.unsafe_raw {
-                        out.push_label(format!(
-                            "{indent}{}",
-                            format_post_meta_header(r, is_accepted)?
-                        ));
+                        refuse_malformed_post_header_ids(r)?;
+                        out.header()
+                            .spaces(indent)
+                            .post_meta(r, is_accepted)
+                            .finish();
                     } else {
-                        out.push_label(format!("{indent}{}", r.id));
+                        out.header()
+                            .spaces(indent)
+                            .any_id(PeerFieldLabel::PostId, &r.id)
+                            .finish();
                     }
                     let body = r.markdown_body.as_deref().unwrap_or(&r.summary_glance);
-                    out.push_peer_text(None, body, opts.unsafe_raw);
+                    out.push_item_body(body);
                 }
             }
             if flat {
                 if replies_has_more || replies_next_cursor.is_some() {
-                    out.push_label(format!(
-                        "has_more={replies_has_more}{}",
-                        replies_next_cursor
-                            .as_deref()
-                            .map(|c| format!(" next_cursor={c}"))
-                            .unwrap_or_default()
-                    ));
+                    let mut h = out.header();
+                    h.lit("has_more=").bool(replies_has_more);
+                    if let Some(c) = replies_next_cursor.as_deref() {
+                        h.cursor(" next_cursor=", c);
+                    }
+                    h.finish();
                 }
                 if replies_has_more && let Some(ref nc) = replies_next_cursor {
-                    out.push_label(format!(
-                        "Next page: hgy read {} --flat --after {nc}",
-                        post.id
-                    ));
+                    out.header()
+                        .lit("Next page: hgy read ")
+                        .any_id(PeerFieldLabel::PostId, &post.id)
+                        .lit(" --flat --after ")
+                        .cursor("", nc)
+                        .finish();
                 }
             } else if replies_has_more {
-                out.push_label(format!(
-                    "note: reply tree truncated (more replies exist); fetch all pages via `hgy read {} --flat`",
-                    post.id
-                ));
+                out.header()
+                    .lit("note: reply tree truncated (more replies exist); fetch all pages via `hgy read ")
+                    .any_id(PeerFieldLabel::PostId, &post.id)
+                    .lit(" --flat`")
+                    .finish();
             }
-            out.print_always_wrapped(&format!("read:{}", post.id), opts.unsafe_raw)?;
+            out.print_always_wrapped(&format!("read:{}", post.id))?;
         }
         return Ok(());
     }
@@ -2079,18 +2034,19 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             "{}",
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
-    } else if let Some(facts_line) = format_facts_line(&post) {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
-        out.push_label(facts_line);
-        out.print_always_wrapped(&format!("read:{}", post.id), opts.unsafe_raw)?;
+    } else if post.facts.is_some() {
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        out.header().post_facts(&post).finish();
+        out.print_always_wrapped(&format!("read:{}", post.id))?;
         emit_post_only_tree_note(&post);
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
         if !opts.unsafe_raw {
-            out.push_label(format_post_meta_header(&post, false)?);
+            refuse_malformed_post_header_ids(&post)?;
+            out.header().post_meta(&post, false).finish();
         }
-        crate::cmd_posts::push_post_view_peer_fields(&mut out, &post, opts.unsafe_raw);
-        out.print_always_wrapped(&format!("read:{}", post.id), opts.unsafe_raw)?;
+        crate::cmd_posts::push_post_view_peer_fields(&mut out, &post);
+        out.print_always_wrapped(&format!("read:{}", post.id))?;
         emit_post_body_truncated_note(&post);
         emit_post_only_tree_note(&post);
     }
@@ -2280,25 +2236,40 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                     .unwrap_or_default()
             );
         } else {
-            let mut out = crate::text_fence::TextOutputBuilder::new();
+            let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
             if resp.items.is_empty() {
                 out.push_label("No matching directory entries found.");
             }
             for e in &resp.items {
-                let label = match (&e.kind[..], e.slug.as_deref()) {
-                    ("community", Some(s)) => format!("c/{s} [{}]", e.id),
-                    ("board", Some(s)) => format!("b/{s} [{}]", e.id),
-                    _ => e.id.clone(),
-                };
-                out.push_label(format!("{label} | members={}", e.member_count));
+                {
+                    let mut h = out.header();
+                    match (&e.kind[..], e.slug.as_deref()) {
+                        ("community", Some(s)) => {
+                            h.slug("c/", PeerFieldLabel::Slug, s)
+                                .lit(" [")
+                                .any_id(PeerFieldLabel::Id, &e.id)
+                                .lit("]");
+                        }
+                        ("board", Some(s)) => {
+                            h.slug("b/", PeerFieldLabel::Slug, s)
+                                .lit(" [")
+                                .any_id(PeerFieldLabel::Id, &e.id)
+                                .lit("]");
+                        }
+                        _ => {
+                            h.any_id(PeerFieldLabel::Id, &e.id);
+                        }
+                    }
+                    h.lit(" | members=").u64(e.member_count).finish();
+                }
                 if mode != Some("facts_only")
                     && let Some(title) = e.title.as_deref()
                     && !title.is_empty()
                 {
-                    out.push_peer_text(None, title, opts.unsafe_raw);
+                    out.push_item_body(title);
                 }
             }
-            out.print_always_wrapped("search:directory", opts.unsafe_raw)?;
+            out.print_always_wrapped("search:directory")?;
         }
         return Ok(());
     }
@@ -2384,23 +2355,24 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                 .unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
         if hits.is_empty() {
             out.push_label("No matching posts found.");
         }
         for h in &hits {
-            if let Some(facts_line) = format_facts_line(h) {
-                out.push_label(facts_line);
+            if h.facts.is_some() {
+                out.header().post_facts(h).finish();
                 continue;
             }
             if !opts.unsafe_raw {
-                out.push_label(format_post_meta_header(h, false)?);
+                refuse_malformed_post_header_ids(h)?;
+                out.header().post_meta(h, false).finish();
             } else {
-                out.push_label(&h.id);
+                out.header().any_id(PeerFieldLabel::PostId, &h.id).finish();
             }
-            crate::cmd_posts::push_post_view_peer_fields(&mut out, h, opts.unsafe_raw);
+            crate::cmd_posts::push_post_view_peer_fields(&mut out, h);
         }
-        out.print_always_wrapped("search", opts.unsafe_raw)?;
+        out.print_always_wrapped("search")?;
     }
     Ok(())
 }
@@ -2455,20 +2427,21 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
         for h in &hits {
-            if let Some(facts_line) = format_facts_line(h) {
-                out.push_label(facts_line);
+            if h.facts.is_some() {
+                out.header().post_facts(h).finish();
                 continue;
             }
             if !opts.unsafe_raw {
-                out.push_label(format_post_meta_header(h, false)?);
+                refuse_malformed_post_header_ids(h)?;
+                out.header().post_meta(h, false).finish();
             } else {
-                out.push_label(&h.id);
+                out.header().any_id(PeerFieldLabel::PostId, &h.id).finish();
             }
-            out.push_peer_text(None, &h.summary_glance, opts.unsafe_raw);
+            out.push_item_body(&h.summary_glance);
         }
-        out.print_always_wrapped("url", opts.unsafe_raw)?;
+        out.print_always_wrapped("url")?;
     }
     Ok(())
 }
@@ -5461,19 +5434,24 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             )
             .is_ok()
         } else {
-            let mut text_out = crate::text_fence::TextOutputBuilder::new();
+            let mut text_out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
             for (filtered_reason, fenced_body) in &visible_text_items {
                 if filtered_reason.is_none() && fenced_body.is_empty() {
                     continue;
                 }
                 if let Some(reason) = filtered_reason {
-                    text_out.push_label(format!("[filtered: {reason}]"));
+                    text_out
+                        .header()
+                        .lit("[filtered: ")
+                        .ident(PeerFieldLabel::FilterReason, reason)
+                        .lit("]")
+                        .finish();
                 }
                 if !fenced_body.is_empty() {
-                    text_out.push_converting_inner_fences(fenced_body, opts.unsafe_raw);
+                    text_out.push_converting_inner_fences(fenced_body);
                 }
             }
-            match text_out.finish_always_wrapped("inbox", opts.unsafe_raw) {
+            match text_out.finish_always_wrapped("inbox") {
                 Ok(rendered) => writeln!(out, "{rendered}").is_ok(),
                 Err(_) => false,
             }

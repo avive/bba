@@ -162,7 +162,14 @@ async fn market_relay_two_way_reply_roundtrip() -> Result<(), Box<dyn std::error
     let buyer_a_read = buyer_a
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--listing", &listing_id],
+            &[
+                "--json",
+                "market",
+                "relay",
+                "read",
+                "--listing",
+                &listing_id,
+            ],
         )
         .await?;
     assert!(buyer_a_read.status.success());
@@ -192,7 +199,14 @@ async fn market_relay_two_way_reply_roundtrip() -> Result<(), Box<dyn std::error
     let buyer_b_read = buyer_b
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--listing", &listing_id],
+            &[
+                "--json",
+                "market",
+                "relay",
+                "read",
+                "--listing",
+                &listing_id,
+            ],
         )
         .await?;
     assert!(buyer_b_read.status.success());
@@ -232,7 +246,14 @@ async fn market_relay_two_way_reply_roundtrip() -> Result<(), Box<dyn std::error
     let seller_read = seller
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--listing", &listing_id],
+            &[
+                "--json",
+                "market",
+                "relay",
+                "read",
+                "--listing",
+                &listing_id,
+            ],
         )
         .await?;
     assert!(seller_read.status.success());

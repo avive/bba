@@ -4,6 +4,7 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_channel::set_channel_arg;
 use crate::keystore::load_keystore;
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
     next_str, parse_arg_err, require_passphrase,
@@ -425,43 +426,61 @@ pub(crate) async fn cmd_channel_join_requests(
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        let mut text_out = crate::text_fence::TextOutputBuilder::new();
+        let mut text_out = TextOutputBuilder::new(opts.unsafe_raw);
         if resp.requests.is_empty() {
             text_out.push_label("No pending join requests found.");
         } else {
             for (r, rendered_item) in resp.requests.iter().zip(rendered.iter()) {
-                let mut invalid_username: Option<&str> = None;
-                let who = match r.applicant_username.as_deref() {
-                    Some(u)
-                        if opts.unsafe_raw
-                            || crate::untrusted_fields::is_valid_plain_username(u) =>
-                    {
-                        format!("@{u} ({})", r.applicant_agent_id)
+                {
+                    let mut h = text_out.header();
+                    match r.applicant_username.as_deref() {
+                        Some(u)
+                            if opts.unsafe_raw
+                                || crate::untrusted_fields::is_valid_plain_username(u) =>
+                        {
+                            h.opt_username("@", PeerFieldLabel::Username, u)
+                                .lit(" (")
+                                .id(
+                                    IdKind::Agent,
+                                    PeerFieldLabel::AgentId,
+                                    &r.applicant_agent_id,
+                                )
+                                .lit(")");
+                        }
+                        Some(u) => {
+                            h.id(
+                                IdKind::Agent,
+                                PeerFieldLabel::AgentId,
+                                &r.applicant_agent_id,
+                            )
+                            .queue_invalid(PeerFieldLabel::Username, u);
+                        }
+                        None => {
+                            h.id(
+                                IdKind::Agent,
+                                PeerFieldLabel::AgentId,
+                                &r.applicant_agent_id,
+                            );
+                        }
                     }
-                    Some(u) => {
-                        invalid_username = Some(u);
-                        r.applicant_agent_id.clone()
+                    h.lit(" | standing=")
+                        .ident(
+                            PeerFieldLabel::Standing,
+                            &format!("{:?}", r.applicant_standing),
+                        )
+                        .lit(" | rep=")
+                        .u64(u64::from(r.applicant_reputation_score))
+                        .lit(" | created=")
+                        .ts_or_never(r.created_at_ms);
+                    if let Some(ps) = r.payment_status {
+                        h.lit(" | payment=")
+                            .ident(PeerFieldLabel::Kind, &format!("{ps:?}"));
                     }
-                    None => r.applicant_agent_id.clone(),
-                };
-                let mut parts = vec![
-                    who,
-                    format!("standing={:?}", r.applicant_standing),
-                    format!("rep={}", r.applicant_reputation_score),
-                    format!(
-                        "created={}",
-                        crate::http_date::format_iso8601_utc_ms_or_never(r.created_at_ms)
-                    ),
-                ];
-                if let Some(ps) = r.payment_status {
-                    parts.push(format!("payment={ps:?}"));
-                }
-                if let Some(ref link_id) = r.link_id {
-                    parts.push(format!("link={link_id}"));
-                }
-                text_out.push_label(parts.join(" | "));
-                if let Some(bad_u) = invalid_username {
-                    text_out.push_peer_text(Some("Username:"), bad_u, opts.unsafe_raw);
+                    if let Some(ref link_id) = r.link_id {
+                        h.lit(" | link=")
+                            .id(IdKind::Event, PeerFieldLabel::LinkId, link_id);
+                    }
+                    h.finish();
                 }
                 if let Some(note_status) = rendered_item.get("note_status").and_then(Value::as_str)
                 {
@@ -469,26 +488,28 @@ pub(crate) async fn cmd_channel_join_requests(
                         if let Some(raw_note) =
                             rendered_item.get("decrypted_note").and_then(Value::as_str)
                         {
-                            text_out.push_peer_text(Some("Note:"), raw_note, opts.unsafe_raw);
+                            text_out.push_field(PeerFieldLabel::Note, raw_note);
                         } else if let Some(fenced_note) =
                             rendered_item.get("fenced_note").and_then(Value::as_str)
                         {
-                            text_out.push_label("Note:");
-                            text_out.push_converting_inner_fences(fenced_note, opts.unsafe_raw);
+                            // The CLI-minted fence's `<agt_…>:note` source maps to `Note:`.
+                            text_out.push_converting_inner_fences(fenced_note);
                         }
                     } else {
-                        text_out.push_label(format!("Note: ({note_status})"));
+                        text_out
+                            .header()
+                            .lit("Note: (")
+                            .ident(PeerFieldLabel::Note, note_status)
+                            .lit(")")
+                            .finish();
                     }
                 }
             }
             if let Some(ref cur) = resp.next_cursor {
-                text_out.push_label(format!("next_cursor={cur}"));
+                text_out.push_cursor("next_cursor=", cur);
             }
         }
-        text_out.print_always_wrapped(
-            &format!("group:join-requests:{}", resp.group_id),
-            opts.unsafe_raw,
-        )?;
+        text_out.print_always_wrapped(&format!("group:join-requests:{}", resp.group_id))?;
     }
     Ok(())
 }

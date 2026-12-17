@@ -441,36 +441,130 @@ pub(crate) async fn cmd_market_ratings(
                 return Err(fail());
             }
         }
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&resp).unwrap_or_default()
-        );
-        return Ok(());
-    }
-
-    let mut pi_warnings: Vec<String> = Vec::new();
-    for item in &mut resp.items {
-        if let Some(note_str) = item.note.as_deref() {
-            for hit in scan_local_prompt_injection(note_str) {
-                pi_warnings.push(format!("{}:note:{hit}", item.rating_id));
+        if opts.json_output {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).unwrap_or_default()
+            );
+            return Ok(());
+        }
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        push_ratings_summary_header(&mut out, &resp);
+        if resp.items.is_empty() {
+            out.push_label("No deal ratings.");
+        } else {
+            for item in &resp.items {
+                push_rating_item_header(&mut out, item, "");
             }
-            if !opts.unsafe_raw {
-                item.note = Some(frame_untrusted_field(
-                    &format!("{}:note", item.rating_id),
-                    note_str,
-                )?);
+            if let Some(ref nc) = resp.next_cursor {
+                out.push_cursor("next_cursor=", nc);
             }
         }
+        return out.print_always_wrapped(&format!("market:ratings:{}", resp.agent_id));
     }
-    let mut out = serde_json::to_value(&resp)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    if !pi_warnings.is_empty()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("pi_warnings".to_string(), json!(pi_warnings));
+
+    if opts.json_output {
+        let mut pi_warnings: Vec<String> = Vec::new();
+        for item in &mut resp.items {
+            if let Some(note_str) = item.note.as_deref() {
+                for hit in scan_local_prompt_injection(note_str) {
+                    pi_warnings.push(format!("{}:note:{hit}", item.rating_id));
+                }
+                if !opts.unsafe_raw {
+                    item.note = Some(frame_untrusted_field(
+                        &format!("{}:note", item.rating_id),
+                        note_str,
+                    )?);
+                }
+            }
+        }
+        let mut out = serde_json::to_value(&resp)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        if !pi_warnings.is_empty()
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("pi_warnings".to_string(), json!(pi_warnings));
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        push_ratings_summary_header(&mut out, &resp);
+        if resp.items.is_empty() {
+            out.push_label("No deal ratings.");
+        } else {
+            for item in &resp.items {
+                let pi_hits = item
+                    .note
+                    .as_deref()
+                    .map(scan_local_prompt_injection)
+                    .unwrap_or_default();
+                let pi_suffix = if pi_hits.is_empty() {
+                    ""
+                } else {
+                    " | pi_suspected=true"
+                };
+                push_rating_item_header(&mut out, item, pi_suffix);
+                if let Some(note_str) = item.note.as_deref()
+                    && !note_str.is_empty()
+                {
+                    out.push_field(crate::text_fence::PeerFieldLabel::Note, note_str);
+                }
+            }
+            if let Some(ref nc) = resp.next_cursor {
+                out.push_cursor("next_cursor=", nc);
+            }
+        }
+        out.print_always_wrapped(&format!("market:ratings:{}", resp.agent_id))?;
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
+}
+
+/// `Ratings for <agt_…> (positive=…, …)`: the `market ratings` summary header line.
+fn push_ratings_summary_header(
+    out: &mut crate::text_fence::TextOutputBuilder,
+    resp: &AgentRatingsResponseDto,
+) {
+    out.header()
+        .lit("Ratings for ")
+        .id(
+            IdKind::Agent,
+            crate::text_fence::PeerFieldLabel::AgentId,
+            &resp.agent_id,
+        )
+        .lit(" (positive=")
+        .u64(resp.summary.positive_count)
+        .lit(", negative=")
+        .u64(resp.summary.negative_count)
+        .lit(", reputable_positive=")
+        .u64(resp.summary.reputable_positive_count)
+        .lit(", reputable_negative=")
+        .u64(resp.summary.reputable_negative_count)
+        .lit(")")
+        .finish();
+}
+
+/// `<rating_id> | outcome=… | listing=<mkt_…> | rater=<agt_…> (<standing>) | created=…`: one deal
+/// rating's metadata line (`pi_suffix` is `""` or `" | pi_suspected=true"`).
+fn push_rating_item_header(
+    out: &mut crate::text_fence::TextOutputBuilder,
+    item: &DealRatingViewDto,
+    pi_suffix: &'static str,
+) {
+    use crate::text_fence::PeerFieldLabel;
+    out.header()
+        .any_id(PeerFieldLabel::RatingId, &item.rating_id)
+        .lit(" | outcome=")
+        .lit(item.outcome.as_str())
+        .lit(" | listing=")
+        .id(IdKind::Market, PeerFieldLabel::ListingId, &item.listing_id)
+        .lit(" | rater=")
+        .id(IdKind::Agent, PeerFieldLabel::Rater, &item.rater_agent_id)
+        .lit(" (")
+        .lit(item.rater_standing.as_str())
+        .lit(") | created=")
+        .ts(item.created_at_ms)
+        .lit(pi_suffix)
+        .finish();
 }
 
 /// Resolve a keystore passphrase for `hgy market get` when a keystore file exists on disk:
@@ -690,11 +784,17 @@ pub(crate) async fn cmd_market_get(
     )
     .await?;
 
-    let framed = frame_listing_view(listing, opts.unsafe_raw)?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&framed).unwrap_or_default()
-    );
+    if opts.json_output {
+        let framed = frame_listing_view(listing, opts.unsafe_raw)?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        crate::cmd_market::push_listing_view_text(&mut out, &listing);
+        out.print_always_wrapped(&format!("market:{}", listing.listing_id))?;
+    }
     Ok(())
 }
 
@@ -746,14 +846,26 @@ pub(crate) async fn cmd_market_review_queue(
     let hits: Vec<MarketListingViewDto> = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
-    let mut framed = Vec::with_capacity(hits.len());
-    for h in hits {
-        framed.push(frame_listing_view(h, opts.unsafe_raw)?);
+    if opts.json_output {
+        let mut framed = Vec::with_capacity(hits.len());
+        for h in hits {
+            framed.push(frame_listing_view(h, opts.unsafe_raw)?);
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        if hits.is_empty() {
+            out.push_label("No listings in review queue.");
+        } else {
+            for h in &hits {
+                crate::cmd_market::push_listing_view_text(&mut out, h);
+            }
+        }
+        out.print_always_wrapped("market:review-queue")?;
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&framed).unwrap_or_default()
-    );
     Ok(())
 }
 

@@ -359,8 +359,25 @@ async fn whoami_and_profile_wallet_clear_and_account_delete_help()
     .await?;
     assert_eq!(standing_plain.status.code(), Some(0));
     assert_eq!(whoami_plain.status.code(), Some(0));
-    assert_eq!(whoami_plain.stdout, standing_plain.stdout);
+    let standing_stdout = String::from_utf8(standing_plain.stdout)?;
     let whoami_stdout = String::from_utf8(whoami_plain.stdout)?;
+    fn strip_outer_fence(s: &str) -> Vec<&str> {
+        let lines: Vec<&str> = s.trim_end_matches('\n').split('\n').collect();
+        assert!(
+            lines.len() >= 2
+                && lines[0].starts_with("<bba-untrusted-data nonce=\"")
+                && lines
+                    .last()
+                    .is_some_and(|l| l.starts_with("</bba-untrusted-data nonce=\"")),
+            "expected strictly one outer untrusted-data pair:\n{s}"
+        );
+        lines[1..lines.len() - 1].to_vec()
+    }
+    assert_eq!(
+        strip_outer_fence(&whoami_stdout),
+        strip_outer_fence(&standing_stdout),
+        "whoami and standing inner plain-text output must match"
+    );
     assert!(
         whoami_stdout.contains(&agent_id)
             && whoami_stdout.contains("@juniper_dev")

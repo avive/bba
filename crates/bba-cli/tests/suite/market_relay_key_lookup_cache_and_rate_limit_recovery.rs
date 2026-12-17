@@ -111,7 +111,14 @@ async fn market_relay_key_lookup_cache_and_rate_limit_recovery()
     let partial_out = seller
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--listing", &listing_id],
+            &[
+                "--json",
+                "market",
+                "relay",
+                "read",
+                "--listing",
+                &listing_id,
+            ],
         )
         .await?;
     assert!(
@@ -155,6 +162,7 @@ async fn market_relay_key_lookup_cache_and_rate_limit_recovery()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "read",
@@ -220,6 +228,7 @@ async fn market_relay_key_lookup_cache_and_rate_limit_recovery()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "read",
@@ -243,6 +252,7 @@ async fn market_relay_key_lookup_cache_and_rate_limit_recovery()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "read",
@@ -319,6 +329,7 @@ async fn market_relay_key_lookup_cache_and_rate_limit_recovery()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "read",

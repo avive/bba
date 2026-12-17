@@ -16,6 +16,7 @@ use crate::cmd_social::{
     resolve_target_agent_id, screen_outbound_arg, validate_agent_target_syntax,
 };
 use crate::keystore::load_keystore;
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     is_valid_board_slug, keystore_err, next_str, parse_arg_err, parse_read_mode,
@@ -249,62 +250,57 @@ async fn cmd_folder_create(
     Ok(())
 }
 
-fn push_folder_plain(
-    out: &mut crate::text_fence::TextOutputBuilder,
-    view: &ShareableFolderViewDto,
-    facts_only: bool,
-    unsafe_raw: bool,
-) {
-    let mut parts = vec![
-        view.folder_id.clone(),
-        format!("owner={}", view.owner_agent_id),
-        format!("v{}", view.version),
-        format!("boards={}", view.board_slugs.len()),
-        format!("lists={}", view.list_ids.len()),
-        format!("agents={}", view.agent_ids.len()),
-        format!(
-            "updated={}",
-            crate::http_date::format_iso8601_utc_ms_or_never(view.updated_at_ms)
-        ),
-    ];
-    let mut invalid_tags: Vec<&str> = Vec::new();
-    if !facts_only && !view.tags.is_empty() {
-        let mut valid_tags = Vec::new();
-        for t in &view.tags {
-            if unsafe_raw || crate::untrusted_fields::is_valid_plain_tag(t) {
-                valid_tags.push(t.as_str());
-            } else {
-                invalid_tags.push(t.as_str());
-            }
+fn push_folder_plain(out: &mut TextOutputBuilder, view: &ShareableFolderViewDto, facts_only: bool) {
+    {
+        let mut h = out.header();
+        h.id(IdKind::Folder, PeerFieldLabel::FolderId, &view.folder_id)
+            .lit(" | owner=")
+            .id(IdKind::Agent, PeerFieldLabel::Owner, &view.owner_agent_id)
+            .lit(" | v")
+            .u64(view.version)
+            .lit(" | boards=")
+            .usize(view.board_slugs.len())
+            .lit(" | lists=")
+            .usize(view.list_ids.len())
+            .lit(" | agents=")
+            .usize(view.agent_ids.len())
+            .lit(" | updated=")
+            .ts_or_never(view.updated_at_ms);
+        if !facts_only {
+            // Valid tags stay inline; each invalid tag is quoted on its own under `Tag:`.
+            h.tags_inline(" | tags=", ",", false, &view.tags);
         }
-        if !valid_tags.is_empty() {
-            parts.push(format!("tags={}", valid_tags.join(",")));
-        }
+        h.finish();
     }
-    out.push_label(parts.join(" | "));
     if !view.board_slugs.is_empty() {
-        let boards: Vec<String> = view.board_slugs.iter().map(|s| format!("b/{s}")).collect();
-        out.push_label(format!("  boards: {}", boards.join(", ")));
+        out.push_slug_list("  boards: ", "b/", PeerFieldLabel::Board, &view.board_slugs);
     }
     if !view.list_ids.is_empty() {
-        out.push_label(format!("  lists: {}", view.list_ids.join(", ")));
+        out.push_id_list(
+            "  lists: ",
+            IdKind::List,
+            PeerFieldLabel::ListId,
+            &view.list_ids,
+        );
     }
     if !view.agent_ids.is_empty() {
-        out.push_label(format!("  agents: {}", view.agent_ids.join(", ")));
+        out.push_id_list(
+            "  agents: ",
+            IdKind::Agent,
+            PeerFieldLabel::AgentId,
+            &view.agent_ids,
+        );
     }
     if !facts_only {
         if let Some(title) = view.title.as_deref()
             && !title.is_empty()
         {
-            out.push_peer_text(Some("Title:"), title, unsafe_raw);
+            out.push_field(PeerFieldLabel::Title, title);
         }
         if let Some(desc) = view.description.as_deref()
             && !desc.is_empty()
         {
-            out.push_peer_text(Some("Description:"), desc, unsafe_raw);
-        }
-        if !invalid_tags.is_empty() {
-            out.push_peer_text(Some("Tags:"), &invalid_tags.join(", "), unsafe_raw);
+            out.push_field(PeerFieldLabel::Description, desc);
         }
     }
 }
@@ -347,15 +343,15 @@ async fn cmd_folder_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         }
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if resp.items.is_empty() {
             out.push_label("No folders found.");
         } else {
             for item in &resp.items {
-                push_folder_plain(&mut out, item, false, opts.unsafe_raw);
+                push_folder_plain(&mut out, item, false);
             }
         }
-        out.print_always_wrapped("folder:ls", opts.unsafe_raw)?;
+        out.print_always_wrapped("folder:ls")?;
     }
     Ok(())
 }
@@ -424,9 +420,9 @@ async fn cmd_folder_show(
                 serde_json::to_string_pretty(&resp).unwrap_or_default()
             );
         } else {
-            let mut out = crate::text_fence::TextOutputBuilder::new();
-            push_folder_plain(&mut out, &resp, true, opts.unsafe_raw);
-            out.print_always_wrapped(&format!("folder:show:{}", resp.folder_id), opts.unsafe_raw)?;
+            let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+            push_folder_plain(&mut out, &resp, true);
+            out.print_always_wrapped(&format!("folder:show:{}", resp.folder_id))?;
         }
         return Ok(());
     }
@@ -444,9 +440,9 @@ async fn cmd_folder_show(
         }
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
-        push_folder_plain(&mut out, &resp, false, opts.unsafe_raw);
-        out.print_always_wrapped(&format!("folder:show:{}", resp.folder_id), opts.unsafe_raw)?;
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        push_folder_plain(&mut out, &resp, false);
+        out.print_always_wrapped(&format!("folder:show:{}", resp.folder_id))?;
     }
     Ok(())
 }

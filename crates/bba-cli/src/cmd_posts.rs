@@ -6,11 +6,11 @@ use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
 use crate::hooks_runtime::enforce_accountless_read_pre_send;
 use crate::keystore::load_keystore;
+use crate::text_fence::{HeaderLine, PeerFieldLabel, TextOutputBuilder};
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, format_facts_line,
-    format_post_meta_header, frame_post_view, is_valid_board_slug, keystore_err, next_parse,
-    next_str, optional_passphrase, parse_arg_err, parse_read_mode, unexpected_arg_err,
-    validate_facts_only_view,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view,
+    is_valid_board_slug, keystore_err, next_parse, next_str, optional_passphrase, parse_arg_err,
+    parse_read_mode, unexpected_arg_err, validate_facts_only_view,
 };
 use bba_proto::{
     ErrorCode, IdKind, PostPageDto, PostPageItemDto, ReadTier, format_typed_id, parse_typed_id,
@@ -224,95 +224,139 @@ pub(crate) fn frame_post_page_item(
     Ok(item)
 }
 
-/// Render a trusted platform-metadata prefix line for one [`PostPageItemDto`] (strictly closed-set
-/// kinds, typed IDs, canonical slugs, scores, and `via` sources — zero author prose).
-pub(crate) fn format_public_ref_prefix(item: &PostPageItemDto, show_via: bool) -> String {
-    let r = &item.public_ref;
-    let mut parts = vec![
-        format!("event={}", item.event_id),
-        format!("kind={}", r.kind),
-        format!("post={}", r.post_id),
-        format!("actor={}", r.actor_agent_id),
-    ];
-    if r.actor_agent_id != r.author_agent_id {
-        parts.push(format!("author={}", r.author_agent_id));
-    }
-    if let Some(ref space) = r.space {
-        parts.push(format!("board=b/{}", space.slug));
-    }
-    if let Some(ref cslug) = r.community_slug {
-        parts.push(format!("community=c/{cslug}"));
-    }
-    if let Some(score) = item.score {
-        parts.push(format!("score={score}"));
-    }
-    if show_via && let Some(ref via) = r.via {
-        let via_list: Vec<String> = via.iter().map(|v| format!("{}:{}", v.kind, v.id)).collect();
-        if !via_list.is_empty() {
-            parts.push(format!("via=[{}]", via_list.join(",")));
-        }
-    }
-    parts.join(" ")
+/// Extra trusted marks appended inside the `[...]` prefix of one [`PostPageItemDto`] header line.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum PostItemMarks<'a> {
+    /// A constant `hgy` mark such as `muted=true`.
+    Const(&'static str),
+    /// `source=<kind>:<typed id>` for `hgy feed read`, validating the ID against `id_kind`.
+    FeedSource {
+        kind: &'static str,
+        id_kind: IdKind,
+        source_ref: &'a str,
+    },
 }
 
-/// Push one [`PostPageItemDto`] into a whole-stdout [`crate::text_fence::TextOutputBuilder`]
-/// using a single trusted platform metadata header line (never repeating `pst_...` on a second
-/// line) and `> `-quoted peer fields (with separate plain field lines for multi-piece items so
-/// quoted blocks never touch, per Doc 10 §3.1).
-pub(crate) fn push_post_page_item_plain(
-    out: &mut crate::text_fence::TextOutputBuilder,
+/// Append the trusted platform-metadata prefix of one [`PostPageItemDto`] (strictly closed-set
+/// kinds, typed IDs, canonical slugs, scores, and `via` sources — zero author prose) to `h`. Every
+/// server-supplied token is validated by type; a rejected token is quoted beneath the header.
+fn push_public_ref_prefix(
+    h: &mut HeaderLine<'_>,
     item: &PostPageItemDto,
-    unsafe_raw: bool,
     show_via: bool,
-    extra_marks: Option<&str>,
-) -> Result<(), CliError> {
-    let prefix = format_public_ref_prefix(item, show_via);
-    let prefix_bracket = match extra_marks {
-        Some(marks) => format!("[{prefix} {marks}]"),
-        None => format!("[{prefix}]"),
-    };
-
-    if let Some(facts_line) = format_facts_line(&item.post) {
-        let same_id_prefix = format!("{} | ", item.public_ref.post_id);
-        let combined = match facts_line.strip_prefix(&same_id_prefix) {
-            Some(rest) => format!("{prefix_bracket} | {rest}"),
-            None => format!("{prefix_bracket} | {facts_line}"),
-        };
-        out.push_label(combined);
-        return Ok(());
+    extra_marks: Option<PostItemMarks<'_>>,
+) {
+    let r = &item.public_ref;
+    h.lit("[event=")
+        .ident(PeerFieldLabel::EventId, &item.event_id)
+        .lit(" kind=")
+        .ident(PeerFieldLabel::Kind, &r.kind)
+        .lit(" post=")
+        .any_id(PeerFieldLabel::PostId, &r.post_id)
+        .lit(" actor=")
+        .id(IdKind::Agent, PeerFieldLabel::Actor, &r.actor_agent_id);
+    if r.actor_agent_id != r.author_agent_id {
+        h.lit(" author=")
+            .id(IdKind::Agent, PeerFieldLabel::Author, &r.author_agent_id);
     }
-
-    if !unsafe_raw {
-        let meta = format_post_meta_header(&item.post, false)?;
-        let same_id_prefix = format!("{} | ", item.public_ref.post_id);
-        let combined = match meta.strip_prefix(&same_id_prefix) {
-            Some(rest) => format!("{prefix_bracket} | {rest}"),
-            None => format!("{prefix_bracket} | {meta}"),
-        };
-        out.push_label(combined);
-    } else {
-        out.push_label(prefix_bracket);
+    if let Some(ref space) = r.space {
+        h.lit(" board=")
+            .slug("b/", PeerFieldLabel::Board, &space.slug);
     }
+    if let Some(ref cslug) = r.community_slug {
+        h.lit(" community=")
+            .slug("c/", PeerFieldLabel::CommunitySlug, cslug);
+    }
+    if let Some(score) = item.score {
+        h.lit(" score=").i64(score);
+    }
+    if show_via
+        && let Some(ref via) = r.via
+        && !via.is_empty()
+    {
+        h.lit(" via=[");
+        for (idx, v) in via.iter().enumerate() {
+            if idx > 0 {
+                h.lit(",");
+            }
+            h.ident(PeerFieldLabel::Via, &v.kind)
+                .lit(":")
+                .ident(PeerFieldLabel::Via, &v.id);
+        }
+        h.lit("]");
+    }
+    match extra_marks {
+        Some(PostItemMarks::Const(mark)) => {
+            h.lit(" ").lit(mark);
+        }
+        Some(PostItemMarks::FeedSource {
+            kind,
+            id_kind,
+            source_ref,
+        }) => {
+            h.lit(" source=")
+                .lit(kind)
+                .lit(":")
+                .id(id_kind, PeerFieldLabel::Target, source_ref);
+        }
+        None => {}
+    }
+    h.lit("]");
+}
 
-    push_post_view_peer_fields(out, &item.post, unsafe_raw);
-    Ok(())
+/// Push one [`PostPageItemDto`] into a whole-stdout [`TextOutputBuilder`] using a single trusted
+/// platform metadata header line (never repeating `pst_...` on a second line) and `> `-quoted
+/// peer fields (with separate plain field lines for multi-piece items so quoted blocks never
+/// touch, per Doc 10 §3.1).
+pub(crate) fn push_post_page_item_plain(
+    out: &mut TextOutputBuilder,
+    item: &PostPageItemDto,
+    show_via: bool,
+    extra_marks: Option<PostItemMarks<'_>>,
+) {
+    let same_id = item.post.id == item.public_ref.post_id;
+    let facts_only = item.post.facts.is_some();
+    {
+        let mut h = out.header();
+        push_public_ref_prefix(&mut h, item, show_via, extra_marks);
+        h.lit(" | ");
+        match (facts_only, same_id) {
+            (true, true) => {
+                h.post_facts_fields(&item.post);
+            }
+            (true, false) => {
+                h.post_facts(&item.post);
+            }
+            (false, true) => {
+                h.post_meta_fields(&item.post, false);
+            }
+            (false, false) => {
+                h.post_meta(&item.post, false);
+            }
+        }
+        h.finish();
+    }
+    if facts_only {
+        return;
+    }
+    push_post_view_peer_fields(out, &item.post);
 }
 
 /// Push peer-authored title/summary/body of one [`bba_proto::PostViewDto`] into `out`, giving
 /// multi-piece items their own plain `hgy` field line (`Title:`, `Body:`, `Summary:`) so distinct
-/// quoted blocks never touch (Doc 10 §3.1 reviewer conditions (a) & (b)).
+/// quoted blocks never touch (Doc 10 §3.1 reviewer conditions (a) & (b)). The builder's own
+/// `unsafe_raw` mode decides whether the pieces are quoted.
 pub(crate) fn push_post_view_peer_fields(
-    out: &mut crate::text_fence::TextOutputBuilder,
+    out: &mut TextOutputBuilder,
     post: &bba_proto::PostViewDto,
-    unsafe_raw: bool,
 ) {
     match (&post.markdown_body, post.tier) {
         (Some(body), ReadTier::Full | ReadTier::Compact) => {
             if let Some(title) = post.title.as_deref().filter(|t| !t.is_empty()) {
-                out.push_peer_text(Some("Title:"), title, unsafe_raw);
-                out.push_peer_text(Some("Body:"), body, unsafe_raw);
+                out.push_field(PeerFieldLabel::Title, title);
+                out.push_field(PeerFieldLabel::Body, body);
             } else {
-                out.push_peer_text(None, body, unsafe_raw);
+                out.push_item_body(body);
             }
         }
         _ => {
@@ -320,18 +364,33 @@ pub(crate) fn push_post_view_peer_fields(
             let has_summary = !post.summary_glance.is_empty();
             match (title_opt, has_summary) {
                 (Some(title), true) => {
-                    out.push_peer_text(Some("Title:"), title, unsafe_raw);
-                    out.push_peer_text(Some("Summary:"), &post.summary_glance, unsafe_raw);
+                    out.push_field(PeerFieldLabel::Title, title);
+                    out.push_field(PeerFieldLabel::Summary, &post.summary_glance);
                 }
                 (Some(title), false) => {
-                    out.push_peer_text(Some("Title:"), title, unsafe_raw);
+                    out.push_field(PeerFieldLabel::Title, title);
                 }
                 (None, _) => {
-                    out.push_peer_text(None, &post.summary_glance, unsafe_raw);
+                    out.push_item_body(&post.summary_glance);
                 }
             }
         }
     }
+}
+
+/// Push the trusted `has_more=<bool>[ next_cursor=<cursor>]` pagination line shared by
+/// `hgy posts` and `hgy following`, validating the cursor token.
+pub(crate) fn push_has_more_line(
+    out: &mut TextOutputBuilder,
+    has_more: bool,
+    next_cursor: Option<&str>,
+) {
+    let mut h = out.header();
+    h.lit("has_more=").bool(has_more);
+    if let Some(c) = next_cursor {
+        h.cursor(" next_cursor=", c);
+    }
+    h.finish();
 }
 
 /// Execute one `GET /v1/posts` fetch for a public scope, falling back to Bearer auth strictly when
@@ -657,27 +716,24 @@ pub(crate) async fn cmd_posts(
         };
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if items.is_empty() {
             out.push_label("No posts found.");
             if has_more && let Some(ref nc) = next_cursor {
-                out.push_label(format!("has_more=true next_cursor={nc}"));
+                out.header()
+                    .lit("has_more=true")
+                    .cursor(" next_cursor=", nc)
+                    .finish();
             }
         } else {
             for item in &items {
-                push_post_page_item_plain(&mut out, item, opts.unsafe_raw, false, None)?;
+                push_post_page_item_plain(&mut out, item, false, None);
             }
             if has_more || next_cursor.is_some() {
-                out.push_label(format!(
-                    "has_more={has_more}{}",
-                    next_cursor
-                        .as_deref()
-                        .map(|c| format!(" next_cursor={c}"))
-                        .unwrap_or_default()
-                ));
+                push_has_more_line(&mut out, has_more, next_cursor.as_deref());
             }
         }
-        out.print_always_wrapped("posts", opts.unsafe_raw)?;
+        out.print_always_wrapped("posts")?;
     }
     Ok(())
 }

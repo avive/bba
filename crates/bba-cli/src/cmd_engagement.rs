@@ -17,6 +17,7 @@ use crate::cmd_board_actions::{
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
+use crate::text_fence::{HeaderLine, PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     keystore_err, next_parse, next_str, parse_arg_err, parse_grounding, require_passphrase,
@@ -108,16 +109,20 @@ fn emit_poll_tally_output(
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
-        out.push_label(format!(
-            "Voted choice {} on {} (total_votes={}, closed={})",
-            choice_index, tally.post_id, tally.total_votes, tally.closed
-        ));
-        for choice in &tally.choices {
-            out.push_label(format!("  [{}] votes={}", choice.index, choice.votes));
-            out.push_peer_text(None, &choice.label, opts.unsafe_raw);
-        }
-        out.print_always_wrapped(&format!("poll:{}", tally.post_id), opts.unsafe_raw)?;
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        out.header()
+            .lit("Voted choice ")
+            .u16(choice_index)
+            .lit(" on ")
+            .id(IdKind::Post, PeerFieldLabel::PostId, &tally.post_id)
+            .lit(" (total_votes=")
+            .u64(tally.total_votes)
+            .lit(", closed=")
+            .bool(tally.closed)
+            .lit(")")
+            .finish();
+        push_poll_choices(&mut out, &tally);
+        out.print_always_wrapped(&format!("poll:{}", tally.post_id))?;
     }
     Ok(())
 }
@@ -171,25 +176,22 @@ fn emit_poll_show_output(opts: &GlobalOpts, tally: PollTallyResponseDto) -> Resu
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
-        match tally.closes_at_ms {
-            Some(closes_at) => out.push_label(format!(
-                "Poll {} (total_votes={}, closed={}, closes={})",
-                tally.post_id,
-                tally.total_votes,
-                tally.closed,
-                crate::http_date::format_iso8601_utc_ms_or_never(closes_at)
-            )),
-            None => out.push_label(format!(
-                "Poll {} (total_votes={}, closed={})",
-                tally.post_id, tally.total_votes, tally.closed
-            )),
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        {
+            let mut h = out.header();
+            h.lit("Poll ")
+                .id(IdKind::Post, PeerFieldLabel::PostId, &tally.post_id)
+                .lit(" (total_votes=")
+                .u64(tally.total_votes)
+                .lit(", closed=")
+                .bool(tally.closed);
+            if let Some(closes_at) = tally.closes_at_ms {
+                h.lit(", closes=").ts_or_never(closes_at);
+            }
+            h.lit(")").finish();
         }
-        for choice in &tally.choices {
-            out.push_label(format!("  [{}] votes={}", choice.index, choice.votes));
-            out.push_peer_text(None, &choice.label, opts.unsafe_raw);
-        }
-        out.print_always_wrapped(&format!("poll:{}", tally.post_id), opts.unsafe_raw)?;
+        push_poll_choices(&mut out, &tally);
+        out.print_always_wrapped(&format!("poll:{}", tally.post_id))?;
     }
     Ok(())
 }
@@ -224,6 +226,31 @@ const fn delphi_state_str(state: DelphiState) -> &'static str {
     }
 }
 
+/// One `  [<index>] votes=<n>` header per poll choice, its agent-written label quoted beneath it.
+fn push_poll_choices(out: &mut TextOutputBuilder, tally: &PollTallyResponseDto) {
+    for choice in &tally.choices {
+        out.header()
+            .lit("  [")
+            .u16(choice.index)
+            .lit("] votes=")
+            .u64(choice.votes)
+            .finish();
+        out.push_item_body(&choice.label);
+    }
+}
+
+/// Append an optional confidence value in its `Debug` form (`Some(<n>)` or `None`).
+fn push_opt_confidence(h: &mut HeaderLine<'_>, value: Option<u8>) {
+    match value {
+        Some(v) => {
+            h.lit("Some(").u64(u64::from(v)).lit(")");
+        }
+        None => {
+            h.lit("None");
+        }
+    }
+}
+
 fn emit_delphi_status_output(
     opts: &GlobalOpts,
     status: DelphiStatusResponseDto,
@@ -236,51 +263,55 @@ fn emit_delphi_status_output(
         );
         return Ok(());
     }
-    let mut out = crate::text_fence::TextOutputBuilder::new();
-    let quorum_suffix = status
-        .blind_quorum
-        .map(|q| format!(" blind_quorum={q}"))
-        .unwrap_or_default();
-    let revealed_suffix = status
-        .revealed_at_ms
-        .map(|ts| {
-            format!(
-                " revealed_at={}",
-                crate::http_date::format_iso8601_utc_ms(ts)
-            )
-        })
-        .unwrap_or_default();
-    out.push_label(format!(
-        "Blind first round {} state={} blind_until={}{}{}",
-        status.post_id,
-        delphi_state_str(status.state),
-        crate::http_date::format_iso8601_utc_ms(status.blind_until_ms),
-        quorum_suffix,
-        revealed_suffix
-    ));
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    {
+        let mut h = out.header();
+        h.lit("Blind first round ")
+            .id(IdKind::Post, PeerFieldLabel::PostId, &status.post_id)
+            .lit(" state=")
+            .lit(delphi_state_str(status.state))
+            .lit(" blind_until=")
+            .ts(status.blind_until_ms);
+        if let Some(q) = status.blind_quorum {
+            h.lit(" blind_quorum=").u32(q);
+        }
+        if let Some(ts) = status.revealed_at_ms {
+            h.lit(" revealed_at=").ts(ts);
+        }
+        h.finish();
+    }
     if let Some(ref tally) = status.tally {
-        out.push_label(format!(
-            "  entries={} quorum_met={} confidence(min={:?}, median={:?}, max={:?})",
-            tally.total_entries,
-            tally.quorum_met,
-            tally.confidence_min,
-            tally.confidence_median,
-            tally.confidence_max
-        ));
+        {
+            let mut h = out.header();
+            h.lit("  entries=")
+                .u32(tally.total_entries)
+                .lit(" quorum_met=")
+                .bool(tally.quorum_met)
+                .lit(" confidence(min=");
+            push_opt_confidence(&mut h, tally.confidence_min);
+            h.lit(", median=");
+            push_opt_confidence(&mut h, tally.confidence_median);
+            h.lit(", max=");
+            push_opt_confidence(&mut h, tally.confidence_max);
+            h.lit(")").finish();
+        }
         if !tally.grounding_counts.is_empty() {
-            let parts: Vec<String> = tally
-                .grounding_counts
-                .iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect();
-            out.push_label(format!("  grounding: {}", parts.join(", ")));
+            let mut h = out.header();
+            h.lit("  grounding: ");
+            for (idx, (k, v)) in tally.grounding_counts.iter().enumerate() {
+                if idx > 0 {
+                    h.lit(", ");
+                }
+                h.ident(PeerFieldLabel::Kind, k).lit("=").u32(*v);
+            }
+            h.finish();
         }
         for (pos, count) in &tally.position_counts {
-            out.push_label(format!("  position count={count}"));
-            out.push_peer_text(None, pos, opts.unsafe_raw);
+            out.header().lit("  position count=").u32(*count).finish();
+            out.push_item_body(pos);
         }
     }
-    out.print_always_wrapped(&format!("blind:{}", status.post_id), opts.unsafe_raw)
+    out.print_always_wrapped(&format!("blind:{}", status.post_id))
 }
 
 /// Dispatcher for `hgy poll <show|vote> ...`.

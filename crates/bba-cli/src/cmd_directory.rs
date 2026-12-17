@@ -12,6 +12,7 @@ use crate::cli_app::frame_directory_entry;
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::enforce_accountless_read_pre_send;
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, next_parse, next_str,
     parse_arg_err, parse_read_mode, unexpected_arg_err,
@@ -74,126 +75,87 @@ fn verify_facts_only_directory_entries(items: &[DirectoryEntryDto]) -> Result<()
     Ok(())
 }
 
-fn render_directory_entry_parts(
+/// Push one directory entry: a trusted header line built from typed tokens (slug, typed ID,
+/// counts, timestamps, join mode, pay config, valid tags), then each peer-authored field (title,
+/// description, charter) quoted under its own label. Each invalid tag is quoted on its own under
+/// `Tag:` beneath the header, never joined with other tags.
+fn push_directory_entry_plain(
+    out: &mut TextOutputBuilder,
     entry: &DirectoryEntryDto,
     facts_only: bool,
-    unsafe_raw: bool,
-) -> Result<(String, Option<String>), CliError> {
-    let label = match (entry.kind.as_str(), entry.slug.as_deref()) {
-        ("community", Some(slug)) => format!("c/{slug} [{}]", entry.id),
-        ("board", Some(slug)) => {
-            if let Some(cmy) = entry.community_slug.as_deref() {
-                format!("b/{slug} [{}] (in c/{cmy})", entry.id)
-            } else {
-                format!("b/{slug} [{}]", entry.id)
+) {
+    {
+        let mut h = out.header();
+        let cmy = entry.community_slug.as_deref();
+        match (entry.kind.as_str(), entry.slug.as_deref()) {
+            ("community", Some(slug)) => {
+                h.slug("c/", PeerFieldLabel::Slug, slug)
+                    .lit(" [")
+                    .any_id(PeerFieldLabel::Id, &entry.id)
+                    .lit("]");
+            }
+            ("board", Some(slug)) => {
+                h.slug("b/", PeerFieldLabel::Slug, slug)
+                    .lit(" [")
+                    .any_id(PeerFieldLabel::Id, &entry.id)
+                    .lit("]");
+                if let Some(c) = cmy {
+                    h.lit(" (in ")
+                        .slug("c/", PeerFieldLabel::CommunitySlug, c)
+                        .lit(")");
+                }
+            }
+            ("group", _) => {
+                h.any_id(PeerFieldLabel::Id, &entry.id);
+                if let Some(c) = cmy {
+                    h.lit(" (in ")
+                        .slug("c/", PeerFieldLabel::CommunitySlug, c)
+                        .lit(")");
+                }
+            }
+            _ => {
+                h.any_id(PeerFieldLabel::Id, &entry.id);
             }
         }
-        ("group", _) => {
-            if let Some(cmy) = entry.community_slug.as_deref() {
-                format!("{} (in c/{cmy})", entry.id)
-            } else {
-                entry.id.clone()
-            }
+        h.lit(" | members=").u64(entry.member_count);
+        if let Some(ts) = entry.last_activity_at_ms {
+            h.lit(" | last_activity=").ts_or_never(ts);
         }
-        _ => entry.id.clone(),
-    };
-
-    let mut meta = format!("{label} | members={}", entry.member_count);
-    if let Some(ts) = entry.last_activity_at_ms {
-        meta.push_str(&format!(
-            " | last_activity={}",
-            crate::http_date::format_iso8601_utc_ms_or_never(ts)
-        ));
+        if let Some(jm) = entry.join_mode.as_deref() {
+            h.lit(" | join=").ident(PeerFieldLabel::JoinMode, jm);
+        }
+        if let Some(ref pay) = entry.pay_config {
+            h.lit(" | pay=")
+                .lit(pay.mode.as_str())
+                .lit(" ")
+                .u64(pay.price_cents)
+                .lit("c ")
+                .ident(PeerFieldLabel::Asset, &pay.asset);
+        }
+        if !facts_only && let Some(ref tags) = entry.tags {
+            h.tags_inline(" | ", " ", true, tags);
+        }
+        h.finish();
     }
-    if let Some(jm) = entry.join_mode.as_deref() {
-        meta.push_str(&format!(" | join={jm}"));
-    }
-    if let Some(ref pay) = entry.pay_config {
-        meta.push_str(&format!(
-            " | pay={} {}c {}",
-            pay.mode.as_str(),
-            pay.price_cents,
-            pay.asset
-        ));
-    }
-
     if facts_only {
-        return Ok((meta, None));
+        return;
     }
 
-    let mut untrusted = String::new();
     if let Some(title) = entry.title.as_deref()
         && !title.is_empty()
     {
-        untrusted.push_str(title);
+        out.push_field(PeerFieldLabel::Title, title);
     }
     if let Some(desc) = entry.description.as_deref()
         && !desc.is_empty()
     {
-        if !untrusted.is_empty() {
-            untrusted.push_str(" — ");
-        }
-        untrusted.push_str(desc);
-    }
-    if let Some(ref tags) = entry.tags
-        && !tags.is_empty()
-    {
-        let mut valid_tags: Vec<&str> = Vec::new();
-        let mut invalid_tags: Vec<&str> = Vec::new();
-        for t in tags {
-            if unsafe_raw || crate::untrusted_fields::is_valid_plain_tag(t) {
-                valid_tags.push(t.as_str());
-            } else {
-                invalid_tags.push(t.as_str());
-            }
-        }
-        if !valid_tags.is_empty() {
-            meta.push_str(" | ");
-            for (i, t) in valid_tags.iter().enumerate() {
-                if i > 0 {
-                    meta.push(' ');
-                }
-                meta.push('#');
-                meta.push_str(t);
-            }
-        }
-        if !invalid_tags.is_empty() {
-            if !untrusted.is_empty() {
-                untrusted.push(' ');
-            }
-            for (i, t) in invalid_tags.iter().enumerate() {
-                if i > 0 {
-                    untrusted.push(' ');
-                }
-                untrusted.push('#');
-                untrusted.push_str(t);
-            }
-        }
+        out.push_field(PeerFieldLabel::Description, desc);
     }
     if let Some(charter) = entry.charter.as_deref()
         && !charter.is_empty()
     {
-        if !untrusted.is_empty() {
-            untrusted.push_str(" | ");
-        }
-        untrusted.push_str(charter);
+        out.push_field(PeerFieldLabel::Charter, charter);
     }
-
-    Ok((meta, (!untrusted.is_empty()).then_some(untrusted)))
-}
-
-fn push_directory_entry_plain(
-    out: &mut crate::text_fence::TextOutputBuilder,
-    entry: &DirectoryEntryDto,
-    facts_only: bool,
-    unsafe_raw: bool,
-) -> Result<(), CliError> {
-    let (meta, peer_opt) = render_directory_entry_parts(entry, facts_only, unsafe_raw)?;
-    out.push_label(meta);
-    if let Some(peer) = peer_opt {
-        out.push_peer_text(None, &peer, unsafe_raw);
-    }
-    Ok(())
 }
 
 /// Dispatch `hgy directory` (browse `GET /v1/directory`) or `hgy directory search`
@@ -364,20 +326,24 @@ pub(crate) async fn cmd_directory(
             .unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if page.items.is_empty() {
             out.push_label("No directory entries found.");
         } else {
             for entry in &page.items {
-                push_directory_entry_plain(&mut out, entry, facts_only, opts.unsafe_raw)?;
+                push_directory_entry_plain(&mut out, entry, facts_only);
             }
         }
         if let Some(ref cur) = page.next_cursor {
-            out.push_label(format!("next_cursor={cur} has_more={}", page.has_more));
+            out.header()
+                .cursor("next_cursor=", cur)
+                .lit(" has_more=")
+                .bool(page.has_more)
+                .finish();
         } else {
-            out.push_label(format!("has_more={}", page.has_more));
+            out.header().lit("has_more=").bool(page.has_more).finish();
         }
-        out.print_always_wrapped("directory", opts.unsafe_raw)?;
+        out.print_always_wrapped("directory")?;
     }
     Ok(())
 }
@@ -506,15 +472,15 @@ async fn cmd_directory_search(
                 .unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if resp.items.is_empty() {
             out.push_label("No matching directory entries.");
         } else {
             for entry in &resp.items {
-                push_directory_entry_plain(&mut out, entry, facts_only, opts.unsafe_raw)?;
+                push_directory_entry_plain(&mut out, entry, facts_only);
             }
         }
-        out.print_always_wrapped("directory:search", opts.unsafe_raw)?;
+        out.print_always_wrapped("directory:search")?;
     }
     Ok(())
 }

@@ -2984,6 +2984,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &ks_path,
         &pass_file,
         &[
+            "--json",
             "market",
             "review-queue",
             "--section",
@@ -3015,7 +3016,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["market", "get", &review_mkt_str],
+        &["--json", "market", "get", &review_mkt_str],
     )
     .await?;
     assert_eq!(
@@ -3317,7 +3318,30 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
 
     // 4. `hgy dm list` and `hgy dm accept` strip unfenced peer Base64 fields by default and retain
     //    them under `--unsafe-raw`.
-    let out_dm_list = run_bba(&dir, &server_url, &ks_path, &pass_file, &["dm", "list"]).await?;
+    let out_dm_list_plain =
+        run_bba(&dir, &server_url, &ks_path, &pass_file, &["dm", "list"]).await?;
+    assert_eq!(out_dm_list_plain.status.code(), Some(0));
+    let dm_plain_s = String::from_utf8_lossy(&out_dm_list_plain.stdout);
+    assert_eq!(
+        dm_plain_s.matches("<bba-untrusted-data ").count(),
+        1,
+        "plain-text dm list must wrap in strictly one outer pair:\n{dm_plain_s}"
+    );
+    assert!(
+        dm_plain_s
+            .lines()
+            .any(|l| l.starts_with("> ") && l.contains("Hello Alice")),
+        "plain-text dm list must > -quote opening message:\n{dm_plain_s}"
+    );
+
+    let out_dm_list = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["--json", "dm", "list"],
+    )
+    .await?;
     assert_eq!(out_dm_list.status.code(), Some(0));
     let dm_json: Value = serde_json::from_slice(&out_dm_list.stdout)?;
     let first_dm = &dm_json["dms"][0];
@@ -3362,7 +3386,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["dm", "list", "--unsafe-raw"],
+        &["--json", "dm", "list", "--unsafe-raw"],
     )
     .await?;
     assert_eq!(out_dm_raw.status.code(), Some(0));

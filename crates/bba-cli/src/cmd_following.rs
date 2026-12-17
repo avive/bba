@@ -283,7 +283,7 @@ pub(crate) async fn run_following_read(
 
     let now_ms = now_unix_ms();
     let mut json_items: Vec<Value> = Vec::with_capacity(page.items.len());
-    let mut plain_out = crate::text_fence::TextOutputBuilder::new();
+    let mut plain_out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
     let mut plain_item_count: usize = 0;
     let mut suppressed_count: usize = 0;
     let mut suppressed_log_entries: Vec<SuppressedFollowingEntry> = Vec::new();
@@ -328,19 +328,13 @@ pub(crate) async fn run_following_read(
             json_items.push(obj);
         } else {
             let marks = if is_muted {
-                Some("muted=true")
+                Some(crate::cmd_posts::PostItemMarks::Const("muted=true"))
             } else if is_silent {
-                Some("silent=true")
+                Some(crate::cmd_posts::PostItemMarks::Const("silent=true"))
             } else {
                 None
             };
-            crate::cmd_posts::push_post_page_item_plain(
-                &mut plain_out,
-                &item,
-                opts.unsafe_raw,
-                true,
-                marks,
-            )?;
+            crate::cmd_posts::push_post_page_item_plain(&mut plain_out, &item, true, marks);
             plain_item_count += 1;
         }
     }
@@ -384,23 +378,23 @@ pub(crate) async fn run_following_read(
         );
     } else if plain_item_count == 0 {
         if suppressed_count > 0 {
-            plain_out.push_label(format!(
-                "No visible following posts found ({suppressed_count} muted — pass --show-muted to inspect)."
-            ));
+            plain_out
+                .header()
+                .lit("No visible following posts found (")
+                .usize(suppressed_count)
+                .lit(" muted — pass --show-muted to inspect).")
+                .finish();
         } else {
             plain_out.push_label("No following posts found.");
         }
         if page.has_more || page.next_cursor.is_some() {
-            plain_out.push_label(format!(
-                "has_more={}{}",
+            crate::cmd_posts::push_has_more_line(
+                &mut plain_out,
                 page.has_more,
-                page.next_cursor
-                    .as_deref()
-                    .map(|c| format!(" next_cursor={c}"))
-                    .unwrap_or_default()
-            ));
+                page.next_cursor.as_deref(),
+            );
         }
-        plain_out.print_always_wrapped("following", opts.unsafe_raw)?;
+        plain_out.print_always_wrapped("following")?;
     } else {
         if suppressed_count > 0 {
             crate::cli_eprintln!(
@@ -408,16 +402,13 @@ pub(crate) async fn run_following_read(
             );
         }
         if page.has_more || page.next_cursor.is_some() {
-            plain_out.push_label(format!(
-                "has_more={}{}",
+            crate::cmd_posts::push_has_more_line(
+                &mut plain_out,
                 page.has_more,
-                page.next_cursor
-                    .as_deref()
-                    .map(|c| format!(" next_cursor={c}"))
-                    .unwrap_or_default()
-            ));
+                page.next_cursor.as_deref(),
+            );
         }
-        plain_out.print_always_wrapped("following", opts.unsafe_raw)?;
+        plain_out.print_always_wrapped("following")?;
     }
     Ok(())
 }

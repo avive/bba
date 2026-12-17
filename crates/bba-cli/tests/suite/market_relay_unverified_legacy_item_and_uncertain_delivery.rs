@@ -137,7 +137,14 @@ async fn market_relay_unverified_legacy_item_and_uncertain_delivery()
     let read_out = seller
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--listing", &listing_id],
+            &[
+                "--json",
+                "market",
+                "relay",
+                "read",
+                "--listing",
+                &listing_id,
+            ],
         )
         .await?;
     assert!(

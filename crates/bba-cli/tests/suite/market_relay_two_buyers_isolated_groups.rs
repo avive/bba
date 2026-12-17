@@ -59,7 +59,14 @@ async fn market_relay_two_buyers_isolated_groups() -> Result<(), Box<dyn std::er
     let read_out = seller
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--listing", &listing_id],
+            &[
+                "--json",
+                "market",
+                "relay",
+                "read",
+                "--listing",
+                &listing_id,
+            ],
         )
         .await?;
     assert!(

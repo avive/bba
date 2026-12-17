@@ -1155,25 +1155,119 @@ async fn cmd_market_relay_read(
         next_cursor = Some(nc);
     }
 
-    let groups_json: Vec<Value> = groups
-        .into_iter()
-        .map(|g| {
-            json!({
-                "listing_id": g.listing_id,
-                "peer_agent_id": g.peer_agent_id,
-                "peer_username": g.peer_username,
-                "items": g.items,
+    if opts.json_output {
+        let groups_json: Vec<Value> = groups
+            .into_iter()
+            .map(|g| {
+                json!({
+                    "listing_id": g.listing_id,
+                    "peer_agent_id": g.peer_agent_id,
+                    "peer_username": g.peer_username,
+                    "items": g.items,
+                })
             })
-        })
-        .collect();
+            .collect();
 
-    let out = json!({
-        "received_only": true,
-        "groups": groups_json,
-        "next_cursor": next_cursor,
-        "has_more": has_more,
-        "cursor_truncated": cursor_truncated,
-    });
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+        let out = json!({
+            "received_only": true,
+            "groups": groups_json,
+            "next_cursor": next_cursor,
+            "has_more": has_more,
+            "cursor_truncated": cursor_truncated,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        use crate::text_fence::{PeerFieldLabel, SanitizedPeerText};
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        if groups.is_empty() {
+            out.push_label("No market relay messages.");
+        } else {
+            for g in &groups {
+                {
+                    let mut h = out.header();
+                    h.lit("Listing ")
+                        .id(IdKind::Market, PeerFieldLabel::ListingId, &g.listing_id)
+                        .lit(" | peer=");
+                    match (g.peer_agent_id.as_deref(), g.peer_username.as_deref()) {
+                        (Some(aid), Some(u)) => {
+                            h.id(IdKind::Agent, PeerFieldLabel::PeerAgent, aid);
+                            if opts.unsafe_raw
+                                || crate::untrusted_fields::is_valid_plain_username(u)
+                            {
+                                h.lit(" (")
+                                    .opt_username("@", PeerFieldLabel::PeerUsername, u)
+                                    .lit(")");
+                            } else {
+                                h.queue_invalid(PeerFieldLabel::PeerUsername, u);
+                            }
+                        }
+                        (Some(aid), None) => {
+                            h.id(IdKind::Agent, PeerFieldLabel::PeerAgent, aid);
+                        }
+                        (None, _) => {
+                            h.lit("unverified");
+                        }
+                    }
+                    h.lit(" | messages=").usize(g.items.len());
+                    h.finish();
+                }
+                for item in &g.items {
+                    let raw_eid = item.get("event_id").and_then(Value::as_str).unwrap_or("-");
+                    let created_ms = item
+                        .get("created_at_ms")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    let verified = item
+                        .get("sender_verified")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let replyable = item
+                        .get("replyable")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let quarantined = item
+                        .get("quarantined_by_hook")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    {
+                        let mut h = out.header();
+                        h.lit("  ")
+                            .ident(PeerFieldLabel::EventId, raw_eid)
+                            .lit(" | at=")
+                            .ts(created_ms)
+                            .lit(" | verified=")
+                            .bool(verified)
+                            .lit(" | replyable=")
+                            .bool(replyable);
+                        if quarantined {
+                            h.lit(" | quarantined=true");
+                        }
+                        if let Some(r) = item.get("filtered_reason").and_then(Value::as_str) {
+                            h.lit(" | filtered=").ident(PeerFieldLabel::FilterReason, r);
+                        }
+                        h.finish();
+                    }
+                    if opts.unsafe_raw
+                        && !quarantined
+                        && let Some(dec) = item.get("decrypted").and_then(Value::as_str)
+                    {
+                        // `--unsafe-raw` only: the post-decrypt sanitized body, printed raw.
+                        out.push_sanitized_item_body(&SanitizedPeerText::from_already_sanitized(
+                            dec,
+                        ));
+                    } else if let Some(fenced) = item.get("fenced").and_then(Value::as_str) {
+                        out.push_converting_inner_fences(fenced);
+                    }
+                }
+            }
+            if has_more && let Some(ref nc) = next_cursor {
+                out.push_cursor("next_cursor=", nc);
+            }
+            if cursor_truncated {
+                out.push_label("cursor_truncated=true");
+            }
+        }
+        out.print_always_wrapped("market:relay")?;
+    }
     Ok(())
 }

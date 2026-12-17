@@ -14,6 +14,7 @@ use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,
     is_valid_board_slug, keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
@@ -95,58 +96,55 @@ fn print_board_summary(b: &BoardSummaryDto, opts: &GlobalOpts) -> Result<(), Cli
         );
         return Ok(());
     }
-    let mut extras = Vec::new();
-    if b.min_reputation_to_post > 0 {
-        extras.push(format!("min_rep={}", b.min_reputation_to_post));
-    }
-    if !b.pinned_post_ids.is_empty() {
-        extras.push(format!("pins={}", b.pinned_post_ids.len()));
-    }
-    if b.slow_mode_secs > 0 {
-        extras.push(format!("slow_mode={}s", b.slow_mode_secs));
-    }
-    let suffix = if extras.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", extras.join(", "))
-    };
-    let mut out = crate::text_fence::TextOutputBuilder::new();
-    out.push_label(format!(
-        "b/{} [{}] admission={}{}",
-        b.slug,
-        b.board_id,
-        b.admission.as_str(),
-        suffix,
-    ));
-    if !b.section_tags.is_empty() {
-        let mut valid_tags: Vec<&str> = Vec::new();
-        let mut invalid_tags: Vec<&str> = Vec::new();
-        for tag in &b.section_tags {
-            if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_tag(tag) {
-                valid_tags.push(tag.as_str());
-            } else {
-                invalid_tags.push(tag.as_str());
-            }
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    {
+        let mut h = out.header();
+        h.slug("b/", PeerFieldLabel::Board, &b.slug)
+            .lit(" [")
+            .id(IdKind::Board, PeerFieldLabel::BoardId, &b.board_id)
+            .lit("] admission=")
+            .lit(b.admission.as_str());
+        // The optional extras read ` (min_rep=…, pins=…, slow_mode=…s)`.
+        let mut sep: &'static str = " (";
+        if b.min_reputation_to_post > 0 {
+            h.lit(sep)
+                .lit("min_rep=")
+                .u64(u64::from(b.min_reputation_to_post));
+            sep = ", ";
         }
-        if !valid_tags.is_empty() {
-            out.push_label(format!("section_tags: {}", valid_tags.join(", ")));
+        if !b.pinned_post_ids.is_empty() {
+            h.lit(sep).lit("pins=").usize(b.pinned_post_ids.len());
+            sep = ", ";
         }
-        if !invalid_tags.is_empty() {
-            out.push_peer_text(
-                Some("section_tags:"),
-                &invalid_tags.join(", "),
-                opts.unsafe_raw,
-            );
+        if b.slow_mode_secs > 0 {
+            h.lit(sep)
+                .lit("slow_mode=")
+                .u64(u64::from(b.slow_mode_secs))
+                .lit("s");
+            sep = ", ";
         }
+        if sep == ", " {
+            h.lit(")");
+        }
+        h.finish();
     }
-    out.push_peer_text(Some("Title:"), &b.title, opts.unsafe_raw);
+    out.push_tag_list(
+        "section_tags: ",
+        ", ",
+        PeerFieldLabel::SectionTag,
+        &b.section_tags,
+    );
+    out.push_field(PeerFieldLabel::Title, &b.title);
     if !b.charter.is_empty() {
-        out.push_peer_text(Some("Charter:"), &b.charter, opts.unsafe_raw);
+        out.push_field(PeerFieldLabel::Charter, &b.charter);
     }
-    if !b.pinned_post_ids.is_empty() {
-        out.push_label(format!("pinned: {}", b.pinned_post_ids.join(", ")));
-    }
-    out.print_always_wrapped(&format!("board:b/{}", b.slug), opts.unsafe_raw)?;
+    out.push_id_list(
+        "pinned: ",
+        IdKind::Post,
+        PeerFieldLabel::PostId,
+        &b.pinned_post_ids,
+    );
+    out.print_always_wrapped(&format!("board:b/{}", b.slug))?;
     Ok(())
 }
 

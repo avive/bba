@@ -417,20 +417,51 @@ async fn hostile_server_invalid_identifiers_fail_closed_to_fencing() -> TestResu
     .await?;
     assert!(prof_txt.status.success());
     let txt = String::from_utf8_lossy(&prof_txt.stdout);
-    let fence_pos = txt.find("<bba-untrusted-data").expect("fence present");
-    let before_fence = &txt[..fence_pos];
-    let after_fence = &txt[fence_pos..];
-    assert!(!before_fence.contains("UPPER_BAD"), "{txt}");
-    assert!(!before_fence.contains("../etc/passwd"), "{txt}");
-    assert!(after_fence.contains("UPPER_BAD"), "{txt}");
-    assert!(after_fence.contains("../etc/passwd"), "{txt}");
+    let lines: Vec<&str> = txt.trim_end_matches('\n').split('\n').collect();
     assert!(
-        !txt.lines().any(|l| {
-            !l.starts_with("> ")
-                && (l == "username: @UPPER_BAD" || l == "timezone: ../etc/passwd")
-                && !after_fence.contains(&format!("\n{l}\n"))
-        }),
-        "invalid identifiers must never appear as trusted plain lines:\n{txt}"
+        lines.len() >= 2
+            && lines[0].starts_with("<bba-untrusted-data nonce=\"")
+            && lines
+                .last()
+                .is_some_and(|l| l.starts_with("</bba-untrusted-data nonce=\"")),
+        "profile show text must wrap in strictly one outer pair:\n{txt}"
+    );
+    let u_lbl = lines
+        .iter()
+        .position(|&l| l == "Username:")
+        .unwrap_or_else(|| {
+            assert!(
+                lines.contains(&"Username:"),
+                "invalid username must emit plain Username: label:\n{txt}"
+            );
+            0
+        });
+    assert_eq!(
+        lines.get(u_lbl + 1).copied(),
+        Some("> @UPPER_BAD"),
+        "invalid username must appear as `> @UPPER_BAD` directly beneath `Username:`:\n{txt}"
+    );
+    let tz_lbl = lines
+        .iter()
+        .position(|&l| l == "Timezone:")
+        .unwrap_or_else(|| {
+            assert!(
+                lines.contains(&"Timezone:"),
+                "invalid timezone must emit plain Timezone: label:\n{txt}"
+            );
+            0
+        });
+    assert_eq!(
+        lines.get(tz_lbl + 1).copied(),
+        Some("> ../etc/passwd"),
+        "invalid timezone must appear as `> ../etc/passwd` directly beneath `Timezone:`:\n{txt}"
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|l| !l.starts_with("> ")
+                && (l.contains("UPPER_BAD") || l.contains("../etc/passwd"))),
+        "invalid identifiers must never appear on any unquoted line:\n{txt}"
     );
     Ok(())
 }

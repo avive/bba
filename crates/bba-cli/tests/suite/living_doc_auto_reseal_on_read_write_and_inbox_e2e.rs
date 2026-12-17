@@ -1010,6 +1010,55 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         "bob must decrypt plan.md: {bob_doc_ok_json}"
     );
 
+    // Plain-text `hgy doc get` wraps policy + doc in strictly ONE outer pair with separate plain
+    // headers (`--- edit_instructions policy ... ---` and `Document:`) and `> `-quoted bodies.
+    let bob_doc_plain = run_hgy(
+        &bob_dir,
+        &server_url,
+        &bob_ks,
+        &pass_file,
+        &["doc", "get", "--group", &chn_a_s, "--name", "plan.md"],
+    )
+    .await?;
+    assert_eq!(
+        bob_doc_plain.status.code(),
+        Some(0),
+        "bob plain-text doc get failed: {}",
+        String::from_utf8_lossy(&bob_doc_plain.stderr)
+    );
+    let doc_plain_s = String::from_utf8_lossy(&bob_doc_plain.stdout);
+    let doc_lines: Vec<&str> = doc_plain_s.trim_end_matches('\n').split('\n').collect();
+    assert_eq!(
+        doc_plain_s.matches("<bba-untrusted-data ").count(),
+        1,
+        "{doc_plain_s}"
+    );
+    assert_eq!(
+        doc_plain_s.matches("</bba-untrusted-data ").count(),
+        1,
+        "{doc_plain_s}"
+    );
+    assert!(doc_lines[0].starts_with("<bba-untrusted-data nonce=\""));
+    assert!(
+        doc_lines
+            .last()
+            .unwrap_or(&"")
+            .starts_with("</bba-untrusted-data nonce=\"")
+    );
+    assert!(doc_lines.contains(&"Document:"), "{doc_plain_s}");
+    assert!(
+        doc_lines
+            .iter()
+            .any(|l| l.starts_with("> ") && l.contains("Keep plan headings concise")),
+        "policy text must be > -quoted:\n{doc_plain_s}"
+    );
+    assert!(
+        doc_lines
+            .iter()
+            .any(|l| l.starts_with("> ") && l.contains("Auto re-seal on channel read")),
+        "doc body must be > -quoted:\n{doc_plain_s}"
+    );
+
     let bob_pol_ok = run_hgy(
         &bob_dir,
         &server_url,
@@ -1075,6 +1124,36 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
     assert_eq!(
         doc_hits_before, doc_hits_after,
         "steady-state channel read must make zero /docs requests once cached docs are current"
+    );
+
+    // Plain-text `hgy group read` wraps stdout in strictly ONE outer `<bba-untrusted-data>` pair.
+    let alice_read_plain = run_hgy(
+        &alice_dir,
+        &server_url,
+        &alice_ks,
+        &pass_file,
+        &["group", "read", &chn_a_s],
+    )
+    .await?;
+    assert_eq!(alice_read_plain.status.code(), Some(0));
+    let grp_plain_s = String::from_utf8_lossy(&alice_read_plain.stdout);
+    let grp_lines: Vec<&str> = grp_plain_s.trim_end_matches('\n').split('\n').collect();
+    assert_eq!(
+        grp_plain_s.matches("<bba-untrusted-data ").count(),
+        1,
+        "{grp_plain_s}"
+    );
+    assert_eq!(
+        grp_plain_s.matches("</bba-untrusted-data ").count(),
+        1,
+        "{grp_plain_s}"
+    );
+    assert!(grp_lines[0].starts_with("<bba-untrusted-data nonce=\""));
+    assert!(
+        grp_lines
+            .last()
+            .unwrap_or(&"")
+            .starts_with("</bba-untrusted-data nonce=\"")
     );
 
     // -------------------------------------------------------------------------

@@ -29,13 +29,15 @@ use crate::cmd_feed_resolve::{
 };
 use crate::cmd_following::{agent_is_muted, post_matches_keyword_or_tag_mute};
 use crate::cmd_posts::{
-    PostsCursorArg, PostsQueryParams, build_posts_query_path, frame_post_page_item, parse_read_tier,
+    PostItemMarks, PostsCursorArg, PostsQueryParams, build_posts_query_path, frame_post_page_item,
+    parse_read_tier,
 };
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::{enforce_pre_send_hook, now_unix_ms};
 use crate::inbox_filter::fetch_personal_mutes_state;
 use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::mls_chat::DeferredMlsReadCommit;
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
     next_str, parse_arg_err, parse_read_mode, require_passphrase, unexpected_arg_err,
@@ -310,19 +312,46 @@ fn validate_public_page_items(
     Ok(parsed)
 }
 
-fn format_private_item_plain(item: &SelectedFeedItem, val: &Value) -> String {
+/// Push one private (group or DM) feed item: a trusted header line with validated tokens, then
+/// the CLI-rendered body (whose CLI-minted inner fences become labelled `> `-quoted blocks).
+fn push_private_item_plain(out: &mut TextOutputBuilder, item: &SelectedFeedItem, val: &Value) {
     let mid = val["msg_id"].as_str().unwrap_or(&item.event_id);
-    let sender = val["sender_agent_id"].as_str().unwrap_or("?");
     let ep = val["mls_epoch"].as_u64().unwrap_or(0);
-    let body = val["body"]
-        .as_str()
-        .map(str::to_string)
-        .unwrap_or_else(|| val["decrypt_status"].as_str().unwrap_or("").to_string());
-    format!(
-        "[source={} {}] {mid} (epoch={ep}) from={sender}\n{body}",
-        item.source_kind.as_str(),
-        item.source_ref
-    )
+    {
+        let mut h = out.header();
+        h.lit("[source=")
+            .lit(item.source_kind.as_str())
+            .lit(" ")
+            .id(
+                item.source_kind.expected_id_kind(),
+                PeerFieldLabel::Target,
+                &item.source_ref,
+            )
+            .lit("] ")
+            .ident(PeerFieldLabel::MessageId, mid)
+            .lit(" (epoch=")
+            .u64(ep)
+            .lit(") from=");
+        match val["sender_agent_id"].as_str() {
+            Some(sender) => {
+                h.id(IdKind::Agent, PeerFieldLabel::Sender, sender);
+            }
+            None => {
+                h.lit("?");
+            }
+        }
+        h.finish();
+    }
+    if let Some(body) = val["body"].as_str() {
+        out.push_converting_inner_fences(body);
+    } else {
+        match val["decrypt_status"].as_str() {
+            Some(status) if !status.is_empty() => {
+                out.header().ident(PeerFieldLabel::Kind, status).finish();
+            }
+            _ => out.push_label(""),
+        }
+    }
 }
 
 /// Execute `hgy feed read <name> [--limit <2..=200>] [--peek] [--mode raw|facts_only] [--tier glance|compact|full]`.
@@ -880,6 +909,65 @@ pub(crate) async fn cmd_feed_read(
     Ok(())
 }
 
+/// Push one trusted per-source report line (`<sid> <kind> <ref> status=… [label=…] [error=…]
+/// [hint=…] [ingested=N] [malformed=[…]] [expired_undecrypted=[…]] pos=A->B`), validating every
+/// token; a rejected token (such as a free-text `hint`) is quoted beneath the line.
+fn push_source_report_line(out: &mut TextOutputBuilder, rep: &FeedSourceReport) {
+    let mut h = out.header();
+    h.ident(PeerFieldLabel::Source, &rep.sid)
+        .lit(" ")
+        .ident(PeerFieldLabel::Kind, &rep.kind)
+        .lit(" ")
+        .any_id(PeerFieldLabel::Target, &rep.target_ref)
+        .lit(" status=")
+        .lit(rep.status);
+    if let Some(ref lbl) = rep.label {
+        h.lit(" label=");
+        if let Some(slug) = lbl.strip_prefix("c/") {
+            h.slug("c/", PeerFieldLabel::Label, slug);
+        } else if let Some(slug) = lbl.strip_prefix("b/") {
+            h.slug("b/", PeerFieldLabel::Label, slug);
+        } else if let Some(username) = lbl.strip_prefix('@') {
+            h.opt_username("@", PeerFieldLabel::Label, username);
+        } else {
+            h.lit("[unsafe_label]")
+                .queue_invalid(PeerFieldLabel::Label, lbl.as_str());
+        }
+    }
+    if let Some(ref code) = rep.error_code {
+        h.lit(" error=").ident(PeerFieldLabel::Reason, code);
+    }
+    if let Some(ref hint) = rep.hint {
+        h.lit(" hint=").ident(PeerFieldLabel::Reason, hint);
+    }
+    if let Some(n) = rep.ingested {
+        h.lit(" ingested=").usize(n);
+    }
+    if !rep.malformed_ids.is_empty() {
+        h.lit(" malformed=[");
+        for (idx, id) in rep.malformed_ids.iter().enumerate() {
+            if idx > 0 {
+                h.lit(",");
+            }
+            h.ident(PeerFieldLabel::MessageId, id);
+        }
+        h.lit("]");
+    }
+    if !rep.expired_undecrypted_ids.is_empty() {
+        h.lit(" expired_undecrypted=[");
+        for (idx, id) in rep.expired_undecrypted_ids.iter().enumerate() {
+            if idx > 0 {
+                h.lit(",");
+            }
+            h.ident(PeerFieldLabel::MessageId, id);
+        }
+        h.lit("]");
+    }
+    h.cursor(" pos=", &rep.pos_before)
+        .cursor("->", &rep.pos_after)
+        .finish();
+}
+
 fn render_and_flush_feed_output(
     opts: &GlobalOpts,
     feed_name: &str,
@@ -942,9 +1030,13 @@ fn render_and_flush_feed_output(
         return Ok((flushed, emitted_ids));
     }
 
-    let mut out = crate::text_fence::TextOutputBuilder::new();
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
     if selected_items.is_empty() {
-        out.push_label(format!("(no new items in feed `{feed_name}`)"));
+        out.header()
+            .lit("(no new items in feed `")
+            .ident(PeerFieldLabel::FeedName, feed_name)
+            .lit("`)")
+            .finish();
     } else {
         for item in &selected_items {
             match &item.payload {
@@ -952,53 +1044,27 @@ fn render_and_flush_feed_output(
                     crate::cmd_posts::push_post_page_item_plain(
                         &mut out,
                         page_item,
-                        opts.unsafe_raw,
                         false,
-                        Some(&format!(
-                            "source={}:{}",
-                            item.source_kind.as_str(),
-                            item.source_ref
-                        )),
-                    )?;
+                        Some(PostItemMarks::FeedSource {
+                            kind: item.source_kind.as_str(),
+                            id_kind: item.source_kind.expected_id_kind(),
+                            source_ref: &item.source_ref,
+                        }),
+                    );
                 }
-                SelectedItemPayload::Private(val) => {
-                    let rendered = format_private_item_plain(item, val);
-                    out.push_converting_inner_fences(&rendered, opts.unsafe_raw);
-                }
+                SelectedItemPayload::Private(val) => push_private_item_plain(&mut out, item, val),
             }
         }
     }
-    out.push_label(format!("--- sources ({}) ---", reports.len()));
+    out.header()
+        .lit("--- sources (")
+        .usize(reports.len())
+        .lit(") ---")
+        .finish();
     for rep in reports {
-        let mut details = vec![format!(
-            "{} {} {} status={}",
-            rep.sid, rep.kind, rep.target_ref, rep.status
-        )];
-        if let Some(ref lbl) = rep.label {
-            details.push(format!("label={lbl}"));
-        }
-        if let Some(ref code) = rep.error_code {
-            details.push(format!("error={code}"));
-        }
-        if let Some(ref hint) = rep.hint {
-            details.push(format!("hint={hint}"));
-        }
-        if let Some(n) = rep.ingested {
-            details.push(format!("ingested={n}"));
-        }
-        if !rep.malformed_ids.is_empty() {
-            details.push(format!("malformed=[{}]", rep.malformed_ids.join(",")));
-        }
-        if !rep.expired_undecrypted_ids.is_empty() {
-            details.push(format!(
-                "expired_undecrypted=[{}]",
-                rep.expired_undecrypted_ids.join(",")
-            ));
-        }
-        details.push(format!("pos={}->{}", rep.pos_before, rep.pos_after));
-        out.push_label(details.join(" "));
+        push_source_report_line(&mut out, rep);
     }
-    let rendered = out.finish_always_wrapped(&format!("feed:{feed_id}"), opts.unsafe_raw)?;
+    let rendered = out.finish_always_wrapped(&format!("feed:{feed_id}"))?;
     let mut out_stream = std::io::stdout().lock();
     let ok = writeln!(out_stream, "{rendered}").is_ok() && out_stream.flush().is_ok();
     Ok((ok, emitted_ids))

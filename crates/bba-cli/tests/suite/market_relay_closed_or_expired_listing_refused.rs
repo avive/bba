@@ -55,7 +55,14 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
     let read_active = seller
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--listing", &listing_id],
+            &[
+                "--json",
+                "market",
+                "relay",
+                "read",
+                "--listing",
+                &listing_id,
+            ],
         )
         .await?;
     assert!(
@@ -86,7 +93,14 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
         let read_closed = seller
             .run_bba(
                 &server.url,
-                &["market", "relay", "read", "--listing", &listing_id],
+                &[
+                    "--json",
+                    "market",
+                    "relay",
+                    "read",
+                    "--listing",
+                    &listing_id,
+                ],
             )
             .await?;
         assert!(
@@ -170,7 +184,14 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
     let read_expired = seller
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--listing", &listing_id],
+            &[
+                "--json",
+                "market",
+                "relay",
+                "read",
+                "--listing",
+                &listing_id,
+            ],
         )
         .await?;
     assert!(
@@ -273,7 +294,14 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
         let err_read = seller
             .run_bba(
                 &server.url,
-                &["market", "relay", "read", "--listing", &sold_listing],
+                &[
+                    "--json",
+                    "market",
+                    "relay",
+                    "read",
+                    "--listing",
+                    &sold_listing,
+                ],
             )
             .await?;
         assert_eq!(
@@ -313,7 +341,7 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
     let mid_read = seller
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--since", &first_evt],
+            &["--json", "market", "relay", "read", "--since", &first_evt],
         )
         .await?;
     assert_eq!(
@@ -358,7 +386,14 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
     let resumed = seller
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--since", &resume_cursor],
+            &[
+                "--json",
+                "market",
+                "relay",
+                "read",
+                "--since",
+                &resume_cursor,
+            ],
         )
         .await?;
     assert_eq!(

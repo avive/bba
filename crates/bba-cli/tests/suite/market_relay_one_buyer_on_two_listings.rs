@@ -50,7 +50,7 @@ async fn market_relay_one_buyer_on_two_listings() -> Result<(), Box<dyn std::err
 
     // Unfiltered read shows two separate groups (one per listing).
     let all_out = seller
-        .run_bba(&server.url, &["market", "relay", "read"])
+        .run_bba(&server.url, &["--json", "market", "relay", "read"])
         .await?;
     assert!(all_out.status.success());
     let all_json: Value = serde_json::from_slice(&all_out.stdout)?;
@@ -72,7 +72,7 @@ async fn market_relay_one_buyer_on_two_listings() -> Result<(), Box<dyn std::err
     let only_b_out = seller
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--listing", &listing_b],
+            &["--json", "market", "relay", "read", "--listing", &listing_b],
         )
         .await?;
     assert!(only_b_out.status.success());

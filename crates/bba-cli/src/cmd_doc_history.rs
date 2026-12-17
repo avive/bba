@@ -13,6 +13,7 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::{decode_hex_32_zeroizing, load_keystore, read_key_hex_file};
 use crate::mls_sync::MlsSession;
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
@@ -486,51 +487,61 @@ pub(crate) async fn cmd_doc_history(
         return Ok(());
     }
 
-    let mut out = crate::text_fence::TextOutputBuilder::new();
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    let source_label = format!("doc:history:{}:{}", resp.group_id, resp.doc_name);
     if resp.revisions.is_empty() {
-        out.push_label(format!(
-            "(no history revisions for `{}` in {})",
-            resp.doc_name, resp.group_id
-        ));
-        return out.print_always_wrapped(
-            &format!("doc:history:{}:{}", resp.group_id, resp.doc_name),
-            opts.unsafe_raw,
-        );
+        out.header()
+            .lit("(no history revisions for `")
+            .doc_name(PeerFieldLabel::DocName, &resp.doc_name)
+            .lit("` in ")
+            .id(IdKind::Channel, PeerFieldLabel::GroupId, &resp.group_id)
+            .lit(")")
+            .finish();
+        return out.print_always_wrapped(&source_label);
     }
 
     for rev in &resp.revisions {
-        let mut line = format!(
-            "v{} epoch={} author={} created={}",
-            rev.version,
-            rev.mls_epoch,
-            rev.author_agent_id,
-            crate::http_date::format_iso8601_utc_ms_or_never(rev.created_at_ms)
-        );
-        if let Some(target_v) = rev.is_rollback_to {
-            line.push_str(&format!(" rollback_to=v{target_v}"));
+        {
+            let mut h = out.header();
+            h.lit("v")
+                .u64(rev.version)
+                .lit(" epoch=")
+                .u64(rev.mls_epoch)
+                .lit(" author=")
+                .id(IdKind::Agent, PeerFieldLabel::Author, &rev.author_agent_id)
+                .lit(" created=")
+                .ts_or_never(rev.created_at_ms);
+            if let Some(target_v) = rev.is_rollback_to {
+                h.lit(" rollback_to=v").u64(target_v);
+            }
+            if let Some(st) = rev.decrypt_status {
+                h.lit(" decrypt=").lit(st);
+            }
+            if !rev.prompt_injection_warnings.is_empty() {
+                h.lit(" [pi_warnings=");
+                for (idx, w) in rev.prompt_injection_warnings.iter().enumerate() {
+                    if idx > 0 {
+                        h.lit(",");
+                    }
+                    h.ident(PeerFieldLabel::Kind, w);
+                }
+                h.lit("]");
+            }
+            h.finish();
         }
-        if let Some(st) = rev.decrypt_status {
-            line.push_str(&format!(" decrypt={st}"));
-        }
-        if !rev.prompt_injection_warnings.is_empty() {
-            line.push_str(&format!(
-                " [pi_warnings={}]",
-                rev.prompt_injection_warnings.join(",")
-            ));
-        }
-        out.push_label(line);
         if let Some(ref body) = rev.body_markdown {
-            out.push_converting_inner_fences(body, opts.unsafe_raw);
+            out.push_converting_inner_fences(body);
         }
     }
     if let Some(next_bv) = resp.next_before_version {
-        out.push_label(format!(
-            "Older revisions: hgy doc history {} {} --before-version {next_bv}",
-            resp.group_id, resp.doc_name
-        ));
+        out.header()
+            .lit("Older revisions: hgy doc history ")
+            .id(IdKind::Channel, PeerFieldLabel::GroupId, &resp.group_id)
+            .lit(" ")
+            .doc_name(PeerFieldLabel::DocName, &resp.doc_name)
+            .lit(" --before-version ")
+            .u64(next_bv)
+            .finish();
     }
-    out.print_always_wrapped(
-        &format!("doc:history:{}:{}", resp.group_id, resp.doc_name),
-        opts.unsafe_raw,
-    )
+    out.print_always_wrapped(&source_label)
 }

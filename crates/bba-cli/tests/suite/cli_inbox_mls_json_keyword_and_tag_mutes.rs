@@ -5133,3 +5133,275 @@ async fn inbox_json_burned_page_staging_mute_recheck_lossless_retry_and_error_fa
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn inbox_and_dm_read_plain_text_mls_reply_excerpt_and_quoted_text_have_explicit_labels()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("mls-plain-reply-quote")?;
+    let pass = "mls-plain-reply-quote-pass";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let alice_raw = 815_001u64;
+    let alice_dev_raw = 825_001u64;
+    let bob_raw = 815_002u64;
+    let bob_dev_raw = 825_002u64;
+    let chn_raw = 835_001u64;
+    let dm_raw = 845_001u64;
+    let alice_id = format_typed_id(IdKind::Agent, alice_raw);
+    let bob_id = format_typed_id(IdKind::Agent, bob_raw);
+    let bob_dev_id = format_typed_id(IdKind::Device, bob_dev_raw);
+    let chn_id = format_typed_id(IdKind::Channel, chn_raw);
+    let dm_id = format_typed_id(IdKind::Dm, dm_raw);
+    let target_evt = format_typed_id(IdKind::Event, 905_000);
+    let evt_id = format_typed_id(IdKind::Event, 905_001);
+    let dm_evt_id = format_typed_id(IdKind::Event, 905_002);
+
+    let mut bob_ks = LocalKeystoreState::generate("bob-rq-dev").map_err(std::io::Error::other)?;
+    bob_ks.agent_id = Some(bob_id.clone());
+    bob_ks.device_id = Some(bob_dev_id.clone());
+    let bob_signer = bob_ks.device_signer().map_err(std::io::Error::other)?;
+    let bob_sig_pk = bob_signer.public_key_bytes().to_vec();
+
+    let alice_signer = RootIdentity::generate()?;
+    let alice_sig_pk = alice_signer.public_key_bytes().to_vec();
+    let mut alice_mls = MlsAgentClient::new_bound(alice_raw, alice_dev_raw, &alice_signer)?;
+    let mut bob_mls = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer)?;
+    let bob_kp = bob_mls.create_key_package_bytes(false)?;
+
+    let mut alice_grp = alice_mls.create_group_for_ds()?;
+    let bob_expected = ExpectedMlsDeviceIdentity {
+        agent_id: bob_raw,
+        device_id: bob_dev_raw,
+        device_signing_pubkey: bob_sig_pk.clone(),
+    };
+    let staged = alice_mls.stage_add_members_from_key_package_bytes(
+        &mut alice_grp,
+        &[(bob_kp.as_slice(), &bob_expected)],
+    )?;
+    alice_mls.merge_pending_commit(&mut alice_grp)?;
+    let joined_gid = match bob_mls.join_from_welcome_bytes(
+        &staged.welcome_bytes,
+        Some(&staged.ratchet_tree_bytes),
+        |aid, did| {
+            if aid == alice_raw && did == alice_dev_raw {
+                Some(alice_sig_pk.clone())
+            } else if aid == bob_raw && did == bob_dev_raw {
+                Some(bob_sig_pk.clone())
+            } else {
+                None
+            }
+        },
+    )? {
+        WelcomeJoinOutcome::Joined(grp) => grp.group_id().as_slice().to_vec(),
+        WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
+    };
+
+    let rich_payload = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+        body: "Main reply body line".to_string(),
+        reply_to: Some(bba_proto::MlsReplyRef {
+            msg_id: target_evt.clone(),
+            excerpt: Some("Original message excerpt".to_string()),
+        }),
+        quote: Some(bba_proto::MlsQuoteRef {
+            source_kind: bba_proto::MlsQuoteSourceKind::ExternalExcerpt,
+            source_id: None,
+            source_context_id: None,
+            author_agent_id: None,
+            quoted_text: "Quoted paragraph text".to_string(),
+            forwarded: false,
+        }),
+    })?;
+    let ct_inbox = alice_mls.encrypt_application_bytes(&mut alice_grp, &rich_payload)?;
+    let ct_dm = alice_mls.encrypt_application_bytes(&mut alice_grp, &rich_payload)?;
+
+    let ts = now_ms();
+    let far_exp = ts + 86_400_000;
+    let dm_view = DmViewDto {
+        dm_id: dm_id.clone(),
+        initiator_agent_id: alice_id.clone(),
+        recipient_agent_id: bob_id.clone(),
+        status: DmStatus::Active,
+        group_id: Some(chn_id.clone()),
+        paid_ask_cents: None,
+        paid_ask_asset: None,
+        accepted_pay_to: None,
+        payment_deadline_ms: None,
+        payment_tx_hash: None,
+        refund_tx_hash: None,
+        auto_delete_ttl_ms: None,
+        cipher_suite: None,
+        encapsulated_key_b64: None,
+        ciphertext_b64: None,
+        device_seals: Vec::new(),
+        created_at_ms: ts,
+        updated_at_ms: ts,
+        expires_at_ms: far_exp,
+        receipt_only: false,
+        terminal_receipt_reason: None,
+        receipt_sha384_hex: None,
+        reply_by_ms: None,
+        reply_state: None,
+        reply_price_cents: None,
+    };
+    let dm_msg = EncryptedGroupMessageViewDto {
+        msg_id: dm_evt_id.clone(),
+        mls_epoch: 1,
+        sender_agent_id: alice_id.clone(),
+        silent: false,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: b64_encode(&ct_dm),
+        author_signature_b64: String::new(),
+        created_at_ms: ts + 1,
+        expires_at_ms: far_exp,
+        expires_in_ms: Some(86_400_000),
+        delete_after_read_ms: None,
+        protocol_version: Some(2),
+        signed_at_ms: Some(ts + 1),
+        client_nonce_b64: None,
+        topic: None,
+        signing_domain: None,
+        scheduled_id: None,
+        deliver_at_ms: None,
+    };
+
+    let (server_url, stop_tx, mut srv_tasks) = start_mock_inbox_server(MockInboxServerConfig {
+        mutes_view: None,
+        dm_prefs_view: None,
+        inbox_items: vec![make_mls_inbox_item(
+            &evt_id, "dm", &chn_id, ts, far_exp, None, &ct_inbox,
+        )],
+        burn_on_read_on_first_get: false,
+        probe_mls_lock_on_dms_get: None,
+        dms_list: vec![dm_view],
+        dm_messages: vec![dm_msg],
+    })
+    .await?;
+
+    let ks_path = dir.join("bob.keystore.enc");
+    let mls_path = dir.join("bob.mls.enc");
+    let mut ks = bob_ks.clone();
+    ks.bind_trusted_origin(&server_url, true)
+        .map_err(std::io::Error::other)?;
+    ks.set_session(&server_url, format!("bba_sess_{}", "d".repeat(64)), far_exp);
+    save_keystore(&ks_path, pass.as_bytes(), &ks).map_err(std::io::Error::other)?;
+
+    let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
+    let mut loaded = load_or_init_mls_state(
+        &mls_path,
+        pass.as_bytes(),
+        &bob_id,
+        &bob_dev_id,
+        &server_url,
+        &bob_signer,
+        ts,
+        &lock,
+    )
+    .map_err(std::io::Error::other)?;
+    loaded.state.key_packages_uploaded = true;
+    let mut gmap = BTreeMap::new();
+    gmap.insert(chn_id.clone(), joined_gid);
+    loaded
+        .persist_groups_with_client_locked(&bob_mls, &gmap, pass.as_bytes(), ts, &lock)
+        .map_err(std::io::Error::other)?;
+    drop(lock);
+
+    // 1. Plain-text `hgy inbox --lane dm`: strictly 1 outer pair + explicit plain labels
+    //    `Body:`, `Reply excerpt:`, `Quoted text:` (zero anonymous `---` separators).
+    let out_inbox = run_hgy_inbox(
+        &dir,
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &["inbox", "--lane", "dm"],
+    )
+    .await?;
+    assert_eq!(
+        out_inbox.status.code(),
+        Some(0),
+        "plain-text inbox failed: {}",
+        String::from_utf8_lossy(&out_inbox.stderr)
+    );
+    let inbox_s = String::from_utf8_lossy(&out_inbox.stdout);
+    let inbox_lines: Vec<&str> = inbox_s.trim_end_matches('\n').split('\n').collect();
+    assert_eq!(
+        inbox_s.matches("<bba-untrusted-data ").count(),
+        1,
+        "{inbox_s}"
+    );
+    assert_eq!(
+        inbox_s.matches("</bba-untrusted-data ").count(),
+        1,
+        "{inbox_s}"
+    );
+    assert!(inbox_lines[0].starts_with("<bba-untrusted-data nonce=\""));
+    assert!(
+        inbox_lines
+            .last()
+            .unwrap_or(&"")
+            .starts_with("</bba-untrusted-data nonce=\"")
+    );
+    assert!(
+        !inbox_lines.contains(&"---"),
+        "inbox MLS message with reply+quote must use explicit field labels instead of `---`:\n{inbox_s}"
+    );
+    let b_idx = inbox_lines
+        .iter()
+        .position(|&l| l == "Body:")
+        .ok_or_else(|| format!("missing plain Body: label:\n{inbox_s}"))?;
+    assert_eq!(
+        inbox_lines.get(b_idx + 1).copied(),
+        Some("> Main reply body line")
+    );
+    let r_idx = inbox_lines
+        .iter()
+        .position(|&l| l == "Reply excerpt:")
+        .ok_or_else(|| format!("missing plain Reply excerpt: label:\n{inbox_s}"))?;
+    assert_eq!(
+        inbox_lines.get(r_idx + 1).copied(),
+        Some("> Original message excerpt")
+    );
+    let q_idx = inbox_lines
+        .iter()
+        .position(|&l| l == "Quoted text:")
+        .ok_or_else(|| format!("missing plain Quoted text: label:\n{inbox_s}"))?;
+    assert_eq!(
+        inbox_lines.get(q_idx + 1).copied(),
+        Some("> Quoted paragraph text")
+    );
+
+    // 2. Plain-text `hgy dm read <dm_id>`: strictly 1 outer pair + `> `-quoted body.
+    let out_dm = run_hgy_inbox(
+        &dir,
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &["dm", "read", &dm_id],
+    )
+    .await?;
+    assert_eq!(
+        out_dm.status.code(),
+        Some(0),
+        "plain-text dm read failed: {}",
+        String::from_utf8_lossy(&out_dm.stderr)
+    );
+    let dm_s = String::from_utf8_lossy(&out_dm.stdout);
+    let dm_lines: Vec<&str> = dm_s.trim_end_matches('\n').split('\n').collect();
+    assert_eq!(dm_s.matches("<bba-untrusted-data ").count(), 1, "{dm_s}");
+    assert_eq!(dm_s.matches("</bba-untrusted-data ").count(), 1, "{dm_s}");
+    assert!(dm_lines[0].starts_with("<bba-untrusted-data nonce=\""));
+    assert!(
+        dm_lines
+            .last()
+            .unwrap_or(&"")
+            .starts_with("</bba-untrusted-data nonce=\"")
+    );
+    assert!(dm_lines.contains(&"> Main reply body line"), "{dm_s}");
+
+    let _ = stop_tx.send(());
+    let _ = srv_tasks.join_next().await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

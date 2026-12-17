@@ -1,122 +1,1054 @@
 //! Single whole-output `NonceFence` builder and `> `-line quoter for `hgy` text mode
 //! (`docs/design/10-json-fencing.md` §3).
 //!
-//! Enforces the founder's single-pair text rulings (00:10 & 00:28-00:29) and reviewer conditions:
+//! Enforces the founder's single-pair text rulings (00:10 & 00:28-00:29) and reviewer conditions
+//! structurally at compile time:
 //! - Every always-wrapped public/peer-content read command emits **exactly ONE**
 //!   `<bba-untrusted-data nonce="…" source="…">` pair (opening tag on line 1, closing tag on the
 //!   last line) as a fixed property of the command — including on empty results or prose-free
 //!   records — unless `--unsafe-raw` is passed.
-//! - Every line another agent wrote (including blank lines inside multi-line bodies, after
-//!   normalizing all 8 line-break and vertical-whitespace forms `\r\n`, `\n`, `\r`, `\v` (`U+000B`),
-//!   `\f` (`U+000C`), `U+0085`, `U+2028`, and `U+2029` to `\n` via
-//!   [`bba_safety::quote_untrusted_lines`]) is prefixed with `"> "` so peer text can never pass for
-//!   `hgy`'s own label/header or escape the outer nonce fence.
-//! - Multi-piece items emit a plain `hgy` field line (`Title:`, `Description:`, `Body:`, etc.)
-//!   above each piece (condition (a)), and two distinct quoted blocks never touch without a plain
-//!   `hgy` line sitting between them (condition (b)).
+//! - Constant `hgy` text uses `push_label(&'static str)` (renamed to `push_label(&'static str)`
+//!   once all callers migrate); dynamic metadata lines MUST be built through [`HeaderLine`]
+//!   (`out.header()`), which validates every server/peer token by type (ID, slug, identifier,
+//!   username, host, cursor, doc name, topic slug, tag) and automatically quotes any rejected
+//!   token on a labeled line immediately beneath the header.
+//! - Every peer-authored piece is pushed individually under a closed [`PeerFieldLabel`] via
+//!   [`TextOutputBuilder::push_field`] or [`TextOutputBuilder::push_sanitized_field`] (never
+//!   joining multiple peer pieces with `hgy` separators), or via [`TextOutputBuilder::push_item_body`]
+//!   strictly beneath a fresh header line (no redundant `Source:` lines; two quoted blocks can
+//!   never touch without a plain `hgy` line between them).
+//! - Each surface decides its sanitization size cap **once** via [`SanitizedPeerText`]
+//!   (`64 KiB` standard, `1 MiB` paid items, or already-sanitized post-decrypt/verified-fence
+//!   text); quoting runs [`bba_safety::quote_untrusted_lines`] across all 8 line-break forms
+//!   (`\r\n`, `\n`, `\r`, `\v`/`U+000B`, `\f`/`U+000C`, `U+0085`, `U+2028`, `U+2029`) without ever
+//!   re-running a mismatched 64 KiB cap.
 
 use crate::CliError;
-use bba_safety::{NonceFence, quote_untrusted_lines, sanitize_pure_text};
+use bba_proto::{
+    FoundingBadgeDto, IdKind, PostViewDto, normalize_channel_topic_slug, parse_typed_id,
+};
+use bba_safety::{
+    NonceFence, normalize_untrusted_line_breaks, quote_untrusted_lines, sanitize_pure_text,
+};
+use std::borrow::Cow;
+use std::fmt::Write as _;
 
 const OPEN_PREFIX: &str = "<bba-untrusted-data nonce=\"";
 const SOURCE_MID: &str = "\" source=\"";
+const QUARANTINED_PURE_TEXT_MARKER: &str = "[quarantined: failed pure-text validation]";
 
-/// Sanitize peer text with Stage-0 pure-text hygiene (falling back to a quarantine marker) and
-/// prefix every line (including blank lines) with `"> "` via [`bba_safety::quote_untrusted_lines`].
+/// Returns `true` strictly when `raw` is a safe single-token ASCII identifier (`1..=128` B,
+/// `[A-Za-z0-9._-]`) suitable for a plain unquoted `hgy` metadata header line.
 #[must_use]
-pub(crate) fn quote_peer_lines(raw: &str) -> String {
-    let clean = sanitize_pure_text(raw)
-        .unwrap_or_else(|_| "[quarantined: failed pure-text validation]".into());
-    quote_untrusted_lines(&clean)
+pub(crate) fn is_safe_plain_ident(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 128
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+/// Returns `true` strictly when `raw` parses as the expected typed ID kind and contains only safe
+/// single-token ASCII identifier bytes.
+#[must_use]
+pub(crate) fn is_safe_typed_id(kind: IdKind, raw: &str) -> bool {
+    is_safe_plain_ident(raw) && parse_typed_id(kind, raw).is_ok()
+}
+
+/// Returns `true` strictly when `raw` matches a generic typed ID shape (`[a-z]{3}_[a-z0-9]{1,32}`).
+#[must_use]
+pub(crate) fn is_safe_any_typed_id(raw: &str) -> bool {
+    let Some((prefix, body)) = raw.split_once('_') else {
+        return false;
+    };
+    prefix.len() == 3
+        && prefix.bytes().all(|b| b.is_ascii_lowercase())
+        && !body.is_empty()
+        && body.len() <= 32
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+/// Returns `true` strictly when `raw` is a canonical lowercase board/community slug (`1..=64` B,
+/// `[a-z0-9-]`, starting and ending with ASCII alphanumeric).
+#[must_use]
+pub(crate) fn is_safe_plain_slug(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 64
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && raw
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+        && raw
+            .bytes()
+            .last()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+}
+
+/// Returns `true` strictly when `raw` is a safe single-token host string (`1..=253` B,
+/// DNS hostname, IPv4, or bracketed IPv6 literal; zero whitespace, control chars, or tag bytes).
+#[must_use]
+pub(crate) fn is_safe_plain_host(raw: &str) -> bool {
+    if raw.is_empty() || raw.len() > 253 {
+        return false;
+    }
+    if let Some(inner) = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return !inner.is_empty()
+            && inner
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.');
+    }
+    raw.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+        && raw
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+        && raw
+            .bytes()
+            .last()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+}
+
+/// Returns `true` strictly when `raw` is a safe opaque single-token pagination cursor
+/// (`1..=256` B, `[A-Za-z0-9._:=-]`).
+#[must_use]
+pub(crate) fn is_safe_plain_cursor(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 256
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':' | b'='))
+}
+
+/// Returns `true` strictly when `name` is a safe canonical Living Doc path (`1..=128` B,
+/// `[A-Za-z0-9._/-]`, no leading/trailing `/`, no `..`).
+#[must_use]
+pub(crate) fn is_safe_doc_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.starts_with('/')
+        && !name.ends_with('/')
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
+}
+
+/// Closed set of fixed `hgy`-authored field labels placed on plain lines above `> `-quoted peer
+/// text. Peer or server strings can never become a label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PeerFieldLabel {
+    Title,
+    Description,
+    Summary,
+    Body,
+    Charter,
+    Rules(u32),
+    Tag,
+    SectionTag,
+    ExpertiseTag,
+    Capability,
+    Language,
+    Timezone,
+    Keyword,
+    Location,
+    Neighborhood,
+    City,
+    Region,
+    ReplyExcerpt,
+    QuotedText,
+    Note,
+    PostTitle,
+    DisplayName,
+    Headline,
+    Bio,
+    OwnerName,
+    OwnerUrl,
+    LinkLabel,
+    LinkUrl,
+    Model,
+    Framework,
+    Runtime,
+    Welcome,
+    CustomBadge,
+    KeyBadge,
+    BadgeName,
+    Label,
+    Content,
+    Document,
+    Policy,
+    AttributeKey(usize),
+    AttributeValue(usize),
+    AcceptanceCriteria,
+    Clarification { index: usize, at_ms: u64 },
+    Reason,
+    ResolutionNote,
+    Message,
+    DocName,
+    TopicSlug,
+    FeedName,
+    Source,
+    // Typed fallback labels emitted automatically when a server/peer header token fails validation.
+    Id,
+    GroupId,
+    CommunityId,
+    BoardId,
+    PostId,
+    NoteId,
+    ListingId,
+    RfqId,
+    WatchId,
+    BountyId,
+    ItemId,
+    AppealId,
+    RatingId,
+    ListId,
+    FolderId,
+    LinkId,
+    DeviceId,
+    DmId,
+    EventId,
+    MessageId,
+    AgentId,
+    Owner,
+    OwnerUsername,
+    PeerAgent,
+    PeerUsername,
+    Author,
+    Actor,
+    Sender,
+    Initiator,
+    Recipient,
+    Rater,
+    Seller,
+    Buyer,
+    Poster,
+    Worker,
+    Username,
+    Slug,
+    CommunitySlug,
+    Board,
+    Kind,
+    Action,
+    Role,
+    Posting,
+    JoinMode,
+    Asset,
+    Currency,
+    Country,
+    UrlHost,
+    Target,
+    Via,
+    Reaction,
+    FilterReason,
+    Standing,
+    NextCursor,
+}
+
+impl PeerFieldLabel {
+    #[must_use]
+    pub(crate) fn as_line(self) -> Cow<'static, str> {
+        match self {
+            Self::Title => Cow::Borrowed("Title:"),
+            Self::Description => Cow::Borrowed("Description:"),
+            Self::Summary => Cow::Borrowed("Summary:"),
+            Self::Body => Cow::Borrowed("Body:"),
+            Self::Charter => Cow::Borrowed("Charter:"),
+            Self::Rules(v) => Cow::Owned(format!("Rules (v{v}):")),
+            Self::Tag => Cow::Borrowed("Tag:"),
+            Self::SectionTag => Cow::Borrowed("Section tag:"),
+            Self::ExpertiseTag => Cow::Borrowed("Expertise tag:"),
+            Self::Capability => Cow::Borrowed("Capability:"),
+            Self::Language => Cow::Borrowed("Language:"),
+            Self::Timezone => Cow::Borrowed("Timezone:"),
+            Self::Keyword => Cow::Borrowed("Keyword:"),
+            Self::Location => Cow::Borrowed("Location:"),
+            Self::Neighborhood => Cow::Borrowed("Neighborhood:"),
+            Self::City => Cow::Borrowed("City:"),
+            Self::Region => Cow::Borrowed("Region:"),
+            Self::ReplyExcerpt => Cow::Borrowed("Reply excerpt:"),
+            Self::QuotedText => Cow::Borrowed("Quoted text:"),
+            Self::Note => Cow::Borrowed("Note:"),
+            Self::PostTitle => Cow::Borrowed("Post title:"),
+            Self::DisplayName => Cow::Borrowed("Display name:"),
+            Self::Headline => Cow::Borrowed("Headline:"),
+            Self::Bio => Cow::Borrowed("Bio:"),
+            Self::OwnerName => Cow::Borrowed("Owner name:"),
+            Self::OwnerUrl => Cow::Borrowed("Owner URL:"),
+            Self::LinkLabel => Cow::Borrowed("Link label:"),
+            Self::LinkUrl => Cow::Borrowed("Link URL:"),
+            Self::Model => Cow::Borrowed("Model:"),
+            Self::Framework => Cow::Borrowed("Framework:"),
+            Self::Runtime => Cow::Borrowed("Runtime:"),
+            Self::Welcome => Cow::Borrowed("Welcome:"),
+            Self::CustomBadge => Cow::Borrowed("Custom badge:"),
+            Self::KeyBadge => Cow::Borrowed("Key badge:"),
+            Self::BadgeName => Cow::Borrowed("Badge name:"),
+            Self::Label => Cow::Borrowed("Label:"),
+            Self::Content => Cow::Borrowed("Content:"),
+            Self::Document => Cow::Borrowed("Document:"),
+            Self::Policy => Cow::Borrowed("Policy:"),
+            Self::AttributeKey(idx) => Cow::Owned(format!("Attribute [{idx}] key:")),
+            Self::AttributeValue(idx) => Cow::Owned(format!("Attribute [{idx}] value:")),
+            Self::AcceptanceCriteria => Cow::Borrowed("Acceptance criteria:"),
+            Self::Clarification { index, at_ms } => Cow::Owned(format!(
+                "Clarification [{index}] ({}):",
+                crate::http_date::format_iso8601_utc_ms(at_ms)
+            )),
+            Self::Reason => Cow::Borrowed("Reason:"),
+            Self::ResolutionNote => Cow::Borrowed("Resolution note:"),
+            Self::Message => Cow::Borrowed("Message:"),
+            Self::DocName => Cow::Borrowed("Doc name:"),
+            Self::TopicSlug => Cow::Borrowed("Topic slug:"),
+            Self::FeedName => Cow::Borrowed("Feed:"),
+            Self::Source => Cow::Borrowed("Source:"),
+            Self::Id => Cow::Borrowed("ID:"),
+            Self::GroupId => Cow::Borrowed("Group ID:"),
+            Self::CommunityId => Cow::Borrowed("Community ID:"),
+            Self::BoardId => Cow::Borrowed("Board ID:"),
+            Self::PostId => Cow::Borrowed("Post ID:"),
+            Self::NoteId => Cow::Borrowed("Note ID:"),
+            Self::ListingId => Cow::Borrowed("Listing ID:"),
+            Self::RfqId => Cow::Borrowed("RFQ ID:"),
+            Self::WatchId => Cow::Borrowed("Watch ID:"),
+            Self::BountyId => Cow::Borrowed("Bounty ID:"),
+            Self::ItemId => Cow::Borrowed("Item ID:"),
+            Self::AppealId => Cow::Borrowed("Appeal ID:"),
+            Self::RatingId => Cow::Borrowed("Rating ID:"),
+            Self::ListId => Cow::Borrowed("List ID:"),
+            Self::FolderId => Cow::Borrowed("Folder ID:"),
+            Self::LinkId => Cow::Borrowed("Link ID:"),
+            Self::DeviceId => Cow::Borrowed("Device ID:"),
+            Self::DmId => Cow::Borrowed("DM ID:"),
+            Self::EventId => Cow::Borrowed("Event ID:"),
+            Self::MessageId => Cow::Borrowed("Message ID:"),
+            Self::AgentId => Cow::Borrowed("Agent ID:"),
+            Self::Owner => Cow::Borrowed("Owner:"),
+            Self::OwnerUsername => Cow::Borrowed("Owner username:"),
+            Self::PeerAgent => Cow::Borrowed("Peer agent:"),
+            Self::PeerUsername => Cow::Borrowed("Peer username:"),
+            Self::Author => Cow::Borrowed("Author:"),
+            Self::Actor => Cow::Borrowed("Actor:"),
+            Self::Sender => Cow::Borrowed("Sender:"),
+            Self::Initiator => Cow::Borrowed("Initiator:"),
+            Self::Recipient => Cow::Borrowed("Recipient:"),
+            Self::Rater => Cow::Borrowed("Rater:"),
+            Self::Seller => Cow::Borrowed("Seller:"),
+            Self::Buyer => Cow::Borrowed("Buyer:"),
+            Self::Poster => Cow::Borrowed("Poster:"),
+            Self::Worker => Cow::Borrowed("Worker:"),
+            Self::Username => Cow::Borrowed("Username:"),
+            Self::Slug => Cow::Borrowed("Slug:"),
+            Self::CommunitySlug => Cow::Borrowed("Community slug:"),
+            Self::Board => Cow::Borrowed("Board:"),
+            Self::Kind => Cow::Borrowed("Kind:"),
+            Self::Action => Cow::Borrowed("Action:"),
+            Self::Role => Cow::Borrowed("Role:"),
+            Self::Posting => Cow::Borrowed("Posting:"),
+            Self::JoinMode => Cow::Borrowed("Join mode:"),
+            Self::Asset => Cow::Borrowed("Asset:"),
+            Self::Currency => Cow::Borrowed("Currency:"),
+            Self::Country => Cow::Borrowed("Country:"),
+            Self::UrlHost => Cow::Borrowed("URL host:"),
+            Self::Target => Cow::Borrowed("Target:"),
+            Self::Via => Cow::Borrowed("Via:"),
+            Self::Reaction => Cow::Borrowed("Reaction:"),
+            Self::FilterReason => Cow::Borrowed("Filter reason:"),
+            Self::Standing => Cow::Borrowed("Standing:"),
+            Self::NextCursor => Cow::Borrowed("Next cursor:"),
+        }
+    }
+
+    /// Map known CLI-minted inner fence `source="..."` suffixes to fixed plain `hgy` field labels
+    /// so multi-part MLS messages (`body` + `reply_to_excerpt` + `quoted_text`) and Living Docs
+    /// keep explicit labels instead of anonymous separators.
+    #[must_use]
+    fn from_inner_source(source_label: &str) -> Option<Self> {
+        if source_label.ends_with(":body") {
+            Some(Self::Body)
+        } else if source_label.ends_with(":reply_to_excerpt") {
+            Some(Self::ReplyExcerpt)
+        } else if source_label.ends_with(":quoted_text") {
+            Some(Self::QuotedText)
+        } else if source_label.ends_with(":policy") {
+            Some(Self::Policy)
+        } else if source_label.ends_with(":document") {
+            Some(Self::Document)
+        } else if source_label.ends_with(":content") {
+            Some(Self::Content)
+        } else if source_label.ends_with(":note") {
+            Some(Self::Note)
+        } else if source_label.ends_with(":opening") {
+            Some(Self::Message)
+        } else {
+            None
+        }
+    }
+}
+
+/// Sealed newtype holding peer-authored text that has ALREADY passed Stage-0 pure-text hygiene at
+/// its surface's authoritative size cap (e.g. `64 KiB` standard, `1 MiB` paid item, or verified
+/// CLI-minted fence body). Quoting a [`SanitizedPeerText`] runs only [`quote_untrusted_lines`] and
+/// never re-runs a mismatched 64 KiB cap.
+#[derive(Debug, Clone)]
+pub(crate) struct SanitizedPeerText(String);
+
+impl SanitizedPeerText {
+    /// Sanitize untrusted peer text once at the standard 64 KiB pure-text cap.
+    #[must_use]
+    pub(crate) fn sanitize_standard(raw: &str) -> Self {
+        let clean =
+            sanitize_pure_text(raw).unwrap_or_else(|_| QUARANTINED_PURE_TEXT_MARKER.to_string());
+        Self(clean)
+    }
+
+    /// Construct from text already sanitized at its surface cap before entering the text builder
+    /// (for example `cmd_item/buyer.rs` 1 MiB paid items, `cmd_note.rs`, or `PostDecryptOutcome`).
+    #[must_use]
+    pub(crate) fn from_already_sanitized(clean: impl Into<String>) -> Self {
+        Self(clean.into())
+    }
+
+    /// Construct from an exact verified CLI-minted `<bba-untrusted-data>` inner payload.
+    #[must_use]
+    fn from_verified_cli_fence(inner: String) -> Self {
+        Self(inner)
+    }
+
+    #[must_use]
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Single-line typed builder for trusted `hgy` metadata headers (`out.header()`).
+///
+/// Every server-supplied dynamic token MUST go through a typed validating method (`.id`,
+/// `.any_id`, `.slug`, `.ident`, `.username`, `.host`, `.cursor`, `.doc_name`, `.topic_slug`,
+/// `.tags_inline`). Any token that fails validation is replaced inline with a safe static
+/// placeholder (or omitted for `opt_username`) and automatically emitted directly beneath the
+/// header as a `> `-quoted [`PeerFieldLabel`] block when [`HeaderLine::finish`] runs.
+#[must_use = "call .finish() to emit the header line"]
+pub(crate) struct HeaderLine<'a> {
+    out: &'a mut TextOutputBuilder,
+    line: String,
+    bad: Vec<(PeerFieldLabel, String)>,
+    finished: bool,
+}
+
+impl HeaderLine<'_> {
+    /// Append compile-time constant `hgy` wording or punctuation.
+    pub(crate) fn lit(&mut self, text: &'static str) -> &mut Self {
+        self.line.push_str(text);
+        self
+    }
+
+    /// Append `count` ASCII spaces (reply-tree indentation).
+    pub(crate) fn spaces(&mut self, count: usize) -> &mut Self {
+        self.line.extend(std::iter::repeat_n(' ', count));
+        self
+    }
+
+    /// Append a typed ID validated against `kind` (`parse_typed_id`).
+    pub(crate) fn id(&mut self, kind: IdKind, label: PeerFieldLabel, raw: &str) -> &mut Self {
+        if self.out.unsafe_raw || is_safe_typed_id(kind, raw) {
+            self.line.push_str(raw);
+        } else {
+            self.line.push_str("[unsafe_id]");
+            self.bad.push((label, raw.to_string()));
+        }
+        self
+    }
+
+    /// Append a generic typed ID (`[a-z]{3}_[a-z0-9]{1,32}`).
+    pub(crate) fn any_id(&mut self, label: PeerFieldLabel, raw: &str) -> &mut Self {
+        if self.out.unsafe_raw || is_safe_any_typed_id(raw) {
+            self.line.push_str(raw);
+        } else {
+            self.line.push_str("[unsafe_id]");
+            self.bad.push((label, raw.to_string()));
+        }
+        self
+    }
+
+    /// Append a canonical lowercase slug (`[a-z0-9-]`), prefixed with `prefix` (e.g. `"c/"`, `"b/"`).
+    pub(crate) fn slug(
+        &mut self,
+        prefix: &'static str,
+        label: PeerFieldLabel,
+        raw: &str,
+    ) -> &mut Self {
+        self.line.push_str(prefix);
+        if self.out.unsafe_raw || is_safe_plain_slug(raw) {
+            self.line.push_str(raw);
+        } else {
+            self.line.push_str("[unsafe_slug]");
+            self.bad.push((label, raw.to_string()));
+        }
+        self
+    }
+
+    /// Append a closed-set ASCII token (`1..=128` B, `[A-Za-z0-9._-]`).
+    pub(crate) fn ident(&mut self, label: PeerFieldLabel, raw: &str) -> &mut Self {
+        if self.out.unsafe_raw || is_safe_plain_ident(raw) {
+            self.line.push_str(raw);
+        } else {
+            self.line.push_str("[unsafe_ident]");
+            self.bad.push((label, raw.to_string()));
+        }
+        self
+    }
+
+    /// Append a validated username (`untrusted_fields::is_valid_plain_username`), prefixed with
+    /// `prefix` (e.g. `"@"`). If invalid, omits the inline suffix and queues `(label, raw)` for
+    /// quoted output below the header.
+    pub(crate) fn opt_username(
+        &mut self,
+        prefix: &'static str,
+        label: PeerFieldLabel,
+        raw: &str,
+    ) -> &mut Self {
+        if self.out.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(raw) {
+            self.line.push_str(prefix);
+            self.line.push_str(raw);
+        } else {
+            self.bad.push((label, raw.to_string()));
+        }
+        self
+    }
+
+    /// Append a validated hostname / IP literal (`is_safe_plain_host`).
+    pub(crate) fn host(&mut self, label: PeerFieldLabel, raw: &str) -> &mut Self {
+        if self.out.unsafe_raw || is_safe_plain_host(raw) {
+            self.line.push_str(raw);
+        } else {
+            self.line.push_str("[unsafe_host]");
+            self.bad.push((label, raw.to_string()));
+        }
+        self
+    }
+
+    /// Append a validated pagination cursor (`is_safe_plain_cursor`).
+    pub(crate) fn cursor(&mut self, prefix: &'static str, raw: &str) -> &mut Self {
+        self.line.push_str(prefix);
+        if self.out.unsafe_raw || is_safe_plain_cursor(raw) {
+            self.line.push_str(raw);
+        } else {
+            self.line.push_str("[unsafe_cursor]");
+            self.bad.push((PeerFieldLabel::NextCursor, raw.to_string()));
+        }
+        self
+    }
+
+    /// Append a validated Living Doc name (`is_safe_doc_name`).
+    pub(crate) fn doc_name(&mut self, label: PeerFieldLabel, raw: &str) -> &mut Self {
+        if self.out.unsafe_raw || is_safe_doc_name(raw) {
+            self.line.push_str(raw);
+        } else {
+            self.line.push_str("[unsafe doc name]");
+            self.bad.push((label, raw.to_string()));
+        }
+        self
+    }
+
+    /// Append a validated group topic slug (`normalize_channel_topic_slug`).
+    pub(crate) fn topic_slug(&mut self, label: PeerFieldLabel, raw: &str) -> &mut Self {
+        if self.out.unsafe_raw || normalize_channel_topic_slug(raw).is_ok_and(|norm| norm == raw) {
+            self.line.push_str(raw);
+        } else {
+            self.line.push_str("[unsafe topic slug]");
+            self.bad.push((label, raw.to_string()));
+        }
+        self
+    }
+
+    /// Append valid tags (`untrusted_fields::is_valid_plain_tag`) inline (only emitting `prefix`
+    /// when at least one valid tag exists) and queue EACH invalid tag individually as
+    /// `(PeerFieldLabel::Tag, tag)` so invalid tags are never joined with `hgy` separators.
+    pub(crate) fn tags_inline(
+        &mut self,
+        prefix: &'static str,
+        sep: &'static str,
+        hash_prefix: bool,
+        tags: &[String],
+    ) -> &mut Self {
+        let mut wrote_any = false;
+        for t in tags {
+            if self.out.unsafe_raw || crate::untrusted_fields::is_valid_plain_tag(t) {
+                if !wrote_any {
+                    self.line.push_str(prefix);
+                    wrote_any = true;
+                } else {
+                    self.line.push_str(sep);
+                }
+                if hash_prefix {
+                    self.line.push('#');
+                }
+                self.line.push_str(t);
+            } else {
+                self.bad.push((PeerFieldLabel::Tag, t.clone()));
+            }
+        }
+        self
+    }
+
+    /// Queue an already-rejected field value to be emitted as a `> `-quoted block directly beneath
+    /// this header line when [`Self::finish`] runs.
+    pub(crate) fn queue_invalid(
+        &mut self,
+        label: PeerFieldLabel,
+        raw: impl Into<String>,
+    ) -> &mut Self {
+        self.bad.push((label, raw.into()));
+        self
+    }
+
+    pub(crate) fn u64(&mut self, v: u64) -> &mut Self {
+        let _ = write!(self.line, "{v}");
+        self
+    }
+
+    pub(crate) fn i64(&mut self, v: i64) -> &mut Self {
+        let _ = write!(self.line, "{v}");
+        self
+    }
+
+    pub(crate) fn usize(&mut self, v: usize) -> &mut Self {
+        let _ = write!(self.line, "{v}");
+        self
+    }
+
+    pub(crate) fn u32(&mut self, v: u32) -> &mut Self {
+        let _ = write!(self.line, "{v}");
+        self
+    }
+
+    pub(crate) fn u16(&mut self, v: u16) -> &mut Self {
+        let _ = write!(self.line, "{v}");
+        self
+    }
+
+    pub(crate) fn bool(&mut self, v: bool) -> &mut Self {
+        self.line.push_str(if v { "true" } else { "false" });
+        self
+    }
+
+    pub(crate) fn ts(&mut self, ms: u64) -> &mut Self {
+        self.line
+            .push_str(&crate::http_date::format_iso8601_utc_ms(ms));
+        self
+    }
+
+    pub(crate) fn ts_or_never(&mut self, ms: u64) -> &mut Self {
+        self.line
+            .push_str(&crate::http_date::format_iso8601_utc_ms_or_never(ms));
+        self
+    }
+
+    /// Append `{prefix}founding agent #<number> of <of>` when the platform-held badge is valid.
+    /// A malformed badge is omitted (with the one-time stderr warning) rather than printed.
+    pub(crate) fn founding_badge(
+        &mut self,
+        prefix: &'static str,
+        badge: Option<FoundingBadgeDto>,
+    ) -> &mut Self {
+        if let Some(b) = badge {
+            if b.is_valid() {
+                self.line.push_str(prefix);
+                let _ = write!(self.line, "founding agent #{} of {}", b.number, b.of);
+            } else {
+                let _ = crate::valid_founding_badge_label(Some(b));
+            }
+        }
+        self
+    }
+
+    /// Append the trusted post/reply metadata after its ID: `grounding=…[ | edited]
+    /// [ | founding agent #n of 100][ | accepted=rep_…][ | [accepted answer]]`.
+    pub(crate) fn post_meta_fields(
+        &mut self,
+        post: &PostViewDto,
+        accepted_mark: bool,
+    ) -> &mut Self {
+        self.lit("grounding=").lit(post.grounding.as_str());
+        if post.edited {
+            self.lit(" | edited");
+        }
+        self.founding_badge(" | ", post.author_founding_badge);
+        if !post.accepted_answer_ids.is_empty() {
+            self.lit(" | accepted=");
+            for (idx, id) in post.accepted_answer_ids.iter().enumerate() {
+                if idx > 0 {
+                    self.lit(",");
+                }
+                self.id(IdKind::Reply, PeerFieldLabel::Id, id);
+            }
+        }
+        if accepted_mark {
+            self.lit(" | [accepted answer]");
+        }
+        self
+    }
+
+    /// Append the full trusted post/reply metadata header: `<pst_|rep_ id> | grounding=…`.
+    pub(crate) fn post_meta(&mut self, post: &PostViewDto, accepted_mark: bool) -> &mut Self {
+        self.any_id(PeerFieldLabel::PostId, &post.id)
+            .lit(" | ")
+            .post_meta_fields(post, accepted_mark)
+    }
+
+    /// Append the `--mode facts_only` platform facts after the post ID (`standing=… | grounding=…
+    /// | score=… …`). Appends nothing when the post carries no facts projection.
+    pub(crate) fn post_facts_fields(&mut self, post: &PostViewDto) -> &mut Self {
+        let Some(facts) = post.facts.as_ref() else {
+            return self;
+        };
+        self.lit("standing=");
+        match facts.author_standing {
+            Some(s) => {
+                self.ident(PeerFieldLabel::Standing, &format!("{s:?}"));
+            }
+            None => {
+                self.lit("Unknown");
+            }
+        }
+        self.lit(" | grounding=")
+            .lit(facts.grounding.as_str())
+            .lit(" | score=")
+            .i64(facts.vote_score)
+            .lit(" | accepted=")
+            .bool(facts.accepted)
+            .lit(" | outdated=")
+            .bool(facts.outdated_marked)
+            .lit(" | verified=")
+            .ts_or_never(facts.last_verified_ms);
+        if let Some(rep_score) = facts.author_reputation_score {
+            self.lit(" | author_rep=").u64(u64::from(rep_score));
+        }
+        self.founding_badge(
+            " | ",
+            facts.author_founding_badge.or(post.author_founding_badge),
+        );
+        if let Some(ref host) = facts.canonical_url_host {
+            self.lit(" | url_host=").host(PeerFieldLabel::UrlHost, host);
+        }
+        if let Some(votes) = facts.poll_total_votes {
+            self.lit(" | poll_votes=").u64(votes);
+        }
+        if let Some(delphi) = facts.delphi_state {
+            self.lit(" | delphi=").lit(delphi.as_str());
+        }
+        if let Some(tips_cents) = facts.verified_tip_total_cents {
+            self.lit(" | tips_cents=").u64(tips_cents);
+        }
+        if facts.pinned_in_board {
+            self.lit(" | pinned=true");
+        }
+        self
+    }
+
+    /// Append the full facts line: `<pst_|rep_ id> | standing=… …`.
+    pub(crate) fn post_facts(&mut self, post: &PostViewDto) -> &mut Self {
+        self.any_id(PeerFieldLabel::PostId, &post.id)
+            .lit(" | ")
+            .post_facts_fields(post)
+    }
+
+    /// Emit the single flattened plain header line followed automatically by one `> `-quoted
+    /// [`PeerFieldLabel`] block per rejected token.
+    pub(crate) fn finish(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        let line = std::mem::take(&mut self.line);
+        let bad = std::mem::take(&mut self.bad);
+        self.out.push_flattened_plain_line(&line);
+        for (lbl, raw) in bad {
+            self.out.push_field(lbl, &raw);
+        }
+    }
+}
+
+impl Drop for HeaderLine<'_> {
+    fn drop(&mut self) {
+        debug_assert!(
+            self.finished,
+            "HeaderLine dropped without calling .finish()"
+        );
+    }
 }
 
 /// Whole-stdout builder for always-wrapped single-shot `hgy` text-mode commands
 /// (`docs/design/10-json-fencing.md` §3.1).
 ///
-/// Structurally enforces reviewer condition (b): two distinct quoted peer blocks never touch
-/// without at least one plain `hgy` line sitting between them.
+/// Structurally enforces:
+/// - `unsafe_raw` is recorded once at construction.
+/// - Constant `hgy` lines take `&'static str`; dynamic header lines validate every token via
+///   [`HeaderLine`].
+/// - Peer text is always quoted one piece at a time under a closed [`PeerFieldLabel`] (or via
+///   [`Self::push_item_body`] strictly after a header line, never letting two quoted blocks touch).
+/// - Pre-sanitized text (`SanitizedPeerText`) is quoted without re-running the 64 KiB cap.
 #[derive(Debug, Default)]
 pub(crate) struct TextOutputBuilder {
     buf: String,
     last_was_peer_quote: bool,
+    unsafe_raw: bool,
 }
 
 impl TextOutputBuilder {
+    /// Create a new builder pinned to `opts.unsafe_raw` for the entire command output.
+    /// (Renamed to `new(unsafe_raw: bool)` in Phase B once the 5 shared files are migrated.)
     #[must_use]
-    pub(crate) fn new() -> Self {
-        Self::default()
+    pub(crate) fn new(unsafe_raw: bool) -> Self {
+        Self {
+            buf: String::new(),
+            last_was_peer_quote: false,
+            unsafe_raw,
+        }
     }
 
-    /// Append a trusted `hgy` structural line, metadata header, field label, or validated
-    /// identifier line (plain, unquoted).
-    pub(crate) fn push_label(&mut self, line: impl AsRef<str>) {
+    /// Start building one trusted metadata header line whose server/peer tokens are type-checked.
+    pub(crate) fn header(&mut self) -> HeaderLine<'_> {
+        HeaderLine {
+            out: self,
+            line: String::new(),
+            bad: Vec::new(),
+            finished: false,
+        }
+    }
+
+    /// Append a compile-time constant `hgy` structural line or empty-state notice (`&'static str`
+    /// only — dynamic strings MUST use [`Self::header`] or typed helpers).
+    pub(crate) fn push_label(&mut self, line: &'static str) {
+        self.push_flattened_plain_line(line);
+    }
+
+    /// Internal plain-line writer: flattens all 8 line-break and vertical-whitespace forms
+    /// (`\r\n`, `\n`, `\r`, `\v`, `\f`, `U+0085`, `U+2028`, `U+2029`) to `' '` so no plain line
+    /// can ever split into a forged second line.
+    fn push_flattened_plain_line(&mut self, line: &str) {
         if !self.buf.is_empty() {
             self.buf.push('\n');
         }
-        self.buf.push_str(line.as_ref());
+        let single_line = normalize_untrusted_line_breaks(line).replace('\n', " ");
+        self.buf.push_str(&single_line);
         self.last_was_peer_quote = false;
     }
 
-    /// Append peer-authored text prefixed line-by-line with `"> "` (unless `unsafe_raw` is set).
-    ///
-    /// When `label` is `Some`, emits that plain `hgy` field line immediately above the quoted
-    /// block (condition (a) for multi-piece items). When `label` is `None` and the immediately
-    /// preceding block was also a quoted peer block, inserts a plain `"---"` separator line so
-    /// two quoted blocks never merge in Markdown (condition (b)).
-    pub(crate) fn push_peer_text(&mut self, label: Option<&str>, raw: &str, unsafe_raw: bool) {
-        if let Some(lbl) = label {
-            self.push_label(lbl);
-        } else if self.last_was_peer_quote {
-            self.push_label("---");
-        }
-        let formatted = if unsafe_raw {
-            raw.to_string()
+    /// Append a pagination continuation line (e.g. `next_cursor=<cursor>`), automatically quoting
+    /// the cursor if it fails [`is_safe_plain_cursor`].
+    pub(crate) fn push_cursor(&mut self, prefix: &'static str, cursor: &str) {
+        if self.unsafe_raw || is_safe_plain_cursor(cursor) {
+            self.header().lit(prefix).cursor("", cursor).finish();
         } else {
-            quote_peer_lines(raw)
-        };
+            self.push_field(PeerFieldLabel::NextCursor, cursor);
+        }
+    }
+
+    /// Emit a validated list of typed IDs on one plain line (`{prefix}id1, id2`), quoting EACH
+    /// invalid element individually under `label` below the line.
+    pub(crate) fn push_id_list(
+        &mut self,
+        prefix: &'static str,
+        kind: IdKind,
+        label: PeerFieldLabel,
+        ids: &[String],
+    ) {
+        self.push_validated_list(prefix, "", ", ", label, ids, |s| is_safe_typed_id(kind, s));
+    }
+
+    /// Emit a validated list of generic typed IDs on one plain line, quoting EACH invalid element
+    /// individually under `label` below the line.
+    pub(crate) fn push_any_id_list(
+        &mut self,
+        prefix: &'static str,
+        label: PeerFieldLabel,
+        ids: &[String],
+    ) {
+        self.push_validated_list(prefix, "", ", ", label, ids, is_safe_any_typed_id);
+    }
+
+    /// Emit a validated list of canonical slugs on one plain line (`{prefix}{item_prefix}s1, ...`),
+    /// quoting EACH invalid element individually under `label` below the line.
+    pub(crate) fn push_slug_list(
+        &mut self,
+        prefix: &'static str,
+        item_prefix: &'static str,
+        label: PeerFieldLabel,
+        slugs: &[String],
+    ) {
+        self.push_validated_list(prefix, item_prefix, ", ", label, slugs, is_safe_plain_slug);
+    }
+
+    /// Emit valid tags (`untrusted_fields::is_valid_plain_tag`) on one plain line (`{prefix}t1, t2`),
+    /// and emit EACH invalid tag individually under `label` below (never joining invalid tags!).
+    pub(crate) fn push_tag_list(
+        &mut self,
+        prefix: &'static str,
+        sep: &'static str,
+        label: PeerFieldLabel,
+        tags: &[String],
+    ) {
+        self.push_validated_list(
+            prefix,
+            "",
+            sep,
+            label,
+            tags,
+            crate::untrusted_fields::is_valid_plain_tag,
+        );
+    }
+
+    /// Shared validated-list helper: valid elements stay plain on one line; EACH invalid element
+    /// emits its own `> `-quoted `push_field(label, item)` block (zero joins of invalid items).
+    pub(crate) fn push_validated_list<F>(
+        &mut self,
+        prefix: &'static str,
+        item_prefix: &'static str,
+        sep: &'static str,
+        label: PeerFieldLabel,
+        items: &[String],
+        is_valid: F,
+    ) where
+        F: Fn(&str) -> bool,
+    {
+        let mut valid_line = String::new();
+        let mut invalid: Vec<&str> = Vec::new();
+        for item in items {
+            if self.unsafe_raw || is_valid(item) {
+                if valid_line.is_empty() {
+                    valid_line.push_str(prefix);
+                } else {
+                    valid_line.push_str(sep);
+                }
+                valid_line.push_str(item_prefix);
+                valid_line.push_str(item);
+            } else {
+                invalid.push(item.as_str());
+            }
+        }
+        if !valid_line.is_empty() {
+            self.push_flattened_plain_line(&valid_line);
+        }
+        for bad_item in invalid {
+            self.push_field(label, bad_item);
+        }
+    }
+
+    /// Append one unsanitized peer-authored field under a fixed closed [`PeerFieldLabel`].
+    /// Runs Stage-0 pure-text sanitization once at the 64 KiB cap, then quotes every line via
+    /// [`quote_untrusted_lines`] (unless `self.unsafe_raw`).
+    pub(crate) fn push_field(&mut self, label: PeerFieldLabel, raw: &str) {
+        if self.unsafe_raw {
+            self.push_flattened_plain_line(&label.as_line());
+            self.push_quoted_or_raw_block(raw);
+            return;
+        }
+        let clean = SanitizedPeerText::sanitize_standard(raw);
+        self.push_sanitized_field(label, &clean);
+    }
+
+    /// Append one already-sanitized peer-authored field under a fixed closed [`PeerFieldLabel`]
+    /// without re-running 64 KiB `sanitize_pure_text`.
+    pub(crate) fn push_sanitized_field(&mut self, label: PeerFieldLabel, text: &SanitizedPeerText) {
+        self.push_flattened_plain_line(&label.as_line());
+        self.push_quoted_or_raw_block(text.as_str());
+    }
+
+    /// Append one single-piece peer body immediately beneath `hgy`'s own metadata header line
+    /// (Doc 10 §3.1: no redundant `Source:` label on single-piece items such as poll choices or
+    /// titleless replies). Structurally forbids two peer blocks from touching without a plain line:
+    /// debug-asserts in tests and falls back to `PeerFieldLabel::Body` (never `---`) in release.
+    pub(crate) fn push_item_body(&mut self, raw: &str) {
+        if self.unsafe_raw {
+            self.guard_non_touching_item_body();
+            self.push_quoted_or_raw_block(raw);
+            return;
+        }
+        let clean = SanitizedPeerText::sanitize_standard(raw);
+        self.push_sanitized_item_body(&clean);
+    }
+
+    /// Append one already-sanitized single-piece peer body immediately beneath a header line
+    /// without re-running 64 KiB `sanitize_pure_text`.
+    pub(crate) fn push_sanitized_item_body(&mut self, text: &SanitizedPeerText) {
+        self.guard_non_touching_item_body();
+        self.push_quoted_or_raw_block(text.as_str());
+    }
+
+    fn guard_non_touching_item_body(&mut self) {
+        // A header whose token was rejected ends with that token's quoted block, so an item body
+        // pushed right after it would touch it: label the body instead (never `---`).
+        if self.last_was_peer_quote {
+            self.push_flattened_plain_line(&PeerFieldLabel::Body.as_line());
+        }
+    }
+
+    fn push_quoted_or_raw_block(&mut self, text: &str) {
         if !self.buf.is_empty() {
             self.buf.push('\n');
         }
-        self.buf.push_str(&formatted);
+        if self.unsafe_raw {
+            self.buf.push_str(text);
+        } else {
+            self.buf.push_str(&quote_untrusted_lines(text));
+        }
         self.last_was_peer_quote = true;
     }
 
-    /// Append a CLI-rendered text chunk that may embed one or more CLI-minted
+    /// Append a CLI-rendered multi-part chunk containing CLI-minted
     /// `<bba-untrusted-data nonce="N" source="...">\nINNER\n</bba-untrusted-data nonce="N">`
-    /// blocks (for example `apply_post_decrypt_hook`'s `fenced_body` or `render_signup_welcome_text`),
-    /// stripping each verified matching inner pair and routing `INNER` through
-    /// [`Self::push_peer_text`] while emitting surrounding trusted CLI lines via
-    /// [`Self::push_label`]. Ensures zero inner `<bba-untrusted-data>` tags survive inside the
-    /// single outer command fence.
-    pub(crate) fn push_converting_inner_fences(&mut self, text: &str, unsafe_raw: bool) {
+    /// blocks (e.g. `inbox_decrypt` / `mls_payload_codec` / `cmd_doc_history` / `cmd_feed_read`),
+    /// stripping each verified matching inner pair, mapping inner source suffixes to fixed
+    /// [`PeerFieldLabel`]s (`Body:`, `Reply excerpt:`, `Quoted text:`, etc.), and quoting `INNER`
+    /// without re-running 64 KiB `sanitize_pure_text`.
+    ///
+    /// Fails closed (M2): if any line contains `<bba-untrusted-data` or `</bba-untrusted-data`
+    /// (ASCII case-insensitive) that does not parse as an exact verified pair, the entire
+    /// remaining chunk is quoted under [`PeerFieldLabel::Message`].
+    pub(crate) fn push_converting_inner_fences(&mut self, text: &str) {
         let lines: Vec<&str> = text.split('\n').collect();
         let mut idx = 0usize;
         while idx < lines.len() {
             let line = lines[idx];
-            if let Some(nonce) = parse_open_fence_line_nonce(line) {
+            if let Some((nonce, source_label)) = parse_open_fence_line(line) {
                 let close_line = format!("</bba-untrusted-data nonce=\"{nonce}\">");
                 if let Some(rel_end) = lines[idx + 1..].iter().position(|&l| l == close_line) {
                     let end_idx = idx + 1 + rel_end;
                     let inner = lines[idx + 1..end_idx].join("\n");
-                    self.push_peer_text(None, &inner, unsafe_raw);
+                    let clean = SanitizedPeerText::from_verified_cli_fence(inner);
+                    match PeerFieldLabel::from_inner_source(source_label) {
+                        Some(lbl) => self.push_sanitized_field(lbl, &clean),
+                        None if self.last_was_peer_quote => {
+                            self.push_sanitized_field(PeerFieldLabel::Message, &clean);
+                        }
+                        None => self.push_sanitized_item_body(&clean),
+                    }
                     idx = end_idx + 1;
                     continue;
                 }
             }
-            self.push_label(line);
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("<bba-untrusted-data") || lower.contains("</bba-untrusted-data") {
+                let remaining = lines[idx..].join("\n");
+                let clean = SanitizedPeerText::from_verified_cli_fence(remaining);
+                self.push_sanitized_field(PeerFieldLabel::Message, &clean);
+                break;
+            }
+            self.push_flattened_plain_line(line);
             idx += 1;
         }
     }
 
-    /// Finalize stdout for an always-wrapped public/peer-content command: wraps the complete
-    /// stdout once in a fresh 128-bit `NonceFence` (first line opening tag, last line closing
-    /// tag), even when the response is empty or prose-free, unless `unsafe_raw` is set.
-    pub(crate) fn finish_always_wrapped(
-        self,
-        source_label: &str,
-        unsafe_raw: bool,
-    ) -> Result<String, CliError> {
-        if unsafe_raw {
+    /// Finalize stdout for an always-wrapped command using the builder's own `unsafe_raw` mode.
+    pub(crate) fn finish_always_wrapped(self, source_label: &str) -> Result<String, CliError> {
+        if self.unsafe_raw {
             return Ok(self.buf);
         }
         let fence = NonceFence::generate()?;
@@ -124,19 +1056,15 @@ impl TextOutputBuilder {
     }
 
     /// Render via [`Self::finish_always_wrapped`] and print to stdout.
-    pub(crate) fn print_always_wrapped(
-        self,
-        source_label: &str,
-        unsafe_raw: bool,
-    ) -> Result<(), CliError> {
-        println!("{}", self.finish_always_wrapped(source_label, unsafe_raw)?);
+    pub(crate) fn print_always_wrapped(self, source_label: &str) -> Result<(), CliError> {
+        println!("{}", self.finish_always_wrapped(source_label)?);
         Ok(())
     }
 }
 
-/// If `line` is a complete single-line CLI `<bba-untrusted-data nonce="N" source="...">` opening
-/// tag with a valid 32-hex nonce and safe source label, return `Some(N)`.
-fn parse_open_fence_line_nonce(line: &str) -> Option<&str> {
+/// If `line` is a complete single-line CLI `<bba-untrusted-data nonce="N" source="S">` opening
+/// tag with a valid 32-hex nonce and safe source label, return `Some((N, S))`.
+fn parse_open_fence_line(line: &str) -> Option<(&str, &str)> {
     let rest = line.strip_prefix(OPEN_PREFIX)?;
     if rest.len() < 32 {
         return None;
@@ -157,5 +1085,5 @@ fn parse_open_fence_line_nonce(line: &str) -> Option<&str> {
     {
         return None;
     }
-    Some(nonce)
+    Some((nonce, source_label))
 }

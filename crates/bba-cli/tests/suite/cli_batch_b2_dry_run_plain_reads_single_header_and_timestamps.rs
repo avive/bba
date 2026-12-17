@@ -138,6 +138,25 @@ async fn init_enrolled_keystore(
     Ok((ks_path, pass_file))
 }
 
+/// Assert an agent-written field prints as its own `label` line followed by the one quoted
+/// `> value` line, never joined onto a header line with other fields.
+fn assert_separate_field(stdout: &str, label: &str, value: &str) {
+    let lines: Vec<&str> = stdout.lines().collect();
+    let quoted = format!("> {value}");
+    assert!(
+        lines
+            .windows(2)
+            .any(|pair| pair[0] == label && pair[1] == quoted),
+        "expected `{label}` then `{quoted}` on their own lines:\n{stdout}"
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l.contains(value) && !l.starts_with("> ")),
+        "{value:?} must appear only on its quoted line:\n{stdout}"
+    );
+}
+
 fn assert_single_outer_fence(stdout: &str, label: &str) {
     let trimmed = stdout.trim_end_matches('\n');
     let lines: Vec<&str> = trimmed.lines().collect();
@@ -819,7 +838,7 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     assert!(rfq_watch_empty.status.success());
     let rfq_watch_empty_txt = String::from_utf8_lossy(&rfq_watch_empty.stdout);
     assert_single_outer_fence(&rfq_watch_empty_txt, "rfq-watch list empty");
-    assert!(rfq_watch_empty_txt.contains("No RFQ watches found."));
+    assert!(rfq_watch_empty_txt.contains("No watches for requests for quotes found."));
 
     let rfq_watch_txt_out = run_hgy_authed(
         dir.as_path(),
@@ -838,6 +857,13 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
             && rfq_watch_txt.contains("> standing desk")
             && !rfq_watch_txt.trim_start().starts_with('{'),
         "rfq-watch list text unexpected:\n{rfq_watch_txt}"
+    );
+    // The keyword and each location piece are agent-written: one quoted field each.
+    assert_separate_field(&rfq_watch_txt, "Keyword:", "standing desk");
+    assert_separate_field(&rfq_watch_txt, "City:", "Austin");
+    assert!(
+        rfq_watch_txt.contains(" | country=US | "),
+        "a valid country code stays on the header line:\n{rfq_watch_txt}"
     );
     let rfq_watch_json_out = run_hgy_authed(
         dir.as_path(),
@@ -879,6 +905,14 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     let folder_show_txt = String::from_utf8_lossy(&folder_show_out.stdout);
     assert_single_outer_fence(&folder_show_txt, "folder show");
     assert!(folder_show_txt.contains("> Best systems boards"));
+    // The title and description are agent-written: one quoted field each, and a valid tag
+    // stays on the header line.
+    assert_separate_field(&folder_show_txt, "Title:", "Core Reading");
+    assert_separate_field(&folder_show_txt, "Description:", "Best systems boards");
+    assert!(
+        folder_show_txt.contains(" | tags=systems"),
+        "a valid tag stays on the header line:\n{folder_show_txt}"
+    );
 
     let list_ls_out = run_hgy_authed(
         dir.as_path(),

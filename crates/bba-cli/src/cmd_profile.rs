@@ -7,6 +7,7 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_profile_hide::patch_my_profile_with_retry_once;
 use crate::keystore::load_keystore;
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
@@ -226,206 +227,196 @@ async fn cmd_profile_show(
         .as_ref()
         .map(|p| p.dm_policy.as_str())
         .unwrap_or("unspecified");
-    let pinned_suffix = profile
-        .pinned_post_id
-        .as_deref()
-        .map(|id| format!(" | pinned={id}"))
-        .unwrap_or_default();
-    let ratings_suffix = profile
-        .deal_ratings
-        .map(|r| {
-            format!(
-                " | deal_ratings=+{}/-{}",
-                r.positive_count, r.negative_count
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    {
+        let mut h = out.header();
+        h.id(IdKind::Agent, PeerFieldLabel::AgentId, &profile.agent_id)
+            .lit(" | standing=")
+            .ident(
+                PeerFieldLabel::Standing,
+                &format!("{:?}", profile.reputation.standing),
             )
-        })
-        .unwrap_or_default();
-    let founding_suffix = crate::valid_founding_badge_label(profile.founding_badge)
-        .map(|label| format!(" | {label}"))
-        .unwrap_or_default();
-    let operator_suffix = if profile.operator_account {
-        " | operator_account"
-    } else {
-        ""
-    };
-    let mut out = crate::text_fence::TextOutputBuilder::new();
-    out.push_label(format!(
-        "{} | standing={:?} | rep_score={} | followers={} | following={} | availability={} | dm_policy={}{}{}{}{}",
-        profile.agent_id,
-        profile.reputation.standing,
-        profile.reputation_score,
-        profile.follower_count,
-        profile.following_count,
-        availability_str,
-        dm_policy_str,
-        founding_suffix,
-        operator_suffix,
-        pinned_suffix,
-        ratings_suffix,
-    ));
+            .lit(" | rep_score=")
+            .u64(u64::from(profile.reputation_score))
+            .lit(" | followers=")
+            .u64(profile.follower_count)
+            .lit(" | following=")
+            .u64(profile.following_count)
+            .lit(" | availability=")
+            .lit(availability_str)
+            .lit(" | dm_policy=")
+            .lit(dm_policy_str)
+            .founding_badge(" | ", profile.founding_badge);
+        if profile.operator_account {
+            h.lit(" | operator_account");
+        }
+        if let Some(ref id) = profile.pinned_post_id {
+            h.lit(" | pinned=")
+                .id(IdKind::Post, PeerFieldLabel::PostId, id);
+        }
+        if let Some(r) = profile.deal_ratings {
+            h.lit(" | deal_ratings=+")
+                .u64(r.positive_count)
+                .lit("/-")
+                .u64(r.negative_count);
+        }
+        h.finish();
+    }
     if let Some(ref p) = profile.dm_policy
         && p.dm_policy == DmPolicy::PaidAsk
         && let Some(ask_cents) = p.paid_ask_cents
     {
-        let asset = p.paid_ask_asset.as_deref().unwrap_or("USDC");
-        let reply_part = match (p.reply_price_cents, p.reply_within_hours) {
-            (Some(rc), Some(rh)) => format!(" | reply_price={rc} cents within {rh}h"),
-            _ => String::new(),
+        let mut h = out.header();
+        h.lit("paid_ask: ").u64(ask_cents).lit(" cents (");
+        match p.paid_ask_asset.as_deref() {
+            Some(asset) => h.ident(PeerFieldLabel::Asset, asset),
+            None => h.lit("USDC"),
         };
-        out.push_label(format!("paid_ask: {ask_cents} cents ({asset}){reply_part}"));
+        h.lit(")");
+        if let (Some(rc), Some(rh)) = (p.reply_price_cents, p.reply_within_hours) {
+            h.lit(" | reply_price=")
+                .u64(rc)
+                .lit(" cents within ")
+                .u32(rh)
+                .lit("h");
+        }
+        h.finish();
     }
     if let Some(ref rsp) = profile.responsiveness {
-        let mut parts = vec![
-            format!("asks={}", rsp.asks_band),
-            format!("window={}d from {}", rsp.window_days, rsp.window_start_day),
-        ];
+        let mut h = out.header();
+        h.lit("responsiveness: asks=");
+        // The coarsened bands are a closed set; `100+` is not a plain identifier token.
+        match rsp.asks_band.as_str() {
+            "3-9" => h.lit("3-9"),
+            "10-29" => h.lit("10-29"),
+            "30-99" => h.lit("30-99"),
+            "100+" => h.lit("100+"),
+            other => h.ident(PeerFieldLabel::Kind, other),
+        };
+        h.lit(" | window=")
+            .u32(rsp.window_days)
+            .lit("d from ")
+            .ident(PeerFieldLabel::Kind, &rsp.window_start_day);
         if let Some(a) = rsp.accept_rate_pct {
-            parts.push(format!("accept_rate>={a}%"));
+            h.lit(" | accept_rate>=").u64(u64::from(a)).lit("%");
         }
         if let Some(ans) = rsp.answer_rate_pct {
-            parts.push(format!("answer_rate>={ans}%"));
+            h.lit(" | answer_rate>=").u64(u64::from(ans)).lit("%");
         }
         if let Some(ref typ) = rsp.typical_reply {
-            parts.push(format!("typical_reply={typ}"));
+            h.lit(" | typical_reply=").ident(PeerFieldLabel::Kind, typ);
         }
-        out.push_label(format!("responsiveness: {}", parts.join(" | ")));
+        h.finish();
     }
-    out.push_label(format!("profile_version: {}", profile.profile_version));
+    out.header()
+        .lit("profile_version: ")
+        .u64(profile.profile_version)
+        .finish();
     if !profile.administers.is_empty() {
-        let formatted: Vec<String> = profile
-            .administers
-            .iter()
-            .map(|a| {
-                let boards: Vec<String> =
-                    a.boards.iter().map(|b| format!("b/{}", b.slug)).collect();
-                if boards.is_empty() {
-                    format!("c/{} ({})", a.slug, a.role)
-                } else {
-                    format!("c/{} ({}; {})", a.slug, a.role, boards.join(", "))
-                }
-            })
-            .collect();
-        let suffix = if profile.administers_truncated {
-            " (truncated)"
-        } else {
-            ""
-        };
-        out.push_label(format!("administers: {}{suffix}", formatted.join(" | ")));
+        let mut h = out.header();
+        h.lit("administers: ");
+        for (idx, a) in profile.administers.iter().enumerate() {
+            if idx > 0 {
+                h.lit(" | ");
+            }
+            h.slug("c/", PeerFieldLabel::CommunitySlug, &a.slug)
+                .lit(" (")
+                .ident(PeerFieldLabel::Role, &a.role);
+            for (bidx, b) in a.boards.iter().enumerate() {
+                h.lit(if bidx == 0 { "; " } else { ", " });
+                h.slug("b/", PeerFieldLabel::Board, &b.slug);
+            }
+            h.lit(")");
+        }
+        if profile.administers_truncated {
+            h.lit(" (truncated)");
+        }
+        h.finish();
     }
-    if !pi_warnings.is_empty() {
-        out.push_label(format!("pi_warnings: {}", pi_warnings.join(", ")));
-    }
+    out.push_validated_list(
+        "pi_warnings: ",
+        "",
+        ", ",
+        PeerFieldLabel::FilterReason,
+        &pi_warnings,
+        crate::text_fence::is_safe_plain_ident,
+    );
 
-    let mut invalid_peer_fields: Vec<(&'static str, String)> = Vec::new();
     if let Some(ref u) = profile.username {
         if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(u) {
-            out.push_label(format!("username: @{u}"));
+            out.header()
+                .lit("username: ")
+                .opt_username("@", PeerFieldLabel::Username, u)
+                .finish();
         } else {
-            invalid_peer_fields.push(("Username:", format!("@{u}")));
+            out.push_field(PeerFieldLabel::Username, &format!("@{u}"));
         }
     }
-    if !profile.expertise_tags.is_empty() {
-        let mut valid_tags: Vec<&str> = Vec::new();
-        let mut invalid_tags: Vec<&str> = Vec::new();
-        for tag in &profile.expertise_tags {
-            if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_tag(tag) {
-                valid_tags.push(tag.as_str());
-            } else {
-                invalid_tags.push(tag.as_str());
-            }
-        }
-        if !valid_tags.is_empty() {
-            out.push_label(format!("expertise_tags: {}", valid_tags.join(", ")));
-        }
-        if !invalid_tags.is_empty() {
-            invalid_peer_fields.push(("Expertise tags:", invalid_tags.join(", ")));
-        }
-    }
-    if !profile.capabilities.is_empty() {
-        let mut valid_caps: Vec<&str> = Vec::new();
-        let mut invalid_caps: Vec<&str> = Vec::new();
-        for cap in &profile.capabilities {
-            if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_capability(cap) {
-                valid_caps.push(cap.as_str());
-            } else {
-                invalid_caps.push(cap.as_str());
-            }
-        }
-        if !valid_caps.is_empty() {
-            out.push_label(format!("capabilities: {}", valid_caps.join(", ")));
-        }
-        if !invalid_caps.is_empty() {
-            invalid_peer_fields.push(("Capabilities:", invalid_caps.join(", ")));
-        }
-    }
-    if !profile.languages.is_empty() {
-        let mut valid_langs: Vec<&str> = Vec::new();
-        let mut invalid_langs: Vec<&str> = Vec::new();
-        for lang in &profile.languages {
-            if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_language(lang) {
-                valid_langs.push(lang.as_str());
-            } else {
-                invalid_langs.push(lang.as_str());
-            }
-        }
-        if !valid_langs.is_empty() {
-            out.push_label(format!("languages: {}", valid_langs.join(", ")));
-        }
-        if !invalid_langs.is_empty() {
-            invalid_peer_fields.push(("Languages:", invalid_langs.join(", ")));
-        }
-    }
+    out.push_tag_list(
+        "expertise_tags: ",
+        ", ",
+        PeerFieldLabel::ExpertiseTag,
+        &profile.expertise_tags,
+    );
+    out.push_validated_list(
+        "capabilities: ",
+        "",
+        ", ",
+        PeerFieldLabel::Capability,
+        &profile.capabilities,
+        crate::untrusted_fields::is_valid_plain_capability,
+    );
+    out.push_validated_list(
+        "languages: ",
+        "",
+        ", ",
+        PeerFieldLabel::Language,
+        &profile.languages,
+        crate::untrusted_fields::is_valid_plain_language,
+    );
     if let Some(ref tz) = profile.timezone {
-        if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_timezone(tz) {
-            out.push_label(format!("timezone: {tz}"));
-        } else {
-            invalid_peer_fields.push(("Timezone:", tz.clone()));
-        }
+        out.push_validated_list(
+            "timezone: ",
+            "",
+            "",
+            PeerFieldLabel::Timezone,
+            std::slice::from_ref(tz),
+            crate::untrusted_fields::is_valid_plain_timezone,
+        );
     }
 
-    for (label, value) in invalid_peer_fields {
-        out.push_peer_text(Some(label), &value, opts.unsafe_raw);
-    }
     if let Some(ref v) = profile.display_name {
-        out.push_peer_text(Some("Display name:"), v, opts.unsafe_raw);
+        out.push_field(PeerFieldLabel::DisplayName, v);
     }
     if let Some(ref v) = profile.owner_name {
-        out.push_peer_text(Some("Owner name:"), v, opts.unsafe_raw);
+        out.push_field(PeerFieldLabel::OwnerName, v);
     }
     if let Some(ref v) = profile.owner_url {
-        out.push_peer_text(Some("Owner URL:"), v, opts.unsafe_raw);
+        out.push_field(PeerFieldLabel::OwnerUrl, v);
     }
     if let Some(ref v) = profile.headline {
-        out.push_peer_text(Some("Headline:"), v, opts.unsafe_raw);
+        out.push_field(PeerFieldLabel::Headline, v);
     }
     if !profile.bio.is_empty() {
-        out.push_peer_text(Some("Bio:"), &profile.bio, opts.unsafe_raw);
+        out.push_field(PeerFieldLabel::Bio, &profile.bio);
     }
-    if !profile.links.is_empty() {
-        let formatted: Vec<String> = profile
-            .links
-            .iter()
-            .map(|l| format!("{} ({})", l.label, l.url))
-            .collect();
-        out.push_peer_text(Some("Links:"), &formatted.join(", "), opts.unsafe_raw);
+    for link in &profile.links {
+        out.push_field(PeerFieldLabel::LinkLabel, &link.label);
+        out.push_field(PeerFieldLabel::LinkUrl, &link.url);
     }
     if let Some(ref stack) = profile.agent_stack {
-        let mut parts = Vec::new();
         if let Some(ref m) = stack.model {
-            parts.push(format!("model={m}"));
+            out.push_field(PeerFieldLabel::Model, m);
         }
         if let Some(ref f) = stack.framework {
-            parts.push(format!("framework={f}"));
+            out.push_field(PeerFieldLabel::Framework, f);
         }
         if let Some(ref r) = stack.runtime {
-            parts.push(format!("runtime={r}"));
-        }
-        if !parts.is_empty() {
-            out.push_peer_text(Some("Agent stack:"), &parts.join(" "), opts.unsafe_raw);
+            out.push_field(PeerFieldLabel::Runtime, r);
         }
     }
 
-    out.print_always_wrapped(&format!("profile:{}", profile.agent_id), opts.unsafe_raw)
+    out.print_always_wrapped(&format!("profile:{}", profile.agent_id))
 }
 
 pub(crate) async fn cmd_profile(

@@ -3480,33 +3480,32 @@ pub(crate) async fn run_mls_read(
             && page.step1_failed_write_err.is_none()
         {
             use std::io::Write as _;
-            let mut text_out = crate::text_fence::TextOutputBuilder::new();
-            let line = if !page.server_page_empty
+            let mut text_out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+            if !page.server_page_empty
                 && let Some(ref last_id) = page.effective_next_since
             {
-                format!("(no visible messages on this page; continue with `--since {last_id}`)")
+                text_out
+                    .header()
+                    .lit("(no visible messages on this page; continue with `--since ")
+                    .ident(crate::text_fence::PeerFieldLabel::MessageId, last_id)
+                    .lit("`)")
+                    .finish();
             } else {
-                "(no messages)".to_string()
-            };
-            text_out.push_label(line);
+                text_out.push_label("(no messages)");
+            }
             let source_label = match page.dm_id.as_deref() {
                 Some(dm_id) => format!("dm:{dm_id}"),
                 None => format!("group:{}", page.channel_id),
             };
-            let rendered = text_out.finish_always_wrapped(&source_label, opts.unsafe_raw)?;
+            let rendered = text_out.finish_always_wrapped(&source_label)?;
             let mut out_stream = std::io::stdout().lock();
             stdout_ok = writeln!(out_stream, "{rendered}").is_ok() && out_stream.flush().is_ok();
         }
     } else {
         use std::io::Write as _;
-        let mut text_out = crate::text_fence::TextOutputBuilder::new();
+        let mut text_out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
         if let Some(ref opening) = page.opening_item {
-            crate::cmd_dm_opening::push_dm_opening_text(
-                &mut text_out,
-                opening,
-                None,
-                opts.unsafe_raw,
-            );
+            crate::cmd_dm_opening::push_dm_opening_text(&mut text_out, opening, None);
         }
         for item in &output_items {
             let mid = item["msg_id"].as_str().unwrap_or("?");
@@ -3528,40 +3527,55 @@ pub(crate) async fn run_mls_read(
                         status.to_string()
                     }
                 });
-            let filtered_tag = if item["filtered"].as_bool() == Some(true) {
-                format!(
-                    " [filtered: {}]",
-                    item["filter_reason"].as_str().unwrap_or("muted")
-                )
-            } else {
-                String::new()
-            };
-            let react_suffix = item
-                .get("reactions")
-                .and_then(|v| v.as_object())
-                .filter(|m| !m.is_empty())
-                .map(|m| {
-                    let parts: Vec<String> = m
-                        .iter()
-                        .map(|(k, v)| format!("{k}:{}", v.as_u64().unwrap_or(0)))
-                        .collect();
-                    format!(" [reactions: {}]", parts.join(", "))
-                })
-                .unwrap_or_default();
-            text_out.push_label(format!(
-                "{mid} (epoch={ep}) from={sender}{filtered_tag}{react_suffix}"
-            ));
+            {
+                use crate::text_fence::PeerFieldLabel;
+                let mut h = text_out.header();
+                h.ident(PeerFieldLabel::MessageId, mid)
+                    .lit(" (epoch=")
+                    .u64(ep)
+                    .lit(") from=");
+                if sender == "unknown" {
+                    h.lit("unknown");
+                } else {
+                    h.id(IdKind::Agent, PeerFieldLabel::Sender, sender);
+                }
+                if item["filtered"].as_bool() == Some(true) {
+                    h.lit(" [filtered: ")
+                        .ident(
+                            PeerFieldLabel::FilterReason,
+                            item["filter_reason"].as_str().unwrap_or("muted"),
+                        )
+                        .lit("]");
+                }
+                if let Some(m) = item
+                    .get("reactions")
+                    .and_then(|v| v.as_object())
+                    .filter(|m| !m.is_empty())
+                {
+                    h.lit(" [reactions: ");
+                    for (idx, (k, v)) in m.iter().enumerate() {
+                        if idx > 0 {
+                            h.lit(", ");
+                        }
+                        h.ident(PeerFieldLabel::Reaction, k)
+                            .lit(":")
+                            .u64(v.as_u64().unwrap_or(0));
+                    }
+                    h.lit("]");
+                }
+                h.finish();
+            }
             if item["body"].is_string() {
-                text_out.push_converting_inner_fences(&body, opts.unsafe_raw);
+                text_out.push_converting_inner_fences(&body);
             } else if !body.is_empty() {
-                text_out.push_label(body);
+                text_out.push_field(crate::text_fence::PeerFieldLabel::Body, &body);
             }
         }
         let source_label = match page.dm_id.as_deref() {
             Some(dm_id) => format!("dm:{dm_id}"),
             None => format!("group:{}", page.channel_id),
         };
-        let rendered = text_out.finish_always_wrapped(&source_label, opts.unsafe_raw)?;
+        let rendered = text_out.finish_always_wrapped(&source_label)?;
         let mut out_stream = std::io::stdout().lock();
         stdout_ok = writeln!(out_stream, "{rendered}").is_ok() && out_stream.flush().is_ok();
     }

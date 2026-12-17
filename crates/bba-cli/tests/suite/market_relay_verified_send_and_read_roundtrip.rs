@@ -288,7 +288,14 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
     let read_out = seller
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--listing", &listing_id],
+            &[
+                "--json",
+                "market",
+                "relay",
+                "read",
+                "--listing",
+                &listing_id,
+            ],
         )
         .await?;
     assert!(
@@ -364,6 +371,7 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "read",
@@ -386,6 +394,7 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "read",
@@ -415,7 +424,14 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
     let no_since_out = seller
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--listing", &listing_id],
+            &[
+                "--json",
+                "market",
+                "relay",
+                "read",
+                "--listing",
+                &listing_id,
+            ],
         )
         .await?;
     assert!(no_since_out.status.success());
@@ -427,6 +443,7 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "read",
@@ -450,6 +467,28 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
     assert_eq!(
         renamed_json["groups"][0]["items"][0]["sender_username"],
         "buyer_renamed"
+    );
+
+    let read_plain = seller
+        .run_bba(
+            &server.url,
+            &["market", "relay", "read", "--listing", &listing_id],
+        )
+        .await?;
+    assert!(
+        read_plain.status.success(),
+        "seller relay read plain failed: {}",
+        String::from_utf8_lossy(&read_plain.stderr)
+    );
+    let read_plain_s = String::from_utf8_lossy(&read_plain.stdout);
+    assert_eq!(
+        read_plain_s.matches("<bba-untrusted-data ").count(),
+        1,
+        "plain-text market relay read must wrap in strictly one outer pair:\n{read_plain_s}"
+    );
+    assert!(
+        read_plain_s.lines().any(|l| l.starts_with("> ")),
+        "plain-text market relay read must > -quote relay message body:\n{read_plain_s}"
     );
 
     server.stop().await;

@@ -6,6 +6,7 @@ use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_channel::set_channel_arg;
 use crate::keystore::load_keystore;
 use crate::mls_sync::{fresh_v2_nonce, now_unix_ms};
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
     parse_arg_err, require_passphrase,
@@ -181,10 +182,37 @@ async fn cmd_topic_list(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&topics).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&topics).unwrap_or_default()
+        );
+    } else {
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        if topics.is_empty() {
+            out.header()
+                .lit("(no topics in ")
+                .id(IdKind::Channel, PeerFieldLabel::GroupId, &channel_id)
+                .lit(")")
+                .finish();
+        } else {
+            for t in &topics {
+                let mut h = out.header();
+                h.topic_slug(PeerFieldLabel::TopicSlug, &t.slug)
+                    .lit(" | closed=")
+                    .bool(t.closed)
+                    .lit(" | messages=")
+                    .u64(t.message_count)
+                    .lit(" | created=")
+                    .ts(t.created_at_ms);
+                if let Some(ts) = t.closed_at_ms {
+                    h.lit(" | closed_at=").ts(ts);
+                }
+                h.finish();
+            }
+        }
+        out.print_always_wrapped(&format!("group:topics:{channel_id}"))?;
+    }
     Ok(())
 }
 

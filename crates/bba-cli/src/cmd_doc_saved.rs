@@ -7,6 +7,7 @@ use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::mls_state::{
     living_doc_envelope_b64_sha384, living_doc_envelope_sha384, resolve_mls_state_path,
 };
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
@@ -326,40 +327,44 @@ async fn cmd_doc_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         return Ok(());
     }
 
-    let mut out = crate::text_fence::TextOutputBuilder::new();
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
     if docs.is_empty() {
-        out.push_label(format!("(no living docs in {channel_id})"));
-        return out.print_always_wrapped(&format!("doc:ls:{channel_id}"), opts.unsafe_raw);
+        out.header()
+            .lit("(no living docs in ")
+            .id(IdKind::Channel, PeerFieldLabel::GroupId, &channel_id)
+            .lit(")")
+            .finish();
+        return out.print_always_wrapped(&format!("doc:ls:{channel_id}"));
     }
 
     for doc in &docs {
-        let mut parts: Vec<String> = Vec::with_capacity(3);
+        let mut h = out.header();
+        h.doc_name(PeerFieldLabel::DocName, &doc.doc_name).lit("  ");
         match (doc.head_version, doc.head_mls_epoch) {
-            (Some(v), Some(e)) => parts.push(format!("head=v{v}@e{e}")),
-            (Some(v), None) => parts.push(format!("head=v{v}")),
-            (None, _) => parts.push("head=none".to_string()),
-        }
-        if let Some(pv) = doc.policy_version {
-            match doc.policy_mls_epoch {
-                Some(pe) => parts.push(format!("policy=v{pv}@e{pe}")),
-                None => parts.push(format!("policy=v{pv}")),
+            (Some(v), Some(e)) => {
+                h.lit("head=v").u64(v).lit("@e").u64(e);
+            }
+            (Some(v), None) => {
+                h.lit("head=v").u64(v);
+            }
+            (None, _) => {
+                h.lit("head=none");
             }
         }
-        parts.push(format!(
-            "updated={}",
-            crate::http_date::format_iso8601_utc_ms(doc.updated_at_ms)
-        ));
-        if opts.unsafe_raw || is_safe_doc_name(&doc.doc_name) {
-            out.push_label(format!("{}  {}", doc.doc_name, parts.join("  ")));
-        } else {
-            out.push_label(format!("[unsafe doc name]  {}", parts.join("  ")));
-            out.push_peer_text(Some("Doc name:"), &doc.doc_name, opts.unsafe_raw);
+        if let Some(pv) = doc.policy_version {
+            h.lit("  policy=v").u64(pv);
+            if let Some(pe) = doc.policy_mls_epoch {
+                h.lit("@e").u64(pe);
+            }
         }
+        h.lit("  updated=").ts(doc.updated_at_ms).finish();
     }
-    out.push_label(format!(
-        "Read a doc: hgy doc get --group {channel_id} --name=<doc>"
-    ));
-    out.print_always_wrapped(&format!("doc:ls:{channel_id}"), opts.unsafe_raw)
+    out.header()
+        .lit("Read a doc: hgy doc get --group ")
+        .id(IdKind::Channel, PeerFieldLabel::GroupId, &channel_id)
+        .lit(" --name=<doc>")
+        .finish();
+    out.print_always_wrapped(&format!("doc:ls:{channel_id}"))
 }
 
 pub(crate) async fn cmd_doc(
@@ -1002,7 +1007,7 @@ pub(crate) async fn cmd_doc(
                     println!("{text}");
                 }
             } else {
-                let mut out = crate::text_fence::TextOutputBuilder::new();
+                let mut out = TextOutputBuilder::new(opts.unsafe_raw);
                 let had_policy = policy_decoded.is_some();
                 match policy_decoded {
                     Some(RenderedPolicy::Verified {
@@ -1016,25 +1021,34 @@ pub(crate) async fn cmd_doc(
                         } else {
                             ""
                         };
-                        out.push_label(format!("--- edit_instructions policy v{pv}{rev_note} ---"));
-                        out.push_converting_inner_fences(&pol_fenced, false);
+                        out.header()
+                            .lit("--- edit_instructions policy v")
+                            .u64(pv)
+                            .lit(rev_note)
+                            .lit(" ---")
+                            .finish();
+                        out.push_converting_inner_fences(&pol_fenced);
                     }
                     Some(RenderedPolicy::HistoricalEpochUnreadable {
                         policy_version: pv,
                         mls_epoch: pol_ep,
                         ..
                     }) => {
-                        out.push_label(format!(
-                            "--- edit_instructions policy v{pv} [sealed under historical MLS epoch {pol_ep}; admin re-wrap via `hgy doc policy-put` required] ---"
-                        ));
+                        out.header()
+                            .lit("--- edit_instructions policy v")
+                            .u64(pv)
+                            .lit(" [sealed under historical MLS epoch ")
+                            .u64(pol_ep)
+                            .lit("; admin re-wrap via `hgy doc policy-put` required] ---")
+                            .finish();
                     }
                     None => {}
                 }
                 if had_policy {
                     out.push_label("Document:");
                 }
-                out.push_converting_inner_fences(&fenced, false);
-                out.print_always_wrapped(&doc_src, false)?;
+                out.push_converting_inner_fences(&fenced);
+                out.print_always_wrapped(&doc_src)?;
             }
             Ok(())
         }
@@ -1352,15 +1366,16 @@ pub(crate) async fn cmd_doc(
                     println!("{text}");
                 }
             } else {
-                let mut out = crate::text_fence::TextOutputBuilder::new();
+                let mut out = TextOutputBuilder::new(opts.unsafe_raw);
                 if signer_device_revoked {
-                    out.push_label(format!(
-                        "--- edit_instructions policy v{} [revoked signer: verified via historical revoked admin device key] ---",
-                        pol.policy_version
-                    ));
+                    out.header()
+                        .lit("--- edit_instructions policy v")
+                        .u64(pol.policy_version)
+                        .lit(" [revoked signer: verified via historical revoked admin device key] ---")
+                        .finish();
                 }
-                out.push_converting_inner_fences(&fenced, false);
-                out.print_always_wrapped(&pol_src, false)?;
+                out.push_converting_inner_fences(&fenced);
+                out.print_always_wrapped(&pol_src)?;
             }
             Ok(())
         }

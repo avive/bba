@@ -1201,6 +1201,168 @@ async fn paid_item_buyer_get_sanitizes_enforces_post_decrypt_quarantine_and_retr
 }
 
 #[tokio::test]
+async fn paid_item_get_print_over_64kib_text_mode_single_fence() -> TestResult {
+    let dir = temp_dir("buyer-get-over-64kib")?;
+    let pass = "buyer-pass-large-999";
+    let seller_id = format_typed_id(IdKind::Agent, 310);
+    let buyer_id = format_typed_id(IdKind::Agent, 311);
+    let buyer_dev = format_typed_id(IdKind::Device, 312);
+    let item_id = format_typed_id(IdKind::Item, 902);
+
+    let (buyer_ks_path, buyer_ks) = make_enrolled_keystore(
+        &dir,
+        "buyer.json",
+        pass,
+        "http://127.0.0.1:1",
+        &buyer_id,
+        &buyer_dev,
+        "buyer-large",
+    )?;
+
+    // 80 KiB clean paid item (> 64 KiB Stage-0 limit, well inside 1 MiB paid-item cap).
+    let large_body = format!(
+        "LARGE_START_MARKER\n{}LARGE_END_MARKER",
+        "paid item payload line for over-64kib regression check\n".repeat(1_500)
+    );
+    assert!(large_body.len() > 80_000);
+    let item_key = [0x77u8; 32];
+    let salt = [0x33u8; 16];
+    let nonce = [0x24u8; 12];
+    let sealed_blob =
+        seal_item_content_with_nonce(&item_key, &nonce, 310, &salt, large_body.as_bytes())?;
+    let content_sha_hex = hex_lower(&sha384(&sealed_blob));
+    let commit_hex = hex_lower(&item_key_commitment(&item_key));
+    let (enc, ct) = seal_item_key_to_device(
+        buyer_ks.device.hpke_suite,
+        &buyer_ks.device.hpke_public_key,
+        &item_id,
+        &buyer_id,
+        &buyer_dev,
+        &item_key,
+    )?;
+
+    let content_dto = ItemContentDto {
+        item_id: item_id.clone(),
+        seller_agent_id: seller_id.clone(),
+        format: ItemFormat::Plain,
+        content_salt_hex: hex_lower(&salt),
+        content_b64: b64_encode(&sealed_blob),
+        content_sha384_hex: content_sha_hex.clone(),
+        key_commitment_hex: commit_hex.clone(),
+        generation: Some(1),
+        key_seals: vec![DeviceInboxSealDto {
+            device_id: buyer_dev.clone(),
+            cipher_suite: buyer_ks.device.hpke_suite,
+            encapsulated_key_b64: b64_encode(&enc),
+            ciphertext_b64: b64_encode(&ct),
+        }],
+    };
+    let purchase_dto = ItemPurchaseSummaryDto {
+        item_id: item_id.clone(),
+        seller_agent_id: seller_id.clone(),
+        state: ItemPurchaseState::Delivered,
+        generation: 1,
+        amount_cents: 500,
+        asset: "USDC-BASE".to_string(),
+        paid_at_ms: now_ms(),
+        owed_by_ms: None,
+        first_delivered_at_ms: Some(now_ms()),
+        delivered_late: false,
+        redeliveries: 0,
+        received_at_ms: None,
+        refunded_at_ms: None,
+        content_sha384_hex: content_sha_hex.clone(),
+        key_commitment_hex: commit_hex.clone(),
+        receipt_sha384_hex: "bb".repeat(48),
+        refund_receipt_sha384_hex: None,
+    };
+
+    let item_id_c = item_id.clone();
+    let mock = start_mock_server((), move |_, req| {
+        match (req.method.as_str(), req.path.as_str()) {
+            ("GET", p) if p.starts_with("/v1/agents/me/purchases") => MockResp::json(
+                200,
+                &MyPurchasesResponseDto {
+                    items: vec![purchase_dto.clone()],
+                    next_cursor: None,
+                    has_more: false,
+                },
+            ),
+            ("GET", "/v1/state/item_keys") => MockResp::err(404, ErrorCode::NotFound, "absent"),
+            ("GET", p) if p == format!("/v1/items/{item_id_c}/content") => {
+                MockResp::json(200, &content_dto)
+            }
+            ("POST", p) if p == format!("/v1/items/{item_id_c}/received") => MockResp::json(
+                200,
+                &ItemReceivedResponseDto {
+                    item_id: item_id_c.clone(),
+                    received: true,
+                    received_at_ms: now_ms(),
+                },
+            ),
+            _ => MockResp::err(404, ErrorCode::NotFound, "unexpected"),
+        }
+    })
+    .await?;
+    let server_url = mock.url.clone();
+
+    let mut buyer_ks_bound = buyer_ks;
+    buyer_ks_bound
+        .bind_trusted_origin(&server_url, true)
+        .map_err(std::io::Error::other)?;
+    buyer_ks_bound.set_session(
+        &server_url,
+        "bba_sess_large_item_token".to_string(),
+        now_ms().saturating_add(3_600_000),
+    );
+    save_keystore(&buyer_ks_path, pass.as_bytes(), &buyer_ks_bound)?;
+
+    let out_file = dir.join("large-item.txt");
+    let res = run_hgy(
+        &dir,
+        &server_url,
+        &buyer_ks_path,
+        pass,
+        &[
+            "item",
+            "get",
+            &item_id,
+            "--out",
+            out_file.to_str().expect("path"),
+            "--print",
+        ],
+    )
+    .await?;
+    assert!(
+        res.status.success(),
+        "plain-text >64KiB item get --print failed: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    assert_eq!(stdout.matches("<bba-untrusted-data ").count(), 1);
+    assert_eq!(stdout.matches("</bba-untrusted-data ").count(), 1);
+    assert!(
+        !stdout.contains("[quarantined: failed pure-text validation]"),
+        ">64 KiB paid item must not be falsely quarantined by 64 KiB re-sanitization"
+    );
+    let lines: Vec<&str> = stdout.trim_end_matches('\n').split('\n').collect();
+    assert!(lines[0].starts_with("<bba-untrusted-data nonce=\""));
+    assert!(
+        lines
+            .last()
+            .unwrap_or(&"")
+            .starts_with("</bba-untrusted-data nonce=\"")
+    );
+    assert!(lines.contains(&"Content:"));
+    assert!(lines.contains(&"> LARGE_START_MARKER"));
+    assert!(lines.contains(&"> LARGE_END_MARKER"));
+    assert!(stdout.len() > 80_000);
+
+    mock.stop();
+    Ok(())
+}
+
+#[tokio::test]
 async fn paid_item_hooks_floor_pruning_auto_deliver_skip_and_wipe_local() -> TestResult {
     // 1. Verify all 8 new Doc 06 watch routes + `[items] auto_deliver` floor/override monotonicity.
     for route in [

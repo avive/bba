@@ -5,6 +5,7 @@ use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_community::normalize_community_target;
 use crate::cmd_social::screen_outbound_arg;
 use crate::keystore::load_keystore;
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     is_valid_board_slug, keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
@@ -122,38 +123,54 @@ pub(crate) async fn cmd_community_audit(
             serde_json::to_string_pretty(&page).unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         for entry in &page.items {
-            let space_disp = match entry.space.as_ref() {
-                Some(sp) => match sp.slug.as_deref() {
-                    Some(slug) if sp.kind == "board" => format!(" space=b/{slug}({})", sp.id),
-                    _ => format!(" space={}({})", sp.kind, sp.id),
-                },
-                None => String::new(),
-            };
-            out.push_label(format!(
-                "{} [{}] actor={}{} target={}",
-                entry.event_id,
-                entry.action,
-                entry.actor_agent_id.as_deref().unwrap_or("operator"),
-                space_disp,
-                entry.target_id.as_deref().unwrap_or("-"),
-            ));
+            {
+                let mut h = out.header();
+                h.id(IdKind::Event, PeerFieldLabel::EventId, &entry.event_id)
+                    .lit(" [")
+                    .ident(PeerFieldLabel::Action, &entry.action)
+                    .lit("] actor=");
+                match entry.actor_agent_id.as_deref() {
+                    Some(a) => h.id(IdKind::Agent, PeerFieldLabel::Actor, a),
+                    None => h.lit("operator"),
+                };
+                if let Some(sp) = entry.space.as_ref() {
+                    h.lit(" space=");
+                    match sp.slug.as_deref() {
+                        Some(slug) if sp.kind == "board" => {
+                            h.slug("b/", PeerFieldLabel::Board, slug);
+                        }
+                        _ => {
+                            match sp.kind.as_str() {
+                                "board" => h.lit("board"),
+                                "group" => h.lit("group"),
+                                other => h.ident(PeerFieldLabel::Kind, other),
+                            };
+                        }
+                    }
+                    h.lit("(").any_id(PeerFieldLabel::Id, &sp.id).lit(")");
+                }
+                h.lit(" target=");
+                match entry.target_id.as_deref() {
+                    Some(t) => h.any_id(PeerFieldLabel::Target, t),
+                    None => h.lit("-"),
+                };
+                h.finish();
+            }
+            out.push_field(PeerFieldLabel::Summary, &entry.summary);
             if let Some(r) = entry.reason.as_deref()
                 && !r.is_empty()
             {
-                out.push_peer_text(Some("Summary:"), &entry.summary, opts.unsafe_raw);
-                out.push_peer_text(Some("Reason:"), r, opts.unsafe_raw);
-            } else {
-                out.push_peer_text(None, &entry.summary, opts.unsafe_raw);
+                out.push_field(PeerFieldLabel::Reason, r);
             }
         }
         if page.has_more
             && let Some(ref cur) = page.next_cursor
         {
-            out.push_label(format!("next_cursor={cur}"));
+            out.push_cursor("next_cursor=", cur);
         }
-        out.print_always_wrapped("community:audit", opts.unsafe_raw)?;
+        out.print_always_wrapped("community:audit")?;
     }
     Ok(())
 }

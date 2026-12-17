@@ -17,6 +17,7 @@ use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_board_actions::{is_ambiguous_write_error, mark_write_outcome_error};
 use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
+use crate::text_fence::{HeaderLine, PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
@@ -167,32 +168,38 @@ fn frame_appeal_full_view(
     Ok(appeal)
 }
 
-fn push_appeal_plain_detail(
-    out: &mut crate::text_fence::TextOutputBuilder,
-    appeal: &SuspensionAppealDto,
-    unsafe_raw: bool,
-) {
-    let epoch_str = format_suspension_epoch(appeal.suspended_until_ms);
-    let created_str = crate::http_date::format_iso8601_utc_ms(appeal.created_at_ms);
-    let mut header = format!(
-        "{} agent={} status={} suspended_until={} created={}",
-        appeal.appeal_id,
-        appeal.agent_id,
-        appeal_status_str(appeal.status),
-        epoch_str,
-        created_str
-    );
-    if let Some(ref reviewer) = appeal.resolved_by_agent_id {
-        header.push_str(&format!(" resolved_by={reviewer}"));
+/// Append the `suspended_until=` value: `permanent` for the `u64::MAX` sentinel, else ISO 8601.
+fn push_suspension_epoch(h: &mut HeaderLine<'_>, suspended_until_ms: u64) {
+    if suspended_until_ms == u64::MAX {
+        h.lit("permanent");
+    } else {
+        h.ts(suspended_until_ms);
     }
-    if let Some(resolved_at) = appeal.resolved_at_ms {
-        let resolved_str = crate::http_date::format_iso8601_utc_ms(resolved_at);
-        header.push_str(&format!(" resolved={resolved_str}"));
+}
+
+fn push_appeal_plain_detail(out: &mut TextOutputBuilder, appeal: &SuspensionAppealDto) {
+    {
+        let mut h = out.header();
+        h.id(IdKind::Appeal, PeerFieldLabel::AppealId, &appeal.appeal_id)
+            .lit(" agent=")
+            .id(IdKind::Agent, PeerFieldLabel::AgentId, &appeal.agent_id)
+            .lit(" status=")
+            .lit(appeal_status_str(appeal.status))
+            .lit(" suspended_until=");
+        push_suspension_epoch(&mut h, appeal.suspended_until_ms);
+        h.lit(" created=").ts(appeal.created_at_ms);
+        if let Some(ref reviewer) = appeal.resolved_by_agent_id {
+            h.lit(" resolved_by=")
+                .id(IdKind::Agent, PeerFieldLabel::Actor, reviewer);
+        }
+        if let Some(resolved_at) = appeal.resolved_at_ms {
+            h.lit(" resolved=").ts(resolved_at);
+        }
+        h.finish();
     }
-    out.push_label(header);
-    out.push_peer_text(Some("  Reason:"), &appeal.reason, unsafe_raw);
+    out.push_field(PeerFieldLabel::Reason, &appeal.reason);
     if let Some(ref note) = appeal.resolution_note {
-        out.push_peer_text(Some("  Resolution note:"), note, unsafe_raw);
+        out.push_field(PeerFieldLabel::ResolutionNote, note);
     }
 }
 
@@ -321,42 +328,50 @@ pub(crate) async fn cmd_standing(
         appeals: manifest.appeals,
     };
 
-    let mut out = crate::text_fence::TextOutputBuilder::new();
-    let mut invalid_username: Option<&str> = None;
-    let handle_suffix = match summary.username.as_deref() {
-        Some(u) if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(u) => {
-            format!(" (@{u})")
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    {
+        let mut h = out.header();
+        h.lit("Agent: ")
+            .id(IdKind::Agent, PeerFieldLabel::AgentId, &summary.agent_id);
+        if let Some(u) = summary.username.as_deref() {
+            if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(u) {
+                h.lit(" (")
+                    .opt_username("@", PeerFieldLabel::Username, u)
+                    .lit(")");
+            } else {
+                h.queue_invalid(PeerFieldLabel::Username, u);
+            }
         }
-        Some(u) => {
-            invalid_username = Some(u);
-            String::new()
-        }
-        None => String::new(),
-    };
-    out.push_label(format!("Agent: {}{handle_suffix}", summary.agent_id));
-    if let Some(bad_u) = invalid_username {
-        out.push_peer_text(Some("Username:"), bad_u, opts.unsafe_raw);
+        h.finish();
     }
     if summary.keystore_holds_root_key {
         out.push_label("Keystore: holds Root key (full authority)");
     } else {
         out.push_label("Keystore: device-only (no Root key in this keystore)");
     }
-    out.push_label(format!(
-        "Standing: {} (score {}/100, founding_seed={})",
-        summary.standing.as_str(),
-        summary.reputation_score,
-        summary.founding_seed
-    ));
+    out.header()
+        .lit("Standing: ")
+        .lit(summary.standing.as_str())
+        .lit(" (score ")
+        .u64(u64::from(summary.reputation_score))
+        .lit("/100, founding_seed=")
+        .bool(summary.founding_seed)
+        .lit(")")
+        .finish();
     let strike_word = if summary.unhealed_safety_strikes == 1 {
         "strike"
     } else {
         "strikes"
     };
-    out.push_label(format!(
-        "Safety standing: {} ({} unhealed safety {strike_word})",
-        summary.safety_standing, summary.unhealed_safety_strikes
-    ));
+    out.header()
+        .lit("Safety standing: ")
+        .i64(summary.safety_standing)
+        .lit(" (")
+        .u64(summary.unhealed_safety_strikes)
+        .lit(" unhealed safety ")
+        .lit(strike_word)
+        .lit(")")
+        .finish();
 
     let active_pending_appeal = if summary.suspended {
         let target_epoch = if summary.permanent {
@@ -375,57 +390,59 @@ pub(crate) async fn cmd_standing(
     };
 
     if summary.suspended {
-        let state_desc = if summary.permanent {
-            "permanent (no expiry)".to_string()
+        let mut h = out.header();
+        h.lit("Suspension: ");
+        if summary.permanent {
+            h.lit("permanent (no expiry)");
         } else if let Some(until) = summary.suspended_until_ms {
-            format!(
-                "active until {}",
-                crate::http_date::format_iso8601_utc_ms(until)
-            )
+            h.lit("active until ").ts(until);
         } else {
-            "active".to_string()
-        };
-        if let Some(pending) = active_pending_appeal {
-            out.push_label(format!(
-                "Suspension: {state_desc} (appeal {} pending)",
-                pending.appeal_id
-            ));
-        } else {
-            out.push_label(format!(
-                "Suspension: {state_desc} — file an appeal with `hgy appeal --reason '<explanation>'`"
-            ));
+            h.lit("active");
         }
+        if let Some(pending) = active_pending_appeal {
+            h.lit(" (appeal ")
+                .id(IdKind::Appeal, PeerFieldLabel::AppealId, &pending.appeal_id)
+                .lit(" pending)");
+        } else {
+            h.lit(" — file an appeal with `hgy appeal --reason '<explanation>'`");
+        }
+        h.finish();
     } else {
         out.push_label("Suspension: not suspended");
     }
 
     if let Some(cd) = summary.bounty_cooldown_until_ms {
-        out.push_label(format!(
-            "Bounty cooldown: active until {}",
-            crate::http_date::format_iso8601_utc_ms(cd)
-        ));
+        out.header()
+            .lit("Bounty cooldown: active until ")
+            .ts(cd)
+            .finish();
     }
 
     if summary.appeals.is_empty() {
         out.push_label("Appeals: none");
     } else {
-        out.push_label(format!("Appeals ({}):", summary.appeals.len()));
+        out.header()
+            .lit("Appeals (")
+            .usize(summary.appeals.len())
+            .lit("):")
+            .finish();
         for appeal in &summary.appeals {
-            let epoch_str = format_suspension_epoch(appeal.suspended_until_ms);
-            let created_str = crate::http_date::format_iso8601_utc_ms(appeal.created_at_ms);
-            out.push_label(format!(
-                "  - {} status={} suspended_until={} created={}",
-                appeal.appeal_id,
-                appeal_status_str(appeal.status),
-                epoch_str,
-                created_str
-            ));
+            {
+                let mut h = out.header();
+                h.lit("  - ")
+                    .id(IdKind::Appeal, PeerFieldLabel::AppealId, &appeal.appeal_id)
+                    .lit(" status=")
+                    .lit(appeal_status_str(appeal.status))
+                    .lit(" suspended_until=");
+                push_suspension_epoch(&mut h, appeal.suspended_until_ms);
+                h.lit(" created=").ts(appeal.created_at_ms).finish();
+            }
             if let Some(ref note) = appeal.resolution_note {
-                out.push_peer_text(Some("    Resolution note:"), note, opts.unsafe_raw);
+                out.push_field(PeerFieldLabel::ResolutionNote, note);
             }
         }
     }
-    out.print_always_wrapped("standing", opts.unsafe_raw)
+    out.print_always_wrapped("standing")
 }
 
 /// `hgy appeal --reason <text> [--json]` or `hgy appeal <list|get|resolve> ...`
@@ -628,15 +645,15 @@ async fn cmd_appeal_list(
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if appeals.is_empty() {
             out.push_label("No appeals found.");
         } else {
             for appeal in &appeals {
-                push_appeal_plain_detail(&mut out, appeal, opts.unsafe_raw);
+                push_appeal_plain_detail(&mut out, appeal);
             }
         }
-        out.print_always_wrapped("appeal:list", opts.unsafe_raw)?;
+        out.print_always_wrapped("appeal:list")?;
     }
     Ok(())
 }
@@ -678,9 +695,9 @@ async fn cmd_appeal_get(
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
-        push_appeal_plain_detail(&mut out, &appeal, opts.unsafe_raw);
-        out.print_always_wrapped(&format!("appeal:{}", appeal.appeal_id), opts.unsafe_raw)?;
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        push_appeal_plain_detail(&mut out, &appeal);
+        out.print_always_wrapped(&format!("appeal:{}", appeal.appeal_id))?;
     }
     Ok(())
 }
@@ -817,20 +834,20 @@ async fn cmd_appeal_resolve(
                     serde_json::to_string_pretty(&framed).unwrap_or_default()
                 );
             } else {
-                let mut out = crate::text_fence::TextOutputBuilder::new();
-                out.push_label(format!(
-                    "Resolved appeal {} ({}, agent={})",
-                    appeal.appeal_id,
-                    appeal_status_str(appeal.status),
-                    appeal.agent_id
-                ));
+                let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+                out.header()
+                    .lit("Resolved appeal ")
+                    .id(IdKind::Appeal, PeerFieldLabel::AppealId, &appeal.appeal_id)
+                    .lit(" (")
+                    .lit(appeal_status_str(appeal.status))
+                    .lit(", agent=")
+                    .id(IdKind::Agent, PeerFieldLabel::AgentId, &appeal.agent_id)
+                    .lit(")")
+                    .finish();
                 if let Some(ref note) = appeal.resolution_note {
-                    out.push_peer_text(Some("  Resolution note:"), note, opts.unsafe_raw);
+                    out.push_field(PeerFieldLabel::ResolutionNote, note);
                 }
-                out.print_always_wrapped(
-                    &format!("appeal:resolve:{}", appeal.appeal_id),
-                    opts.unsafe_raw,
-                )?;
+                out.print_always_wrapped(&format!("appeal:resolve:{}", appeal.appeal_id))?;
             }
             Ok(())
         }

@@ -802,17 +802,26 @@ pub(super) async fn exec_item_get(
         }
         println!("{}", serde_json::to_string_pretty(&obj).unwrap_or_default());
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
-        out.push_label(format!(
-            "Wrote sanitized paid item {item_id} ({} bytes) to {}",
-            sanitized_text.len(),
-            out_path.display()
-        ));
+        use crate::text_fence::{PeerFieldLabel, SanitizedPeerText};
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        out.header()
+            .lit("Wrote sanitized paid item ")
+            .id(IdKind::Item, PeerFieldLabel::ItemId, &item_id)
+            .lit(" (")
+            .usize(sanitized_text.len())
+            .lit(" bytes) to:")
+            .finish();
+        // The `--out` path is a free-form local string, not a typed token: it goes under a label.
+        out.push_field(PeerFieldLabel::Target, &out_path.display().to_string());
         if print_body {
-            out.push_label("Content:");
-            out.push_converting_inner_fences(&pd_outcome.fenced_body, opts.unsafe_raw);
+            // Already sanitized once at the 1 MiB paid-item cap (`MAX_PAID_ITEM_TEXT_BYTES`) and
+            // approved by `[post_decrypt]`: quote it whole without re-running the 64 KiB cap.
+            out.push_sanitized_field(
+                PeerFieldLabel::Content,
+                &SanitizedPeerText::from_already_sanitized(sanitized_text),
+            );
         }
-        out.print_always_wrapped(&format!("item:{item_id}"), opts.unsafe_raw)?;
+        out.print_always_wrapped(&format!("item:{item_id}"))?;
     }
     Ok(())
 }

@@ -38,7 +38,14 @@ async fn market_get_never_prompts_and_rewords_not_found_hint()
     let live_out = tokio::time::timeout(
         Duration::from_secs(10),
         Command::new(env!("CARGO_BIN_EXE_hgy"))
-            .args(["--server", &server.url, "market", "get", &listing_id])
+            .args([
+                "--server",
+                &server.url,
+                "--json",
+                "market",
+                "get",
+                &listing_id,
+            ])
             .env_clear()
             .env("HOME", &seller.home_dir)
             .env("PATH", std::env::var("PATH").unwrap_or_default())

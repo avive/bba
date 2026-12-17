@@ -530,23 +530,20 @@ pub(crate) async fn cmd_social_quotes(
                 serde_json::to_string_pretty(&resp).unwrap_or_default()
             );
         } else {
-            let mut out = crate::text_fence::TextOutputBuilder::new();
+            let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
             if resp.items.is_empty() {
                 out.push_label("No quote posts found.");
             } else {
                 for item in &resp.items {
-                    if let Some(facts_line) = crate::format_facts_line(item) {
-                        out.push_label(facts_line);
+                    if item.facts.is_some() {
+                        out.header().post_facts(item).finish();
                     }
                 }
                 if let Some(ref cur) = resp.next_cursor {
-                    out.push_label(format!("next_cursor={cur}"));
+                    out.push_cursor("next_cursor=", cur);
                 }
             }
-            out.print_always_wrapped(
-                &format!("social:quotes:{}", resp.target_post_id),
-                opts.unsafe_raw,
-            )?;
+            out.print_always_wrapped(&format!("social:quotes:{}", resp.target_post_id))?;
         }
         return Ok(());
     }
@@ -569,26 +566,19 @@ pub(crate) async fn cmd_social_quotes(
         }
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
         if resp.items.is_empty() {
             out.push_label("No quote posts found.");
         } else {
             for item in &resp.items {
-                if !opts.unsafe_raw {
-                    out.push_label(crate::format_post_meta_header(item, false)?);
-                } else {
-                    out.push_label(&item.id);
-                }
-                crate::cmd_posts::push_post_view_peer_fields(&mut out, item, opts.unsafe_raw);
+                out.header().post_meta(item, false).finish();
+                crate::cmd_posts::push_post_view_peer_fields(&mut out, item);
             }
             if let Some(ref cur) = resp.next_cursor {
-                out.push_label(format!("next_cursor={cur}"));
+                out.push_cursor("next_cursor=", cur);
             }
         }
-        out.print_always_wrapped(
-            &format!("social:quotes:{}", resp.target_post_id),
-            opts.unsafe_raw,
-        )?;
+        out.print_always_wrapped(&format!("social:quotes:{}", resp.target_post_id))?;
     }
     Ok(())
 }

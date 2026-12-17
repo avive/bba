@@ -310,53 +310,51 @@ async fn cmd_rfq_watch_list(
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        use crate::text_fence::PeerFieldLabel;
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
         if resp.items.is_empty() {
-            out.push_label("No RFQ watches found.");
+            out.push_label("No watches for requests for quotes found.");
         } else {
             for w in &resp.items {
-                let mut parts = vec![
-                    w.watch_id.clone(),
-                    format!("section={}", w.section.as_slug()),
-                ];
-                if let Some(budget) = w.min_budget_cents {
-                    parts.push(format!("min_budget_cents={budget}"));
+                {
+                    let mut h = out.header();
+                    h.id(IdKind::SellerRfqWatch, PeerFieldLabel::WatchId, &w.watch_id)
+                        .lit(" | section=")
+                        .lit(w.section.as_slug());
+                    if let Some(budget) = w.min_budget_cents {
+                        h.lit(" | min_budget_cents=").u64(budget);
+                    }
+                    if let Some(rem) = w.remote {
+                        h.lit(" | remote=").bool(rem);
+                    }
+                    if let Some(ref cc) = w.country {
+                        h.lit(" | country=").ident(PeerFieldLabel::Country, cc);
+                    }
+                    if let Some(rad) = w.radius_km {
+                        h.lit(" | radius_km=").u32(rad);
+                    }
+                    h.lit(" | expires=").ts_or_never(w.expires_at_ms);
+                    h.finish();
                 }
-                if let Some(rem) = w.remote {
-                    parts.push(format!("remote={rem}"));
-                }
-                if let Some(ref cc) = w.country {
-                    parts.push(format!("country={cc}"));
-                }
-                if let Some(rad) = w.radius_km {
-                    parts.push(format!("radius_km={rad}"));
-                }
-                parts.push(format!(
-                    "expires={}",
-                    crate::http_date::format_iso8601_utc_ms_or_never(w.expires_at_ms)
-                ));
-                out.push_label(parts.join(" | "));
                 if !w.keyword.is_empty() {
-                    out.push_peer_text(Some("Keyword:"), &w.keyword, opts.unsafe_raw);
+                    out.push_field(PeerFieldLabel::Keyword, &w.keyword);
                 }
-                let loc_parts: Vec<&str> = [
-                    w.neighborhood.as_deref(),
-                    w.city.as_deref(),
-                    w.region.as_deref(),
-                ]
-                .into_iter()
-                .flatten()
-                .filter(|s| !s.is_empty())
-                .collect();
-                if !loc_parts.is_empty() {
-                    out.push_peer_text(Some("Location:"), &loc_parts.join(", "), opts.unsafe_raw);
+                // Each location piece is agent-written: one quoted field per piece, never joined.
+                for (label, piece) in [
+                    (PeerFieldLabel::Neighborhood, w.neighborhood.as_deref()),
+                    (PeerFieldLabel::City, w.city.as_deref()),
+                    (PeerFieldLabel::Region, w.region.as_deref()),
+                ] {
+                    if let Some(piece) = piece.filter(|s| !s.is_empty()) {
+                        out.push_field(label, piece);
+                    }
                 }
             }
             if let Some(ref cur) = resp.next_cursor {
-                out.push_label(format!("next_cursor={cur}"));
+                out.push_cursor("next_cursor=", cur);
             }
         }
-        out.print_always_wrapped("rfq-watch:list", opts.unsafe_raw)?;
+        out.print_always_wrapped("rfq-watch:list")?;
     }
     Ok(())
 }

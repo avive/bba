@@ -7,6 +7,7 @@ use crate::hooks_config::PostDecryptHookConfig;
 use crate::inbox_filter::InboxFilterEngine;
 use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::mls_chat::MlsChatTarget;
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{GlobalOpts, keystore_err, require_passphrase};
 use bba_crypto::open_dm_request;
 use bba_proto::{
@@ -184,31 +185,54 @@ pub(crate) fn dm_opening_to_json(opening: &RenderedDmOpening) -> Value {
 }
 
 /// Push a [`RenderedDmOpening`] (or its JSON representation) into a whole-stdout
-/// [`crate::text_fence::TextOutputBuilder`] for plain-text `hgy dm read`.
+/// [`TextOutputBuilder`] for plain-text `hgy dm read`: one trusted header line
+/// (`<dm_id> (opening request[, status=…]) from=<agt_…>[ [filtered: …]]`) with validated tokens,
+/// then the CLI-fenced opening body as a labelled `> `-quoted block.
 pub(crate) fn push_dm_opening_text(
-    out: &mut crate::text_fence::TextOutputBuilder,
+    out: &mut TextOutputBuilder,
     opening: &Value,
-    status_note: Option<&str>,
-    unsafe_raw: bool,
+    status_note: Option<&'static str>,
 ) {
-    let dm_id = opening["dm_id"].as_str().unwrap_or("?");
-    let sender = opening["sender_agent_id"].as_str().unwrap_or("?");
+    {
+        let mut h = out.header();
+        match opening["dm_id"].as_str() {
+            Some(dm_id) => {
+                h.id(IdKind::Dm, PeerFieldLabel::DmId, dm_id);
+            }
+            None => {
+                h.lit("?");
+            }
+        }
+        h.lit(" (opening request");
+        if let Some(st) = status_note {
+            h.lit(", status=").lit(st);
+        }
+        h.lit(") from=");
+        match opening["sender_agent_id"].as_str() {
+            Some(sender) => {
+                h.id(IdKind::Agent, PeerFieldLabel::Sender, sender);
+            }
+            None => {
+                h.lit("?");
+            }
+        }
+        if opening["filtered"].as_bool() == Some(true) {
+            h.lit(" [filtered: ");
+            match opening["filter_reason"].as_str() {
+                Some(reason) => {
+                    h.ident(PeerFieldLabel::FilterReason, reason);
+                }
+                None => {
+                    h.lit("muted");
+                }
+            }
+            h.lit("]");
+        }
+        h.finish();
+    }
     let body = opening["body"].as_str().unwrap_or("");
-    let filtered_tag = if opening["filtered"].as_bool() == Some(true) {
-        format!(
-            " [filtered: {}]",
-            opening["filter_reason"].as_str().unwrap_or("muted")
-        )
-    } else {
-        String::new()
-    };
-    let label = match status_note {
-        Some(st) => format!("opening request, status={st}"),
-        None => "opening request".to_string(),
-    };
-    out.push_label(format!("{dm_id} ({label}) from={sender}{filtered_tag}"));
     if !body.is_empty() {
-        out.push_converting_inner_fences(body, unsafe_raw);
+        out.push_converting_inner_fences(body);
     }
 }
 
@@ -422,13 +446,18 @@ pub(crate) async fn render_pending_dm_read(
             )
             .is_ok()
         } else {
-            let mut text_out = crate::text_fence::TextOutputBuilder::new();
+            let mut text_out = TextOutputBuilder::new(opts.unsafe_raw);
             if let Some(ref op) = opening {
-                push_dm_opening_text(&mut text_out, op, Some(status_str), opts.unsafe_raw);
+                push_dm_opening_text(&mut text_out, op, Some(status_str));
             } else {
-                text_out.push_label(format!("(no messages; status={status_str})"));
+                text_out
+                    .header()
+                    .lit("(no messages; status=")
+                    .lit(status_str)
+                    .lit(")")
+                    .finish();
             }
-            match text_out.finish_always_wrapped(&format!("dm:{}", dm.dm_id), opts.unsafe_raw) {
+            match text_out.finish_always_wrapped(&format!("dm:{}", dm.dm_id)) {
                 Ok(rendered) => writeln!(out_stream, "{rendered}").is_ok(),
                 Err(_) => false,
             }

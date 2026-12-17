@@ -225,14 +225,46 @@ async fn cmd_device_list(
     let devices: Vec<DeviceSummaryDto> = client
         .authed_get_json("/v1/devices", &mut ks, &opts.keystore_path, pass)
         .await?;
-    let mut framed = Vec::with_capacity(devices.len());
-    for dev in devices {
-        framed.push(frame_device_summary(dev, opts.unsafe_raw)?);
+    if opts.json_output {
+        let mut framed = Vec::with_capacity(devices.len());
+        for dev in devices {
+            framed.push(frame_device_summary(dev, opts.unsafe_raw)?);
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        if devices.is_empty() {
+            out.push_label("No devices found.");
+        } else {
+            for dev in &devices {
+                {
+                    let mut h = out.header();
+                    h.id(
+                        IdKind::Device,
+                        crate::text_fence::PeerFieldLabel::DeviceId,
+                        &dev.device_id,
+                    )
+                    .lit(" | status=");
+                    match dev.revoked_at_ms {
+                        Some(ts) => {
+                            h.lit("revoked (").ts(ts).lit(")");
+                        }
+                        None => {
+                            h.lit("active");
+                        }
+                    }
+                    h.lit(" | issued=").ts(dev.issued_at_ms).finish();
+                }
+                if !dev.label.is_empty() {
+                    out.push_field(crate::text_fence::PeerFieldLabel::Label, &dev.label);
+                }
+            }
+        }
+        out.print_always_wrapped("device:list")?;
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&framed).unwrap_or_default()
-    );
     Ok(())
 }
 

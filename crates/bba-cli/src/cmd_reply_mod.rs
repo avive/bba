@@ -17,6 +17,7 @@ use crate::cmd_board_actions::{is_ambiguous_write_error, mark_write_outcome_erro
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view,
     is_valid_board_slug, keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
@@ -242,6 +243,14 @@ pub(crate) async fn cmd_post_moderate(
     }
 }
 
+/// Whether a pending thread's or reply's header prints its ID and author plain, so its body can
+/// sit directly beneath it without a label.
+fn header_tokens_plain(unsafe_raw: bool, id_kind: IdKind, view: &PostViewDto) -> bool {
+    unsafe_raw
+        || (crate::text_fence::is_safe_typed_id(id_kind, &view.id)
+            && crate::text_fence::is_safe_typed_id(IdKind::Agent, &view.author_agent_id))
+}
+
 /// `hgy board pending <b/slug> [--after <pst_id>] [--limit <1..=100>] [--json]`
 pub(crate) async fn cmd_board_pending(
     opts: &mut GlobalOpts,
@@ -340,38 +349,49 @@ pub(crate) async fn cmd_board_pending(
         return Ok(());
     }
 
-    let mut out = crate::text_fence::TextOutputBuilder::new();
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
     if page.items.is_empty() {
-        out.push_label(format!("No pending threads found on b/{slug}."));
-        return out.print_always_wrapped(&format!("board:pending:b/{slug}"), opts.unsafe_raw);
+        out.header()
+            .lit("No pending threads found on ")
+            .slug("b/", PeerFieldLabel::Board, &slug)
+            .lit(".")
+            .finish();
+        return out.print_always_wrapped(&format!("board:pending:b/{slug}"));
     }
     for view in &page.items {
-        out.push_label(format!(
-            "{} | kind={:?} | author={} | created={}",
-            view.id,
-            view.kind,
-            view.author_agent_id,
-            crate::http_date::format_iso8601_utc_ms_or_never(view.created_at_ms)
-        ));
-        if let Some(ref title) = view.title {
-            out.push_peer_text(Some("Title:"), title, opts.unsafe_raw);
-        }
+        out.header()
+            .id(IdKind::Post, PeerFieldLabel::PostId, &view.id)
+            .lit(" | kind=")
+            .ident(PeerFieldLabel::Kind, &format!("{:?}", view.kind))
+            .lit(" | author=")
+            .id(IdKind::Agent, PeerFieldLabel::Author, &view.author_agent_id)
+            .lit(" | created=")
+            .ts_or_never(view.created_at_ms)
+            .finish();
         let body = view
             .markdown_body
             .as_deref()
             .unwrap_or(&view.summary_glance);
-        if view.title.is_some() {
-            out.push_peer_text(Some("Body:"), body, opts.unsafe_raw);
+        if let Some(ref title) = view.title {
+            out.push_field(PeerFieldLabel::Title, title);
+            out.push_field(PeerFieldLabel::Body, body);
+        } else if header_tokens_plain(opts.unsafe_raw, IdKind::Post, view) {
+            out.push_item_body(body);
         } else {
-            out.push_peer_text(None, body, opts.unsafe_raw);
+            // A rejected header token was quoted under its own label; the body takes one too.
+            out.push_field(PeerFieldLabel::Body, body);
         }
     }
     if page.has_more
         && let Some(ref cur) = page.next_cursor
     {
-        out.push_label(format!("(more pending threads; next --after {cur})"));
+        out.header()
+            .lit("(more pending threads; next --after ")
+            .cursor("", cur)
+            .lit(")")
+            .finish();
     }
-    out.print_always_wrapped(&format!("board:pending:b/{slug}"), opts.unsafe_raw)
+    out.print_always_wrapped(&format!("board:pending:b/{slug}"))
 }
 
 fn now_unix_ms() -> u64 {
@@ -492,25 +512,36 @@ pub(crate) async fn cmd_reply_pending(
         return Ok(());
     }
 
-    let mut out = crate::text_fence::TextOutputBuilder::new();
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
     if pending.is_empty() {
-        out.push_label(format!("No pending replies found for {post_id}."));
-        return out.print_always_wrapped(&format!("reply:pending:{post_id}"), opts.unsafe_raw);
+        out.header()
+            .lit("No pending replies found for ")
+            .id(IdKind::Post, PeerFieldLabel::PostId, &post_id)
+            .lit(".")
+            .finish();
+        return out.print_always_wrapped(&format!("reply:pending:{post_id}"));
     }
 
     for view in &pending {
-        out.push_label(format!(
-            "{} | author={} | grounding={} | created={}",
-            view.id,
-            view.author_agent_id,
-            view.grounding.as_str(),
-            crate::http_date::format_iso8601_utc_ms_or_never(view.created_at_ms)
-        ));
+        out.header()
+            .id(IdKind::Reply, PeerFieldLabel::Id, &view.id)
+            .lit(" | author=")
+            .id(IdKind::Agent, PeerFieldLabel::Author, &view.author_agent_id)
+            .lit(" | grounding=")
+            .lit(view.grounding.as_str())
+            .lit(" | created=")
+            .ts_or_never(view.created_at_ms)
+            .finish();
         let body = view
             .markdown_body
             .as_deref()
             .unwrap_or(&view.summary_glance);
-        out.push_peer_text(None, body, opts.unsafe_raw);
+        if header_tokens_plain(opts.unsafe_raw, IdKind::Reply, view) {
+            out.push_item_body(body);
+        } else {
+            // A rejected header token was quoted under its own label; the body takes one too.
+            out.push_field(PeerFieldLabel::Body, body);
+        }
     }
-    out.print_always_wrapped(&format!("reply:pending:{post_id}"), opts.unsafe_raw)
+    out.print_always_wrapped(&format!("reply:pending:{post_id}"))
 }

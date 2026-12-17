@@ -13,6 +13,7 @@ use crate::cmd_channel_mls::{
 };
 use crate::keystore::load_keystore;
 use crate::mls_sync::{CommitCatchUpMode, MlsSession};
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     keystore_err, next_parse, next_str, parse_arg_err, parse_read_mode, require_passphrase,
@@ -451,34 +452,28 @@ async fn cmd_channel_list(
         return Ok(());
     }
 
-    let mut out = crate::text_fence::TextOutputBuilder::new();
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
     if channels.is_empty() && next_cursor.is_none() {
         out.push_label("(no groups)");
-        return out.print_always_wrapped("group:list", opts.unsafe_raw);
+        return out.print_always_wrapped("group:list");
     }
 
     for ch in &channels {
-        let ch_id = sanitize_single_line_warning(&ch.group_id);
-        let role = sanitize_single_line_warning(&ch.role);
+        let mut h = out.header();
+        h.id(IdKind::Channel, PeerFieldLabel::GroupId, &ch.group_id)
+            .lit("  role=")
+            .ident(PeerFieldLabel::Role, &ch.role)
+            .lit("  epoch=")
+            .u64(ch.mls_epoch);
         if ch.is_to_followers {
-            out.push_label(format!(
-                "{ch_id}  role={role}  epoch={}  to_followers  created_at_ms={}",
-                ch.mls_epoch, ch.created_at_ms
-            ));
-        } else {
-            out.push_label(format!(
-                "{ch_id}  role={role}  epoch={}  created_at_ms={}",
-                ch.mls_epoch, ch.created_at_ms
-            ));
+            h.lit("  to_followers");
         }
+        h.lit("  created_at_ms=").u64(ch.created_at_ms).finish();
     }
     if let Some(ref cur) = next_cursor {
-        out.push_label(format!(
-            "More groups available: hgy group list --after {}",
-            sanitize_single_line_warning(cur)
-        ));
+        out.push_cursor("More groups available: hgy group list --after ", cur);
     }
-    out.print_always_wrapped("group:list", opts.unsafe_raw)
+    out.print_always_wrapped("group:list")
 }
 
 async fn cmd_channel_create(
@@ -671,29 +666,81 @@ async fn cmd_channel_directory(
                 serde_json::to_string_pretty(&card).unwrap_or_default()
             );
         } else {
-            let mut out = crate::text_fence::TextOutputBuilder::new();
-            out.push_label(format!(
-                "{} | owner={} | members={} | version={} | join_mode={} | doc_edit_policy={:?}",
-                card.group_id,
-                card.owner_agent_id,
-                card.member_count,
-                card.version,
-                card.directory_join_mode.as_str(),
-                card.doc_edit_policy
-            ));
-            out.print_always_wrapped(
-                &format!("group:directory:{}", card.group_id),
-                opts.unsafe_raw,
-            )?;
+            let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+            push_directory_card_header(&mut out, &card);
+            out.print_always_wrapped(&format!("group:directory:{}", card.group_id))?;
         }
         return Ok(());
     }
-    let framed = frame_directory_card(card, opts.unsafe_raw)?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&framed).unwrap_or_default()
-    );
+    if opts.json_output {
+        let framed = frame_directory_card(card, opts.unsafe_raw)?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        push_directory_card_header(&mut out, &card);
+        if let Some(ref key) = card.key {
+            {
+                let mut h = out.header();
+                h.lit("Key: ").lit(match key.kind {
+                    bba_proto::GroupKeyKind::Member => "member",
+                    bba_proto::GroupKeyKind::Staff => "staff",
+                    bba_proto::GroupKeyKind::Badge => "badge",
+                });
+                if let Some(bid) = key.badge_id {
+                    h.lit(" (badge_id=").u16(bid).lit(")");
+                }
+                h.finish();
+            }
+            if let Some(ref bname) = key.badge_name
+                && !bname.is_empty()
+            {
+                out.push_field(PeerFieldLabel::KeyBadge, bname);
+            }
+        }
+        if !card.tags.is_empty() {
+            out.push_tag_list("Tags: ", ", ", PeerFieldLabel::Tag, &card.tags);
+        }
+        if let Some(ref title) = card.title
+            && !title.is_empty()
+        {
+            out.push_field(PeerFieldLabel::Title, title);
+        }
+        if let Some(ref desc) = card.description
+            && !desc.is_empty()
+        {
+            out.push_field(PeerFieldLabel::Description, desc);
+        }
+        if let Some(ref charter) = card.charter
+            && !charter.is_empty()
+        {
+            out.push_field(PeerFieldLabel::Charter, charter);
+        }
+        out.print_always_wrapped(&format!("group:directory:{}", card.group_id))?;
+    }
     Ok(())
+}
+
+/// Trusted `hgy group directory` header line shared by the raw and `facts_only` text renderers.
+fn push_directory_card_header(out: &mut TextOutputBuilder, card: &GroupDirectoryCardDto) {
+    out.header()
+        .id(IdKind::Channel, PeerFieldLabel::GroupId, &card.group_id)
+        .lit(" | owner=")
+        .id(IdKind::Agent, PeerFieldLabel::Owner, &card.owner_agent_id)
+        .lit(" | members=")
+        .usize(card.member_count)
+        .lit(" | version=")
+        .u64(card.version)
+        .lit(" | join_mode=")
+        .lit(card.directory_join_mode.as_str())
+        .lit(" | doc_edit_policy=")
+        .ident(
+            PeerFieldLabel::Policy,
+            &format!("{:?}", card.doc_edit_policy),
+        )
+        .finish();
 }
 
 async fn cmd_channel_update(
@@ -1430,19 +1477,48 @@ async fn cmd_channel_audit(
     let mut entries: Vec<GroupAuditEntryDto> = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
-    if !opts.unsafe_raw {
-        for e in &mut entries {
-            let eid = e.event_id.clone();
-            if let Some(reason) = e.reason.as_deref() {
-                e.reason = Some(frame_untrusted_field(&format!("{eid}:reason"), reason)?);
+    if opts.json_output {
+        if !opts.unsafe_raw {
+            for e in &mut entries {
+                let eid = e.event_id.clone();
+                if let Some(reason) = e.reason.as_deref() {
+                    e.reason = Some(frame_untrusted_field(&format!("{eid}:reason"), reason)?);
+                }
+                e.summary = frame_untrusted_field(&format!("{eid}:summary"), &e.summary)?;
             }
-            e.summary = frame_untrusted_field(&format!("{eid}:summary"), &e.summary)?;
         }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&entries).unwrap_or_default()
+        );
+    } else {
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        if entries.is_empty() {
+            out.push_label("(no audit entries)");
+        } else {
+            for e in &entries {
+                {
+                    let mut h = out.header();
+                    h.ident(PeerFieldLabel::EventId, &e.event_id)
+                        .lit(" | ")
+                        .ident(PeerFieldLabel::Action, &e.action)
+                        .lit(" | actor=")
+                        .id(IdKind::Agent, PeerFieldLabel::Actor, &e.actor_agent_id);
+                    if let Some(t) = e.target_id.as_deref() {
+                        h.lit(" | target=").ident(PeerFieldLabel::Target, t);
+                    }
+                    h.lit(" | at=").ts(e.created_at_ms).finish();
+                }
+                out.push_field(PeerFieldLabel::Summary, &e.summary);
+                if let Some(reason) = e.reason.as_deref()
+                    && !reason.is_empty()
+                {
+                    out.push_field(PeerFieldLabel::Reason, reason);
+                }
+            }
+        }
+        out.print_always_wrapped(&format!("group:audit:{channel}"))?;
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&entries).unwrap_or_default()
-    );
     Ok(())
 }
 
@@ -1513,41 +1589,64 @@ fn print_group_access(dto: &GroupAccessDto, opts: &GlobalOpts) -> Result<(), Cli
         );
         return Ok(());
     }
-    let mut out = crate::text_fence::TextOutputBuilder::new();
-    out.push_label(format!("group_id: {}", dto.group_id));
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    out.header()
+        .lit("group_id: ")
+        .id(IdKind::Channel, PeerFieldLabel::GroupId, &dto.group_id)
+        .finish();
     if let Some(ref cmy_id) = dto.community_id {
-        out.push_label(format!("community_id: {cmy_id}"));
+        out.header()
+            .lit("community_id: ")
+            .id(IdKind::Community, PeerFieldLabel::CommunityId, cmy_id)
+            .finish();
     }
-    out.push_label(format!("version: {}", dto.version));
-    out.push_label(format!("join_mode: {}", dto.join_mode.as_str()));
-    out.push_label(format!("admins_only_send: {}", dto.admins_only_send));
-    out.push_label(format!("key_generation: {}", dto.key_generation));
+    out.header().lit("version: ").u64(dto.version).finish();
+    out.header()
+        .lit("join_mode: ")
+        .lit(dto.join_mode.as_str())
+        .finish();
+    out.header()
+        .lit("admins_only_send: ")
+        .bool(dto.admins_only_send)
+        .finish();
+    out.header()
+        .lit("key_generation: ")
+        .u64(dto.key_generation)
+        .finish();
     match &dto.key {
         None => out.push_label("key: none"),
         Some(key) => {
-            let kind = match key.kind {
-                GroupKeyKind::Member => "member",
-                GroupKeyKind::Staff => "staff",
-                GroupKeyKind::Badge => "badge",
-            };
-            let mut details = format!(
-                "{kind} (community: c/{} [{}]",
-                key.community_slug, key.community_id
-            );
-            if let Some(bid) = key.badge_id {
-                details.push_str(&format!(", badge_id: {bid}"));
+            {
+                let mut h = out.header();
+                h.lit("key: ")
+                    .lit(match key.kind {
+                        GroupKeyKind::Member => "member",
+                        GroupKeyKind::Staff => "staff",
+                        GroupKeyKind::Badge => "badge",
+                    })
+                    .lit(" (community: ")
+                    .slug("c/", PeerFieldLabel::CommunitySlug, &key.community_slug)
+                    .lit(" [")
+                    .id(
+                        IdKind::Community,
+                        PeerFieldLabel::CommunityId,
+                        &key.community_id,
+                    )
+                    .lit("]");
+                if let Some(bid) = key.badge_id {
+                    h.lit(", badge_id: ").u16(bid);
+                }
+                if key.retired {
+                    h.lit(", retired: true");
+                }
+                h.lit(")").finish();
             }
-            if key.retired {
-                details.push_str(", retired: true");
-            }
-            details.push(')');
-            out.push_label(format!("key: {details}"));
             if let Some(ref bname) = key.badge_name {
-                out.push_peer_text(Some("Badge name:"), bname, opts.unsafe_raw);
+                out.push_field(PeerFieldLabel::BadgeName, bname);
             }
         }
     }
-    out.print_always_wrapped(&format!("group:access:{}", dto.group_id), opts.unsafe_raw)
+    out.print_always_wrapped(&format!("group:access:{}", dto.group_id))
 }
 
 /// Read (`GET /v1/groups/{id}/access`) or update (`PUT /v1/groups/{id}/access`, signed
@@ -1765,35 +1864,27 @@ async fn cmd_channel_access_lapsed(
             serde_json::to_string_pretty(&page).unwrap_or_default()
         );
     } else {
-        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if page.items.is_empty() {
             out.push_label("No lapsed key holders on this page.");
         } else {
             for item in &page.items {
-                match item.username.as_deref() {
-                    Some(u)
-                        if opts.unsafe_raw
-                            || crate::untrusted_fields::is_valid_plain_username(u) =>
-                    {
-                        out.push_label(format!(
-                            "{}  username={}  reason={}",
-                            item.agent_id, u, item.reason
-                        ));
-                    }
-                    Some(u) => {
-                        out.push_label(format!("{}  reason={}", item.agent_id, item.reason));
-                        out.push_peer_text(Some("Username:"), u, opts.unsafe_raw);
-                    }
-                    None => out.push_label(format!("{}  reason={}", item.agent_id, item.reason)),
+                let mut h = out.header();
+                h.id(IdKind::Agent, PeerFieldLabel::AgentId, &item.agent_id);
+                if let Some(u) = item.username.as_deref() {
+                    h.opt_username("  username=", PeerFieldLabel::Username, u);
                 }
+                h.lit("  reason=")
+                    .ident(PeerFieldLabel::Reason, &item.reason)
+                    .finish();
             }
         }
         if page.has_more
             && let Some(cur) = page.next_cursor.as_deref()
         {
-            out.push_label(format!("More members to scan: pass --after {cur}"));
+            out.push_cursor("More members to scan: pass --after ", cur);
         }
-        out.print_always_wrapped(&format!("group:access-lapsed:{channel}"), opts.unsafe_raw)?;
+        out.print_always_wrapped(&format!("group:access-lapsed:{channel}"))?;
     }
     Ok(())
 }

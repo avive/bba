@@ -1126,12 +1126,32 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         "device bind must never print raw Bearer session token"
     );
 
-    let out_list_fenced = run_bba(
+    let out_list_plain = run_bba(
         &dir,
         &server_url,
         &ks1_path,
         &pass_file,
         &["device", "list"],
+    )
+    .await?;
+    assert_eq!(out_list_plain.status.code(), Some(0));
+    let plain_list_s = String::from_utf8_lossy(&out_list_plain.stdout);
+    assert_eq!(
+        plain_list_s.matches("<bba-untrusted-data ").count(),
+        1,
+        "plain-text device list must wrap in strictly one outer pair:\n{plain_list_s}"
+    );
+    assert!(
+        plain_list_s.lines().any(|l| l == "> primary-box"),
+        "plain-text device list must > -quote device label:\n{plain_list_s}"
+    );
+
+    let out_list_fenced = run_bba(
+        &dir,
+        &server_url,
+        &ks1_path,
+        &pass_file,
+        &["device", "list", "--json"],
     )
     .await?;
     assert_eq!(out_list_fenced.status.code(), Some(0));
@@ -1157,7 +1177,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         &server_url,
         &ks1_path,
         &pass_file,
-        &["device", "list", "--unsafe-raw"],
+        &["device", "list", "--json", "--unsafe-raw"],
     )
     .await?;
     assert_eq!(out_list_raw.status.code(), Some(0));
@@ -1467,7 +1487,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             &server_url,
             &ks2_path,
             &pass_file,
-            &["device", "list", "--unsafe-raw"],
+            &["device", "list", "--json", "--unsafe-raw"],
         )
         .await?;
         assert_eq!(out_list_from_dev2.status.code(), Some(0));
@@ -1647,7 +1667,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             &server_url,
             &ks_rec_path,
             &pass_file,
-            &["device", "list", "--unsafe-raw"],
+            &["device", "list", "--json", "--unsafe-raw"],
         )
         .await?;
         assert_eq!(out_list_rec.status.code(), Some(0));
@@ -2805,7 +2825,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             &server_url,
             &ks_drop_after_path,
             &worker_pass_file,
-            &["device", "list", "--unsafe-raw"],
+            &["device", "list", "--json", "--unsafe-raw"],
         )
         .await?;
         assert_eq!(

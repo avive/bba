@@ -98,7 +98,14 @@ async fn market_relay_multidevice_selection_and_validation()
     let low_read = seller_low
         .run_bba(
             &server.url,
-            &["market", "relay", "read", "--listing", &listing_id],
+            &[
+                "--json",
+                "market",
+                "relay",
+                "read",
+                "--listing",
+                &listing_id,
+            ],
         )
         .await?;
     assert!(low_read.status.success());

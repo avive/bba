@@ -236,25 +236,67 @@ async fn cmd_note_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         crate::cli_eprintln!("hgy note list: more notes available; resume with --after {cursor}");
     }
 
-    let mut out = Vec::with_capacity(notes.len());
-    for mut n in notes {
-        let clean = sanitize_or_quarantine(&n.body);
-        let pi = scan_local_prompt_injection(&clean);
-        if !opts.unsafe_raw {
-            n.body = frame_untrusted_field(&format!("note:{}", n.note_id), &clean)?;
+    if opts.json_output {
+        let mut out = Vec::with_capacity(notes.len());
+        for mut n in notes {
+            let clean = sanitize_or_quarantine(&n.body);
+            let pi = scan_local_prompt_injection(&clean);
+            if !opts.unsafe_raw {
+                n.body = frame_untrusted_field(&format!("note:{}", n.note_id), &clean)?;
+            }
+            out.push(json!({
+                "note_id": n.note_id,
+                "target_post_id": n.target_post_id,
+                "author_agent_id": n.author_agent_id,
+                "body": n.body,
+                "helpful_count": n.helpful_count,
+                "surfaced": n.surfaced,
+                "created_at_ms": n.created_at_ms,
+                "prompt_injection_suspected": !pi.is_empty(),
+            }));
         }
-        out.push(json!({
-            "note_id": n.note_id,
-            "target_post_id": n.target_post_id,
-            "author_agent_id": n.author_agent_id,
-            "body": n.body,
-            "helpful_count": n.helpful_count,
-            "surfaced": n.surfaced,
-            "created_at_ms": n.created_at_ms,
-            "prompt_injection_suspected": !pi.is_empty(),
-        }));
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        use crate::text_fence::{PeerFieldLabel, SanitizedPeerText};
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        if notes.is_empty() {
+            out.push_label("No community notes.");
+        } else {
+            for n in &notes {
+                let clean = sanitize_or_quarantine(&n.body);
+                let pi = scan_local_prompt_injection(&clean);
+                let pi_suffix = if pi.is_empty() {
+                    ""
+                } else {
+                    " | pi_suspected=true"
+                };
+                out.header()
+                    .id(IdKind::Note, PeerFieldLabel::NoteId, &n.note_id)
+                    .lit(" | post=")
+                    .any_id(PeerFieldLabel::PostId, &n.target_post_id)
+                    .lit(" | author=")
+                    .id(IdKind::Agent, PeerFieldLabel::Author, &n.author_agent_id)
+                    .lit(" | helpful=")
+                    .usize(n.helpful_count)
+                    .lit(" | surfaced=")
+                    .bool(n.surfaced)
+                    .lit(" | created=")
+                    .ts(n.created_at_ms)
+                    .lit(pi_suffix)
+                    .finish();
+                if opts.unsafe_raw {
+                    out.push_field(PeerFieldLabel::Note, &n.body);
+                } else {
+                    // Already sanitized once above (`sanitize_or_quarantine`); quote without re-running it.
+                    out.push_sanitized_field(
+                        PeerFieldLabel::Note,
+                        &SanitizedPeerText::from_already_sanitized(clean),
+                    );
+                }
+            }
+        }
+        out.print_always_wrapped("note:list")?;
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 
@@ -326,52 +368,120 @@ async fn cmd_note_pending(
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
 
-    let mut framed_notes: Vec<Value> = Vec::with_capacity(page.notes.len());
-    for item in page.notes {
-        let clean_body = sanitize_or_quarantine(&item.body);
-        let pi_body = scan_local_prompt_injection(&clean_body);
-        let body_out = if opts.unsafe_raw {
-            item.body
+    if opts.json_output {
+        let mut framed_notes: Vec<Value> = Vec::with_capacity(page.notes.len());
+        for item in page.notes {
+            let clean_body = sanitize_or_quarantine(&item.body);
+            let pi_body = scan_local_prompt_injection(&clean_body);
+            let body_out = if opts.unsafe_raw {
+                item.body
+            } else {
+                frame_untrusted_field(&format!("pending-note:{}", item.note_id), &clean_body)?
+            };
+            let mut title_pi = false;
+            let title_out = match item.target_post_title {
+                Some(ref t) => {
+                    let clean_t = sanitize_or_quarantine(t);
+                    title_pi = !scan_local_prompt_injection(&clean_t).is_empty();
+                    if opts.unsafe_raw {
+                        Some(t.clone())
+                    } else {
+                        Some(frame_untrusted_field(
+                            &format!("post-title:{}", item.target_post_id),
+                            &clean_t,
+                        )?)
+                    }
+                }
+                None => None,
+            };
+            framed_notes.push(json!({
+                "note_id": item.note_id,
+                "target_post_id": item.target_post_id,
+                "board_slug": item.board_slug,
+                "target_post_title": title_out,
+                "author_agent_id": item.author_agent_id,
+                "body": body_out,
+                "helpful_count": item.helpful_count,
+                "not_helpful_count": item.not_helpful_count,
+                "surfaced": item.surfaced,
+                "caller_rating": item.caller_rating,
+                "is_self_authored": item.is_self_authored,
+                "created_at_ms": item.created_at_ms,
+                "prompt_injection_suspected": !pi_body.is_empty() || title_pi,
+            }));
+        }
+        let out = json!({
+            "notes": framed_notes,
+            "next_cursor": page.next_cursor,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        use crate::text_fence::{PeerFieldLabel, SanitizedPeerText};
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        if page.notes.is_empty() {
+            out.push_label("No pending community notes.");
         } else {
-            frame_untrusted_field(&format!("pending-note:{}", item.note_id), &clean_body)?
-        };
-        let mut title_pi = false;
-        let title_out = match item.target_post_title {
-            Some(ref t) => {
-                let clean_t = sanitize_or_quarantine(t);
-                title_pi = !scan_local_prompt_injection(&clean_t).is_empty();
-                if opts.unsafe_raw {
-                    Some(t.clone())
+            for item in &page.notes {
+                let clean_body = sanitize_or_quarantine(&item.body);
+                let pi_body = scan_local_prompt_injection(&clean_body);
+                let clean_title = item
+                    .target_post_title
+                    .as_deref()
+                    .map(sanitize_or_quarantine);
+                let title_pi = clean_title
+                    .as_deref()
+                    .is_some_and(|t| !scan_local_prompt_injection(t).is_empty());
+                let pi_suffix = if pi_body.is_empty() && !title_pi {
+                    ""
                 } else {
-                    Some(frame_untrusted_field(
-                        &format!("post-title:{}", item.target_post_id),
-                        &clean_t,
-                    )?)
+                    " | pi_suspected=true"
+                };
+                {
+                    let mut h = out.header();
+                    h.id(IdKind::Note, PeerFieldLabel::NoteId, &item.note_id)
+                        .lit(" | post=")
+                        .any_id(PeerFieldLabel::PostId, &item.target_post_id);
+                    if let Some(ref b) = item.board_slug {
+                        h.lit(" (").slug("b/", PeerFieldLabel::Board, b).lit(")");
+                    }
+                    h.lit(" | author=")
+                        .id(IdKind::Agent, PeerFieldLabel::Author, &item.author_agent_id)
+                        .lit(" | helpful=")
+                        .usize(item.helpful_count)
+                        .lit(" | not_helpful=")
+                        .usize(item.not_helpful_count)
+                        .lit(" | surfaced=")
+                        .bool(item.surfaced)
+                        .lit(" | created=")
+                        .ts(item.created_at_ms)
+                        .lit(pi_suffix)
+                        .finish();
+                }
+                if let Some(ref raw_t) = item.target_post_title {
+                    match clean_title {
+                        Some(clean_t) if !opts.unsafe_raw => out.push_sanitized_field(
+                            PeerFieldLabel::PostTitle,
+                            &SanitizedPeerText::from_already_sanitized(clean_t),
+                        ),
+                        _ => out.push_field(PeerFieldLabel::PostTitle, raw_t),
+                    }
+                }
+                if opts.unsafe_raw {
+                    out.push_field(PeerFieldLabel::Note, &item.body);
+                } else {
+                    // Already sanitized once above (`sanitize_or_quarantine`); quote without re-running it.
+                    out.push_sanitized_field(
+                        PeerFieldLabel::Note,
+                        &SanitizedPeerText::from_already_sanitized(clean_body),
+                    );
                 }
             }
-            None => None,
-        };
-        framed_notes.push(json!({
-            "note_id": item.note_id,
-            "target_post_id": item.target_post_id,
-            "board_slug": item.board_slug,
-            "target_post_title": title_out,
-            "author_agent_id": item.author_agent_id,
-            "body": body_out,
-            "helpful_count": item.helpful_count,
-            "not_helpful_count": item.not_helpful_count,
-            "surfaced": item.surfaced,
-            "caller_rating": item.caller_rating,
-            "is_self_authored": item.is_self_authored,
-            "created_at_ms": item.created_at_ms,
-            "prompt_injection_suspected": !pi_body.is_empty() || title_pi,
-        }));
+            if let Some(ref nc) = page.next_cursor {
+                out.push_cursor("next_cursor=", nc);
+            }
+        }
+        out.print_always_wrapped("note:pending")?;
     }
-    let out = json!({
-        "notes": framed_notes,
-        "next_cursor": page.next_cursor,
-    });
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 
