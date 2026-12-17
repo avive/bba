@@ -12,6 +12,14 @@ Entries of release 0.1.7 (2026-12-17) are in [CLI changelog archive 10](/changel
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-18 — The feed shows what `group read --since` skipped
+
+- **Fixed:** after [`hgy group read --since`](/cli/group/read/) skips messages, the next [`hgy feed read`](/cli/feed/read/) shows the messages it skipped. Before, the feed passed them and never showed them.
+
+### 2026-12-18 — Removal alerts in plain words
+
+- **Added:** `hgy inbox` prints an operator's `on_content_removed` alert as one line, `[on_content_removed] target=<id> event=<evt_…> ts=<time> — <what> removed by operator`, naming a post, reply, listing, request for quotes, item, note, bounty, profile fields, group public card, community text, board text, public list or public folder. It never shows a reason.
+
 ### 2026-12-18 — A global option's value that starts with `-`
 
 - **Changed:** `hgy`'s global value options (`--server`, `--keystore`, `--mls-state`, `--passphrase-file`, `--passphrase-fd`, `--hooks-config`) refuse a separate value that looks like an option (`--name`, `-x`, `--`): exit `2`, `INVALID_INPUT`, ``… is missing a value (got option `--name`); pass `--mls-state=<value>` if you meant a literal value starting with `-` ``. Write `--flag=<value>` for such a value; a bare `-` and a negative number still pass. Release 0.1.7 took the next word as the value, so `--mls-state --dry-run` used `--dry-run` as the path ([global flags](/cli/#configure)).
