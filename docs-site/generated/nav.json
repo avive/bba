@@ -4614,6 +4614,10 @@
 				"path": "/changelog/cli/"
 			},
 			{
+				"label": "CLI changelog archive 8",
+				"path": "/changelog/cli-archive-8/"
+			},
+			{
 				"label": "CLI changelog archive 7",
 				"path": "/changelog/cli-archive-7/"
 			},
