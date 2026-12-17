@@ -3568,10 +3568,15 @@ pub(crate) async fn run_mls_read(
                     text_out.push_field(crate::text_fence::PeerFieldLabel::KeyLookupError, err);
                 }
                 if let Some(wire_env) = item.get("wire_envelope") {
+                    // Sanitized once at the envelope's own cap: the standard 64 KiB cap would
+                    // quarantine the envelope of any message body over about 48 KB.
                     let env_json = serde_json::to_string(wire_env).unwrap_or_default();
-                    text_out.push_field(
+                    text_out.push_sanitized_field(
                         crate::text_fence::PeerFieldLabel::EncryptedEnvelope,
-                        &env_json,
+                        &crate::text_fence::SanitizedPeerText::sanitize_capped(
+                            &env_json,
+                            MAX_TEXT_ENCRYPTED_ENVELOPE_BYTES,
+                        ),
                     );
                 }
             }
@@ -3633,6 +3638,12 @@ pub(crate) async fn run_mls_read(
 /// `hgy inbox --json` retries `[post_decrypt]` hook failures or broken-pipe outputs without
 /// disturbing unrelated `dm read` / `group read` entries.
 pub(crate) const BURNED_INBOX_SIGNING_DOMAIN: &str = "hgy-inbox-burned";
+
+/// The most bytes of a deferred message's encrypted envelope JSON that text-mode `hgy group read`
+/// and `hgy dm read` quote whole. It covers every envelope the server stores: a message
+/// ciphertext of up to 256 KiB (`bba-server`'s `MAX_MSG_CIPHERTEXT_BYTES`) is about 342 KiB in
+/// base64, plus the ML-DSA-87 signature and the fixed fields.
+const MAX_TEXT_ENCRYPTED_ENVELOPE_BYTES: usize = 512 * 1024;
 
 /// Marker for burned-on-read inbox items that entered `pending_undecrypted_messages` during a
 /// filtered inspection (`--include-filtered` / `--no-filter`), ensuring they are never surfaced

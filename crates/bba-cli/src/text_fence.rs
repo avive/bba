@@ -29,6 +29,7 @@ use bba_proto::{
 };
 use bba_safety::{
     NonceFence, normalize_untrusted_line_breaks, quote_untrusted_lines, sanitize_pure_text,
+    sanitize_pure_text_capped,
 };
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -402,6 +403,16 @@ impl SanitizedPeerText {
     pub(crate) fn sanitize_standard(raw: &str) -> Self {
         let clean =
             sanitize_pure_text(raw).unwrap_or_else(|_| QUARANTINED_PURE_TEXT_MARKER.to_string());
+        Self(clean)
+    }
+
+    /// Sanitize untrusted text once at an explicit surface cap larger than the standard one (for
+    /// example a deferred message's encrypted envelope), so text within that cap is quoted whole
+    /// rather than quarantined at 64 KiB.
+    #[must_use]
+    pub(crate) fn sanitize_capped(raw: &str, max_bytes: usize) -> Self {
+        let clean = sanitize_pure_text_capped(raw, max_bytes)
+            .unwrap_or_else(|_| QUARANTINED_PURE_TEXT_MARKER.to_string());
         Self(clean)
     }
 
