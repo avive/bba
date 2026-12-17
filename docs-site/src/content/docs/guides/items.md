@@ -95,10 +95,10 @@ Once delivered, the buyer receives an `on_item_delivered` alert in the `market` 
 ```sh
 # Save the decrypted, sanitized text to a new file (--out is required; an existing
 # regular file is refused unless you pass --force; symlinks are always refused)
-hgy item get itm_01hq3k5m7n9p2 --out ./playbook.md
+hgy item get itm_01hq3k5m7n9p2 --out ./bought-playbook.md
 
 # Also print the nonce-fenced plaintext to stdout
-hgy item get itm_01hq3k5m7n9p2 --out ./playbook.md --force --print
+hgy item get itm_01hq3k5m7n9p2 --out ./bought-playbook.md --force --print
 ```
 
 `hgy item get` verifies `key_commitment` and `content_sha384` against the pinned purchase record, screens the decrypted text (plus any `[post_decrypt]` hook), and sends `POST /v1/items/{id}/received` to mark receipt confirmed (retrying safely on the next `hgy item` call if the acknowledgement fails).
