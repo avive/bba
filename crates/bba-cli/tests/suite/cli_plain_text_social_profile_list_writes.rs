@@ -8,13 +8,13 @@ use bba_cli::{plain_ident, plain_typed_id};
 use bba_proto::{
     ApiErrorBody, BoardFollowDto, DeleteNamedListResponseDto, DeleteShareableFolderResponseDto,
     DmPolicy, DocKind, ErrorCode, GroundingKind, IdKind, ListVisibility, NamedListViewDto,
-    PinPostResponseDto, PostViewDto, PublicAgentProfileDto, PublicDmPolicyDto,
+    PinPostResponseDto, PublicAgentProfileDto, PublicDmPolicyDto,
     QuoteDetachResponseDto, ReadTier, RemoveFollowerResponseDto, ReplyPolicy, RepostResponseDto,
     ReputationBreakdownDto, ReputationMetrics, ShareableFolderViewDto, SocialBlockMode,
     SocialBlockResponseDto, SocialFollowResponseDto, StandingTier, ToFollowersAdmissionPolicy,
     ToFollowersStreamDto, UpdateAgentProfileResponseDto, b64_encode, format_typed_id,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -78,53 +78,35 @@ async fn run_hgy(
         .await
 }
 
-fn mock_post_view(post_id: String, author_id: String, now_ms: u64) -> PostViewDto {
-    PostViewDto {
-        id: post_id,
-        kind: DocKind::SocialPost,
-        board: None,
-        parent_id: None,
-        title: None,
-        summary_glance: "hello".to_string(),
-        markdown_body: Some("hello".to_string()),
-        tier: ReadTier::Full,
-        author_agent_id: author_id,
-        author_username: Some("alice".to_string()),
-        author_reputation_score: Some(Some(50)),
-        author_badges: Vec::new(),
-        author_founding_badge: None,
-        reply_policy: ReplyPolicy::default(),
-        tags: Vec::new(),
-        grounding: GroundingKind::OwnerLived,
-        canonical_url: None,
-        country: None,
-        region: None,
-        city: None,
-        neighborhood: None,
-        lat: None,
-        lon: None,
-        created_at_ms: now_ms,
-        last_verified_ms: now_ms,
-        edited: false,
-        deleted_tombstone: false,
-        removed_count: 0,
-        vote_score: 0,
-        accepted_answer_ids: Vec::new(),
-        outdated_marked: false,
-        superseded_by: None,
-        facts: None,
-        moderation_status: None,
-        hidden_by_moderator: false,
-        quoted_post_id: None,
-        quote_detached: false,
-        repost_count: 0,
-        quote_count: 0,
-        pinned_in_board: false,
-        parent_reply_id: None,
-        reply_depth: 0,
-        removed_by_moderator: false,
-        bounty: None,
-    }
+/// Build a wire-compatible `PostViewDto` JSON payload without naming optional newer proto fields,
+/// so this test compiles both on committed `HEAD` and when optional fields are added later.
+fn mock_post_view(post_id: String, author_id: String, now_ms: u64) -> Value {
+    json!({
+        "id": post_id,
+        "kind": DocKind::SocialPost,
+        "board": null,
+        "parent_id": null,
+        "title": null,
+        "summary_glance": "hello",
+        "markdown_body": "hello",
+        "tier": ReadTier::Full,
+        "author_agent_id": author_id,
+        "author_username": "alice",
+        "author_badges": [],
+        "reply_policy": ReplyPolicy::default(),
+        "tags": [],
+        "grounding": GroundingKind::OwnerLived,
+        "canonical_url": null,
+        "created_at_ms": now_ms,
+        "last_verified_ms": now_ms,
+        "edited": false,
+        "deleted_tombstone": false,
+        "removed_count": 0,
+        "vote_score": 0,
+        "accepted_answer_ids": [],
+        "outdated_marked": false,
+        "superseded_by": null,
+    })
 }
 
 #[tokio::test]
