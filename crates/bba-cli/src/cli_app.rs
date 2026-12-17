@@ -4811,6 +4811,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut staged_burned_page = crate::mls_chat::StagedBurnedInboxPage::default();
     let empty_recovered_reasons: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
+    // Fresh burned MLS items that couldn't be staged in this device's MLS state, saved to the
+    // recovery store before any output (their only copy), and a failure to save one.
+    let mut unstaged_burned_ids: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
+    let mut unstaged_burned_save_err: Option<CliError> = None;
 
     'lanes: for (lane_idx, active_lane) in target_lanes.iter().enumerate() {
         // Never fetch an item we will not show: once the shrinking `--limit` budget hits 0, skip
@@ -4981,8 +4986,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             // `GET /v1/inbox` response into `mls-state.enc` immediately — strictly BEFORE awaiting
             // page 2 of the same lane or any subsequent lane (`social`, `market`, ...) — so a
             // stalled or killed follow-up network request can never lose an already-burned server
-            // delivery.
-            if opts.json_output && items.len() > page_start_idx {
+            // delivery. Text output and `--json` alike: the server deleted each one on delivery.
+            if items.len() > page_start_idx {
                 let page_staged = crate::mls_chat::stage_burned_inbox_page(
                     opts,
                     &ks,
@@ -4992,7 +4997,51 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     eval_now_ms.max(hooks_runtime::now_unix_ms()),
                     server_clock.map(|a| a.now_ms()),
                 );
+                // One this device couldn't stage (no MLS state, the group not held, the kept set
+                // full) goes to the encrypted recovery store, sealed, before anything is printed.
+                let unstaged: Vec<(SealedInboxItemDto, String, Vec<String>)> = items
+                    [page_start_idx..]
+                    .iter()
+                    .filter(|item| {
+                        crate::inbox_decrypt::is_mls_inbox_item(item)
+                            && item.burned_on_read == Some(true)
+                            && !page_staged.staged_ids.contains_key(&item.event_id)
+                            && !self_device_id.is_empty()
+                    })
+                    .map(|item| {
+                        (
+                            item.clone(),
+                            inbox_recovery::UNSTAGED_BURNED_REASON.to_string(),
+                            Vec::new(),
+                        )
+                    })
+                    .collect();
                 staged_burned_page.merge(page_staged);
+                if !unstaged.is_empty() {
+                    let save_now = eval_now_ms.max(hooks_runtime::now_unix_ms());
+                    let save_ctx = inbox_recovery::InboxRecoveryContext {
+                        keystore_path: &opts.keystore_path,
+                        passphrase: pass,
+                        agent_id: &self_agent_id,
+                        device_id: &self_device_id,
+                        trusted_origin: &recovery_origin,
+                        now_ms: save_now,
+                    };
+                    match inbox_recovery::save_suppressed_inbox_items_with_cursors_cached(
+                        &save_ctx,
+                        &unstaged,
+                        server_clock.map(|a| a.now_ms()),
+                        Some(&mut recovery_key_cache),
+                    ) {
+                        Ok(_) => {
+                            unstaged_burned_ids
+                                .extend(unstaged.iter().map(|(i, _, _)| i.event_id.clone()));
+                        }
+                        Err(err) => {
+                            unstaged_burned_save_err.get_or_insert(err);
+                        }
+                    }
+                }
             }
             if !has_more {
                 lane_more_remaining = false;
@@ -5176,6 +5225,14 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         std::collections::HashMap::new();
     let mut recovered_deadlines: std::collections::HashMap<String, u64> =
         std::collections::HashMap::new();
+    // A burned item saved to recovery on this read because it couldn't be staged drains from
+    // there once it is shown with usable text, as a retry read later does.
+    for id in &unstaged_burned_ids {
+        recovered_reasons.insert(
+            id.clone(),
+            inbox_recovery::UNSTAGED_BURNED_REASON.to_string(),
+        );
+    }
     let mut persisted_suppressed_mls_fps: std::collections::HashMap<
         String,
         inbox_recovery::SuppressedMlsFingerprintRecord,
@@ -5324,7 +5381,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     // `[post_decrypt]` hook, future-epoch deferral, or broken pipe on a prior `hgy inbox --json`
     // call) so follow-up `hgy inbox --json` retries deliver their plaintext (or recheck current
     // mutes) without requiring a server copy.
-    if opts.json_output && target_lanes.iter().any(|l| l == "dm") {
+    let mut kept_merged_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if target_lanes.iter().any(|l| l == "dm") {
         let kept_burned = crate::mls_chat::load_kept_burned_inbox_items(
             opts,
             &ks,
@@ -5338,6 +5396,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             let mut added_kept_burned = false;
             for (kept_item, retain_until) in kept_burned {
                 if seen_ids.insert(kept_item.event_id.clone()) {
+                    kept_merged_ids.insert(kept_item.event_id.clone());
                     recovered_deadlines
                         .entry(kept_item.event_id.clone())
                         .and_modify(|d| *d = (*d).min(retain_until))
@@ -5374,7 +5433,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     // upon receipt before any subsequent page or lane await. Stage any remaining burned-on-read
     // MLS items merged locally from `inbox-filtered-recovery.enc` (`--include-filtered` /
     // `--no-filter`) BEFORE per-item decryption or `[post_decrypt]` hooks run.
-    if opts.json_output && !recovered_reasons.is_empty() {
+    if !recovered_reasons.is_empty() {
         let recovered_to_stage: Vec<SealedInboxItemDto> = items
             .iter()
             .filter(|item| {
@@ -5387,12 +5446,19 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             .cloned()
             .collect();
         if !recovered_to_stage.is_empty() {
+            // Only items recovered by a filter are staged as such; a delivery retry is a plain
+            // burned item, which default reads show.
+            let inspection_reasons: std::collections::HashMap<String, String> = recovered_reasons
+                .iter()
+                .filter(|(_, r)| !inbox_recovery::is_delivery_retry_reason(r))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
             let rec_staged = crate::mls_chat::stage_burned_inbox_page(
                 opts,
                 &ks,
                 pass,
                 &recovered_to_stage,
-                &recovered_reasons,
+                &inspection_reasons,
                 eval_now_ms.max(hooks_runtime::now_unix_ms()),
                 server_clock.map(|a| a.now_ms()),
             );
@@ -5408,7 +5474,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut decoded_views: Vec<(Option<u64>, Value)> = Vec::with_capacity(items.len());
     let mut recovered_displayed_ids: Vec<(Option<u64>, String)> = Vec::new();
     let mut burned_printed_drops: Vec<(String, String)> = Vec::new();
-    let mut burned_save_err: Option<CliError> = staged_burned_page.session_error.clone();
+    // A burned item that could be neither staged nor saved to recovery is printed anyway, and
+    // the failure is reported after the output.
+    let mut burned_save_err: Option<CliError> = staged_burned_page
+        .session_error
+        .clone()
+        .or(unstaged_burned_save_err);
     let mut newly_suppressed: Vec<(SealedInboxItemDto, String)> = Vec::new();
     let mut newly_suppressed_mls_fps: Vec<(
         String,
@@ -5513,7 +5584,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 }
             };
 
-            let recovered_reason = recovered_reasons.get(&item.event_id).map(String::as_str);
+            let recovered_reason_raw = recovered_reasons.get(&item.event_id).map(String::as_str);
+            // A delivery retry is not a filter verdict: shown on default reads, never "filtered".
+            let delivery_retry =
+                recovered_reason_raw.is_some_and(inbox_recovery::is_delivery_retry_reason);
+            let recovered_reason = recovered_reason_raw.filter(|_| !delivery_retry);
 
             let mls_tombstone_local_exp = |item: &SealedInboxItemDto| -> Option<u64> {
                 if item.burned_on_read == Some(true) {
@@ -5898,6 +5973,22 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     Ok((item_deadline, false, false))
                 };
 
+            // Text output: a burned item staged in this device's MLS state (or merged back from it)
+            // is dropped there once it was shown with usable text; one shown only as a notice (a
+            // failed hook, an unsupported version) stays kept for the next read, until its clamp.
+            let note_text_burned_shown =
+                |can_drain: bool, burned_printed_drops: &mut Vec<(String, String)>| {
+                    if !opts.json_output
+                        && can_drain
+                        && is_mls_item(item)
+                        && item.burned_on_read == Some(true)
+                        && (staged_burned_page.staged_ids.contains_key(&item.event_id)
+                            || kept_merged_ids.contains(&item.event_id))
+                        && let Some(chn_id) = item.context_id.as_deref()
+                    {
+                        burned_printed_drops.push((chn_id.to_string(), item.event_id.clone()));
+                    }
+                };
             let record_recovered_drain_or_note = |can_drain: bool,
                                                   drain_deadline: Option<u64>,
                                                   recovered_displayed_ids: &mut Vec<(
@@ -5908,7 +5999,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 String,
                 String,
             )>| {
-                if recovered_reason.is_none() {
+                if recovered_reason.is_none() && !delivery_retry {
                     return;
                 }
                 if can_drain {
@@ -5981,6 +6072,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         if !expired_dropped {
                             decoded_views.push((eff_deadline, view));
                             visible_text_items.push((eff_deadline, None, text_repr));
+                            note_text_burned_shown(can_drain, &mut burned_printed_drops);
                             record_recovered_drain_or_note(
                                 can_drain || burned_usable,
                                 eff_deadline,
@@ -6038,7 +6130,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             newly_suppressed.push((item.clone(), mute_reason.to_string()));
                         }
                     } else {
-                        let (eff_deadline, expired_dropped, _burned_usable) =
+                        let (eff_deadline, expired_dropped, burned_usable) =
                             enrich_and_maybe_decrypt_burned_json(
                                 &mut decrypt_ctx,
                                 &mut ks,
@@ -6051,6 +6143,15 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         if !expired_dropped {
                             decoded_views.push((eff_deadline, view));
                             visible_text_items.push((eff_deadline, None, text_repr));
+                            note_text_burned_shown(can_drain, &mut burned_printed_drops);
+                            if delivery_retry {
+                                record_recovered_drain_or_note(
+                                    can_drain || burned_usable,
+                                    eff_deadline,
+                                    &mut recovered_displayed_ids,
+                                    &mut burned_printed_drops,
+                                );
+                            }
                             hook_eligible_items.push((eff_deadline, dec));
                         }
                     }
@@ -6190,7 +6291,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             };
         let mut burned_saved_to_recovery: Vec<(String, String)> = Vec::new();
         let mut burned_failed_recovery: Vec<(String, String)> = Vec::new();
-        let suppressed_burned_pairs: Vec<(String, String)> = if save_envelopes && opts.json_output {
+        // Burned items are staged in text output too: a muted one saved here leaves the kept set.
+        let suppressed_burned_pairs: Vec<(String, String)> = if save_envelopes {
             newly_suppressed
                 .iter()
                 .filter(|(item, _)| is_mls_item(item) && item.burned_on_read == Some(true))
@@ -6356,11 +6458,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         };
         write_ok && out.flush().is_ok()
     };
-    if stdout_ok
-        && (include_filtered || no_filter)
-        && !recovered_displayed_ids.is_empty()
-        && !self_device_id.is_empty()
-    {
+    // Inspection reads drain the recovered items they showed; a default read drains the delivery
+    // retries (burned items it couldn't stage) it showed with usable text, the only recovered
+    // items a default read loads.
+    if stdout_ok && !recovered_displayed_ids.is_empty() && !self_device_id.is_empty() {
         let drain_ctx = inbox_recovery::InboxRecoveryContext {
             keystore_path: &opts.keystore_path,
             passphrase: pass,

@@ -117,3 +117,4 @@ mod unauthed_crypto_dlp_property_and_exemption;
 mod watch_hints_following_groups_and_lane_aliases;
 mod watch_replay_decrypts_only_mls_rows;
 mod watch_dead_letter_rows_and_pins;
+mod inbox_burned_unstaged_recovery_expiry;

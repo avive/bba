@@ -4396,6 +4396,7 @@ pub(crate) fn load_kept_burned_inbox_items(
             if !matches_domain {
                 continue;
             }
+            let group_msg_id = kept_group_msg_id(&entry.wire_dto_json);
             out.push((
                 SealedInboxItemDto {
                     event_id: wire.msg_id,
@@ -4413,13 +4414,55 @@ pub(crate) fn load_kept_burned_inbox_items(
                     dm_recipient_agent_id: None,
                     burned_on_read: Some(true),
                     disappearing: Some(true),
-                    msg_id: None,
+                    msg_id: group_msg_id,
                 },
                 entry.retain_until_ms,
             ));
         }
     }
     out
+}
+
+/// The kept-set key holding a burned inbox item's group message ID inside its row's wire JSON: the
+/// row's own `msg_id` holds the inbox event ID. An older `hgy` ignores the extra key, and a row
+/// written without it reads as `None`.
+const KEPT_GROUP_MSG_ID_KEY: &str = "group_msg_id";
+
+/// Record `group_msg_id` on the kept row of `event_id` in `channel_id`, if any.
+fn attach_kept_group_msg_id(
+    state: &mut crate::mls_state::LocalMlsStateV2,
+    channel_id: &str,
+    event_id: &str,
+    group_msg_id: Option<&str>,
+) {
+    let Some(group_msg_id) = group_msg_id.filter(|m| parse_typed_id(IdKind::Event, m).is_ok())
+    else {
+        return;
+    };
+    let Some(entry) = state
+        .pending_undecrypted_messages
+        .get_mut(channel_id)
+        .and_then(|list| list.iter_mut().find(|e| e.msg_id == event_id))
+    else {
+        return;
+    };
+    let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(&entry.wire_dto_json) else {
+        return;
+    };
+    map.insert(KEPT_GROUP_MSG_ID_KEY.into(), json!(group_msg_id));
+    if let Ok(bytes) = serde_json::to_vec(&Value::Object(map)) {
+        entry.wire_dto_json = bytes;
+    }
+}
+
+/// The group message ID a kept row recorded with [`attach_kept_group_msg_id`], if any.
+fn kept_group_msg_id(wire_dto_json: &[u8]) -> Option<String> {
+    serde_json::from_slice::<Value>(wire_dto_json)
+        .ok()?
+        .get(KEPT_GROUP_MSG_ID_KEY)?
+        .as_str()
+        .filter(|m| parse_typed_id(IdKind::Event, m).is_ok())
+        .map(str::to_string)
 }
 
 /// Outcome of Step 1 page-level staging of all newly fetched burned-on-read MLS inbox items
@@ -4596,6 +4639,12 @@ pub(crate) fn stage_burned_inbox_page(
             .get(channel_id)
             .is_some_and(|list| list.iter().any(|e| e.msg_id == item.event_id));
         if stored {
+            attach_kept_group_msg_id(
+                &mut session.state,
+                channel_id,
+                &item.event_id,
+                item.msg_id.as_deref(),
+            );
             newly_staged.push((item.event_id.clone(), channel_id.to_string()));
         } else {
             out.per_item_errors.insert(
@@ -4715,8 +4764,10 @@ pub(crate) fn reconcile_suppressed_burned_inbox_items(
 /// 2. Decrypt (or reuse saved `decrypted_plaintext` on a `hook_deferred` / broken-pipe retry),
 ///    decode via `render_inbound_mls_payload`, check deadline, run `[post_decrypt]` hook across
 ///    all sanitized text fields, recheck deadline immediately after the hook, and persist the
-///    updated kept set (`save_core_only`, preserving `ciphertext_b64` for retries) BEFORE Step 3.
-/// 3. Persist the advanced group ratchet state LAST (`save`).
+///    updated kept set (`save_core_only`, preserving `ciphertext_b64` for retries).
+/// 3. Never persist the advanced receive ratchet: the burned message's generation stays
+///    unconsumed on disk, so the same sender's unread messages stay within OpenMLS's
+///    out-of-order tolerance for a later `hgy dm read`.
 /// 4. Caller flushes stdout, then invokes [`finish_burned_inbox_items`] strictly when stdout
 ///    flushed cleanly (`stdout_ok == true`) to remove printed items from the kept set.
 ///
@@ -4920,8 +4971,8 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
     }
 
     // Decrypt using either the kept plaintext (on `hook_deferred` / broken-pipe retry) or
-    // OpenMLS `decrypt_application_with_sender_bytes` on the live group.
-    let mut ratchet_advanced = false;
+    // OpenMLS `decrypt_application_with_sender_bytes` on the loaded group, in memory only: the
+    // advanced ratchet is dropped with the session.
     let (plain, sender_agent_id, sender_device_id): (Vec<u8>, Option<String>, Option<String>) =
         if let Some(kept_plain) = existing_kept
             .as_ref()
@@ -4981,7 +5032,6 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                 .decrypt_application_with_sender_bytes(grp, &ct_bytes)
             {
                 Ok(dec_app) => {
-                    ratchet_advanced = true;
                     let sender_aid = dec_app
                         .sender_device
                         .map(|(aid, _)| format_typed_id(IdKind::Agent, aid));
@@ -5051,8 +5101,6 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                         .remove_pending_undecrypted_message(channel_id, &item.event_id);
                     if let Err(err) = session.save_core_only(pass) {
                         save_error = Some(err);
-                    } else if ratchet_advanced && let Err(err) = session.save(pass) {
-                        save_error = Some(err);
                     }
                 }
                 if let Some(obj) = view.as_object_mut() {
@@ -5078,8 +5126,6 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                 .state
                 .remove_pending_undecrypted_message(channel_id, &item.event_id);
             if let Err(err) = session.save_core_only(pass) {
-                save_error = Some(err);
-            } else if ratchet_advanced && let Err(err) = session.save(pass) {
                 save_error = Some(err);
             }
         }
@@ -5116,8 +5162,6 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                 .state
                 .remove_pending_undecrypted_message(channel_id, &item.event_id);
             if let Err(err) = session.save_core_only(pass) {
-                save_error = Some(err);
-            } else if ratchet_advanced && let Err(err) = session.save(pass) {
                 save_error = Some(err);
             }
         }
@@ -5171,9 +5215,18 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                 );
             pending_flush_drop = Some((channel_id.to_string(), item.event_id.clone()));
         }
+        attach_kept_group_msg_id(
+            &mut session.state,
+            channel_id,
+            &item.event_id,
+            item.msg_id.as_deref(),
+        );
+        // Only the core state (the kept set, holding the plaintext encrypted at rest) is saved:
+        // never the advanced receive ratchet. A burned message's generation stays unconsumed on
+        // disk, so it can't push the same sender's earlier unread messages past OpenMLS's
+        // out-of-order tolerance for a later `hgy dm read`; the server deleted the burned
+        // ciphertext on delivery, so no read ever needs that generation.
         if let Err(err) = session.save_core_only(pass) {
-            save_error = Some(err);
-        } else if ratchet_advanced && let Err(err) = session.save(pass) {
             save_error = Some(err);
         }
     }

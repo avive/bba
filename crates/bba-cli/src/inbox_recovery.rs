@@ -2187,13 +2187,19 @@ pub fn preflight_inbox_recovery_cached(
         .as_ref()
         .and_then(earliest_server_deadline_in_state);
 
-    let recovered_for_lane = if load_items && let Some(state) = state_opt {
+    let recovered_for_lane = if let Some(state) = state_opt {
         state
             .entries
             .into_iter()
             .filter(|entry| lanes_match(&entry.item.lane, lane))
+            // A delivery retry (a burned item kept because it couldn't be staged) shows on every
+            // read until it is shown or expires, whatever the read's `--since`; suppressed items
+            // only on inspection.
+            .filter(|entry| load_items || is_delivery_retry_reason(&entry.reason))
             .filter(|entry| {
-                if let Some(since_raw) = since_event_raw {
+                if is_delivery_retry_reason(&entry.reason) {
+                    true
+                } else if let Some(since_raw) = since_event_raw {
                     parse_typed_id(IdKind::Event, &entry.item.event_id)
                         .is_ok_and(|eid| eid > since_raw)
                 } else if let Some(opaque) = since_opaque {
@@ -2382,6 +2388,19 @@ pub fn save_suppressed_inbox_items_with_cursors(
 
 /// Variant of [`save_suppressed_inbox_items_with_cursors`] that threads an optional HTTP
 /// `Date`-anchored `server_now_ms` (for skew-free Tier-1 classification and local deadline
+/// The reason a burned (delete-after-read) MLS item is kept when `hgy inbox` could not stage it
+/// in this device's MLS state (no state, the group not held, the kept set full) before printing:
+/// it is the only copy, so it stays here until it is shown with usable text or its burned
+/// 15-minute clamp passes. Not a mute: default reads show it.
+pub const UNSTAGED_BURNED_REASON: &str = "unstaged_burned";
+
+/// `true` for a recovery entry kept for delivery (not suppressed by a filter): default reads show
+/// it, and it never counts as filtered.
+#[must_use]
+pub fn is_delivery_retry_reason(reason: &str) -> bool {
+    reason == UNSTAGED_BURNED_REASON
+}
+
 /// translation) and an optional per-process [`InboxRecoveryKeyCache`].
 pub fn save_suppressed_inbox_items_with_cursors_cached(
     ctx: &InboxRecoveryContext<'_>,

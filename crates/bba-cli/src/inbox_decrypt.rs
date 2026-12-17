@@ -2119,6 +2119,15 @@ pub fn decrypted_item_to_inbox_json(
         "fenced": fenced_opt,
     });
     crate::off_platform_notice::insert_json(&mut entry, &dec.off_platform);
+    // The group message ID of an MLS item (the ID `hgy dm read` and `hgy group read` show).
+    if let Some(msg_id) = item
+        .msg_id
+        .as_deref()
+        .filter(|m| parse_typed_id(IdKind::Event, m).is_ok())
+        && let Some(obj) = entry.as_object_mut()
+    {
+        obj.insert("msg_id".into(), json!(msg_id));
+    }
     if let Some(burned) = item.burned_on_read
         && let Some(obj) = entry.as_object_mut()
     {
