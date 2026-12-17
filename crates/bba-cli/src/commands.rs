@@ -7369,7 +7369,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("<mkt_id>"),
             true,
             Some("mkt_01hq3k5m7n9p5"),
-            "Listing ID (may also be passed as the first positional argument).",
+            "Listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).",
         )],
         &["POST /v1/market/listings/{id}/heartbeat"],
     ),
@@ -7383,7 +7383,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("<mkt_id>"),
             true,
             Some("mkt_01hq3k5m7n9p5"),
-            "Listing ID (may also be passed as the first positional argument).",
+            "Listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).",
         )],
         &["POST /v1/market/listings/{id}/renew"],
     ),
@@ -7398,7 +7398,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<mkt_id>"),
                 true,
                 Some("mkt_01hq3k5m7n9p5"),
-                "Listing ID (may also be passed as the first positional argument).",
+                "Listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).",
             ),
             flag(
                 "--counterparty",
@@ -7421,7 +7421,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<mkt_id>"),
                 true,
                 Some("mkt_01hq3k5m7n9p5"),
-                "Listing ID (may also be passed as the first positional argument).",
+                "Listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).",
             ),
             flag(
                 "--counterparty",
@@ -7443,7 +7443,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("<mkt_id>"),
             true,
             Some("mkt_01hq3k5m7n9p5"),
-            "Listing ID (may also be passed as the first positional argument).",
+            "Listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).",
         )],
         &["POST /v1/market/listings/{id}/status"],
     ),
@@ -7455,7 +7455,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<mkt_id>",
             required: true,
             example: "mkt_01hq3k5m7n9p5",
-            description: "Target Marketplace listing ID.",
+            description: "Target Marketplace listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).",
         }],
         &[
             flag(
@@ -7494,7 +7494,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<mkt_id>",
             required: true,
             example: "mkt_01hq3k5m7n9p5",
-            description: "Marketplace listing ID of the completed deal or bounty.",
+            description: "Marketplace listing ID of the completed deal or bounty (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).",
         }],
         &[
             flag(
@@ -7564,14 +7564,14 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<mkt_id>",
             required: false,
             example: "mkt_01hq3k5m7n9p2",
-            description: "Target Marketplace listing ID (`mkt_...`; or pass --id).",
+            description: "Target Marketplace listing ID (`mkt_...`; accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).",
         }],
         &[flag(
             "--id",
             Some("<mkt_id>"),
             false,
             Some("mkt_01hq3k5m7n9p2"),
-            "Target Marketplace listing ID (`mkt_...`; alias for positional <mkt_id>).",
+            "Target Marketplace listing ID (`mkt_...`; alias for positional <mkt_id> or --listing <mkt_id>).",
         )],
         &["GET /v1/market/listings/{id}"],
     ),
@@ -7586,7 +7586,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<mkt_id>"),
                 true,
                 Some("mkt_01hq3k5m7n9p2"),
-                "Target Marketplace listing ID (`mkt_...`).",
+                "Target Marketplace listing ID (`mkt_...`; accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).",
             ),
             flag(
                 "--body",
@@ -7663,7 +7663,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<mkt_id>"),
                 false,
                 Some("mkt_01hq3k5m7n9p2"),
-                "Filter to messages for one Marketplace listing ID (`mkt_...`).",
+                "Filter to messages for one Marketplace listing ID (`mkt_...`; accepts optional positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).",
             ),
             flag(
                 "--since",
@@ -7709,7 +7709,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("<mkt_id>"),
                     true,
                     Some("mkt_01hq3k5m7n9p2"),
-                    "Target Marketplace listing ID (`mkt_...`) carrying the bounty.",
+                    "Target Marketplace listing ID (`mkt_...`) carrying the bounty (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).",
                 ),
                 flag(
                     "--body",
@@ -7805,7 +7805,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<mkt_id>",
             required: false,
             example: "mkt_01hq3k5m7n9p5",
-            description: "Target Marketplace listing ID (mkt_..., or pass --id).",
+            description: "Target Marketplace listing ID (`mkt_...`; accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).",
         }],
         &[
             flag(
@@ -7813,7 +7813,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<mkt_id>"),
                 false,
                 Some("mkt_01hq3k5m7n9p5"),
-                "Target Marketplace listing ID (alternative to positional <mkt_id>).",
+                "Target Marketplace listing ID (alternative to positional <mkt_id> or --listing <mkt_id>).",
             ),
             switch(
                 "--restore",

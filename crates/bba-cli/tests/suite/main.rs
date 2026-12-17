@@ -40,6 +40,7 @@ mod cli_json_stderr_lines_contract;
 mod cli_key_package_pending_retry_and_outage_bounds_e2e;
 mod cli_keychain_unit_and_integration;
 mod cli_keystore_guardrails_profile_and_guide_contracts;
+mod cli_market_listing_id_uniformity;
 mod cli_mls_commits_large_recheck_response_e2e;
 mod cli_mls_kept_hook_deferred_retention_and_trimming;
 mod cli_mls_per_group_recovery_wipe_and_pay_guards;

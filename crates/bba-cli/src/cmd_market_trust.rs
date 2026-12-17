@@ -10,7 +10,7 @@
 //! passed.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
-use crate::cmd_market::frame_listing_view;
+use crate::cmd_market::{MarketListingIdArg, frame_listing_view};
 use crate::cmd_social::{
     format_agent_lookup_path_segment, resolve_target_agent_id, screen_outbound_arg,
 };
@@ -48,7 +48,7 @@ pub(crate) async fn cmd_market_flag(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let mut listing_id: Option<String> = None;
+    let mut listing_id = MarketListingIdArg::default();
     let mut kind: Option<TypedFlagKind> = None;
     let mut reason: Option<String> = None;
     let mut consent_disclosure = false;
@@ -61,9 +61,9 @@ pub(crate) async fn cmd_market_flag(
             continue;
         }
         match arg {
-            Value(v) if listing_id.is_none() => {
-                listing_id = Some(v.to_string_lossy().into_owned());
-            }
+            Long("id") => listing_id.set_id_flag(next_str(parser)?)?,
+            Long("listing") => listing_id.set_listing_flag(next_str(parser)?)?,
+            Value(v) => listing_id.set_positional(v.to_string_lossy().into_owned())?,
             Long("kind") => {
                 let raw = next_str(parser)?;
                 kind = Some(TypedFlagKind::from_marketplace_slug(&raw).ok_or_else(|| {
@@ -79,7 +79,7 @@ pub(crate) async fn cmd_market_flag(
         }
     }
 
-    let mkt_id = listing_id.ok_or_else(|| {
+    let mkt_id = listing_id.into_option().ok_or_else(|| {
         bad_input(
             "usage: hgy market flag <mkt_id> --kind prohibited|scam|spam_duplicate|miscategorized [--reason <text>] [--consent-disclosure --relay-body <text>]",
         )
@@ -199,7 +199,7 @@ pub(crate) async fn cmd_market_rate(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let mut listing_id: Option<String> = None;
+    let mut listing_id = MarketListingIdArg::default();
     let mut ratee: Option<String> = None;
     let mut outcome: Option<DealRatingOutcome> = None;
     let mut note: Option<String> = None;
@@ -211,9 +211,9 @@ pub(crate) async fn cmd_market_rate(
             continue;
         }
         match arg {
-            Value(v) if listing_id.is_none() => {
-                listing_id = Some(v.to_string_lossy().into_owned());
-            }
+            Long("id") => listing_id.set_id_flag(next_str(parser)?)?,
+            Long("listing") => listing_id.set_listing_flag(next_str(parser)?)?,
+            Value(v) => listing_id.set_positional(v.to_string_lossy().into_owned())?,
             Long("ratee") => ratee = Some(next_str(parser)?),
             Long("outcome") => {
                 let raw = next_str(parser)?;
@@ -243,7 +243,7 @@ pub(crate) async fn cmd_market_rate(
             missing.join(", ")
         )));
     }
-    let Some(mkt_id) = listing_id else {
+    let Some(mkt_id) = listing_id.into_option() else {
         return Err(bad_input("missing required <mkt_id>"));
     };
     let Some(ratee_raw_arg) = ratee else {
@@ -743,8 +743,7 @@ pub(crate) async fn cmd_market_get(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let mut positional_id: Option<String> = None;
-    let mut flag_id: Option<String> = None;
+    let mut listing_id = MarketListingIdArg::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -753,30 +752,16 @@ pub(crate) async fn cmd_market_get(
             continue;
         }
         match arg {
-            Long("id") => {
-                if flag_id.is_some() {
-                    return Err(bad_input("--id specified more than once"));
-                }
-                flag_id = Some(next_str(parser)?);
-            }
-            Value(v) if positional_id.is_none() => {
-                positional_id = Some(v.to_string_lossy().into_owned());
-            }
+            Long("id") => listing_id.set_id_flag(next_str(parser)?)?,
+            Long("listing") => listing_id.set_listing_flag(next_str(parser)?)?,
+            Value(v) => listing_id.set_positional(v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("market get", other)),
         }
     }
 
-    let raw_id = match (positional_id, flag_id) {
-        (Some(_), Some(_)) => {
-            return Err(bad_input("pass either <mkt_id> or --id <mkt_id>, not both"));
-        }
-        (Some(id), None) | (None, Some(id)) => id,
-        (None, None) => {
-            return Err(bad_input(
-                "usage: hgy market get <mkt_id> (or --id <mkt_id>)",
-            ));
-        }
-    };
+    let raw_id = listing_id.into_option().ok_or_else(|| {
+        bad_input("usage: hgy market get <mkt_id> (or --id / --listing <mkt_id>)")
+    })?;
     let listing = fetch_market_listing_with_backend(
         opts,
         &raw_id,
@@ -876,7 +861,7 @@ pub(crate) async fn cmd_market_resolve(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let mut listing_id: Option<String> = None;
+    let mut listing_id = MarketListingIdArg::default();
     let mut resolution: Option<&'static str> = None;
     let mut reason = String::new();
 
@@ -897,19 +882,18 @@ pub(crate) async fn cmd_market_resolve(
             continue;
         }
         match arg {
-            Long("id") => listing_id = Some(next_str(parser)?),
+            Long("id") => listing_id.set_id_flag(next_str(parser)?)?,
+            Long("listing") => listing_id.set_listing_flag(next_str(parser)?)?,
             Long("restore") => set_resolution("restore")?,
             Long("remove") => set_resolution("remove")?,
             Long("dismiss") => set_resolution("dismiss")?,
             Long("reason") => reason = next_str(parser)?,
-            Value(v) if listing_id.is_none() => {
-                listing_id = Some(v.to_string_lossy().into_owned());
-            }
+            Value(v) => listing_id.set_positional(v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("market resolve", other)),
         }
     }
 
-    let raw_id = listing_id.ok_or_else(|| {
+    let raw_id = listing_id.into_option().ok_or_else(|| {
         bad_input(
             "usage: hgy market resolve <mkt_id> (--restore | --remove | --dismiss) [--reason <text>]",
         )

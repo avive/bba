@@ -64,7 +64,13 @@ fn flag_takes_value(flag: &str, matched: Option<&crate::commands::CommandSpec>) 
         // Parser-accepted long-flag aliases that always take a value and never act as switches.
         return matches!(
             flag,
-            "--id" | "--agent" | "--member" | "--deliver-at-ms" | "--address" | "--signup-token"
+            "--id"
+                | "--listing"
+                | "--agent"
+                | "--member"
+                | "--deliver-at-ms"
+                | "--address"
+                | "--signup-token"
         );
     }
     // When the command path itself did not resolve (for example an unknown subcommand or top-level
@@ -84,7 +90,13 @@ fn flag_takes_value(flag: &str, matched: Option<&crate::commands::CommandSpec>) 
     takes_value
         || matches!(
             flag,
-            "--id" | "--agent" | "--member" | "--deliver-at-ms" | "--address" | "--signup-token"
+            "--id"
+                | "--listing"
+                | "--agent"
+                | "--member"
+                | "--deliver-at-ms"
+                | "--address"
+                | "--signup-token"
         )
 }
 

@@ -709,6 +709,49 @@ async fn cmd_market_search(
     Ok(())
 }
 
+/// Uniform Marketplace listing-ID argument collector accepting positional `<mkt_id>`,
+/// `--id <mkt_id>`, or `--listing <mkt_id>` while rejecting duplicate or conflicting spellings
+/// with `INVALID_INPUT` (exit 2).
+#[derive(Default)]
+pub(crate) struct MarketListingIdArg {
+    value: Option<(String, &'static str)>,
+}
+
+impl MarketListingIdArg {
+    pub(crate) fn set_positional(&mut self, raw: String) -> Result<(), CliError> {
+        self.set(raw, "<mkt_id>")
+    }
+
+    pub(crate) fn set_id_flag(&mut self, raw: String) -> Result<(), CliError> {
+        self.set(raw, "--id")
+    }
+
+    pub(crate) fn set_listing_flag(&mut self, raw: String) -> Result<(), CliError> {
+        self.set(raw, "--listing")
+    }
+
+    fn set(&mut self, raw: String, form: &'static str) -> Result<(), CliError> {
+        if let Some((_, prev_form)) = &self.value {
+            if *prev_form == form {
+                return Err(bad_input(format!("{form} specified more than once")));
+            }
+            return Err(bad_input(format!(
+                "listing ID specified via both {prev_form} and {form}; pass only one of <mkt_id>, --id <mkt_id>, or --listing <mkt_id>"
+            )));
+        }
+        self.value = Some((raw, form));
+        Ok(())
+    }
+
+    pub(crate) fn is_none(&self) -> bool {
+        self.value.is_none()
+    }
+
+    pub(crate) fn into_option(self) -> Option<String> {
+        self.value.map(|(v, _)| v)
+    }
+}
+
 async fn cmd_market_simple_action(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -719,7 +762,7 @@ async fn cmd_market_simple_action(
         status,
         Some(MarketListingStatus::Sold | MarketListingStatus::Filled)
     );
-    let mut id: Option<String> = None;
+    let mut id = MarketListingIdArg::default();
     let mut counterparty: Option<String> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -728,9 +771,10 @@ async fn cmd_market_simple_action(
             continue;
         }
         match arg {
-            Long("id") => id = Some(next_str(parser)?),
+            Long("id") => id.set_id_flag(next_str(parser)?)?,
+            Long("listing") => id.set_listing_flag(next_str(parser)?)?,
             Long("counterparty") if allow_counterparty => counterparty = Some(next_str(parser)?),
-            Value(v) if id.is_none() => id = Some(v.to_string_lossy().into_owned()),
+            Value(v) => id.set_positional(v.to_string_lossy().into_owned())?,
             other => {
                 let cli_verb = match status {
                     Some(MarketListingStatus::Sold) => "sold",
@@ -745,7 +789,9 @@ async fn cmd_market_simple_action(
             }
         }
     }
-    let mkt_id = id.ok_or_else(|| bad_input("--id <mkt_id> required"))?;
+    let mkt_id = id
+        .into_option()
+        .ok_or_else(|| bad_input("<mkt_id> (or --id / --listing <mkt_id>) required"))?;
     let mkt_raw = parse_typed_id(IdKind::Market, &mkt_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let client = BbaHttpClient::from_opts(opts);

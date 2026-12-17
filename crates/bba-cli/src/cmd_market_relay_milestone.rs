@@ -12,6 +12,7 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_bounty_lifecycle::read_regular_utf8_deliverable_file;
+use crate::cmd_market::MarketListingIdArg;
 use crate::cmd_market_relay::{
     post_listing_relay_once, seal_verified_listing_relay_payload, select_recipient_device,
 };
@@ -45,12 +46,12 @@ enum CommitmentInput {
     GenerateSalt,
 }
 
-/// `hgy market relay milestone --listing <mkt_id> (--body <text> | --deliverable-file <path>) --expected-share-cents <n> [--bounty <bty_id>] [--deliverable-sha384 <b64> | --salt <b64>] [--device <dev_id>] [--silent] [--json]`
+/// `hgy market relay milestone (<mkt_id> | --id <mkt_id> | --listing <mkt_id>) (--body <text> | --deliverable-file <path>) --expected-share-cents <n> [--bounty <bty_id>] [--deliverable-sha384 <b64> | --salt <b64>] [--device <dev_id>] [--silent] [--json]`
 pub(crate) async fn cmd_market_relay_milestone(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let mut listing_arg: Option<String> = None;
+    let mut listing_arg = MarketListingIdArg::default();
     let mut bounty_arg: Option<String> = None;
     let mut body_arg: Option<String> = None;
     let mut deliverable_file: Option<String> = None;
@@ -67,12 +68,9 @@ pub(crate) async fn cmd_market_relay_milestone(
             continue;
         }
         match arg {
-            Long("listing") => {
-                if listing_arg.is_some() {
-                    return Err(bad_input("--listing specified more than once"));
-                }
-                listing_arg = Some(next_str(parser)?);
-            }
+            Long("listing") => listing_arg.set_listing_flag(next_str(parser)?)?,
+            Long("id") => listing_arg.set_id_flag(next_str(parser)?)?,
+            Value(v) => listing_arg.set_positional(v.to_string_lossy().into_owned())?,
             Long("bounty") => {
                 if bounty_arg.is_some() {
                     return Err(bad_input("--bounty specified more than once"));
@@ -120,7 +118,9 @@ pub(crate) async fn cmd_market_relay_milestone(
         }
     }
 
-    let raw_listing = listing_arg.ok_or_else(|| bad_input("--listing <mkt_id> required"))?;
+    let raw_listing = listing_arg
+        .into_option()
+        .ok_or_else(|| bad_input("--listing <mkt_id> (or <mkt_id> / --id <mkt_id>) required"))?;
     screen_outbound_arg(&raw_listing)?;
     let listing_raw = parse_typed_id(IdKind::Market, &raw_listing)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;

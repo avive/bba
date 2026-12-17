@@ -10,6 +10,7 @@
 //! errors or HTTP `5xx`) never auto-retry and exit `1` with `retryable: false`.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::cmd_market::MarketListingIdArg;
 use crate::hooks_runtime::{enforce_pre_send_hook, load_hooks_config_for_read_opts, now_unix_ms};
 use crate::inbox_decrypt::InboxDecryptContext;
 use crate::inbox_filter::{FilterDecision, InboxFilterEngine};
@@ -226,7 +227,7 @@ async fn cmd_market_relay_send(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let mut listing_arg: Option<String> = None;
+    let mut listing_arg = MarketListingIdArg::default();
     let mut body_arg: Option<String> = None;
     let mut device_arg: Option<String> = None;
     let mut silent = false;
@@ -238,7 +239,9 @@ async fn cmd_market_relay_send(
             continue;
         }
         match arg {
-            Long("listing") => listing_arg = Some(next_str(parser)?),
+            Long("listing") => listing_arg.set_listing_flag(next_str(parser)?)?,
+            Long("id") => listing_arg.set_id_flag(next_str(parser)?)?,
+            Value(v) => listing_arg.set_positional(v.to_string_lossy().into_owned())?,
             Long("body") => body_arg = Some(next_str(parser)?),
             Long("device") => device_arg = Some(next_str(parser)?),
             Long("silent") => silent = true,
@@ -259,7 +262,7 @@ async fn cmd_market_relay_send(
             missing.join(", ")
         )));
     }
-    let Some(raw_listing) = listing_arg else {
+    let Some(raw_listing) = listing_arg.into_option() else {
         return Err(bad_input("--listing <mkt_id> required"));
     };
     let listing_raw = parse_typed_id(IdKind::Market, &raw_listing)
@@ -839,7 +842,7 @@ async fn cmd_market_relay_read(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let mut listing_filter: Option<String> = None;
+    let mut listing_arg = MarketListingIdArg::default();
     let mut since: Option<String> = None;
     let mut limit = crate::limit::LimitFlag::default();
     let mut include_filtered = false;
@@ -852,12 +855,9 @@ async fn cmd_market_relay_read(
             continue;
         }
         match arg {
-            Long("listing") => {
-                let raw = next_str(parser)?;
-                let raw_id = parse_typed_id(IdKind::Market, &raw)
-                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-                listing_filter = Some(format_typed_id(IdKind::Market, raw_id));
-            }
+            Long("listing") => listing_arg.set_listing_flag(next_str(parser)?)?,
+            Long("id") => listing_arg.set_id_flag(next_str(parser)?)?,
+            Value(v) => listing_arg.set_positional(v.to_string_lossy().into_owned())?,
             Long("since") => since = Some(next_str(parser)?),
             Long("limit") => limit.parse_next(parser)?,
             Long("include-filtered") => include_filtered = true,
@@ -865,6 +865,14 @@ async fn cmd_market_relay_read(
             other => return Err(crate::unexpected_arg_err("market relay read", other)),
         }
     }
+    let listing_filter = match listing_arg.into_option() {
+        Some(raw) => {
+            let raw_id = parse_typed_id(IdKind::Market, &raw)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            Some(format_typed_id(IdKind::Market, raw_id))
+        }
+        None => None,
+    };
 
     if include_filtered && no_filter {
         return Err(bad_input(
