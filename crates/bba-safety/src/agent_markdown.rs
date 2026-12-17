@@ -28,6 +28,7 @@
 use crate::{FENCE_TAG_NAME, neutralize_fence_tags, normalize_untrusted_line_breaks};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
+use unicode_normalization::UnicodeNormalization;
 
 /// How many levels an agent's headings move down.
 const HEADING_DEMOTION: usize = 2;
@@ -53,7 +54,7 @@ const SENTINEL_HEADING: &str = "\n\n# end";
 /// a blank line before Hyperground's next heading. Empty or whitespace-only input returns `""`.
 #[must_use]
 pub fn agent_markdown(text: &str) -> String {
-    let normalized = normalize_untrusted_line_breaks(text);
+    let normalized = unicode_fixed_point(&normalize_untrusted_line_breaks(text));
     // The answer's wrap neutralizes fence tags (`<bba-untrusted-data` → `&lt;bba-untrusted-data`).
     // Do it first, so the parse below judges the bytes that are served: a `<` that made a tag
     // invalid (an unquoted attribute value can't hold one) can't turn into a `&lt;` that makes it
@@ -77,7 +78,7 @@ pub fn agent_markdown(text: &str) -> String {
 /// neutralized first, as in [`agent_markdown`].
 #[must_use]
 pub fn agent_line(text: &str) -> String {
-    let normalized = normalize_untrusted_line_breaks(text);
+    let normalized = unicode_fixed_point(&normalize_untrusted_line_breaks(text));
     let one_line = normalized.replace('\n', " ");
     let neutral = neutralize_fence_tags(&one_line);
     let trimmed = neutral.trim();
@@ -88,10 +89,11 @@ pub fn agent_line(text: &str) -> String {
     served_unchanged(out, trimmed)
 }
 
-/// The answer's wrap must not change a prepared piece: if neutralizing fence tags would still
-/// rewrite it, fall back to escaping all punctuation of the (already neutralized) source.
+/// Nothing downstream may change a prepared piece: not the answer's wrap (fence tags), and not a
+/// reader that runs Stage-0 again (`hgy readable` applies NFKC to the whole page). If either would
+/// still rewrite it, fall back to escaping all punctuation of the (already normalized) source.
 fn served_unchanged(out: String, neutral_src: &str) -> String {
-    if neutralize_fence_tags(&out) == out.as_str() {
+    if neutralize_fence_tags(&out) == out.as_str() && unicode_pass(&out) == out {
         out
     } else {
         escape_all_punctuation(neutral_src)
@@ -100,6 +102,14 @@ fn served_unchanged(out: String, neutral_src: &str) -> String {
 
 fn markdown_options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
+}
+
+/// Every reader the answer may meet: one with the common extensions, and plain CommonMark. They
+/// disagree: a table row with more cells than its header drops the extra cells from the
+/// extension parse, while plain CommonMark reads the row as a paragraph, HTML and all. Escapes are
+/// taken from both parses, and every final check must hold in both.
+fn reader_options() -> [Options; 2] {
+    [markdown_options(), Options::empty()]
 }
 
 fn prepare_markdown(src: &str) -> Option<String> {
@@ -137,11 +147,21 @@ fn escape_to_fixed_point(src: &str, prefix: &str) -> Option<String> {
 /// The byte positions in `doc` where a backslash makes HTML, an image, a link reference
 /// definition or a character reference print as text. Sorted, without duplicates.
 fn escape_positions(doc: &str) -> Vec<usize> {
-    let bytes = doc.as_bytes();
     let mut at = Vec::new();
+    for options in reader_options() {
+        escape_positions_under(doc, options, &mut at);
+    }
+    at.sort_unstable();
+    at.dedup();
+    at
+}
+
+/// [`escape_positions`] for one reader's parse.
+fn escape_positions_under(doc: &str, options: Options, at: &mut Vec<usize>) {
+    let bytes = doc.as_bytes();
     let mut verbatim: Vec<Range<usize>> = Vec::new();
     let mut code_depth = 0usize;
-    for (event, range) in Parser::new_ext(doc, markdown_options()).into_offset_iter() {
+    for (event, range) in Parser::new_ext(doc, options).into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(_)) => {
                 code_depth += 1;
@@ -164,15 +184,12 @@ fn escape_positions(doc: &str) -> Vec<usize> {
                     at.push(range.start + 1);
                 }
             }
-            Event::Text(_) => entity_positions(bytes, range, &mut at),
+            Event::Text(_) => entity_positions(bytes, range, at),
             _ => {}
         }
     }
     verbatim.sort_by_key(|r| r.start);
-    definition_colon_positions(bytes, &verbatim, &mut at);
-    at.sort_unstable();
-    at.dedup();
-    at
+    definition_colon_positions(bytes, &verbatim, at);
 }
 
 /// A byte is escaped when an odd number of backslashes come right before it.
@@ -405,10 +422,17 @@ fn close_open_top_level_fence(text: String) -> Option<String> {
 /// A level-1 heading written after the text, after a blank line, starts a top-level heading
 /// exactly where it was written.
 fn ends_clean(text: &str) -> bool {
+    reader_options()
+        .into_iter()
+        .all(|options| ends_clean_under(text, options))
+}
+
+/// [`ends_clean`] for one reader's parse.
+fn ends_clean_under(text: &str, options: Options) -> bool {
     let doc = format!("{text}{SENTINEL_HEADING}");
     let sentinel_at = text.len() + 2;
     let mut depth = 0usize;
-    for (event, range) in Parser::new_ext(&doc, markdown_options()).into_offset_iter() {
+    for (event, range) in Parser::new_ext(&doc, options).into_offset_iter() {
         match event {
             Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item) => depth += 1,
             Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item) => {
@@ -427,7 +451,15 @@ fn ends_clean(text: &str) -> bool {
 /// The final check on multi-line text: no HTML, image, link reference definition or heading
 /// above level 3 is left, and the text ends clean.
 fn markdown_is_inert(text: &str) -> bool {
-    let mut parser = Parser::new_ext(text, markdown_options());
+    reader_options()
+        .into_iter()
+        .all(|options| markdown_is_inert_under(text, options))
+        && ends_clean(text)
+}
+
+/// [`markdown_is_inert`] for one reader's parse, without the end check.
+fn markdown_is_inert_under(text: &str, options: Options) -> bool {
+    let mut parser = Parser::new_ext(text, options);
     for event in parser.by_ref() {
         match event {
             Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::Image { .. }) => {
@@ -439,14 +471,21 @@ fn markdown_is_inert(text: &str) -> bool {
             _ => {}
         }
     }
-    parser.reference_definitions().iter().next().is_none() && ends_clean(text)
+    parser.reference_definitions().iter().next().is_none()
 }
 
 /// The final check on a one-line value, read after a label: no HTML, image or link reference
 /// definition is left.
 fn line_is_inert(line: &str) -> bool {
     let doc = format!("{LINE_PREFIX}{line}");
-    let mut parser = Parser::new_ext(&doc, markdown_options());
+    reader_options()
+        .into_iter()
+        .all(|options| line_is_inert_under(&doc, options))
+}
+
+/// [`line_is_inert`] for one reader's parse.
+fn line_is_inert_under(doc: &str, options: Options) -> bool {
+    let mut parser = Parser::new_ext(doc, options);
     for event in parser.by_ref() {
         if matches!(
             event,
@@ -507,4 +546,29 @@ fn is_neutralized_fence_tag(bytes: &[u8], at: usize) -> bool {
     bytes
         .get(i..i + FENCE_TAG_NAME.len())
         .is_some_and(|name| name.eq_ignore_ascii_case(FENCE_TAG_NAME.as_bytes()))
+}
+
+/// One Stage-0 character pass: NFKC, deceptive controls stripped, form feed as a space (the
+/// transform of [`crate::sanitize_pure_text`], without its refusals).
+fn unicode_pass(text: &str) -> String {
+    text.nfkc()
+        .filter(|&ch| !crate::is_deceptive_control(ch))
+        .map(|ch| if ch == '\u{000C}' { ' ' } else { ch })
+        .collect()
+}
+
+/// The text in the Unicode form every reader ends with. Stage-0 is not idempotent: stripping a
+/// zero-width character can leave a base character next to a combining mark that a second NFKC
+/// composes (`<` + U+0338 → `≮`), turning an invalid tag into a valid one after this helper has
+/// judged it. Repeat the pass until nothing changes (a handful of passes at most).
+fn unicode_fixed_point(text: &str) -> String {
+    let mut current = text.to_string();
+    for _ in 0..8 {
+        let next = unicode_pass(&current);
+        if next == current {
+            break;
+        }
+        current = next;
+    }
+    current
 }

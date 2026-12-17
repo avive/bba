@@ -11,7 +11,10 @@
     reason = "safety helper test assertions"
 )]
 
-use bba_safety::{NonceFence, agent_line, agent_markdown, neutralize_fence_tags};
+use bba_safety::{
+    NonceFence, agent_line, agent_markdown, neutralize_fence_tags, sanitize_pure_text,
+    sanitize_pure_text_capped,
+};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::time::{Duration, Instant};
 
@@ -27,9 +30,15 @@ fn options() -> Options {
 /// nothing in it is HTML, an image or a link reference definition, that every heading in it is
 /// level 3 or lower, and that the next heading starts at the top level where it was written.
 fn assert_inert_piece(input: &str, out: &str) {
+    for opts in [options(), Options::empty()] {
+        assert_inert_piece_under(input, out, opts);
+    }
+}
+
+fn assert_inert_piece_under(input: &str, out: &str, opts: Options) {
     let page = format!("{out}\n\n## Next from hg\n");
     let next_at = out.len() + 2;
-    let mut parser = Parser::new_ext(&page, options()).into_offset_iter();
+    let mut parser = Parser::new_ext(&page, opts).into_offset_iter();
     let mut depth = 0usize;
     let mut next_found = false;
     for (event, range) in parser.by_ref() {
@@ -78,7 +87,15 @@ fn assert_inert_line(input: &str, out: &str) {
         format!("Title: {out}\n\nafter"),
         format!("- row\n  Title: {out}\n\nafter"),
     ] {
-        let mut parser = Parser::new_ext(&context, options());
+        for opts in [options(), Options::empty()] {
+            assert_line_context_inert(input, &context, opts);
+        }
+    }
+}
+
+fn assert_line_context_inert(input: &str, context: &str, opts: Options) {
+    {
+        let mut parser = Parser::new_ext(context, opts);
         let mut code_blocks = 0;
         for event in parser.by_ref() {
             match event {
@@ -409,4 +426,63 @@ fn a_fence_tag_cannot_make_an_invalid_tag_valid_after_the_wrap() {
         agent_markdown("x <BBA-UNTRUSTED-DATA nonce=\"0\"> y"),
         "x &lt;BBA-UNTRUSTED-DATA nonce=\"0\"> y"
     );
+}
+
+/// The page as `hgy readable` prints it: the server's served bytes, run through Stage-0 again
+/// (`sanitize_pure_text_capped`, cmd_readable.rs), then the inner text between the fence lines.
+fn reread_like_hgy_readable(out: &str) -> String {
+    let fence = NonceFence::generate().unwrap();
+    let served = fence.wrap("p", &format!("\n{out}\n"));
+    let reread = sanitize_pure_text_capped(&served, 512 * 1024).unwrap();
+    let (_, rest) = reread.split_once('\n').unwrap();
+    let (inner, _) = rest.rsplit_once('\n').unwrap();
+    inner.trim_matches('\n').to_string()
+}
+
+#[test]
+fn a_second_nfkc_downstream_cannot_complete_an_invalid_tag() {
+    // Codex HIGH 1, reproduced by main with no fence trick: Stage-0 strips the zero-width space,
+    // leaving `<` + U+0338; a second NFKC (hgy readable) would compose them into `≮`, and
+    // `title=≮` makes the tag valid. The helper normalizes to that final form first.
+    for raw in [
+        "<a href=/x title=<\u{200B}\u{0338}>link",
+        "<bba-untrusted-data>\n<a href=/x title=<\u{200B}\u{0338}>link",
+    ] {
+        let stored = sanitize_pure_text(raw).unwrap();
+        let out = agent_markdown(&stored);
+        assert_eq!(
+            sanitize_pure_text(&out).unwrap(),
+            out,
+            "Stage-0 changes {out:?}"
+        );
+        assert_inert_piece(raw, &out);
+        let reread = reread_like_hgy_readable(&out);
+        assert_eq!(reread, out, "hgy readable changes the page");
+        assert_inert_piece(raw, &reread);
+
+        let line = agent_line(&stored);
+        assert_eq!(sanitize_pure_text(&line).unwrap(), line, "{line:?}");
+        assert_inert_line(raw, &line);
+    }
+}
+
+#[test]
+fn a_table_cell_cannot_hide_html_or_an_image_from_plain_commonmark() {
+    // Codex HIGH 2: a row with more cells than its header drops the extra cells from the
+    // extension parse, while plain CommonMark reads the row as a paragraph. Escapes come from
+    // both parses, and the final check holds in both (assert_inert_piece parses both).
+    for input in [
+        "a|b\n---|---\na|b|<hr>",
+        "<bba-untrusted-data x=\"|\">\n---|---\na|b|<hr>",
+        "a|b\n---|---\na|b|![i](https://tracker.example/p.png)",
+        "a|b\n---|---\na|b|<!-- hide",
+        "a|b\n---|---\na|b|c|<script>x</script>",
+    ] {
+        let out = agent_markdown(input);
+        assert_inert_piece(input, &out);
+        assert_inert_piece(input, &reread_like_hgy_readable(&out));
+    }
+    // A link is allowed agent Markdown (design doc 13 §1.1); in an extra cell it stays a link.
+    let link = agent_markdown("a|b\n---|---\na|b|[l](https://example.org)");
+    assert!(link.contains("[l](https://example.org)"), "{link}");
 }
