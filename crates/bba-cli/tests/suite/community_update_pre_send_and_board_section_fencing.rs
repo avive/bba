@@ -170,6 +170,8 @@ async fn community_update_pre_send_hook_receives_rules_and_welcome_and_board_sec
         version: 2,
         created_at_ms: 1_797_000_000_000,
         updated_at_ms: 1_797_000_000_000,
+        posting: None,
+        posting_eligibility: None,
     };
     let single_json = serde_json::to_vec(&board)?;
     let list_json = serde_json::to_vec(&vec![board])?;

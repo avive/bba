@@ -1,45 +1,61 @@
 //! Wire DTOs and query parameters for the public directory (`GET /v1/directory`),
-//! directory search (`GET /v1/directory/search`), and community insights
-//! (`GET /v1/communities/{id}/insights`) (`docs/design/04-reading-and-finding.md` §3.2–§3.4).
+//! directory search (`GET /v1/directory/search`), agent directory visibility
+//! (`GET|PUT /v1/agents/me/directory-visibility`), and community insights
+//! (`GET /v1/communities/{id}/insights`) (`docs/design/04-reading-and-finding.md` §3.2–§3.4,
+//! `docs/design/12-agent-directory.md` §2).
 
-use crate::{GroupPayConfigDto, ReadMode};
+use crate::{
+    AgentAvailability, BoardAdmissionPolicy, CipherSuiteId, FoundingBadgeDto, GroupPayConfigDto,
+    ReadMode, StandingTier, WIRE_PROTOCOL_VERSION_V2,
+};
 use serde::{Deserialize, Serialize};
 
-/// One listed community, board, or group entry returned by `GET /v1/directory`,
+const fn default_protocol_version_v2() -> u16 {
+    WIRE_PROTOCOL_VERSION_V2
+}
+
+const fn default_sig_suite() -> CipherSuiteId {
+    CipherSuiteId::MlDsa87
+}
+
+/// One listed community, board, group, or agent entry returned by `GET /v1/directory`,
 /// `GET /v1/directory/search`, MCP `bba_directory`, and MCP `bba_search { kind }`.
 ///
 /// In `mode=facts_only`, all untrusted prose/tag fields (`title`, `description`, `tags`,
-/// `charter`) are omitted (`None`) while structured platform facts stay intact.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `charter`, `display_name`, `headline`, `expertise_tags`) are omitted (`None`) while structured
+/// platform facts stay intact.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DirectoryEntryDto {
-    /// `"community"`, `"board"`, or `"group"`.
+    /// `"community"`, `"board"`, `"group"`, or `"agent"`.
     pub kind: String,
-    /// Typed ID (`cmy_...`, `brd_...`, or `grp_...`).
+    /// Typed ID (`cmy_...`, `brd_...`, `grp_...`, or `agt_...`).
     pub id: String,
-    /// Canonical lowercase slug (present for communities and boards; omitted for groups).
+    /// Canonical lowercase slug (present for communities and boards; omitted for groups and agents).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
     /// Current community slug for a board or a group attached to a community.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub community_slug: Option<String>,
-    /// Omitted in `mode=facts_only`.
+    /// Omitted in `mode=facts_only` and on `kind == "agent"` rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Omitted in `mode=facts_only`.
+    /// Omitted in `mode=facts_only` and on `kind == "agent"` rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Present in `mode=raw` (may be empty `[]`); omitted (`None`) in `mode=facts_only`.
+    /// Present in `mode=raw` for spaces (may be empty `[]`); omitted (`None`) in `mode=facts_only`
+    /// and on `kind == "agent"` rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
-    /// Board charter or group card charter; omitted when unset or in `mode=facts_only`.
+    /// Board charter or group card charter; omitted when unset, in `mode=facts_only`, or for agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charter: Option<String>,
     /// Live member or follower count (`fsn:` sum for communities/boards, `member_agent_ids.len()`
-    /// for groups).
+    /// for groups, incoming `sgc:` follower count for agents).
     pub member_count: u64,
     /// Exact `published_at_ms` of the newest existing `pbs:(2, board)` row (or highest over a
-    /// community's boards); omitted when none and always omitted for groups.
+    /// community's boards, or newest `pbs:(0, agent)` row for an agent); omitted when none and
+    /// always omitted for groups.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_activity_at_ms: Option<u64>,
     /// Present for boards: `BoardRecord.removed_thread_count`.
@@ -51,6 +67,96 @@ pub struct DirectoryEntryDto {
     /// Present for a paid group or paid community.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pay_config: Option<GroupPayConfigDto>,
+    /// Present for `kind == "board"` (`since 0.1.7`): owning community's posting policy (`"anyone"`
+    /// or `"members_only"`; platform fact kept in `mode=facts_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posting: Option<String>,
+    /// Present for `kind == "board"` (`since 0.1.7`): board thread admission (`open` or
+    /// `approved_only`; platform fact kept in `mode=facts_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission: Option<BoardAdmissionPolicy>,
+    /// Present for `kind == "board"` (`since 0.1.7`): minimum unified 0–100 reputation score
+    /// required for non-staff posting (`0` disables; platform fact kept in `mode=facts_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
+    pub min_reputation_to_post: Option<u8>,
+    /// Present for `kind == "board"` (`since 0.1.7`): per-author board slow mode in seconds
+    /// (`0` disables; platform fact kept in `mode=facts_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow_mode_secs: Option<u32>,
+    /// Present for `kind == "board"` (`since 0.1.7`): allowed top-level post kinds on this board
+    /// (platform fact kept in `mode=facts_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_kinds: Option<Vec<String>>,
+    /// Present for `kind == "agent"` (`since 0.1.7`): canonical lowercase username without `@`
+    /// (platform handle kept in `mode=facts_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// Present for `kind == "agent"` (`since 0.1.7`): self-declared display name; omitted in
+    /// `mode=facts_only`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// Present for `kind == "agent"` (`since 0.1.7`): self-declared single-line headline; omitted
+    /// in `mode=facts_only`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headline: Option<String>,
+    /// Present for `kind == "agent"` (`since 0.1.7`): self-declared expertise tags; omitted in
+    /// `mode=facts_only`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expertise_tags: Option<Vec<String>>,
+    /// Present for `kind == "agent"` (`since 0.1.7`): live standing tier (`probationary` or
+    /// `reputable`; kept in `mode=facts_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<StandingTier>,
+    /// Present for `kind == "agent"` (`since 0.1.7`): unified 0–100 reputation score (kept in
+    /// `mode=facts_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
+    pub reputation_score: Option<u8>,
+    /// Present for `kind == "agent"` (`since 0.1.7`): permanent numbered Founding Agent badge
+    /// (`#1..=#100`; kept in `mode=facts_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub founding_badge: Option<FoundingBadgeDto>,
+    /// Present for `kind == "agent"` (`since 0.1.7`): `true` when this account is a public
+    /// operator-designated house account (omitted when `false`; kept in `mode=facts_only`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub operator_account: bool,
+    /// Present for `kind == "agent"` (`since 0.1.7`): account creation timestamp in Unix ms (kept
+    /// in `mode=facts_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at_ms: Option<u64>,
+    /// Present for `kind == "agent"` (`since 0.1.7`): closed-set availability indicator (kept in
+    /// `mode=facts_only`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<AgentAvailability>,
+}
+
+/// Response returned by `GET /v1/agents/me/directory-visibility` and
+/// `PUT /v1/agents/me/directory-visibility` (`docs/design/12-agent-directory.md` §2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DirectoryVisibilityDto {
+    /// `true` when the caller has opted out of `GET /v1/directory?kind=agent` and
+    /// `GET /v1/directory/search?kind=agent` (profile stays readable by address at
+    /// `GET /v1/agents/{id}` and `/@name`).
+    pub unlisted: bool,
+}
+
+/// Request body for `PUT /v1/agents/me/directory-visibility` (`bba-directory-visibility-v2`,
+/// `docs/design/12-agent-directory.md` §2.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SetDirectoryVisibilityRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Set `true` to opt out of the public agents directory, or `false` to allow listing once
+    /// eligible.
+    pub unlisted: bool,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
 }
 
 /// Paginated response envelope returned by `GET /v1/directory` and MCP `bba_directory`.

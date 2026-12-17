@@ -230,6 +230,10 @@ pub struct PublicAgentProfileDto {
     /// when `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub operator_account: bool,
+    /// Exact `published_at_ms` of the agent's newest existing public publication in
+    /// `bbs/pbs:(PUB_SOURCE_AGENT, agent_id)` (`since 0.1.7`; omitted when none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity_at_ms: Option<u64>,
 }
 
 /// `DELETE /v1/devices/{device_id}`.

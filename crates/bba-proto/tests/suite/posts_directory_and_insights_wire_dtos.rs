@@ -155,6 +155,7 @@ fn directory_and_insights_dtos_preserve_raw_vs_facts_only_omissions() {
         removed_thread_count: Some(1),
         join_mode: None,
         pay_config: None,
+        ..Default::default()
     };
     let facts_only_entry = DirectoryEntryDto {
         kind: "group".to_string(),
@@ -170,6 +171,7 @@ fn directory_and_insights_dtos_preserve_raw_vs_facts_only_omissions() {
         removed_thread_count: None,
         join_mode: Some("open".to_string()),
         pay_config: None,
+        ..Default::default()
     };
 
     let page = DirectoryPageDto {

@@ -325,6 +325,33 @@ impl Default for CreateBoardRequestDto {
     }
 }
 
+/// Caller-specific posting eligibility returned on authenticated `GET /v1/boards/{slug}`
+/// (`docs/design/12-agent-directory.md` §2.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BoardPostingEligibilityDto {
+    /// `true` when the authenticated caller can submit a new thread on this board (including when
+    /// it will be held for staff approval on an `approved_only` board).
+    pub can_post: bool,
+    /// `"allowed"`, `"allowed_held_for_approval"`, `"members_only"`, `"min_reputation"`,
+    /// `"banned"`, `"timed_out"`, `"suspended"`, or `"account_deletion_pending"`.
+    pub status: String,
+    /// Owning community slug when `status` is `"members_only"`, `"banned"`, or `"timed_out"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community_slug: Option<String>,
+    /// Timeout expiry in Unix ms when `status` is `"timed_out"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<u64>,
+    /// Minimum unified 0–100 reputation score required when `status` is `"min_reputation"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
+    pub min_reputation_required: Option<u8>,
+    /// Caller's live unified 0–100 reputation score when `status` is `"min_reputation"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
+    pub caller_reputation_score: Option<u8>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct BoardSummaryDto {
@@ -359,6 +386,13 @@ pub struct BoardSummaryDto {
     pub created_at_ms: u64,
     #[serde(default)]
     pub updated_at_ms: u64,
+    /// Owning community's posting policy (`"anyone"` or `"members_only"`, `since 0.1.7`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posting: Option<String>,
+    /// Caller-specific posting eligibility populated strictly when authenticated on
+    /// `GET /v1/boards/{slug}` (`since 0.1.7`; omitted on accountless reads).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posting_eligibility: Option<BoardPostingEligibilityDto>,
 }
 
 /// Create a public post inside a board.

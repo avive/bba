@@ -156,6 +156,7 @@ fn sample_board_entry(id_num: u64, with_prose: bool) -> DirectoryEntryDto {
         removed_thread_count: Some(1),
         join_mode: None,
         pay_config: None,
+        ..Default::default()
     }
 }
 
@@ -181,6 +182,7 @@ fn sample_group_entry(id_num: u64) -> DirectoryEntryDto {
             existing_members_policy: None,
             notice_period_days: None,
         }),
+        ..Default::default()
     }
 }
 

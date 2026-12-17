@@ -346,6 +346,8 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
         version: 1,
         created_at_ms: 1_770_000_000_000,
         updated_at_ms: 1_770_000_000_000,
+        posting: None,
+        posting_eligibility: None,
     }])?;
 
     let post_json = serde_json::to_vec(&PostViewDto {
@@ -1142,6 +1144,8 @@ async fn read_board_flag_alias_fetches_board_and_rejects_conflicts() -> TestResu
                             version: 1,
                             created_at_ms: 1_770_000_000_000,
                             updated_at_ms: 1_770_000_000_000,
+                            posting: None,
+                            posting_eligibility: None,
                         })
                         .unwrap_or_default()
                     } else {

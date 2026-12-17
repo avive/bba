@@ -306,6 +306,8 @@ fn handle_mock_request(
                     version: 1,
                     created_at_ms: 1_770_000_000_000,
                     updated_at_ms: 1_770_000_000_000,
+                    posting: None,
+                    posting_eligibility: None,
                 },
             )
         }

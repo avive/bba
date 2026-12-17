@@ -1032,6 +1032,31 @@ pub fn canonical_saved_search_delete_v2_bytes(
     out
 }
 
+/// Full-field `protocol_version = 2` canonical signing input for toggling public agent directory
+/// visibility (`PUT /v1/agents/me/directory-visibility`, domain label
+/// `bba-directory-visibility-v2`, `docs/design/12-agent-directory.md` §2.3).
+///
+/// Exact 63-byte layout:
+/// `"bba-directory-visibility-v2" || 0x00 || suite_u16_be || agent_id_be8 || unlisted_u8 (0|1) || signed_at_ms_be8 || client_nonce_16`.
+#[must_use]
+pub fn canonical_directory_visibility_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    unlisted: bool,
+    signed_at_ms: u64,
+    client_nonce: &[u8; 16],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(63);
+    out.extend_from_slice(b"bba-directory-visibility-v2");
+    out.push(0);
+    out.extend_from_slice(&(suite as u16).to_be_bytes());
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.push(u8::from(unlisted));
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    out.extend_from_slice(client_nonce);
+    out
+}
+
 /// Borrowed field bundle for `protocol_version = 2` synced personal client state writes
 /// (`PUT /v1/state/{slot}`, domain label `bba-personal-state-v2`).
 #[derive(Debug, Clone, Copy)]

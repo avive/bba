@@ -128,6 +128,8 @@ async fn read_post_bounty_criteria_fenced_unless_unsafe_raw() -> TestResult {
         version: 1,
         created_at_ms: 1_770_000_000_000,
         updated_at_ms: 1_770_000_000_000,
+        posting: None,
+        posting_eligibility: None,
     })?;
     let page_json = serde_json::to_vec(&PostPageDto {
         items: vec![PostPageItemDto {

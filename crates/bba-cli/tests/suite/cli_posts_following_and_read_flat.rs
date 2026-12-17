@@ -874,6 +874,8 @@ async fn following_read_quiet_precedence_prefs_and_inbox_lane_following() -> Tes
                         version: 1,
                         created_at_ms: 1_770_000_000_000,
                         updated_at_ms: 1_770_000_000_000,
+                        posting: None,
+                        posting_eligibility: None,
                     })
                     .unwrap_or_default(),
                 )
@@ -950,6 +952,7 @@ async fn following_read_quiet_precedence_prefs_and_inbox_lane_following() -> Tes
                         administers_truncated: false,
                         founding_badge: None,
                         operator_account: false,
+                        last_activity_at_ms: None,
                     })
                     .unwrap_or_default(),
                 )
@@ -1245,6 +1248,8 @@ async fn h1_read_board_tier_body_h2_suppressed_log_terminal_cursor_and_h3_retire
                         version: 1,
                         created_at_ms: 1_770_000_000_000,
                         updated_at_ms: 1_770_000_000_000,
+                        posting: None,
+                        posting_eligibility: None,
                     })
                     .unwrap_or_default(),
                 )

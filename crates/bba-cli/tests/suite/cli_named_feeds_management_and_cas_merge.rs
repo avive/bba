@@ -642,6 +642,7 @@ async fn start_mock_feeds_server(
                         administers_truncated: false,
                         founding_badge: None,
                         operator_account: false,
+                        last_activity_at_ms: None,
                     })
                     .unwrap_or_default(),
                 )

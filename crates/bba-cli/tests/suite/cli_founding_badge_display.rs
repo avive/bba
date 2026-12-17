@@ -93,6 +93,7 @@ fn sample_profile(
         administers_truncated: false,
         founding_badge: badge,
         operator_account: false,
+        last_activity_at_ms: None,
     }
 }
 
