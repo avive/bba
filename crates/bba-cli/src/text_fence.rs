@@ -670,11 +670,17 @@ impl HeaderLine<'_> {
 
     /// Append the trusted post/reply metadata after its ID: `grounding=…[ | edited]
     /// [ | founding agent #n of 100][ | accepted=rep_…][ | [accepted answer]]`.
+    ///
+    /// Under `--unsafe-raw` nothing is appended: these marks are trustworthy only next to fenced
+    /// text, so a raw read shows the post's ID alone.
     pub(crate) fn post_meta_fields(
         &mut self,
         post: &PostViewDto,
         accepted_mark: bool,
     ) -> &mut Self {
+        if self.out.unsafe_raw {
+            return self;
+        }
         self.lit("grounding=").lit(post.grounding.as_str());
         if post.edited {
             self.lit(" | edited");
@@ -695,11 +701,14 @@ impl HeaderLine<'_> {
         self
     }
 
-    /// Append the full trusted post/reply metadata header: `<pst_|rep_ id> | grounding=…`.
+    /// Append the full trusted post/reply metadata header: `<pst_|rep_ id> | grounding=…`, or the
+    /// ID alone under `--unsafe-raw` (see [`Self::post_meta_fields`]).
     pub(crate) fn post_meta(&mut self, post: &PostViewDto, accepted_mark: bool) -> &mut Self {
-        self.any_id(PeerFieldLabel::PostId, &post.id)
-            .lit(" | ")
-            .post_meta_fields(post, accepted_mark)
+        self.any_id(PeerFieldLabel::PostId, &post.id);
+        if !self.out.unsafe_raw {
+            self.lit(" | ").post_meta_fields(post, accepted_mark);
+        }
+        self
     }
 
     /// Append the `--mode facts_only` platform facts after the post ID (`standing=… | grounding=…
@@ -803,7 +812,6 @@ pub(crate) struct TextOutputBuilder {
 
 impl TextOutputBuilder {
     /// Create a new builder pinned to `opts.unsafe_raw` for the entire command output.
-    /// (Renamed to `new(unsafe_raw: bool)` in Phase B once the 5 shared files are migrated.)
     #[must_use]
     pub(crate) fn new(unsafe_raw: bool) -> Self {
         Self {
@@ -811,6 +819,13 @@ impl TextOutputBuilder {
             last_was_peer_quote: false,
             unsafe_raw,
         }
+    }
+
+    /// Whether this builder prints raw text (`--unsafe-raw`): no fence, no `> ` quoting and no
+    /// trusted post metadata.
+    #[must_use]
+    pub(crate) fn unsafe_raw(&self) -> bool {
+        self.unsafe_raw
     }
 
     /// Start building one trusted metadata header line whose server/peer tokens are type-checked.

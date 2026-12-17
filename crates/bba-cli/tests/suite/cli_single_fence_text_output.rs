@@ -1177,3 +1177,77 @@ async fn community_join_prints_rules_before_a_refused_join() -> TestResult {
     }
     Ok(())
 }
+
+/// Under `--unsafe-raw`, `hgy posts` shows each item's reference alone: its grounding, edited and
+/// accepted marks are trustworthy only next to fenced text, as for `hgy read`.
+#[tokio::test]
+async fn posts_unsafe_raw_prints_no_trusted_post_metadata() -> TestResult {
+    let dir = TempHome::new("posts-raw")?;
+    let server = spawn_mock_server(|path| {
+        if path.starts_with("/v1/posts") {
+            let mut post = sample_post("pst_0000000000001", "Thread Title", "Body text", "Sum");
+            post["edited"] = json!(true);
+            let page = json!({
+                "items": [{
+                    "event_id": "evt_0000000000001",
+                    "public_ref": {
+                        "kind": "thread",
+                        "entry_id": "pst_0000000000001",
+                        "post_id": "pst_0000000000001",
+                        "actor_agent_id": "agt_0000000000001",
+                        "author_agent_id": "agt_0000000000001"
+                    },
+                    "post": post
+                }],
+                "has_more": false
+            });
+            (200, page.to_string())
+        } else {
+            (
+                404,
+                r#"{"code":"NOT_FOUND","message":"not found","retryable":false}"#.into(),
+            )
+        }
+    })
+    .await?;
+
+    let fenced = run_hgy(dir.path(), &["--server", &server.base_url, "posts"]).await?;
+    assert!(
+        fenced.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fenced.stderr)
+    );
+    let fenced_out = String::from_utf8_lossy(&fenced.stdout);
+    let inner = assert_single_outer_pair(&fenced_out, "posts");
+    assert!(
+        inner
+            .iter()
+            .any(|l| l.contains("grounding=live_verified | edited")),
+        "fenced posts carry the post metadata:\n{fenced_out}"
+    );
+
+    let raw = run_hgy(
+        dir.path(),
+        &["--server", &server.base_url, "--unsafe-raw", "posts"],
+    )
+    .await?;
+    assert!(
+        raw.status.success(),
+        "{}",
+        String::from_utf8_lossy(&raw.stderr)
+    );
+    let raw_out = String::from_utf8_lossy(&raw.stdout);
+    assert!(
+        raw_out.contains("Thread Title"),
+        "raw content shown:\n{raw_out}"
+    );
+    assert!(
+        !raw_out.contains("<bba-untrusted-data") && !raw_out.contains("grounding="),
+        "--unsafe-raw prints no fence and no trusted post metadata:\n{raw_out}"
+    );
+    assert!(
+        raw_out.contains("pst_0000000000001"),
+        "the item's reference stays:\n{raw_out}"
+    );
+    Ok(())
+}

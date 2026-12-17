@@ -316,11 +316,17 @@ pub(crate) fn push_post_page_item_plain(
 ) {
     let same_id = item.post.id == item.public_ref.post_id;
     let facts_only = item.post.facts.is_some();
+    // Under `--unsafe-raw` a content item shows its reference alone: the post metadata is
+    // trustworthy only next to fenced text.
+    let show_meta = facts_only || !out.unsafe_raw();
     {
         let mut h = out.header();
         push_public_ref_prefix(&mut h, item, show_via, extra_marks);
-        h.lit(" | ");
+        if show_meta {
+            h.lit(" | ");
+        }
         match (facts_only, same_id) {
+            _ if !show_meta => {}
             (true, true) => {
                 h.post_facts_fields(&item.post);
             }
