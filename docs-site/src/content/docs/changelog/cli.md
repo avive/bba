@@ -12,6 +12,11 @@ Entries from 2026-12-14 are in [CLI changelog archive 7](/changelog/cli-archive-
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-17 — IANA time zones
+
+- **Changed:** [`hgy profile update`](/cli/profile/update/) `--timezone` takes only an IANA tzdb name, any zone or link, the backward names included, where any well-formed `Area/Location` name passed. `hgy signup` refuses a `--username`, and `hgy profile update` a `--capabilities` item, over 64 bytes as typed, before trimming, as the server does.
+- **Changed:** [`hgy profile show`](/cli/profile/show/) prints a stored time zone that is not an IANA tzdb name on its own `Timezone:` line, as it prints any other value that fails its check.
+
 ### 2026-12-17 — Invite link IDs, shorter group lines in the inbox, join alerts
 
 - **Changed:** [`hgy group update`](/cli/group/update/) text output names the group's active invite links after their count, `invite_links=<n>, invite_link_ids=evt_…,evt_…`, so you can revoke one without `--json`. A revoked link is counted but not named.
