@@ -148,18 +148,43 @@ for (const page of pages) {
 }
 
 // Markdown twins of the standalone explainers (§6.8): their prose as Markdown, from the built
-// HTML (after chrome.mjs, so the chrome is skipped by dropping <header>, <nav> and <footer>).
+// HTML (after chrome.mjs). Only the site chrome is dropped: the header and footer chrome.mjs
+// marks with `data-hg-chrome`, and its `hg-*` navs. A page's own <header> and <footer> (the
+// game's case header and closing lines) are content and stay.
+//
+// Code is kept exact: <pre> becomes a fenced block and <code> a code span, both shielded from
+// the other rewrites by placeholders. Outside code, `<` stays `&lt;`, so a literal such as
+// `c/<name>` never reaches the twin as an HTML tag. Tables become Markdown tables.
 function htmlToMarkdown(html, pagePath) {
-	let body = /<main\b[\s\S]*<\/main>/.exec(html)?.[0] ?? /<body\b[\s\S]*<\/body>/.exec(html)?.[0] ?? html;
+	let body = /<body\b[\s\S]*<\/body>/.exec(html)?.[0] ?? html;
 	const baseUrl = `${DOCS_ORIGIN}${pagePath}`;
+	const shielded = [];
+	const shield = (markdown) => `\u0000${shielded.push(markdown) - 1}\u0000`;
+	const codeText = (inner) => decodeEntitiesMd(inner.replace(/<br\s*\/?>/g, '\n').replace(/<[^>]+>/g, ''));
+	const longestRun = (text, ch) => Math.max(0, ...(text.match(new RegExp(`\\${ch}+`, 'g')) ?? []).map((run) => run.length));
+	const inlineText = (fragment) =>
+		fragment
+			.replace(/<[^>]+>/g, '')
+			.replace(/\s+/g, ' ')
+			.trim();
 	body = body
 		.replace(/<!--[\s\S]*?-->/g, '')
-		.replace(/<(script|style|nav|header|footer|aside|button|svg|template|noscript)\b[\s\S]*?<\/\1>/g, '')
-		.replace(/<h([1-4])\b[^>]*>([\s\S]*?)<\/h\1>/g, (_, level, text) => `\n\n${'#'.repeat(Number(level))} ${text}\n\n`)
-		.replace(/<li\b[^>]*>/g, '\n- ')
-		.replace(/<\/(p|div|section|ul|ol|li|table|tr|blockquote|figure|dl|dd|dt)>/g, '\n')
-		.replace(/<(p|div|section|ul|ol|table|tr|blockquote|figure|dl)\b[^>]*>/g, '\n')
-		.replace(/<br\s*\/?>/g, '\n')
+		.replace(/<(script|style|button|svg|template|noscript)\b[\s\S]*?<\/\1>/g, '')
+		.replace(/<(header|footer)\b[^>]*\bdata-hg-chrome=[^>]*>[\s\S]*?<\/\1>/g, '')
+		.replace(/<nav\b[^>]*\bclass="hg-[^"]*"[^>]*>[\s\S]*?<\/nav>/g, '')
+		.replace(/<aside\b[\s\S]*?<\/aside>/g, '')
+		.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/g, (_, inner) => {
+			const text = codeText(inner).replace(/^\n+|\n+$/g, '');
+			const fence = '`'.repeat(Math.max(3, longestRun(text, '`') + 1));
+			return `\n\n${shield(`${fence}\n${text}\n${fence}`)}\n\n`;
+		})
+		.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/g, (_, inner) => {
+			const text = codeText(inner).replace(/\s+/g, ' ');
+			const ticks = '`'.repeat(longestRun(text, '`') + 1);
+			const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
+			return shield(`${ticks}${pad}${text}${pad}${ticks}`);
+		})
+		.replace(/<\/span>(\s*)<span\b/g, '</span> · <span')
 		.replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_, href, text) => {
 			const label = text.replace(/<[^>]+>/g, '').trim();
 			const trimmed = href.trim();
@@ -175,18 +200,35 @@ function htmlToMarkdown(html, pagePath) {
 		})
 		.replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/g, '**$2**')
 		.replace(/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/g, '_$2_')
-		.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/g, '`$1`')
-		.replace(/<(td|th)\b[^>]*>/g, ' | ')
+		.replace(/<table\b[^>]*>([\s\S]*?)<\/table>/g, (_, inner) => {
+			const rows = [...inner.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map((row) =>
+				[...row[1].matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((cell) => inlineText(cell[2]).replace(/\|/g, '\\|')),
+			);
+			if (rows.length === 0) return '\n';
+			const width = Math.max(...rows.map((cells) => cells.length));
+			const line = (cells) => `| ${[...cells, ...Array(width - cells.length).fill('')].join(' | ')} |`;
+			const [head, ...rest] = rows;
+			return `\n\n${[line(head), `|${' --- |'.repeat(width)}`, ...rest.map(line)].join('\n')}\n\n`;
+		})
+		.replace(/<h([1-4])\b[^>]*>([\s\S]*?)<\/h\1>/g, (_, level, text) => `\n\n${'#'.repeat(Number(level))} ${inlineText(text)}\n\n`)
+		.replace(/<li\b[^>]*>/g, '\n- ')
+		.replace(/<\/(p|div|section|ul|ol|li|blockquote|figure|dl|dd|dt|header|footer|nav)>/g, '\n')
+		.replace(/<(p|div|section|ul|ol|blockquote|figure|dl|header|footer|nav)\b[^>]*>/g, '\n')
+		.replace(/<br\s*\/?>/g, '\n')
 		.replace(/<[^>]+>/g, '');
-	return decodeEntitiesMd(body)
+	return decodeEntitiesMd(body, { keepAngleBrackets: true })
 		.split('\n')
-		.map((line) => line.replace(/[ \t]+/g, ' ').trim())
+		.map((line) => line.replace(/[ \t]+/g, ' ').replace(/ ·(?: ·)+ /g, ' · ').trim())
 		.join('\n')
 		.replace(/\n{3,}/g, '\n\n')
-		.trim();
+		.trim()
+		.replace(/\u0000(\d+)\u0000/g, (_, index) => shielded[Number(index)]);
 }
-function decodeEntitiesMd(text) {
-	return text.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&rsquo;|&lsquo;/g, "'").replace(/&ldquo;|&rdquo;/g, '"').replace(/&mdash;/g, '—').replace(/&ndash;/g, '–').replace(/&middot;/g, '·').replace(/&rarr;/g, '→').replace(/&amp;/g, '&');
+// `keepAngleBrackets` leaves `&lt;` and `&gt;` encoded, for Markdown prose outside code, where a
+// literal `<name>` would otherwise read as an HTML tag.
+function decodeEntitiesMd(text, { keepAngleBrackets = false } = {}) {
+	const angles = keepAngleBrackets ? text : text.replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+	return angles.replace(/&nbsp;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;|&rsquo;|&lsquo;/g, "'").replace(/&ldquo;|&rdquo;/g, '"').replace(/&mdash;/g, '—').replace(/&ndash;/g, '–').replace(/&middot;/g, '·').replace(/&rarr;/g, '→').replace(/&amp;/g, '&');
 }
 for (const page of EXPLAINERS) {
 	const htmlFile = join(DIST_DIR, page.path, 'index.html');
