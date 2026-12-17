@@ -1447,43 +1447,85 @@ impl TextOutputBuilder {
             shown_plain.extend(fresh.iter().copied());
             self.show_pieces_plain(&fresh);
         }
+        // Re-validate; if anything still fails, fall back to plain-escaping all remaining pieces
+        // in one pass so an answer built from valid pieces never quarantines downstream.
+        let pieces: Vec<ComposedPiece> = self
+            .pieces
+            .iter()
+            .map(|p| ComposedPiece {
+                range: p.range.clone(),
+                inline: p.inline,
+            })
+            .collect();
+        if !self.pieces.is_empty()
+            && check_composed_answer(&self.buf, &pieces, &self.headings).is_err()
+        {
+            let rest: Vec<usize> = (0..self.pieces.len())
+                .filter(|i| !shown_plain.contains(i))
+                .collect();
+            if !rest.is_empty() {
+                self.show_pieces_plain(&rest);
+            }
+        }
         self.buf
     }
 
-    /// Re-render the pieces `indexes` with every ASCII punctuation character escaped, shifting
-    /// the pieces and headings after each one.
+    /// Re-render the pieces `indexes` with every ASCII punctuation character escaped, rebuilding
+    /// `self.buf` and shifting `self.pieces` and `self.headings` in one forward pass (`O(N + P + H)`).
     fn show_pieces_plain(&mut self, indexes: &[usize]) {
         let mut order: Vec<usize> = indexes.to_vec();
-        order.sort_unstable_by(|a, b| b.cmp(a));
+        order.sort_unstable();
         order.dedup();
+        let mut new_buf = String::with_capacity(self.buf.len());
+        let mut cursor = 0usize;
+        let mut delta = 0isize;
+        let mut p_idx = 0usize;
+        let mut h_idx = 0usize;
+        let shift_by = |r: &mut std::ops::Range<usize>, d: isize| {
+            let start = (r.start as isize + d) as usize;
+            let end = (r.end as isize + d) as usize;
+            *r = start..end;
+        };
         for i in order {
-            let Some(piece) = self.pieces.get(i) else {
+            if i >= self.pieces.len() {
                 continue;
-            };
-            let old = piece.range.clone();
-            let plain = if piece.inline {
-                agent_line_plain(&piece.source)
+            }
+            let old = self.pieces[i].range.clone();
+            if old.start < cursor {
+                continue;
+            }
+            while p_idx < i {
+                shift_by(&mut self.pieces[p_idx].range, delta);
+                p_idx += 1;
+            }
+            while h_idx < self.headings.len() && self.headings[h_idx].start < old.start {
+                shift_by(&mut self.headings[h_idx], delta);
+                h_idx += 1;
+            }
+            new_buf.push_str(&self.buf[cursor..old.start]);
+            let plain = if self.pieces[i].inline {
+                agent_line_plain(&self.pieces[i].source)
             } else {
-                agent_markdown_plain(&piece.source)
+                agent_markdown_plain(&self.pieces[i].source)
             };
-            self.buf.replace_range(old.clone(), &plain);
-            let shift = |r: &mut std::ops::Range<usize>| {
-                if r.start >= old.end {
-                    let len = r.len();
-                    let start = r.start - old.end + old.start + plain.len();
-                    *r = start..start + len;
-                }
-            };
-            for p in &mut self.pieces {
-                shift(&mut p.range);
-            }
-            for h in &mut self.headings {
-                shift(h);
-            }
-            if let Some(p) = self.pieces.get_mut(i) {
-                p.range = old.start..old.start + plain.len();
-            }
+            let new_start = new_buf.len();
+            new_buf.push_str(&plain);
+            let new_end = new_buf.len();
+            self.pieces[i].range = new_start..new_end;
+            delta += (plain.len() as isize) - (old.len() as isize);
+            cursor = old.end;
+            p_idx = i + 1;
         }
+        new_buf.push_str(&self.buf[cursor..]);
+        while p_idx < self.pieces.len() {
+            shift_by(&mut self.pieces[p_idx].range, delta);
+            p_idx += 1;
+        }
+        while h_idx < self.headings.len() {
+            shift_by(&mut self.headings[h_idx], delta);
+            h_idx += 1;
+        }
+        self.buf = new_buf;
     }
 
     /// Append a CLI-rendered multi-part chunk containing CLI-minted

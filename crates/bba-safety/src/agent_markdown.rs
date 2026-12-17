@@ -213,34 +213,60 @@ fn escape_to_fixed_point(src: &str, prefix: &str, piece: bool) -> Option<String>
     let mut text = src.to_string();
     for _ in 0..MAX_ESCAPE_PASSES {
         let doc = format!("{prefix}{text}");
-        let mut inserts: Vec<(usize, &'static str)> = Vec::new();
-        for at in escape_positions(&doc) {
-            inserts.push((at.checked_sub(prefix.len())?, "\\"));
+        let mut doc_marks = vec![false; doc.len()];
+        for options in reader_options() {
+            escape_positions_under(&doc, options, &mut doc_marks);
         }
-        if piece {
-            for at in leading_definition_marker_positions(&text) {
-                inserts.push((at, "\\"));
+        if doc_marks[..prefix.len()].iter().any(|&m| m) {
+            return None;
+        }
+        let mut insert_bs = vec![false; text.len() + 1];
+        for (i, &m) in doc_marks[prefix.len()..].iter().enumerate() {
+            if m {
+                insert_bs[i] = true;
             }
-            inserts.extend(metadata_opener_fixes(&text));
         }
-        if inserts.is_empty() {
+        let mut insert_nl = vec![false; text.len() + 1];
+        if piece {
+            leading_definition_marker_positions(&text, &mut insert_bs);
+            metadata_opener_fixes(&text, &mut insert_nl, &mut insert_bs);
+        }
+        if !insert_bs.iter().any(|&m| m) && !insert_nl.iter().any(|&m| m) {
             return Some(text);
         }
-        // A blank line goes before a backslash written at the same place.
-        inserts.sort_unstable_by_key(|&(at, s)| (at, s != "\n"));
-        inserts.dedup();
-        text = insert_at(&text, &inserts);
+        text = apply_marks(&text, &insert_nl, &insert_bs);
     }
     None
+}
+
+/// Emit `text` with `\n` (from `insert_nl`) and `\` (from `insert_bs`) inserted in source order
+/// (`\n` before `\` at the same byte offset).
+fn apply_marks(text: &str, insert_nl: &[bool], insert_bs: &[bool]) -> String {
+    let extra = insert_nl.iter().filter(|&&m| m).count() + insert_bs.iter().filter(|&&m| m).count();
+    let mut out = String::with_capacity(text.len() + extra);
+    let mut last = 0usize;
+    for i in 0..=text.len() {
+        if insert_nl[i] || insert_bs[i] {
+            out.push_str(&text[last..i]);
+            if insert_nl[i] {
+                out.push('\n');
+            }
+            if insert_bs[i] {
+                out.push('\\');
+            }
+            last = i;
+        }
+    }
+    out.push_str(&text[last..]);
+    out
 }
 
 /// The `:` of each definition marker that makes the paragraph *before* the piece its term (the
 /// piece's first block, under a reader with definition lists). Found by parsing the piece after
 /// [`CONTEXT_PREFIX`]. `\:` prints exactly as `:`.
-fn leading_definition_marker_positions(text: &str) -> Vec<usize> {
+fn leading_definition_marker_positions(text: &str, insert_bs: &mut [bool]) {
     let doc = format!("{CONTEXT_PREFIX}{text}");
     let bytes = doc.as_bytes();
-    let mut at = Vec::new();
     for options in [Options::ENABLE_DEFINITION_LIST, Options::all()] {
         let mut depth = 0usize;
         let mut prefix_list = false;
@@ -258,8 +284,11 @@ fn leading_definition_marker_positions(text: &str) -> Vec<usize> {
                     while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
                         i += 1;
                     }
-                    if bytes.get(i) == Some(&b':') && i >= CONTEXT_PREFIX.len() {
-                        at.push(i - CONTEXT_PREFIX.len());
+                    if bytes.get(i) == Some(&b':')
+                        && i >= CONTEXT_PREFIX.len()
+                        && let Some(slot) = insert_bs.get_mut(i - CONTEXT_PREFIX.len())
+                    {
+                        *slot = true;
                     }
                 }
                 _ => {}
@@ -276,36 +305,39 @@ fn leading_definition_marker_positions(text: &str) -> Vec<usize> {
             }
         }
     }
-    at.sort_unstable();
-    at.dedup();
-    at
 }
 
-/// Fix every `---` or `+++` metadata opener (Rule 5), plus its closing delimiter when that
-/// closer is not inside a CommonMark code block (e.g. `---\nk: v\n\n~~~\n---\nnext\n~~~`), so a
-/// run of top-level blocks is neutralized in one pass without modifying literal fenced code.
-fn metadata_opener_fixes(text: &str) -> Vec<(usize, &'static str)> {
+/// Fix every `---` or `+++` metadata opener (Rule 5), plus its closing delimiter, when that
+/// delimiter is not inside a CommonMark code block (e.g. `---\nk: v\n\n~~~\n---\nnext\n~~~`),
+/// using a monotonic code-range cursor per reader and byte-indexed marks (strict O(N)).
+fn metadata_opener_fixes(text: &str, insert_nl: &mut [bool], insert_bs: &mut [bool]) {
     let code_ranges: Vec<Range<usize>> = Parser::new_ext(text, Options::empty())
         .into_offset_iter()
         .filter_map(|(ev, r)| matches!(ev, Event::Start(Tag::CodeBlock(_))).then_some(r))
         .collect();
-    let in_code_block = |pos: usize| {
-        let idx = code_ranges.partition_point(|r| r.end <= pos);
-        code_ranges.get(idx).is_some_and(|r| r.contains(&pos))
-    };
 
     let doc = format!("{text}{METADATA_CLOSERS}");
-    let mut fixes = Vec::new();
     for options in [
         Options::ENABLE_YAML_STYLE_METADATA_BLOCKS,
         Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS,
         Options::all(),
     ] {
+        let mut code_cursor = 0usize;
+        let mut in_code_block = |pos: usize| -> bool {
+            while code_cursor < code_ranges.len() && code_ranges[code_cursor].end <= pos {
+                code_cursor += 1;
+            }
+            code_ranges
+                .get(code_cursor)
+                .is_some_and(|r| r.contains(&pos))
+        };
         for (event, range) in Parser::new_ext(&doc, options).into_offset_iter() {
             if !matches!(event, Event::Start(Tag::MetadataBlock(_))) || range.start >= text.len() {
                 continue;
             }
-            fix_metadata_delimiter_line(text, range.start, &mut fixes);
+            if !in_code_block(range.start) {
+                fix_metadata_delimiter_line(text, range.start, insert_nl, insert_bs);
+            }
             // The closing line: the block's last line, batch-fixed only when it can still open
             // a top-level block after the opener is neutralized (not inside fenced code).
             let block_end = range.end.min(text.len());
@@ -313,14 +345,11 @@ fn metadata_opener_fixes(text: &str) -> Vec<(usize, &'static str)> {
             if let Some(nl) = last.rfind('\n') {
                 let closer_start = range.start + nl + 1;
                 if !in_code_block(closer_start) {
-                    fix_metadata_delimiter_line(text, closer_start, &mut fixes);
+                    fix_metadata_delimiter_line(text, closer_start, insert_nl, insert_bs);
                 }
             }
         }
     }
-    fixes.sort_unstable();
-    fixes.dedup();
-    fixes
 }
 
 /// The rule 5 fix for the line starting at `line_start`, when it is a `---` or `+++` delimiter
@@ -328,7 +357,8 @@ fn metadata_opener_fixes(text: &str) -> Vec<(usize, &'static str)> {
 fn fix_metadata_delimiter_line(
     text: &str,
     line_start: usize,
-    fixes: &mut Vec<(usize, &'static str)>,
+    insert_nl: &mut [bool],
+    insert_bs: &mut [bool],
 ) {
     let rest = &text[line_start..];
     let Some(nl) = rest.find('\n') else {
@@ -343,25 +373,18 @@ fn fix_metadata_delimiter_line(
         return;
     }
     match line {
-        "+++" => fixes.push((line_start, "\\")),
-        "---" => fixes.push((line_start + nl + 1, "\n")),
+        "+++" => {
+            if let Some(slot) = insert_bs.get_mut(line_start) {
+                *slot = true;
+            }
+        }
+        "---" => {
+            if let Some(slot) = insert_nl.get_mut(line_start + nl + 1) {
+                *slot = true;
+            }
+        }
         _ => {}
     }
-}
-
-/// The byte positions in `doc` where a backslash makes HTML, an image, a link reference or
-/// footnote reference, or a character reference print as text. Emitted in source order via a
-/// byte-indexed bitmap (O(N) memory, zero sorting).
-fn escape_positions(doc: &str) -> Vec<usize> {
-    let mut marks = vec![false; doc.len()];
-    for options in reader_options() {
-        escape_positions_under(doc, options, &mut marks);
-    }
-    marks
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &m)| m.then_some(i))
-        .collect()
 }
 
 /// [`escape_positions`] for one reader's parse.
@@ -390,17 +413,26 @@ fn escape_positions_under(doc: &str, options: Options, marks: &mut [bool]) {
                 }
             }
             Event::Start(Tag::Image { link_type, .. }) => {
-                // For wikilink embeds (`![[w.png]]`), escape `!` (not `[`) so bracket balance is
-                // preserved for Stage-0's structural scanner (`\![[w.png]]` keeps two `[` and two
-                // `]`). Ordinary images (`![alt](url)`) escape `[` (`!\[alt](url)`).
+                // For wikilink embeds (`![[w.png]]`), escape `!`, both `[`s, and both `]`s so it
+                // prints literally (never as a live `[[w.png]]` wikilink) and bracket balance stays
+                // 0. Ordinary images (`![alt](url)`) escape `[` (`!\[alt](url)`).
                 if matches!(link_type, LinkType::WikiLink { .. })
                     || bytes.get(range.start..range.start + 3) == Some(b"![[")
                 {
-                    if bytes.get(range.start..range.start + 2) == Some(b"![")
-                        && !is_escaped(bytes, range.start)
-                        && let Some(slot) = marks.get_mut(range.start)
-                    {
-                        *slot = true;
+                    for pos in [
+                        range.start,
+                        range.start + 1,
+                        range.start + 2,
+                        range.end.saturating_sub(2),
+                        range.end.saturating_sub(1),
+                    ] {
+                        if pos < range.end
+                            && matches!(bytes.get(pos), Some(b'!' | b'[' | b']'))
+                            && !is_escaped(bytes, pos)
+                            && let Some(slot) = marks.get_mut(pos)
+                        {
+                            *slot = true;
+                        }
                     }
                 } else if bytes.get(range.start..range.start + 2) == Some(b"![")
                     && let Some(slot) = marks.get_mut(range.start + 1)
@@ -409,9 +441,18 @@ fn escape_positions_under(doc: &str, options: Options, marks: &mut [bool]) {
                 }
             }
             Event::FootnoteReference(_) => {
+                // Escape both `[` and `]` (`\[^secret\]`) so `]` cannot pop an outer `![outer [`
+                // bracket in Stage-0's structural scanner.
                 if bytes.get(range.start) == Some(&b'[')
                     && !is_escaped(bytes, range.start)
                     && let Some(slot) = marks.get_mut(range.start)
+                {
+                    *slot = true;
+                }
+                if range.end > range.start
+                    && bytes.get(range.end - 1) == Some(&b']')
+                    && !is_escaped(bytes, range.end - 1)
+                    && let Some(slot) = marks.get_mut(range.end - 1)
                 {
                     *slot = true;
                 }
@@ -504,19 +545,6 @@ fn definition_colon_positions(bytes: &[u8], verbatim: &[Range<usize>], marks: &m
         }
         i += 1;
     }
-}
-
-/// Insert each string before its byte position (sorted, each on a char boundary).
-fn insert_at(text: &str, inserts: &[(usize, &str)]) -> String {
-    let mut out = String::with_capacity(text.len() + inserts.len());
-    let mut last = 0usize;
-    for &(at, s) in inserts {
-        out.push_str(&text[last..at]);
-        out.push_str(s);
-        last = at;
-    }
-    out.push_str(&text[last..]);
-    out
 }
 
 /// The `}` that closes a heading's trailing attribute block (`{#id .class key=value}`), which a
@@ -739,9 +767,10 @@ fn markdown_is_inert(text: &str) -> bool {
     let doc = format!("{CONTEXT_PREFIX}{text}{CONTEXT_SUFFIX}");
     let piece = CONTEXT_PREFIX.len()..CONTEXT_PREFIX.len() + text.len();
     let end_heading_at = doc.len() - "# end\n".len();
-    reader_options()
-        .into_iter()
-        .all(|options| context_free_under(&doc, &piece, end_heading_at, options))
+    crate::sanitize_pure_text_capped(&doc, usize::MAX).is_ok()
+        && reader_options()
+            .into_iter()
+            .all(|options| context_free_under(&doc, &piece, end_heading_at, options))
         && ends_clean(text)
 }
 
@@ -817,14 +846,15 @@ fn context_free_under(
 /// heading's text, and on a server list item's second line. No HTML, image, metadata block,
 /// footnote definition, link reference definition or heading attribute is left.
 fn line_is_inert(line: &str) -> bool {
-    [LINE_PREFIX, HEADING_PREFIX, LIST_ITEM_PREFIX]
-        .into_iter()
-        .all(|prefix| {
-            let doc = format!("{prefix}{line}");
-            reader_options()
-                .into_iter()
-                .all(|options| line_is_inert_under(&doc, options))
-        })
+    crate::sanitize_pure_text_capped(line, usize::MAX).is_ok()
+        && [LINE_PREFIX, HEADING_PREFIX, LIST_ITEM_PREFIX]
+            .into_iter()
+            .all(|prefix| {
+                let doc = format!("{prefix}{line}");
+                reader_options()
+                    .into_iter()
+                    .all(|options| line_is_inert_under(&doc, options))
+            })
 }
 
 /// [`line_is_inert`] for one context and one reader's parse.

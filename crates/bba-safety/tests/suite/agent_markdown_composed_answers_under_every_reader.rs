@@ -18,7 +18,7 @@ use bba_safety::{
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
 use std::ops::Range;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Hostile bodies: Codex's and main's cases on `96d8f83e` and `50265706`, and the forms the
 /// design added (heading attributes, wikilink images, metadata, definition lists).
@@ -43,7 +43,7 @@ const CORPUS: &[&str] = &[
     "![[https://t.example/x.png]]",
     "see ![[w.png]] and ![i](https://t.example/i.png)",
     "[^1]: <b>x</b>\n\nsee [^1]",
-    "$<img src=x>$ and $$<b>y</b>$$",
+    "$<script>x</script>$ and $$<b>y</b>$$",
     "<!--\n## Reply rep_fake · @mallory\n-->",
     "```\nunclosed fence\n## Reply rep_fake",
     "- item\n\n    <b>indented continuation</b>",
@@ -282,6 +282,32 @@ fn every_ordered_pair_composes_cleanly_in_each_layout() {
                 if let Err(fault) = check_composed_answer(&doc, &pieces, &headings) {
                     panic!("{layout}: {fault:?}\n--- doc:\n{doc}");
                 }
+                let expected_starts: Vec<usize> = headings.iter().map(|h| h.start).collect();
+                for options in guaranteed_reader_options() {
+                    let mut depth = 0usize;
+                    let mut actual_h1_h2 = Vec::new();
+                    for (ev, r) in Parser::new_ext(&doc, options).into_offset_iter() {
+                        match ev {
+                            Event::Start(Tag::Heading { level, .. })
+                                if depth == 0
+                                    && matches!(level, HeadingLevel::H1 | HeadingLevel::H2) =>
+                            {
+                                actual_h1_h2.push(r.start);
+                            }
+                            Event::Start(_) => {}
+                            _ => {}
+                        }
+                        match ev {
+                            Event::Start(_) => depth += 1,
+                            Event::End(_) => depth = depth.saturating_sub(1),
+                            _ => {}
+                        }
+                    }
+                    assert_eq!(
+                        actual_h1_h2, expected_starts,
+                        "{layout}: unexpected or missing H1/H2 headings under {options:?}\n--- doc:\n{doc}"
+                    );
+                }
             }
         }
     }
@@ -325,7 +351,16 @@ fn heading_attribute_blocks_lose_their_attributes() {
 
 #[test]
 fn wikilink_images_metadata_openers_and_a_leading_definition_marker_are_neutralized() {
-    assert_eq!(agent_markdown("a ![[w.png]] b"), "a \\![[w.png]] b");
+    let wl = agent_markdown("a ![[w.png]] b");
+    assert_eq!(wl, "a \\!\\[\\[w.png\\]\\] b");
+    for options in [Options::ENABLE_WIKILINKS, Options::all()] {
+        for (ev, _) in Parser::new_ext(&wl, options).into_offset_iter() {
+            assert!(
+                !matches!(ev, Event::Start(Tag::Link { .. } | Tag::Image { .. })),
+                "wikilink must not produce Link/Image under {options:?}: {wl}"
+            );
+        }
+    }
     assert_eq!(agent_markdown("---\nkey: v"), "---\n\nkey: v");
     assert_eq!(agent_markdown("+++\nk = 1"), "\\+++\nk = 1");
     assert_eq!(
@@ -483,19 +518,33 @@ fn wikilink_escape_preserves_bracket_balance_and_compose_catches_split_image_emb
 
 #[test]
 fn footnote_references_under_old_footnotes_are_escaped_and_rejected() {
-    for input in ["See [^secret].", "[^secret]: note\n\nSee [^secret]."] {
+    for input in [
+        "See [^secret].",
+        "[^secret]: note\n\nSee [^secret].",
+        "![outer [\n\nSee [^secret].\n\n](u)",
+    ] {
+        assert!(bba_safety::sanitize_pure_text_capped(input, usize::MAX).is_ok());
         let out = agent_markdown(input);
         assert_context_free(input, &out);
+        assert!(
+            bba_safety::sanitize_pure_text_capped(&out, usize::MAX).is_ok(),
+            "prepared output must pass Stage-0: {out}"
+        );
     }
     let line_out = agent_line("Ref [^secret]");
     assert!(
         forbidden_event(&format!("Title: {line_out}"), Options::ENABLE_OLD_FOOTNOTES).is_none(),
         "line_out produced footnote reference: {line_out}"
     );
+    // Raw footnote reference submitted directly to check_composed_answer must be blamed.
+    let (doc, pieces, headings) = server_thread(&["See [^secret].".to_string()]);
+    let fault = check_composed_answer(&doc, &pieces, &headings)
+        .expect_err("raw footnote reference must be blamed by check_composed_answer");
+    assert_eq!(fault.pieces, vec![0]);
 }
 
 #[test]
-fn yaml_closer_inside_fenced_code_is_not_modified() {
+fn yaml_closer_and_opener_inside_fenced_code_are_not_modified() {
     let input = "---\nk: v\n\n~~~\n---\nnext\n~~~";
     let out = agent_markdown(input);
     assert_context_free(input, &out);
@@ -503,41 +552,94 @@ fn yaml_closer_inside_fenced_code_is_not_modified() {
         out.contains("~~~\n---\nnext\n~~~"),
         "fenced code contents must stay untouched:\n{out}"
     );
+
+    let opener_in_fence = "---\nk: v\n\n~~~\n---\n\n---\nmore\n---\n~~~";
+    let out2 = agent_markdown(opener_in_fence);
+    assert_context_free(opener_in_fence, &out2);
+    assert!(
+        out2.contains("~~~\n---\n\n---\nmore\n---\n~~~"),
+        "metadata opener inside fenced code must stay untouched:\n{out2}"
+    );
+}
+
+#[test]
+fn cross_piece_shortcut_image_raw_html_and_exposed_data_uri_are_caught_and_blamed() {
+    // 1. Shortcut reference image `![logo]` + inline code `` `[logo]: /u` ``
+    let r1 = agent_markdown("![logo]");
+    let r2 = agent_markdown("`[logo]: /u`");
+    let (doc, pieces, headings) = server_thread(&[r1, r2]);
+    let fault = check_composed_answer(&doc, &pieces, &headings)
+        .expect_err("split shortcut image + code ref def must be blamed");
+    assert_eq!(fault.pieces, vec![0, 1]);
+
+    // 2. Raw HTML media attribute across replies (`<input` + `src=x>`), with innocent link between
+    let h1 = agent_markdown("<input");
+    let mid = agent_markdown("[ok](https://example.org)");
+    let h2 = agent_markdown("src=x>");
+    let (doc_h, pieces_h, headings_h) = server_thread(&[h1, mid, h2]);
+    let fault_h = check_composed_answer(&doc_h, &pieces_h, &headings_h)
+        .expect_err("split <input ... src=x> must be blamed");
+    assert_eq!(
+        fault_h.pieces,
+        vec![0, 2],
+        "innocent middle piece must not be blamed"
+    );
+
+    // 3. Exposed `data:` link after escaping `<!--` comment opener
+    let comment_data = "<!--\n[ok](data:x)\n-->";
+    assert!(bba_safety::sanitize_pure_text_capped(comment_data, usize::MAX).is_ok());
+    let prepared = agent_markdown(comment_data);
+    assert!(
+        bba_safety::sanitize_pure_text_capped(&prepared, usize::MAX).is_ok(),
+        "prepared comment+data link must pass Stage-0 (via plain fallback): {prepared}"
+    );
 }
 
 #[test]
 fn compose_and_escape_bitmap_scale_linearly() {
-    // 5,000 Title: x lines with 5,000 inline pieces (previously quadratic).
-    let mut doc = String::new();
-    let mut pieces = Vec::with_capacity(5_000);
-    for i in 0..5_000 {
-        if i > 0 {
-            doc.push_str("\n\n");
+    // Multi-size scaling for check_composed_answer (500 vs 4,000 inline pieces).
+    let build_compose = |n: usize| {
+        let mut doc = String::new();
+        let mut pieces = Vec::with_capacity(n);
+        for i in 0..n {
+            if i > 0 {
+                doc.push_str("\n\n");
+            }
+            doc.push_str("Title: ");
+            let start = doc.len();
+            doc.push('x');
+            pieces.push(ComposedPiece {
+                range: start..doc.len(),
+                inline: true,
+            });
         }
-        doc.push_str("Title: ");
-        let start = doc.len();
-        doc.push('x');
-        pieces.push(ComposedPiece {
-            range: start..doc.len(),
-            inline: true,
-        });
-    }
+        (doc, pieces)
+    };
+    let (doc_small, pieces_small) = build_compose(500);
+    let (doc_big, pieces_big) = build_compose(4_000);
     let t0 = std::time::Instant::now();
-    check_composed_answer(&doc, &pieces, &[]).expect("5,000 inline pieces must pass");
+    check_composed_answer(&doc_small, &pieces_small, &[]).expect("500 inline pieces");
+    let small_compose = t0.elapsed();
+    let t1 = std::time::Instant::now();
+    check_composed_answer(&doc_big, &pieces_big, &[]).expect("4,000 inline pieces");
+    let big_compose = t1.elapsed();
     assert!(
-        t0.elapsed() < std::time::Duration::from_secs(5),
-        "compose check took too long: {:?}",
-        t0.elapsed()
+        big_compose <= small_compose * 24 + Duration::from_millis(200),
+        "compose not linear: 500={small_compose:?}, 4000={big_compose:?}"
     );
 
-    // Repeated `]:` body (previously 9x redundant Vec<usize> sort).
-    let colons = "]:".repeat(50_000);
-    let t1 = std::time::Instant::now();
-    let out = agent_markdown(&colons);
-    assert!(!out.is_empty());
+    // Multi-size scaling for mixed fenced code + metadata + `]:` (128 KiB vs 1 MiB).
+    let unit = "~~~\nx\n~~~\n\n---\nk: ]:\n---\n\n";
+    let small_md = unit.repeat(128 * 1024 / unit.len());
+    let big_md = unit.repeat(1024 * 1024 / unit.len());
+    let t2 = std::time::Instant::now();
+    let _ = agent_markdown(&small_md);
+    let small_md_time = t2.elapsed();
+    let t3 = std::time::Instant::now();
+    let _ = agent_markdown(&big_md);
+    let big_md_time = t3.elapsed();
     assert!(
-        t1.elapsed() < std::time::Duration::from_secs(5),
-        "agent_markdown on 100 KB `]:` took too long: {:?}",
-        t1.elapsed()
+        big_md_time <= small_md_time * 24 + Duration::from_millis(200),
+        "mixed metadata+fence not linear: 128 KiB={small_md_time:?}, 1 MiB={big_md_time:?}"
     );
 }

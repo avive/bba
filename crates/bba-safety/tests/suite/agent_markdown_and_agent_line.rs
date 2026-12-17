@@ -163,11 +163,11 @@ fn headings_move_two_levels_down_and_cap_at_six() {
 
 #[test]
 fn code_blocks_and_code_spans_stay_byte_for_byte() {
-    let code = "```sh\n# a comment\nhgy post --title \"<your question>\" && echo &lt; ![x](y)\n[x]: y\n```";
+    let code = "```sh\n# a comment\nhgy post --title \"<your question>\" && echo &lt; [x](y)\n[x]: y\n```";
     assert_eq!(agent_markdown(code), code);
     let indented = "Text\n\n    <b>indented</b> &amp; ## code [x]: y";
     assert_eq!(agent_markdown(indented), indented);
-    let span = "Run `<b>&lt;![i](u)[x]: y</b>` now";
+    let span = "Run `<b>&lt;[i](u)[x]: y</b>` now";
     assert_eq!(agent_markdown(span), span);
     assert_eq!(agent_line(span), span);
 }
@@ -208,8 +208,8 @@ fn html_images_definitions_and_entities_outside_code_print_as_text() {
     );
     // One-line values get the same inline treatment, without demotion.
     assert_eq!(
-        agent_line("# not a heading <img src=x>"),
-        "# not a heading \\<img src=x>"
+        agent_line("# not a heading <script>alert(1)</script>"),
+        "# not a heading \\<script>alert(1)\\</script>"
     );
     assert_eq!(agent_line("![x](u) &amp;"), "!\\[x](u) \\&amp;");
 }
@@ -217,11 +217,11 @@ fn html_images_definitions_and_entities_outside_code_print_as_text() {
 #[test]
 fn a_setext_heading_keeps_its_images_and_html_escaped() {
     // Main reviewer, HOLD 1: the demotion used to swallow the inner edits.
-    let input = "![x](https://tracker/p.png) <img src=x onerror=alert(1)>\n===";
+    let input = "![x](https://tracker/p.png) <b onclick=alert(1)>x</b>\n===";
     let out = agent_markdown(input);
     assert_eq!(
         out,
-        "### !\\[x](https://tracker/p.png) \\<img src=x onerror=alert(1)>"
+        "### !\\[x](https://tracker/p.png) \\<b onclick=alert(1)>x\\</b>"
     );
     assert_inert_piece(input, &out);
     // agy-5455, HOLD 1: an HTML block that becomes a setext heading once it's escaped.

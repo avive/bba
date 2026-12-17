@@ -63,18 +63,21 @@ pub fn check_composed_answer(
             &mut unattributed,
         );
     }
-    if has_structural_image_embed(doc) {
-        let mut any_stage0 = false;
-        for (i, p) in pieces.iter().enumerate() {
-            if let Some(slice) = doc.get(p.range.clone())
-                && piece_may_contribute_to_stage0_failure(slice)
-            {
-                blamed.insert(i);
-                any_stage0 = true;
+    if let Err((_, spans)) = crate::validate_pure_text_with_spans(doc, usize::MAX, true) {
+        for span in spans {
+            let end = span.end.max(span.start + 1);
+            let first = pieces.partition_point(|p| p.range.end <= span.start);
+            let mut any = false;
+            for (offset, p) in pieces[first..].iter().enumerate() {
+                if p.range.start >= end {
+                    break;
+                }
+                blamed.insert(first + offset);
+                any = true;
             }
-        }
-        if !any_stage0 {
-            unattributed = true;
+            if !any {
+                unattributed = true;
+            }
         }
     }
     if blamed.is_empty() && !unattributed {
@@ -84,87 +87,6 @@ pub fn check_composed_answer(
             pieces: blamed.into_iter().collect(),
         })
     }
-}
-
-/// Mirrors Stage-0's structural bracket scanner (`lib.rs`) so an assembled answer cannot
-/// combine unbalanced `![` and `](url)` across separate pieces into an `InlineMediaEmbed`.
-fn has_structural_image_embed(doc: &str) -> bool {
-    let bytes = doc.as_bytes();
-    let mut stack: Vec<(bool, usize, bool)> = Vec::new();
-    let mut i = 0;
-    let mut escaped = false;
-    while i < bytes.len() {
-        if escaped {
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        match bytes[i] {
-            b'\\' => {
-                escaped = true;
-                i += 1;
-            }
-            b'!' if bytes.get(i + 1) == Some(&b'[') => {
-                if let Some(top) = stack.last_mut() {
-                    top.2 = true;
-                }
-                stack.push((true, i + 2, false));
-                i += 2;
-            }
-            b'[' => {
-                if let Some(top) = stack.last_mut() {
-                    top.2 = true;
-                }
-                stack.push((false, i + 1, false));
-                i += 1;
-            }
-            b']' => {
-                if let Some((true, _, _)) = stack.pop() {
-                    let mut k = i + 1;
-                    while matches!(bytes.get(k), Some(b' ' | b'\t')) {
-                        k += 1;
-                    }
-                    if matches!(bytes.get(k), Some(b'(' | b'[')) {
-                        return true;
-                    }
-                }
-                i += 1;
-            }
-            _ => i += 1,
-        }
-    }
-    false
-}
-
-/// True if `slice` contains unescaped `![`, `<`, `data:`, or unbalanced `[`/`]` that could combine
-/// across pieces to trigger a Stage-0 pure-text rejection on the assembled answer.
-fn piece_may_contribute_to_stage0_failure(slice: &str) -> bool {
-    let bytes = slice.as_bytes();
-    let mut depth = 0isize;
-    let mut escaped = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        if escaped {
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        match bytes[i] {
-            b'\\' => escaped = true,
-            b'<' => return true,
-            b'!' if bytes.get(i + 1) == Some(&b'[') => return true,
-            b'[' => depth += 1,
-            b']' => {
-                depth -= 1;
-                if depth < 0 {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    depth != 0 || slice.to_ascii_lowercase().contains("data:")
 }
 
 /// The piece holding byte `at`, if any.
@@ -256,13 +178,18 @@ fn check_under(
     for (_, def) in events.reference_definitions().iter() {
         blame(def.span.clone(), blamed);
     }
+    let mut last_multiline: Option<usize> = None;
+    let mut p_idx = 0usize;
     for heading in hg_headings {
+        while p_idx < pieces.len() && pieces[p_idx].range.end <= heading.start {
+            if !pieces[p_idx].inline {
+                last_multiline = Some(p_idx);
+            }
+            p_idx += 1;
+        }
         if !top_level_headings.contains(&heading.start) {
             // The piece that swallowed it: the last multi-line piece before it.
-            match pieces
-                .iter()
-                .rposition(|p| !p.inline && p.range.end <= heading.start)
-            {
+            match last_multiline {
                 Some(i) => {
                     blamed.insert(i);
                 }

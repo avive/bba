@@ -120,14 +120,28 @@ pub fn sanitize_pure_text(input: &str) -> Result<String, SafetyError> {
 /// running NFKC, deceptive-control stripping, media-embed rejection, and data-URI rejection over
 /// the entire text in a single pass with zero chunking.
 pub fn sanitize_pure_text_capped(input: &str, max_bytes: usize) -> Result<String, SafetyError> {
+    validate_pure_text_with_spans(input, max_bytes, false).map_err(|(err, _)| err)
+}
+
+/// Full Stage-0 pure-text validation, optionally returning the exact offending byte ranges in
+/// `cleaned` (used by `agent_markdown_compose` to blame only the pieces responsible for a
+/// cross-piece or post-escape Stage-0 failure).
+pub(crate) fn validate_pure_text_with_spans(
+    input: &str,
+    max_bytes: usize,
+    collect_spans: bool,
+) -> Result<String, (SafetyError, Vec<std::ops::Range<usize>>)> {
     if input.len() > max_bytes {
-        return Err(SafetyError::TooLarge {
-            len: input.len(),
-            max: max_bytes,
-        });
+        return Err((
+            SafetyError::TooLarge {
+                len: input.len(),
+                max: max_bytes,
+            },
+            Vec::new(),
+        ));
     }
     if input.bytes().any(|b| b == 0) {
-        return Err(SafetyError::BinaryPayload);
+        return Err((SafetyError::BinaryPayload, Vec::new()));
     }
 
     let cleaned: String = input
@@ -143,24 +157,36 @@ pub fn sanitize_pure_text_capped(input: &str, max_bytes: usize) -> Result<String
     // (for example, U+FDFA expands 11x in UTF-8 bytes and would otherwise exceed
     // both the text cap and downstream decompression limits).
     if cleaned.len() > max_bytes {
-        return Err(SafetyError::TooLarge {
-            len: cleaned.len(),
-            max: max_bytes,
-        });
+        return Err((
+            SafetyError::TooLarge {
+                len: cleaned.len(),
+                max: max_bytes,
+            },
+            Vec::new(),
+        ));
     }
 
     if contains_markdown_image_embed(&cleaned) {
-        return Err(SafetyError::InlineMediaEmbed);
+        let spans = if collect_spans {
+            collect_image_embed_spans(&cleaned)
+        } else {
+            Vec::new()
+        };
+        return Err((SafetyError::InlineMediaEmbed, spans));
     }
-    if contains_markdown_or_html_data_uri(&cleaned, max_scanned_html_bytes_for_cap(max_bytes)) {
-        return Err(SafetyError::DataUriDisallowed);
-    }
-    let lower = cleaned.to_ascii_lowercase();
-    if contains_data_uri(&lower)
-        || contains_entity_encoded_data_uri(&lower)
-        || contains_split_data_scheme(&lower)
-    {
-        return Err(SafetyError::DataUriDisallowed);
+    let html_cap = max_scanned_html_bytes_for_cap(max_bytes);
+    let has_md_or_html_data = contains_markdown_or_html_data_uri(&cleaned, html_cap);
+    let lower = (!has_md_or_html_data).then(|| cleaned.to_ascii_lowercase());
+    let has_raw_data = lower.as_deref().is_some_and(|l| {
+        contains_data_uri(l) || contains_entity_encoded_data_uri(l) || contains_split_data_scheme(l)
+    });
+    if has_md_or_html_data || has_raw_data {
+        let spans = if collect_spans {
+            collect_data_uri_spans(&cleaned, html_cap)
+        } else {
+            Vec::new()
+        };
+        return Err((SafetyError::DataUriDisallowed, spans));
     }
 
     Ok(cleaned)
