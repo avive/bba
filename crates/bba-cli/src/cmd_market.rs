@@ -1761,6 +1761,12 @@ async fn cmd_saved_search_list(
                     if let Some(ref cc) = s.country {
                         h.lit(" | country=").ident(PeerFieldLabel::Country, cc);
                     }
+                    if let Some(lat) = s.lat {
+                        h.lit(" | lat=").f64_coord(lat);
+                    }
+                    if let Some(lon) = s.lon {
+                        h.lit(" | lon=").f64_coord(lon);
+                    }
                     if let Some(rad) = s.radius_km {
                         h.lit(" | radius_km=").u32(rad);
                     }
@@ -1781,9 +1787,9 @@ async fn cmd_saved_search_list(
                     }
                 }
             }
-            if let Some(ref cur) = next_cursor {
-                out.push_cursor("next_cursor=", cur);
-            }
+        }
+        if let Some(ref cur) = next_cursor {
+            out.push_cursor("next_cursor=", cur);
         }
         out.print_always_wrapped("saved-search:list")?;
     }

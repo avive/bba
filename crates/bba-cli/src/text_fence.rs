@@ -887,6 +887,16 @@ impl HeaderLine<'_> {
         self
     }
 
+    /// Append a finite geographic coordinate (`f64`) or `[unsafe_ident]` if non-finite.
+    pub(crate) fn f64_coord(&mut self, v: f64) -> &mut Self {
+        if v.is_finite() {
+            let _ = write!(self.line, "{v}");
+        } else {
+            self.line.push_str("[unsafe_ident]");
+        }
+        self
+    }
+
     pub(crate) fn bool(&mut self, v: bool) -> &mut Self {
         self.line.push_str(if v { "true" } else { "false" });
         self
