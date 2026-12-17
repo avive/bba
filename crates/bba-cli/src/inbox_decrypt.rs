@@ -95,6 +95,10 @@ pub struct DecryptedInboxItem {
     /// `true` when local PQ-HPKE decryption failed (`[decryption failed: ...]`) so recovered copies
     /// are retained rather than drained after a transient local key/metadata lookup failure.
     pub decryption_failed: bool,
+    /// For an `mls_group` item `hgy watch` decrypted in memory (or replaced with its pointer):
+    /// the fenced sealed envelope it had before, which is what a failed callback's dead-letter
+    /// row keeps. The decrypted text never goes to disk; a replay decrypts again.
+    pub sealed_fenced_body: Option<String>,
 }
 
 /// Result of rendering an `mls_channel` inbox envelope for plain-text output.
@@ -531,6 +535,7 @@ impl InboxDecryptContext {
             fenced_body,
             quarantined_by_hook,
             decryption_failed,
+            sealed_fenced_body: None,
         })
     }
 
@@ -1587,14 +1592,26 @@ impl MlsInboxPlaintext {
     }
 
     /// Put the decrypted message on the `hgy watch` item: its `fenced_body`, sender and warnings.
+    /// The sealed envelope stays in `sealed_fenced_body` for a dead-letter row.
     pub fn apply_to_watch_item(self, dec: &mut DecryptedInboxItem) {
-        dec.fenced_body = self.fenced_body;
+        let sealed = std::mem::replace(&mut dec.fenced_body, self.fenced_body);
+        dec.sealed_fenced_body.get_or_insert(sealed);
         dec.sanitized_body = Some(self.sanitized_text.to_string());
         dec.pi_warnings = self.pi_warnings;
         dec.sender_verified = Some(self.sender_agent_id.is_some());
         dec.sender_agent_id = self.sender_agent_id;
         dec.quarantined_by_hook = self.quarantined_by_hook;
     }
+}
+
+/// The sealed `mls_group` item inside a dead-letter row's fenced envelope, for a replay to
+/// decrypt again in memory. `None` for anything else.
+#[must_use]
+pub fn sealed_mls_item_from_fenced(fenced: &str) -> Option<SealedInboxItemDto> {
+    let body = fenced.split_once('\n')?.1;
+    let body = body.rsplit_once("\n</bba-untrusted-data")?.0;
+    let item: SealedInboxItemDto = serde_json::from_str(body.trim()).ok()?;
+    is_mls_inbox_item(&item).then_some(item)
 }
 
 /// `true` for an `mls_group` inbox item (an MLS DM or group message).

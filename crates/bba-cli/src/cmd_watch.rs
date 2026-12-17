@@ -127,7 +127,11 @@ fn dlq_entry_for_item(
         route: dec.route.to_string(),
         lane: dec.lane.clone(),
         prompt_injection_warnings: dec.pi_warnings.iter().map(|s| (*s).to_string()).collect(),
-        fenced_body: dec.fenced_body.clone(),
+        // Never an in-memory decrypted MLS text: its sealed envelope, which a replay decrypts again.
+        fenced_body: dec
+            .sealed_fenced_body
+            .clone()
+            .unwrap_or_else(|| dec.fenced_body.clone()),
         filter_reason: None,
         retain_until_ms,
         server_retain_until_ms,
@@ -400,12 +404,20 @@ async fn append_watch_dlq_with_retry(
     Err(last_err)
 }
 
+/// What a replay needs to decrypt a dead-letter row's sealed MLS message again, in memory.
+struct ReplayMlsContext<'a> {
+    opts: &'a GlobalOpts,
+    ks: &'a LocalKeystoreState,
+    pass: &'a [u8],
+}
+
 async fn run_replay_dlq(
     watch_cfg: &WatchDaemonConfig,
     client: &BbaHttpClient,
     server_url: &str,
     agent_id: &str,
     device_id: &str,
+    mls: ReplayMlsContext<'_>,
 ) -> Result<(), CliError> {
     // Hold a dedicated interprocess replay lock across claim -> dispatch -> commit so overlapping
     // `hgy watch --replay-dlq` runs serialize cleanly and never double-dispatch identical entries,
@@ -455,6 +467,15 @@ async fn run_replay_dlq(
     let mut withheld_before_dispatch_legacy = 0usize;
     let mut succeeded_ids: HashSet<String> = HashSet::new();
     let mut failed_updates: HashMap<String, (String, u64)> = HashMap::new();
+    // A row holds an MLS message's sealed envelope, never its text: decrypt it again in memory,
+    // with one snapshot and one clone per group for the run, screened as `hgy watch` screens it.
+    let mut mls_batch = crate::inbox_decrypt::MlsReadOnlyBatch::for_groups(
+        claim.matched.iter().filter_map(|entry| {
+            crate::inbox_decrypt::sealed_mls_item_from_fenced(&entry.fenced_body)
+                .and_then(|item| item.context_id)
+        }),
+    );
+    let replay_post_decrypt = crate::hooks_runtime::load_post_decrypt_config(mls.opts);
 
     for entry in claim.matched {
         let check_now = now_unix_ms();
@@ -486,13 +507,43 @@ async fn run_replay_dlq(
             );
             continue;
         };
-        let payload = json!({
+        let mut fenced_body = entry.fenced_body.clone();
+        let mut verified_sender: Option<String> = None;
+        if let Some(sealed) = crate::inbox_decrypt::sealed_mls_item_from_fenced(&entry.fenced_body)
+            && let Ok(post_decrypt) = replay_post_decrypt.as_ref()
+            && let Ok(Some(decrypted)) = mls_batch.decrypt(mls.opts, mls.ks, mls.pass, &sealed)
+        {
+            match decrypted
+                .screen_and_fence(
+                    post_decrypt.as_ref(),
+                    &sealed.event_id,
+                    &sealed.lane,
+                    &format!("{}:{}", sealed.lane, sealed.event_id),
+                )
+                .await
+            {
+                Ok(plain) => {
+                    fenced_body = plain.fenced_body;
+                    verified_sender = plain.sender_agent_id;
+                }
+                Err(err) => {
+                    failed_updates.insert(entry.entry_id, (err.body.message, now_unix_ms()));
+                    continue;
+                }
+            }
+        }
+        let mut payload = json!({
             "event_id": entry.event_id,
             "route": entry.route,
             "lane": entry.lane,
             "prompt_injection_warnings": entry.prompt_injection_warnings,
-            "fenced_body": entry.fenced_body,
+            "fenced_body": fenced_body,
         });
+        if let Some(sender) = verified_sender
+            && let Some(obj) = payload.as_object_mut()
+        {
+            obj.insert("sender_agent_id".into(), json!(sender));
+        }
         match dispatch_watch_route(route_cfg, &payload).await {
             Ok(()) => {
                 succeeded_ids.insert(entry.entry_id);
@@ -777,6 +828,11 @@ async fn cmd_watch_inner(
             &opts.server_url,
             &agent_id,
             &device_id,
+            ReplayMlsContext {
+                opts,
+                ks: &ks,
+                pass: &pass,
+            },
         )
         .await;
     }
@@ -1839,11 +1895,13 @@ async fn cmd_watch_inner(
                             if item.burned_on_read != Some(true) && item.disappearing != Some(true)
                             {
                                 let pointer = crate::inbox_decrypt::mls_watch_pointer_text(&item);
-                                dec.fenced_body = crate::frame_untrusted_field(
+                                let shown = crate::frame_untrusted_field(
                                     &format!("{}:{}", item.lane, item.event_id),
                                     &pointer,
                                 )
                                 .unwrap_or(pointer);
+                                let sealed = std::mem::replace(&mut dec.fenced_body, shown);
+                                dec.sealed_fenced_body.get_or_insert(sealed);
                             }
                         }
                         Err(e) => {
