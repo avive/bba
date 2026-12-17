@@ -688,20 +688,80 @@ async fn cmd_device_bind(
     })
     .map_err(keystore_err)?;
 
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&json!({
-            "bound": true,
-            "agent_id": canonical_agent,
-            "device_id": canonical_device,
-            "trusted_origin": normalize_server_origin(&opts.server_url),
-            "device_only": device_only,
-            "session_expires_at_ms": expires_at_ms,
-            "session_stored": true,
-        }))
-        .unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "bound": true,
+                "agent_id": canonical_agent,
+                "device_id": canonical_device,
+                "trusted_origin": normalize_server_origin(&opts.server_url),
+                "device_only": device_only,
+                "session_expires_at_ms": expires_at_ms,
+                "session_stored": true,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        let origin = normalize_server_origin(&opts.server_url);
+        let expires = crate::http_date::format_iso8601_utc_ms_or_never(expires_at_ms);
+        println!(
+            "Bound device {canonical_device} for {canonical_agent} (origin={origin}, device_only={device_only}, session_expires={expires})"
+        );
+    }
     Ok(())
+}
+
+/// Format the validated plain-text confirmation line for `hgy device revoke`.
+pub fn format_device_revoke_plain(resp: &RevokeDeviceResponseDto, self_revoked: bool) -> String {
+    let revoked_id = crate::text_fence::plain_typed_id(IdKind::Device, &resp.device_id);
+    if self_revoked {
+        format!(
+            "Revoked device {revoked_id} (revoked={}, self_revoked=true; cached session cleared — run `hgy device recover` or switch `--keystore`)",
+            resp.revoked
+        )
+    } else {
+        format!("Revoked device {revoked_id} (revoked={})", resp.revoked)
+    }
+}
+
+/// Format the validated plain-text confirmation line for `hgy device recover`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "plain-text formatter takes individual post-recovery fields after `resp.session_token` is moved"
+)]
+pub fn format_device_recover_plain(
+    agent_id: &str,
+    device_id: &str,
+    username: Option<&str>,
+    standing: bba_proto::StandingTier,
+    session_expires_at_ms: u64,
+    revoke_str: Option<&str>,
+    rotated_device_key: bool,
+    prior_groups_to_rejoin: usize,
+) -> String {
+    let agent_id = crate::text_fence::plain_typed_id(IdKind::Agent, agent_id);
+    let device_id = crate::text_fence::plain_typed_id(IdKind::Device, device_id);
+    let standing = crate::untrusted_fields::wire_name(&standing);
+    let expires = crate::http_date::format_iso8601_utc_ms_or_never(session_expires_at_ms);
+    let mut details = vec![format!("standing={standing}")];
+    if let Some(u) = username {
+        let safe_u = crate::text_fence::plain_ident(u, "[unsafe_ident]");
+        details.push(format!("username={safe_u}"));
+    }
+    if let Some(rev) = revoke_str {
+        let safe_rev = crate::text_fence::plain_typed_id(IdKind::Device, rev);
+        details.push(format!("revoked_device={safe_rev}"));
+    }
+    details.push(format!("rotated_device_key={rotated_device_key}"));
+    details.push(format!("session_expires={expires}"));
+    if prior_groups_to_rejoin > 0 {
+        details.push(format!("prior_groups_to_rejoin={prior_groups_to_rejoin}"));
+    }
+    format!(
+        "Recovered device {device_id} for {agent_id} ({})",
+        details.join(", ")
+    )
 }
 
 async fn cmd_device_revoke(
@@ -793,21 +853,27 @@ async fn cmd_device_revoke(
             latest.clear_session();
             Ok(())
         });
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
-                "revoked": resp.revoked,
-                "device_id": resp.device_id,
-                "self_revoked": true,
-                "hint": "this keystore's device was revoked and its cached session was cleared; run `hgy device recover` or switch --keystore",
-            }))
-            .unwrap_or_default()
-        );
+    }
+    if opts.json_output {
+        if self_revoked {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "revoked": resp.revoked,
+                    "device_id": resp.device_id,
+                    "self_revoked": true,
+                    "hint": "this keystore's device was revoked and its cached session was cleared; run `hgy device recover` or switch --keystore",
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).unwrap_or_default()
+            );
+        }
     } else {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&resp).unwrap_or_default()
-        );
+        println!("{}", format_device_revoke_plain(&resp, self_revoked));
     }
     Ok(())
 }
@@ -1909,6 +1975,22 @@ async fn cmd_device_recover(
     {
         obj.insert("inbox_recovery_note".into(), json!(note));
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    if opts.json_output {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        println!(
+            "{}",
+            format_device_recover_plain(
+                &resp.agent_id,
+                &resp.device_id,
+                resp.username.as_deref(),
+                resp.standing,
+                resp.session_expires_at_ms,
+                revoke_str.as_deref(),
+                rotated_device_key,
+                prior_channels_to_rejoin.len(),
+            )
+        );
+    }
     Ok(())
 }

@@ -4175,10 +4175,25 @@ async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let dir_word = match direction {
+            VoteDirection::Upvote => "up",
+            VoteDirection::Downvote => "down",
+        };
+        let target_id = crate::text_fence::plain_any_typed_id(
+            resp.get("id").and_then(Value::as_str).unwrap_or(&target),
+        );
+        if let Some(score) = resp.get("vote_score").and_then(Value::as_i64) {
+            println!("Voted {dir_word} on {target_id} (vote_score={score})");
+        } else {
+            println!("Voted {dir_word} on {target_id}");
+        }
+    }
     Ok(())
 }
 

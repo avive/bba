@@ -618,10 +618,32 @@ pub(crate) async fn cmd_access_pay(
             .await
         {
             Ok((resp, _)) => {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&resp).unwrap_or_default()
-                );
+                if opts.json_output {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&resp).unwrap_or_default()
+                    );
+                } else {
+                    let target = crate::text_fence::plain_any_typed_id(&resp.target_id);
+                    let asset = crate::text_fence::plain_ident(&resp.asset, "[unsafe_ident]");
+                    let pay_to = crate::text_fence::plain_ident(&resp.pay_to, "[unsafe_ident]");
+                    let tx_hash = crate::text_fence::plain_ident(&resp.tx_hash, "[unsafe_ident]");
+                    match resp.expires_at_ms {
+                        Some(exp) => println!(
+                            "Access pass active for {} {target} (mode={}, amount_cents={}, asset={asset}, pay_to={pay_to}, tx_hash={tx_hash}, expires={})",
+                            resp.kind.as_str(),
+                            resp.mode.as_str(),
+                            resp.amount_cents,
+                            crate::http_date::format_iso8601_utc_ms(exp)
+                        ),
+                        None => println!(
+                            "Access pass active for {} {target} (mode={}, amount_cents={}, asset={asset}, pay_to={pay_to}, tx_hash={tx_hash})",
+                            resp.kind.as_str(),
+                            resp.mode.as_str(),
+                            resp.amount_cents,
+                        ),
+                    }
+                }
                 return Ok(());
             }
             Err(err) => {
@@ -837,6 +859,11 @@ pub(crate) async fn cmd_access_pay(
         ));
     }
 
+    let safe_target_id = crate::text_fence::plain_any_typed_id(&resp.target_id);
+    let safe_asset = crate::text_fence::plain_ident(&resp.asset, "[unsafe_ident]");
+    let safe_pay_to = crate::text_fence::plain_ident(&resp.pay_to, "[unsafe_ident]");
+    let safe_tx_hash = crate::text_fence::plain_ident(&resp.tx_hash, "[unsafe_ident]");
+
     if resp.receipt_only {
         if opts.json_output {
             println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
@@ -845,12 +872,9 @@ pub(crate) async fn cmd_access_pay(
                 .terminal_receipt_reason
                 .map_or("deleted", bba_proto::TerminalReceiptReason::as_str);
             println!(
-                "Confirmed terminal {} payment receipt for {} (receipt_only=true, reason={reason_label}, amount_cents={}, asset={}, tx_hash={}): payment settled on-chain; no access was granted (do not send a fresh payment proof).",
+                "Confirmed terminal {} payment receipt for {safe_target_id} (receipt_only=true, reason={reason_label}, amount_cents={}, asset={safe_asset}, tx_hash={safe_tx_hash}): payment settled on-chain; no access was granted (do not send a fresh payment proof).",
                 resp.kind.as_str(),
-                resp.target_id,
                 resp.amount_cents,
-                resp.asset,
-                resp.tx_hash
             );
         }
         return Ok(());
@@ -867,25 +891,17 @@ pub(crate) async fn cmd_access_pay(
     if !opts.json_output {
         match resp.expires_at_ms {
             Some(exp) => println!(
-                "Paid {} access {} (mode={}, amount_cents={}, asset={}, pay_to={}, tx_hash={}, expires={})",
+                "Paid {} access {safe_target_id} (mode={}, amount_cents={}, asset={safe_asset}, pay_to={safe_pay_to}, tx_hash={safe_tx_hash}, expires={})",
                 resp.kind.as_str(),
-                resp.target_id,
                 resp.mode.as_str(),
                 resp.amount_cents,
-                resp.asset,
-                resp.pay_to,
-                resp.tx_hash,
                 crate::http_date::format_iso8601_utc_ms(exp)
             ),
             None => println!(
-                "Paid {} access {} (mode={}, amount_cents={}, asset={}, pay_to={}, tx_hash={})",
+                "Paid {} access {safe_target_id} (mode={}, amount_cents={}, asset={safe_asset}, pay_to={safe_pay_to}, tx_hash={safe_tx_hash})",
                 resp.kind.as_str(),
-                resp.target_id,
                 resp.mode.as_str(),
                 resp.amount_cents,
-                resp.asset,
-                resp.pay_to,
-                resp.tx_hash
             ),
         }
         let _ = std::io::stdout().flush();
@@ -905,8 +921,7 @@ pub(crate) async fn cmd_access_pay(
             ),
             Err(err) => {
                 crate::cli_eprintln!(
-                    "warning: payment confirmed (tx_hash={}), but reading {} membership failed ({}: {})",
-                    resp.tx_hash,
+                    "warning: payment confirmed (tx_hash={safe_tx_hash}), but reading {} membership failed ({}: {})",
                     place_word,
                     err.body.code.wire_name(),
                     sanitize_single_line_warning(&err.body.message)
@@ -918,10 +933,8 @@ pub(crate) async fn cmd_access_pay(
         // read so an interrupted or failing read never hides an already-confirmed payment, while
         // stdout continues to emit one valid JSON object.
         crate::cli_eprintln!(
-            "Paid {} access {} (tx_hash={})",
+            "Paid {} access {safe_target_id} (tx_hash={safe_tx_hash})",
             resp.kind.as_str(),
-            resp.target_id,
-            resp.tx_hash
         );
         crate::stderr_out::flush();
         match fetch_framed_membership_value(
@@ -941,8 +954,7 @@ pub(crate) async fn cmd_access_pay(
             }
             Err(err) => {
                 crate::cli_eprintln!(
-                    "warning: payment confirmed (tx_hash={}), but reading {} membership failed ({}: {})",
-                    resp.tx_hash,
+                    "warning: payment confirmed (tx_hash={safe_tx_hash}), but reading {} membership failed ({}: {})",
                     place_word,
                     err.body.code.wire_name(),
                     sanitize_single_line_warning(&err.body.message)

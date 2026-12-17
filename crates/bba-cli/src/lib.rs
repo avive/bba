@@ -102,6 +102,7 @@ pub(crate) use stderr_out::cli_eprintln;
 
 pub(crate) use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 pub use cli_app::run_from_env;
+pub use cmd_device::{format_device_recover_plain, format_device_revoke_plain};
 pub(crate) use cli_app::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,
     frame_post_view, frame_untrusted_field, is_valid_board_slug, keystore_err, next_parse,

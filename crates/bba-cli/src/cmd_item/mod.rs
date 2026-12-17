@@ -189,39 +189,19 @@ pub(super) fn push_item_card_plain(out: &mut crate::text_fence::TextOutputBuilde
         .finish();
 }
 
-/// Untagged confirmation summary for write mutations (`item create`, `item update`) printing the
-/// caller's own newly saved item.
-fn print_item_card_plain(card: &ItemDto) {
-    println!(
-        "{} state={} seller={} price={} {} format={} deliver_within={}h version={}",
-        card.item_id,
-        card.state.as_str(),
-        card.seller_agent_id,
-        card.price_cents,
-        card.asset,
-        card.format.as_str(),
-        card.deliver_within_hours,
-        card.version
-    );
-    if let Some(ref title) = card.title {
-        println!("  title: {title}");
-    }
-    if let Some(ref desc) = card.description {
-        println!("  description: {desc}");
-    }
-    if let Some(ref tags) = card.tags
-        && !tags.is_empty()
-    {
-        println!("  tags: {}", tags.join(", "));
-    }
-    println!(
-        "  sales: sold={} on_time={} late={} overdue={} refunded={}",
-        card.sales.sold,
-        card.sales.delivered_on_time,
-        card.sales.delivered_late,
-        card.sales.overdue,
-        card.sales.refunded
-    );
+/// Composed, fenced confirmation card for write mutations (`item create`, `item update`)
+/// validating server-returned IDs and idents through [`crate::text_fence::TextOutputBuilder`]
+/// and wrapping agent-written title, tags, and description (under `## Description` per
+/// composition L1) inside one outer fence.
+fn print_item_card_text(opts: &GlobalOpts, card: &ItemDto) -> Result<(), CliError> {
+    let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+    push_item_card_plain(&mut out, card);
+    let source = if crate::text_fence::is_safe_typed_id(IdKind::Item, &card.item_id) {
+        format!("item:{}", card.item_id)
+    } else {
+        "item".to_string()
+    };
+    out.print_always_wrapped(&source)
 }
 
 enum ParsedItemAuthCmd {
@@ -284,25 +264,32 @@ struct ParsedItemRefundArgs {
     proof: Option<String>,
 }
 
-fn finish_item_create_output(opts: &GlobalOpts, created: &ItemDto) {
+fn finish_item_create_output(opts: &GlobalOpts, created: &ItemDto) -> Result<(), CliError> {
     // Design Doc 06 §4: warn when `[items] auto_deliver` is off.
     let auto_deliver_on = load_hooks_config_for_read_opts(opts)
         .ok()
         .flatten()
         .is_some_and(|cfg| cfg.items_auto_deliver());
     if !auto_deliver_on {
-        crate::cli_eprintln!(
-            "note: `[items] auto_deliver` is off in hooks.toml; run `hgy item deliver {}` after sales (or set `[items] auto_deliver = true` for `hgy watch`)",
-            created.item_id
-        );
+        if crate::text_fence::is_safe_typed_id(IdKind::Item, &created.item_id) {
+            crate::cli_eprintln!(
+                "note: `[items] auto_deliver` is off in hooks.toml; run `hgy item deliver {}` after sales (or set `[items] auto_deliver = true` for `hgy watch`)",
+                created.item_id
+            );
+        } else {
+            crate::cli_eprintln!(
+                "note: `[items] auto_deliver` is off in hooks.toml; run `hgy item deliver` after sales (or set `[items] auto_deliver = true` for `hgy watch`)"
+            );
+        }
     }
     if opts.json_output {
         println!(
             "{}",
             serde_json::to_string_pretty(created).unwrap_or_default()
         );
+        Ok(())
     } else {
-        print_item_card_plain(created);
+        print_item_card_text(opts, created)
     }
 }
 
@@ -381,10 +368,7 @@ pub(crate) async fn cmd_item(
 
     match parsed {
         ParsedItemAuthCmd::Create(args) => match matched_create {
-            MatchedCreateRecovery::Recovered(item) => {
-                finish_item_create_output(opts, &item);
-                Ok(())
-            }
+            MatchedCreateRecovery::Recovered(item) => finish_item_create_output(opts, &item),
             MatchedCreateRecovery::StillPending(err) => Err(err),
             MatchedCreateRecovery::None => {
                 exec_item_create(opts, *args, &client, &mut ks, &pass_z).await
@@ -858,8 +842,7 @@ async fn exec_item_create(
         .retain(|r| r.key_commitment_hex != key_commitment_hex);
     save_items_staging(&mls_state_path, pass, &staging)?;
 
-    finish_item_create_output(opts, &created);
-    Ok(())
+    finish_item_create_output(opts, &created)
 }
 
 /// `hgy item show <itm_id> [--mode raw|facts_only] [--json]`
@@ -1343,7 +1326,7 @@ async fn exec_item_update(
             serde_json::to_string_pretty(&updated).unwrap_or_default()
         );
     } else {
-        print_item_card_plain(&updated);
+        print_item_card_text(opts, &updated)?;
     }
     Ok(())
 }

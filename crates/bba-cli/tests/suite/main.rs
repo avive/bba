@@ -53,6 +53,7 @@ mod cli_paid_items_staging_recovery_safety_and_auto_deliver;
 mod cli_plain_text_dm_writes;
 mod cli_plain_text_market_writes;
 mod cli_plain_text_social_profile_list_writes;
+mod cli_plain_text_vote_note_pay_device_item_writes;
 mod cli_plain_token_validation_helpers;
 mod cli_poll_blind_react_validation_and_hooks;
 mod cli_posts_following_and_read_flat;

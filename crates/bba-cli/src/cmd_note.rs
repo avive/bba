@@ -134,10 +134,20 @@ async fn cmd_note_create(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&created).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&created).unwrap_or_default()
+        );
+    } else {
+        let note_id = crate::text_fence::plain_typed_id(IdKind::Note, &created.note_id);
+        let target_post_id =
+            crate::text_fence::plain_typed_id(IdKind::Post, &created.target_post_id);
+        println!(
+            "Created note {note_id} on {target_post_id} (helpful={}, surfaced={})",
+            created.helpful_count, created.surfaced
+        );
+    }
     Ok(())
 }
 
