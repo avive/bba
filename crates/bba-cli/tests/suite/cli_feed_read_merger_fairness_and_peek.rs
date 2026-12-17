@@ -2381,6 +2381,27 @@ async fn feed_read_h5_catchup_unexpired_timed_dm_prints_once_without_skipping_no
     assert_eq!(dm2_val["sources"][0]["status"], json!("read"));
     assert_eq!(dm2_val["sources"][0]["pos_after"], json!("301"));
 
+    // Text mode prints the DM source's `dm_` ID plain on its trusted source line: `dm_` is an hg
+    // ID prefix like the four-character ones, so it is neither replaced nor quoted.
+    let out_dm_txt = run_bob(&["feed", "read", "dm-once", "--limit", "2"])
+        .output()
+        .await?;
+    assert!(
+        out_dm_txt.status.success(),
+        "H5 dm text read failed: {}",
+        String::from_utf8_lossy(&out_dm_txt.stderr)
+    );
+    let dm_txt = String::from_utf8_lossy(&out_dm_txt.stdout);
+    assert!(
+        dm_txt.lines().any(|l| l.starts_with("d000000000000001 dm ")
+            && l.contains(&format!(" {dm_one_id} status=read"))),
+        "the DM source line carries its dm_ ID plain:\n{dm_txt}"
+    );
+    assert!(
+        !dm_txt.contains("[unsafe_id]") && !dm_txt.lines().any(|l| l == "Target:"),
+        "a dm_ ID is never replaced or quoted:\n{dm_txt}"
+    );
+
     // H5 Case 2: Mixed `[normal_401, timed_402, normal_403]` with `--limit 2` (`R = 1`):
     // Every message prints EXACTLY once across reads, with neither normal message skipped and
     // `timed_402` never repeated!

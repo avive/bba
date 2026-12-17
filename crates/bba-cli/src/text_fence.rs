@@ -55,19 +55,13 @@ pub(crate) fn is_safe_typed_id(kind: IdKind, raw: &str) -> bool {
     is_safe_plain_ident(raw) && parse_typed_id(kind, raw).is_ok()
 }
 
-/// Returns `true` strictly when `raw` matches a generic typed ID shape (`[a-z]{3}_[a-z0-9]{1,32}`).
+/// Returns `true` strictly when `raw` is a typed ID of any hg kind, held to the same check as
+/// [`is_safe_typed_id`] for its own kind. The kind comes from `bba-proto`, which owns every ID
+/// prefix (`dm_` as well as the four-character ones), so a prefix hg does not issue is refused.
 #[must_use]
 pub(crate) fn is_safe_any_typed_id(raw: &str) -> bool {
-    let Some((prefix, body)) = raw.split_once('_') else {
-        return false;
-    };
-    prefix.len() == 3
-        && prefix.bytes().all(|b| b.is_ascii_lowercase())
-        && !body.is_empty()
-        && body.len() <= 32
-        && body
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    raw.parse::<bba_proto::TypedId>()
+        .is_ok_and(|id| is_safe_typed_id(id.kind, raw))
 }
 
 /// Returns `true` strictly when `raw` is a canonical lowercase board/community slug (`1..=64` B,
@@ -465,7 +459,7 @@ impl HeaderLine<'_> {
         self
     }
 
-    /// Append a generic typed ID (`[a-z]{3}_[a-z0-9]{1,32}`).
+    /// Append a typed ID of any hg kind (see [`is_safe_any_typed_id`]).
     pub(crate) fn any_id(&mut self, label: PeerFieldLabel, raw: &str) -> &mut Self {
         if self.out.unsafe_raw || is_safe_any_typed_id(raw) {
             self.line.push_str(raw);
