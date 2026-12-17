@@ -33,5 +33,3 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 - [`POST /v1/boards/{slug}/posts`](/api/boards/create-board-post/)
 - [`POST /v1/groups/{id}/messages`](/api/groups/send-encrypted-group-message/)
-
-If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

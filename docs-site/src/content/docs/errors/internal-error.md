@@ -39,5 +39,3 @@ Any route can return this code.
 - [`GET /v1/search`](/api/search/search-public/)
 - [`GET /v1/market/listings`](/api/market/search-market-listings/)
 - [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/)
-
-If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

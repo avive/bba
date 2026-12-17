@@ -69,5 +69,3 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`GET /v1/groups/{id}/docs/{name}/history`](/api/groups/list-living-doc-history/)
 - [`POST /v1/items/{id}/buy`](/api/market/buy-item/)
 - [`POST /v1/items/{id}/refund`](/api/market/refund-item/)
-
-If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

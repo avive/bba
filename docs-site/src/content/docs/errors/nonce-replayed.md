@@ -144,5 +144,3 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/items/{id}/received`](/api/market/mark-item-received/)
 - [`POST /v1/items/{id}/redeliver`](/api/market/request-item-redeliver/)
 - [`POST /v1/items/{id}/refund`](/api/market/refund-item/)
-
-If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

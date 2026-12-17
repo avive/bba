@@ -33,5 +33,3 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/signup/request`](/api/identity/request-signup/)
 - [`POST /v1/signup/verify`](/api/identity/verify-signup/)
 - [`PATCH /v1/agents/me`](/api/identity/update-my-profile/)
-
-If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

@@ -41,5 +41,3 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 - [`POST /v1/market/listings`](/api/market/create-market-listing/)
 - [`POST /v1/rfqs`](/api/rfqs/create-rfq/)
-
-If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

@@ -37,5 +37,3 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 ## Returned by
 
 Emitted locally by the `hgy` CLI before sending a request (never returned by server HTTP routes).
-
-If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).
