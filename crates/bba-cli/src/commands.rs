@@ -5267,7 +5267,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "send"],
-        "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc.",
+        "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc; a member or invitee that can't read it yet is named on stderr (and in --json unreadable_by).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -5376,7 +5376,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Optional server-side group topic slug (signs under bba-channel-msg-topic-v2).",
             ),
         ],
-        &["POST /v1/groups/{id}/messages"],
+        &["GET /v1/groups/{id}", "POST /v1/groups/{id}/messages"],
     ),
     cmd(
         &["group", "read"],

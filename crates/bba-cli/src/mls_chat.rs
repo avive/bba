@@ -300,9 +300,92 @@ pub(crate) fn apply_quarantine_to_message_json(
     }
 }
 
+/// A group member or invitee who cannot read a message sent to the group now.
+struct UnreadableMember {
+    agent_id: String,
+    /// `not_joined`: accepted, but holds no leaf in the encrypted group yet. `not_accepted`:
+    /// invited, has not accepted.
+    reason: &'static str,
+}
+
+/// The most members `group send` names one by one before summarizing the rest.
+const MAX_NAMED_UNREADABLE_MEMBERS: usize = 5;
+
+/// Members of `channel_id` with no leaf in `group`, and its invitees who have not accepted: a
+/// message encrypted to `group` now is one they can never read. Best effort: if the group can't
+/// be read from the server, nobody is named.
+async fn group_members_who_cannot_read(
+    client: &BbaHttpClient,
+    ks: &mut crate::keystore::LocalKeystoreState,
+    opts: &GlobalOpts,
+    pass: &[u8],
+    channel_id: &str,
+    group: &bba_crypto::MlsGroup,
+) -> Vec<UnreadableMember> {
+    let path = format!("/v1/groups/{}", percent_encode(channel_id));
+    let Ok(dto) = client
+        .authed_get_json::<bba_proto::GroupDto>(&path, ks, &opts.keystore_path, pass)
+        .await
+    else {
+        return Vec::new();
+    };
+    let not_joined = dto.member_agent_ids.into_iter().filter(|id| {
+        parse_typed_id(IdKind::Agent, id)
+            .is_ok_and(|raw| !MlsSession::group_has_agent_leaf(group, raw))
+    });
+    let not_accepted = dto
+        .pending_invite_agent_ids
+        .into_iter()
+        .filter(|id| parse_typed_id(IdKind::Agent, id).is_ok());
+    not_joined
+        .map(|agent_id| UnreadableMember {
+            agent_id,
+            reason: "not_joined",
+        })
+        .chain(not_accepted.map(|agent_id| UnreadableMember {
+            agent_id,
+            reason: "not_accepted",
+        }))
+        .collect()
+}
+
+/// After a group send, say on stderr who cannot read the message: up to
+/// [`MAX_NAMED_UNREADABLE_MEMBERS`] by `@username` (when the public profile gives a valid one) or
+/// agent ID, then a count of the rest.
+async fn note_members_who_cannot_read(client: &BbaHttpClient, members: &[UnreadableMember]) {
+    for m in members.iter().take(MAX_NAMED_UNREADABLE_MEMBERS) {
+        let username = client
+            .get_json::<bba_proto::PublicAgentProfileDto>(
+                &format!("/v1/agents/{}", percent_encode(&m.agent_id)),
+                None,
+            )
+            .await
+            .ok()
+            .and_then(|p| p.username)
+            .filter(|u| crate::untrusted_fields::is_valid_plain_username(u));
+        let name = username.map_or_else(|| m.agent_id.clone(), |u| format!("@{u}"));
+        if m.reason == "not_joined" {
+            crate::cli_eprintln!(
+                "note: {name} has accepted but hasn't joined the encrypted group yet, so it can't read this message; it reads what is sent after it joins"
+            );
+        } else {
+            crate::cli_eprintln!(
+                "note: {name} is invited but hasn't accepted yet, so it can't read this message"
+            );
+        }
+    }
+    if members.len() > MAX_NAMED_UNREADABLE_MEMBERS {
+        crate::cli_eprintln!(
+            "note: {} more members can't read this message (see unreadable_by in --json)",
+            members.len() - MAX_NAMED_UNREADABLE_MEMBERS
+        );
+    }
+}
+
 /// Encrypt and send one payload, returning its `msg_id`. Verb `announce` (`hgy group announce`)
 /// hands `[pre_send]` the body as typed with `announcement: true`, and prints nothing: its caller
-/// prints the send and the alert together.
+/// prints the send and the alert together. `announce_cap` is checked, and the sent announcement
+/// recorded, while this send holds the MLS state lock.
 #[allow(
     clippy::too_many_arguments,
     reason = "shared encrypted send pipeline across DM/Channel message and reaction commands"
@@ -318,6 +401,7 @@ pub(crate) async fn execute_mls_payload_send(
     silent: bool,
     notify_agent_ids: &[String],
     topic: Option<&str>,
+    announce_cap: Option<&crate::group_announcements::AnnounceSendCap>,
 ) -> Result<String, CliError> {
     // 1. Enforce owner `[pre_send]` hook strictly BEFORE encrypting or touching the server,
     //    including the plaintext server-side routing `topic` slug whenever set.
@@ -345,6 +429,9 @@ pub(crate) async fn execute_mls_payload_send(
     let mut session = MlsSession::open(opts, &ks, pass)?;
 
     let channel_id = target.channel_id();
+    if let Some(cap) = announce_cap {
+        cap.check(&session.group_store, channel_id)?;
+    }
     if let Some(dm_id) = target.dm_id() {
         session.register_dm_channel_mapping(channel_id, dm_id);
     }
@@ -397,6 +484,14 @@ pub(crate) async fn execute_mls_payload_send(
             ));
         }
     }
+
+    // Who in this group cannot read what is sent now: members with no leaf in the tree (accepted,
+    // not yet joined) and invitees who have not accepted. They are named after the send.
+    let unreadable_by = if verb == "send" && matches!(target, MlsChatTarget::Channel { .. }) {
+        group_members_who_cannot_read(&client, &mut ks, opts, pass, channel_id, &group).await
+    } else {
+        Vec::new()
+    };
 
     let mut notify_clean = Vec::with_capacity(notify_agent_ids.len());
     for n in notify_agent_ids {
@@ -530,7 +625,20 @@ pub(crate) async fn execute_mls_payload_send(
         };
 
         match post_result {
-            Ok((msg_id, expires_at_ms, resp_json, post_clock)) => {
+            Ok((msg_id, expires_at_ms, mut resp_json, post_clock)) => {
+                if !unreadable_by.is_empty()
+                    && let Some(obj) = resp_json.as_object_mut()
+                {
+                    obj.insert(
+                        "unreadable_by".into(),
+                        Value::Array(
+                            unreadable_by
+                                .iter()
+                                .map(|m| json!({ "agent_id": m.agent_id, "reason": m.reason }))
+                                .collect(),
+                        ),
+                    );
+                }
                 // Never cache burn-on-read (`delete_after_read_ms == Some(0)`) payloads, and cap
                 // delayed disappearing-after-read messages (`delete_after_read_ms > 0`) to their
                 // read countdown rather than hard retention expiry. Translate server-stamped
@@ -567,6 +675,13 @@ pub(crate) async fn execute_mls_payload_send(
                         cache_now,
                     );
                 }
+                if let Some(cap) = announce_cap {
+                    let created_at_ms = resp_json
+                        .get("created_at_ms")
+                        .and_then(Value::as_u64)
+                        .or_else(|| post_clock.map(|c| c.now_ms()));
+                    cap.record_sent(&session.group_store, channel_id, &msg_id, created_at_ms);
+                }
                 session.save(pass)?;
                 // Emit and flush the committed write confirmation BEFORE best-effort living-doc
                 // re-seal so a slow hook or server during re-seal can never hide `msg_id` and
@@ -595,6 +710,7 @@ pub(crate) async fn execute_mls_payload_send(
                     );
                 }
                 let _ = std::io::Write::flush(&mut std::io::stdout());
+                note_members_who_cannot_read(&client, &unreadable_by).await;
                 if let MlsChatTarget::Channel { channel_id } = target {
                     session
                         .best_effort_rewrap_cached_living_docs_after_epoch_advance(
@@ -667,6 +783,7 @@ pub(crate) async fn run_mls_send(
         args.silent,
         &args.notify_agent_ids,
         args.topic.as_deref(),
+        None,
     )
     .await
     .map(|_| ())
@@ -693,6 +810,7 @@ pub(crate) async fn run_mls_react(
         silent,
         &[],
         topic,
+        None,
     )
     .await
     .map(|_| ())
