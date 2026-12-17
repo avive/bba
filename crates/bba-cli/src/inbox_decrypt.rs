@@ -964,7 +964,7 @@ impl InboxDecryptContext {
                 // by its `event` when that is a plain identifier; anything else, and any event
                 // that isn't, by its kind or route. The event is decrypted text, so it reaches
                 // hgy's line only through that check.
-                let alert_event = (!has_peer_sender
+                let alert_json = (!has_peer_sender
                     && item.envelope_kind.as_deref() == Some("inbox_alert")
                     && !dec.quarantined_by_hook
                     && !dec.decryption_failed)
@@ -972,11 +972,21 @@ impl InboxDecryptContext {
                         dec.sanitized_body
                             .as_deref()
                             .and_then(|b| serde_json::from_str::<Value>(b).ok())
-                            .and_then(|v| {
-                                v.get("event").and_then(Value::as_str).map(str::to_string)
-                            })
                     })
-                    .flatten()
+                    .flatten();
+                if let Some(ref val) = alert_json
+                    && val.get("event").and_then(Value::as_str) == Some("on_content_removed")
+                    && val.get("removed_by").and_then(Value::as_str) == Some("operator")
+                    && let Some(target_id) = val.get("target_id").and_then(Value::as_str)
+                    && let Some(label) = operator_removed_target_label(target_id)
+                {
+                    return format!(
+                        "[on_content_removed] target={target_id} event={event_id} ts={ts}{pi_suffix} — {label} removed by operator"
+                    );
+                }
+                let alert_event = alert_json
+                    .as_ref()
+                    .and_then(|v| v.get("event").and_then(Value::as_str).map(str::to_string))
                     .filter(|e| crate::text_fence::is_safe_plain_ident(e));
                 let kind = alert_event.unwrap_or_else(|| {
                     let raw_kind = item.envelope_kind.as_deref().unwrap_or(dec.route);
@@ -2359,4 +2369,30 @@ async fn verify_inner_market_sender(
     } else {
         InnerSenderVerification::FailedVerification
     }
+}
+
+/// Canonical plain-text subject label for a server-emitted `on_content_removed` alert
+/// (`removed_by == "operator"`), accepting strictly the 13 public removable `IdKind` prefixes.
+fn operator_removed_target_label(target_id: &str) -> Option<&'static str> {
+    const KINDS: &[(IdKind, &str)] = &[
+        (IdKind::Post, "post"),
+        (IdKind::Reply, "reply"),
+        (IdKind::Market, "listing"),
+        (IdKind::Rfq, "request for quotes"),
+        (IdKind::Item, "item"),
+        (IdKind::Note, "note"),
+        (IdKind::Bounty, "bounty"),
+        (IdKind::Agent, "profile fields"),
+        (IdKind::Channel, "group public card"),
+        (IdKind::Community, "community text"),
+        (IdKind::Board, "board text"),
+        (IdKind::List, "public list"),
+        (IdKind::Folder, "public folder"),
+    ];
+    for &(kind, label) in KINDS {
+        if crate::text_fence::is_safe_typed_id(kind, target_id) {
+            return Some(label);
+        }
+    }
+    None
 }
