@@ -303,10 +303,28 @@ async fn cmd_social_follow(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let verb = if resp.following {
+            "Followed"
+        } else {
+            "Unfollowed"
+        };
+        let target = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.target_agent_id);
+        let mutual_note = if resp.following {
+            format!("mutual={}, ", resp.mutual)
+        } else {
+            String::new()
+        };
+        println!(
+            "{verb} {target} ({mutual_note}following={}, target_followers={})",
+            resp.caller_following_count, resp.target_follower_count
+        );
+    }
     Ok(())
 }
 
@@ -395,10 +413,23 @@ async fn cmd_social_block(
     let resp: SocialBlockResponseDto = client
         .authed_post_json("/v1/social/block", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let target = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.target_agent_id);
+        if resp.mode == SocialBlockMode::None {
+            println!("Unblocked {target}");
+        } else {
+            let mode_wire = crate::untrusted_fields::wire_name(&resp.mode);
+            println!(
+                "Blocked {target} (mode={mode_wire}, severed_follow_edges={})",
+                resp.severed_follow_edges
+            );
+        }
+    }
     Ok(())
 }
 
@@ -465,10 +496,18 @@ async fn cmd_social_remove_follower(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let follower = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.follower_agent_id);
+        println!(
+            "Removed follower {follower} (removed={}, followers={})",
+            resp.removed, resp.follower_count
+        );
+    }
     Ok(())
 }
 
@@ -830,10 +869,23 @@ async fn follow_or_unfollow_board_target(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let verb = if resp.following {
+            "Followed"
+        } else {
+            "Unfollowed"
+        };
+        let board_id = crate::text_fence::plain_typed_id(IdKind::Board, &resp.board_id);
+        println!(
+            "{verb} board {board_id} (followers={})",
+            resp.follower_count
+        );
+    }
     Ok(())
 }
 

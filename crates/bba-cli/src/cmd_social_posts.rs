@@ -230,10 +230,15 @@ pub(crate) async fn cmd_social_post(
     let resp: PostViewDto = client
         .authed_post_json("/v1/social/posts", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let post_id = crate::text_fence::plain_typed_id(IdKind::Post, &resp.id);
+        println!("Published social post {post_id}");
+    }
     Ok(())
 }
 
@@ -306,10 +311,27 @@ pub(crate) async fn cmd_social_repost(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let target_id = crate::text_fence::plain_typed_id(IdKind::Post, &resp.target_post_id);
+        if resp.reposted {
+            if let Some(rep_id) = resp.repost_id.as_deref() {
+                let safe_rep = crate::text_fence::plain_typed_id(IdKind::Event, rep_id);
+                println!(
+                    "Reposted {target_id} (repost_id={safe_rep}, reposts={})",
+                    resp.repost_count
+                );
+            } else {
+                println!("Reposted {target_id} (reposts={})", resp.repost_count);
+            }
+        } else {
+            println!("Unreposted {target_id} (reposts={})", resp.repost_count);
+        }
+    }
     Ok(())
 }
 
@@ -424,10 +446,16 @@ pub(crate) async fn cmd_social_quote(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let post_id = crate::text_fence::plain_typed_id(IdKind::Post, &resp.id);
+        let quoted_id = crate::text_fence::plain_typed_id(IdKind::Post, &quoted_canonical);
+        println!("Published quote {post_id} of {quoted_id}");
+    }
     Ok(())
 }
 
@@ -646,10 +674,15 @@ pub(crate) async fn cmd_social_quote_detach(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let quote_id = crate::text_fence::plain_typed_id(IdKind::Post, &resp.quote_post_id);
+        println!("Detached quote {quote_id} (detached={})", resp.detached);
+    }
     Ok(())
 }
 
@@ -722,9 +755,26 @@ pub(crate) async fn cmd_social_pin(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let agent_id = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.agent_id);
+        match action {
+            PinPostAction::Pin => {
+                let pinned_id = crate::text_fence::plain_typed_id(
+                    IdKind::Post,
+                    resp.pinned_post_id.as_deref().unwrap_or(&post_canonical),
+                );
+                println!("Pinned post {pinned_id} on {agent_id}");
+            }
+            PinPostAction::Unpin => {
+                let unpinned_id = crate::text_fence::plain_typed_id(IdKind::Post, &post_canonical);
+                println!("Unpinned post {unpinned_id} from {agent_id}");
+            }
+        }
+    }
     Ok(())
 }

@@ -215,10 +215,19 @@ async fn cmd_stream_configure(
             .await?;
     }
 
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &resp.group_id);
+        let policy = crate::untrusted_fields::wire_name(&resp.admission_policy);
+        println!(
+            "Configured followers stream {group_id} (admission={policy}, members_can_reply={}, epoch={}, v{})",
+            resp.members_can_reply, resp.mls_epoch, resp.version
+        );
+    }
     Ok(())
 }
 
@@ -877,37 +886,54 @@ async fn cmd_stream_join(
         }
     };
 
-    let mut out = json!({
-        "owner_agent_id": view.owner_agent_id,
-        "group_id": view.group_id,
-        "mls_epoch": group.epoch().as_u64(),
-        "joined_via": joined_via,
-    });
-    if let Some(obj) = out.as_object_mut() {
-        if pending_commits_deferred {
-            obj.insert("pending_commits_deferred".into(), json!(true));
-        }
-        if let Some((pass_resp, pr_hdr)) = settled_pass {
-            if let Ok(pass_val) = serde_json::to_value(&pass_resp) {
-                obj.insert("access_pass".into(), pass_val);
+    if opts.json_output {
+        let mut out = json!({
+            "owner_agent_id": view.owner_agent_id,
+            "group_id": view.group_id,
+            "mls_epoch": group.epoch().as_u64(),
+            "joined_via": joined_via,
+        });
+        if let Some(obj) = out.as_object_mut() {
+            if pending_commits_deferred {
+                obj.insert("pending_commits_deferred".into(), json!(true));
             }
-            if let Some(pr) = pr_hdr {
-                if let Ok(raw) = b64_decode(&pr)
-                    && let Ok(decoded) = serde_json::from_slice::<serde_json::Value>(&raw)
-                {
-                    obj.insert("payment_response_decoded".into(), decoded);
+            if let Some((pass_resp, pr_hdr)) = settled_pass {
+                if let Ok(pass_val) = serde_json::to_value(&pass_resp) {
+                    obj.insert("access_pass".into(), pass_val);
                 }
-                obj.insert("payment_response".into(), serde_json::Value::String(pr));
+                if let Some(pr) = pr_hdr {
+                    if let Ok(raw) = b64_decode(&pr)
+                        && let Ok(decoded) = serde_json::from_slice::<serde_json::Value>(&raw)
+                    {
+                        obj.insert("payment_response_decoded".into(), decoded);
+                    }
+                    obj.insert("payment_response".into(), serde_json::Value::String(pr));
+                }
             }
         }
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stdout(),
+            format_args!(
+                "{}\n",
+                serde_json::to_string_pretty(&out).unwrap_or_default()
+            ),
+        );
+    } else {
+        let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &view.group_id);
+        let owner_id = crate::text_fence::plain_typed_id(IdKind::Agent, &view.owner_agent_id);
+        let via = crate::text_fence::plain_ident(joined_via, "[unsafe_ident]");
+        let mut details = vec![
+            format!("via={via}"),
+            format!("epoch={}", group.epoch().as_u64()),
+        ];
+        if pending_commits_deferred {
+            details.push("pending_commits_deferred=true".to_string());
+        }
+        println!(
+            "Joined followers stream {group_id} of {owner_id} ({})",
+            details.join(", ")
+        );
     }
-    let _ = std::io::Write::write_fmt(
-        &mut std::io::stdout(),
-        format_args!(
-            "{}\n",
-            serde_json::to_string_pretty(&out).unwrap_or_default()
-        ),
-    );
     Ok(())
 }
 
@@ -1117,15 +1143,23 @@ async fn cmd_stream_evict_pending(
         .await?;
 
     if pending.is_empty() {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
-                "group_id": view.group_id,
-                "mls_epoch": view.mls_epoch,
-                "evicted_agents": [],
-            }))
-            .unwrap_or_default()
-        );
+        if opts.json_output {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "group_id": view.group_id,
+                    "mls_epoch": view.mls_epoch,
+                    "evicted_agents": [],
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &view.group_id);
+            println!(
+                "No pending stream evictions for {group_id} (epoch={})",
+                view.mls_epoch
+            );
+        }
         return Ok(());
     }
 
@@ -1179,39 +1213,73 @@ async fn cmd_stream_evict_pending(
         )
         .await?;
 
-    let mut out = json!({
-        "group_id": outcome.channel.group_id(),
-        "mls_epoch": outcome.channel.mls_epoch(),
-        "active_device_leaves": outcome.channel.active_device_leaves(),
-        "evicted_agents": remove_strs,
-    });
-    if outcome.channel.is_reconciled_partial()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("metadata_partial".into(), json!(true));
-        obj.insert("reconciled".into(), json!(true));
+    if opts.json_output {
+        let mut out = json!({
+            "group_id": outcome.channel.group_id(),
+            "mls_epoch": outcome.channel.mls_epoch(),
+            "active_device_leaves": outcome.channel.active_device_leaves(),
+            "evicted_agents": remove_strs,
+        });
+        if outcome.channel.is_reconciled_partial()
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("metadata_partial".into(), json!(true));
+            obj.insert("reconciled".into(), json!(true));
+        }
+        if !outcome.rewrapped_docs.is_empty()
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("rewrapped_docs".into(), json!(outcome.rewrapped_docs));
+        }
+        if !outcome.skipped_docs.is_empty()
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("skipped_docs".into(), json!(outcome.skipped_docs));
+        }
+        if let Some(err) = outcome.rewrap_error
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("rewrap_error".into(), json!(err.body));
+        }
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stdout(),
+            format_args!(
+                "{}\n",
+                serde_json::to_string_pretty(&out).unwrap_or_default()
+            ),
+        );
+    } else {
+        let group_id =
+            crate::text_fence::plain_typed_id(IdKind::Channel, outcome.channel.group_id());
+        let mut details = vec![
+            format!("epoch={}", outcome.channel.mls_epoch()),
+            format!(
+                "active_device_leaves={}",
+                outcome.channel.active_device_leaves()
+            ),
+        ];
+        if outcome.channel.is_reconciled_partial() {
+            details.push("metadata_partial=true".to_string());
+        }
+        if !outcome.rewrapped_docs.is_empty() {
+            details.push(format!("rewrapped_docs={}", outcome.rewrapped_docs.len()));
+        }
+        if !outcome.skipped_docs.is_empty() {
+            details.push(format!("skipped_docs={}", outcome.skipped_docs.len()));
+        }
+        if outcome.rewrap_error.is_some() {
+            details.push("rewrap_error=true".to_string());
+        }
+        let noun = if remove_strs.len() == 1 {
+            "follower"
+        } else {
+            "followers"
+        };
+        println!(
+            "Evicted {} pending {noun} from {group_id} ({})",
+            remove_strs.len(),
+            details.join(", ")
+        );
     }
-    if !outcome.rewrapped_docs.is_empty()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("rewrapped_docs".into(), json!(outcome.rewrapped_docs));
-    }
-    if !outcome.skipped_docs.is_empty()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("skipped_docs".into(), json!(outcome.skipped_docs));
-    }
-    if let Some(err) = outcome.rewrap_error
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("rewrap_error".into(), json!(err.body));
-    }
-    let _ = std::io::Write::write_fmt(
-        &mut std::io::stdout(),
-        format_args!(
-            "{}\n",
-            serde_json::to_string_pretty(&out).unwrap_or_default()
-        ),
-    );
     Ok(())
 }

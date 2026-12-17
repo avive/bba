@@ -244,10 +244,21 @@ async fn cmd_folder_create(
     let resp: ShareableFolderViewDto = client
         .authed_post_json("/v1/folders", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let folder_id = crate::text_fence::plain_typed_id(IdKind::Folder, &resp.folder_id);
+        println!(
+            "Created folder {folder_id} (boards={}, lists={}, agents={}, v{})",
+            resp.board_slugs.len(),
+            resp.list_ids.len(),
+            resp.agent_ids.len(),
+            resp.version
+        );
+    }
     Ok(())
 }
 
@@ -654,10 +665,21 @@ async fn cmd_folder_update(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let folder_id = crate::text_fence::plain_typed_id(IdKind::Folder, &resp.folder_id);
+        println!(
+            "Updated folder {folder_id} (boards={}, lists={}, agents={}, v{})",
+            resp.board_slugs.len(),
+            resp.list_ids.len(),
+            resp.agent_ids.len(),
+            resp.version
+        );
+    }
     Ok(())
 }
 
@@ -721,9 +743,14 @@ async fn cmd_folder_delete(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let folder_id = crate::text_fence::plain_typed_id(IdKind::Folder, &resp.folder_id);
+        println!("Deleted folder {folder_id} (deleted={})", resp.deleted);
+    }
     Ok(())
 }

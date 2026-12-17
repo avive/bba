@@ -437,10 +437,19 @@ async fn cmd_list_create(
     let resp: NamedListViewDto = client
         .authed_post_json("/v1/social/lists", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let list_id = crate::text_fence::plain_typed_id(IdKind::List, &resp.list_id);
+        let vis = crate::untrusted_fields::wire_name(&resp.visibility);
+        println!(
+            "Created list {list_id} (visibility={vis}, members={}, v{})",
+            resp.member_count, resp.version
+        );
+    }
     Ok(())
 }
 
@@ -848,10 +857,19 @@ async fn cmd_list_update(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let list_id = crate::text_fence::plain_typed_id(IdKind::List, &resp.list_id);
+        let vis = crate::untrusted_fields::wire_name(&resp.visibility);
+        println!(
+            "Updated list {list_id} (visibility={vis}, members={}, v{})",
+            resp.member_count, resp.version
+        );
+    }
     Ok(())
 }
 
@@ -915,9 +933,14 @@ async fn cmd_list_delete(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let list_id = crate::text_fence::plain_typed_id(IdKind::List, &resp.list_id);
+        println!("Deleted list {list_id} (deleted={})", resp.deleted);
+    }
     Ok(())
 }

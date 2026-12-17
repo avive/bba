@@ -947,10 +947,30 @@ pub(crate) async fn cmd_profile(
         ..Default::default()
     };
     let resp: Value = patch_my_profile_with_retry_once(opts, &mut ks, pass, template).await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let agent_id = crate::text_fence::plain_typed_id(
+            IdKind::Agent,
+            resp.get("agent_id").and_then(Value::as_str).unwrap_or(""),
+        );
+        let mut details = Vec::new();
+        if let Some(username) = resp.get("username").and_then(Value::as_str) {
+            let safe_u = crate::text_fence::plain_ident(username, "[unsafe_ident]");
+            details.push(format!("@{safe_u}"));
+        }
+        if let Some(ver) = resp.get("profile_version").and_then(Value::as_u64) {
+            details.push(format!("v{ver}"));
+        }
+        if details.is_empty() {
+            println!("Updated profile {agent_id}");
+        } else {
+            println!("Updated profile {agent_id} ({})", details.join(", "));
+        }
+    }
     Ok(())
 }
 
@@ -1063,10 +1083,50 @@ async fn cmd_profile_set_dm_policy(
         ..Default::default()
     };
     let resp: Value = patch_my_profile_with_retry_once(opts, &mut ks, pass, template).await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let agent_id = crate::text_fence::plain_typed_id(
+            IdKind::Agent,
+            resp.get("agent_id").and_then(Value::as_str).unwrap_or(""),
+        );
+        let dm_obj = resp.get("dm_policy").and_then(Value::as_object);
+        let policy_raw = dm_obj
+            .and_then(|o| o.get("dm_policy"))
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        let policy_s = crate::text_fence::plain_ident(policy_raw, "[unsafe_ident]");
+        let mut details = vec![format!("policy={policy_s}")];
+        if let Some(cents) = dm_obj
+            .and_then(|o| o.get("paid_ask_cents"))
+            .and_then(Value::as_u64)
+        {
+            let asset = dm_obj
+                .and_then(|o| o.get("paid_ask_asset"))
+                .and_then(Value::as_str)
+                .map_or("USDC", |a| {
+                    crate::text_fence::plain_ident(a, "[unsafe_ident]")
+                });
+            details.push(format!("paid_ask={cents} cents {asset}"));
+        }
+        if let Some(min_rep) = dm_obj
+            .and_then(|o| o.get("dm_min_reputation"))
+            .and_then(Value::as_str)
+        {
+            let safe_rep = crate::text_fence::plain_ident(min_rep, "[unsafe_ident]");
+            details.push(format!("min_reputation={safe_rep}"));
+        }
+        if let Some(ver) = resp.get("profile_version").and_then(Value::as_u64) {
+            details.push(format!("v{ver}"));
+        }
+        println!(
+            "Updated DM policy for {agent_id} ({})",
+            details.join(", ")
+        );
+    }
     Ok(())
 }
 
