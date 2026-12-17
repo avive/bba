@@ -2863,6 +2863,7 @@ fn validate_server_signup_token(raw: &str) -> Result<&str, CliError> {
         || !raw
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        || scan_outbound_dlp(raw).is_err()
     {
         return Err(CliError::local(
             ErrorCode::InternalError,
@@ -3182,10 +3183,17 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     } else {
         format!("--server {} ", posix_shell_quote_if_needed(&bound_origin))
     };
+    let env_keystore_set = std::env::var_os("HGY_KEYSTORE")
+        .is_some_and(|v| !v.is_empty() && v.to_str().is_none_or(|s| !s.trim().is_empty()));
+    let home_default_keystore =
+        PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into()))
+            .join(".hgy")
+            .join("keystore.json");
     let (keystore_flag, keystore_omitted_from_next) = match opts.explicit_keystore_arg.as_deref() {
         Some(explicit)
-            if absolutize_keystore_path(explicit)
-                != absolutize_keystore_path(&default_keystore_path()) =>
+            if env_keystore_set
+                || absolutize_keystore_path(explicit)
+                    != absolutize_keystore_path(&home_default_keystore) =>
         {
             let display_path = if explicit.is_relative()
                 || explicit.components().any(|c| {

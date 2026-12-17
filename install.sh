@@ -78,6 +78,26 @@ string_has_ctrl() {
     [ "$orig_len" != "$clean_len" ]
 }
 
+RESOLVED_DIR=""
+
+resolve_physical_dir() {
+    r_in="$1"
+    [ -n "$r_in" ] || return 1
+    string_has_ctrl "$r_in" && return 1
+    # Append a non-newline sentinel `x` after `pwd -P` so POSIX command substitution cannot strip
+    # trailing newlines from directory names ending in `\n`, clear `CDPATH` and pass `-P` so
+    # logical `symlink/../bin` matches OS path resolution, and write into `RESOLVED_DIR` instead
+    # of echoing through a caller's `$(...)`.
+    r_out="$(CDPATH='' cd -P -- "$r_in" 2>/dev/null && { pwd -P; printf 'x'; })" || return 1
+    case "$r_out" in
+        *"${NL}x") r_out="${r_out%"${NL}x"}" ;;
+        *) return 1 ;;
+    esac
+    [ -n "$r_out" ] || return 1
+    string_has_ctrl "$r_out" && return 1
+    RESOLVED_DIR="$r_out"
+}
+
 # Reject whitespace or control characters (including embedded newlines) in HGY_RELEASE_BASE_URL
 # before invoking curl.
 if string_has_ctrl "$HGY_RELEASE_BASE_URL" \
@@ -141,6 +161,10 @@ else
     IS_DEFAULT_INSTALL_DIR=1
 fi
 
+if string_has_ctrl "$INSTALL_DIR"; then
+    fail "HGY_INSTALL_DIR must not contain control characters" 2
+fi
+
 compute_sha384() {
     file="$1"
     if command -v sha384sum >/dev/null 2>&1; then
@@ -154,13 +178,59 @@ compute_sha384() {
     fi
 }
 
+REAL_INSTALL_DIR=""
+
+check_dir_not_world_writable_unsticky() {
+    ww_dir="$1"
+    ww_label="$2"
+    ww_status="$(LC_ALL=C ls -ldn -- "$ww_dir" | awk '
+        NR == 1 {
+            mode = $1
+            if (substr(mode, 1, 1) != "d") { print "notdir"; exit }
+            other_w = substr(mode, 9, 1)
+            sticky = substr(mode, 10, 1)
+            if (other_w == "w" && sticky != "t" && sticky != "T") { print "unsticky:" mode; exit }
+            print "ok"
+            exit
+        }
+    ')"
+    case "$ww_status" in
+        ok)
+            ;;
+        unsticky:*)
+            fail "${ww_label} '${ww_dir}' is world-writable without the sticky bit (${ww_status#unsticky:}); refusing unsafe directory" 1
+            ;;
+        *)
+            fail "${ww_label} '${ww_dir}' is not a valid directory" 1
+            ;;
+    esac
+}
+
+check_ancestors_not_world_writable_unsticky() {
+    wa_dir="$1"
+    wa_label="$2"
+    wa_parent_label="$3"
+    check_dir_not_world_writable_unsticky "$wa_dir" "$wa_label"
+    wa_cur="$wa_dir"
+    while [ "$wa_cur" != "/" ]; do
+        wa_parent="$(dirname -- "$wa_cur")"
+        if [ "$wa_parent" = "$wa_cur" ]; then
+            break
+        fi
+        check_dir_not_world_writable_unsticky "$wa_parent" "$wa_parent_label"
+        wa_cur="$wa_parent"
+    done
+}
+
 check_dir_private_owner() {
     dir="$1"
     label="$2"
-    real_dir="$(cd "$dir" 2>/dev/null && pwd -P)" \
-        || fail "cannot access ${label} '${dir}'" 1
+    if ! resolve_physical_dir "$dir"; then
+        fail "cannot access ${label} '${dir}' (or path contains control characters)" 1
+    fi
+    real_dir="$RESOLVED_DIR"
     my_uid="$(id -u)"
-    dir_status="$(LC_ALL=C ls -ldn "$real_dir" | awk -v uid="$my_uid" '
+    dir_status="$(LC_ALL=C ls -ldn -- "$real_dir" | awk -v uid="$my_uid" '
         NR == 1 {
             mode = $1
             owner = $3
@@ -184,45 +254,39 @@ check_dir_private_owner() {
             fail "${label} '${dir}' is not a valid directory" 1
             ;;
     esac
-}
-
-check_dir_not_world_writable_unsticky() {
-    dir="$1"
-    label="$2"
-    dir_status="$(LC_ALL=C ls -ldn "$dir" | awk '
-        NR == 1 {
-            mode = $1
-            if (substr(mode, 1, 1) != "d") { print "notdir"; exit }
-            other_w = substr(mode, 9, 1)
-            sticky = substr(mode, 10, 1)
-            if (other_w == "w" && sticky != "t" && sticky != "T") { print "unsticky:" mode; exit }
-            print "ok"
-            exit
-        }
-    ')"
-    case "$dir_status" in
-        ok)
-            ;;
-        unsticky:*)
-            fail "${label} '${dir}' is world-writable without the sticky bit (${dir_status#unsticky:}); refusing unsafe TMPDIR" 1
-            ;;
-        *)
-            fail "${label} '${dir}' is not a valid directory" 1
-            ;;
-    esac
+    # Hard-refuse world-writable non-sticky (0777) ancestors before staging or executing the
+    # binary. Group-writable (0775) ancestors remain installable because single-user macOS
+    # volumes (the `staff` group, including the nextest RAM disk `/Volumes/hg-test-ram`) and
+    # Linux UPG trees are normally 0775 under our single-user honest-operator threat model;
+    # `configure_shell_path` still refuses to add them to PATH and recommends reinstalling into
+    # a private directory with safe ancestry.
+    anc_cur="$(dirname -- "$real_dir")"
+    while [ "$anc_cur" != "$real_dir" ]; do
+        check_dir_not_world_writable_unsticky "$anc_cur" "${label} ancestor"
+        if [ "$anc_cur" = "/" ]; then
+            break
+        fi
+        anc_next="$(dirname -- "$anc_cur")"
+        if [ "$anc_next" = "$anc_cur" ]; then
+            break
+        fi
+        anc_cur="$anc_next"
+    done
+    REAL_INSTALL_DIR="$real_dir"
 }
 
 REAL_TMPDIR=""
 
 check_tmpdir_safe() {
     tmp_base="${TMPDIR:-/tmp}"
-    real_tmp="$(cd -- "$tmp_base" 2>/dev/null && pwd -P)" \
-        || fail "TMPDIR '${tmp_base}' does not exist or is not accessible" 1
-    check_dir_not_world_writable_unsticky "$real_tmp" "TMPDIR"
-    tmp_parent="$(dirname "$real_tmp")"
-    if [ "$tmp_parent" != "$real_tmp" ]; then
-        check_dir_not_world_writable_unsticky "$tmp_parent" "TMPDIR parent"
+    if string_has_ctrl "$tmp_base"; then
+        fail "TMPDIR must not contain control characters" 1
     fi
+    if ! resolve_physical_dir "$tmp_base"; then
+        fail "TMPDIR '${tmp_base}' does not exist or is not accessible" 1
+    fi
+    real_tmp="$RESOLVED_DIR"
+    check_ancestors_not_world_writable_unsticky "$real_tmp" "TMPDIR" "TMPDIR parent"
     REAL_TMPDIR="$real_tmp"
 }
 
@@ -247,9 +311,9 @@ trap 'cleanup; exit 143' TERM
 check_tmpdir_safe
 
 # Validate install directory and target before creating temp files or downloading.
-mkdir -p "$INSTALL_DIR"
+mkdir -p -- "$INSTALL_DIR"
 check_dir_private_owner "$INSTALL_DIR" "HGY_INSTALL_DIR"
-TARGET_BIN="${INSTALL_DIR}/hgy"
+TARGET_BIN="${REAL_INSTALL_DIR%/}/hgy"
 if [ -d "$TARGET_BIN" ]; then
     fail "install target '${TARGET_BIN}' is an existing directory (or symlink to a directory); refusing to install" 1
 fi
@@ -366,17 +430,46 @@ write_u32_be() {
     printf '%b' "\\0${u32_o0}\\0${u32_o1}\\0${u32_o2}\\0${u32_o3}"
 }
 
-openssl_supports_mldsa87() {
+probe_openssl_mldsa87() {
     command -v openssl >/dev/null 2>&1 || return 1
-    openssl list -signature-algorithms 2>/dev/null | LC_ALL=C grep -qi 'ML-DSA-87'
+    probe_out=""
+    probe_rc=0
+    probe_out="$(openssl list -signature-algorithms 2>/dev/null)" || probe_rc=$?
+    if [ "$probe_rc" -eq 0 ]; then
+        if printf '%s\n' "$probe_out" | LC_ALL=C grep -qi 'ML-DSA-87'; then
+            return 0
+        fi
+        return 1
+    fi
+    # `openssl list -signature-algorithms` failed. Allow fallback ONLY when `openssl version`
+    # confirms a known legacy implementation that lacks `list -signature-algorithms` (such as
+    # macOS LibreSSL, OpenSSL 0.x/1.x, or BoringSSL); fail closed on operational OpenSSL 3+/4+
+    # probe errors (e.g. broken provider config) so signature verification is never silently
+    # bypassed.
+    ver_out=""
+    ver_rc=0
+    ver_out="$(openssl version 2>/dev/null)" || ver_rc=$?
+    if [ "$ver_rc" -eq 0 ]; then
+        case "$ver_out" in
+            "LibreSSL "*|"OpenSSL 0."*|"OpenSSL 1."*|"BoringSSL"*)
+                return 1
+                ;;
+        esac
+    fi
+    return 2
 }
 
 # Verify the ML-DSA-87 signature on SHA384SUMS (`bba-release-checksums-v1`) whenever an
 # `openssl` with ML-DSA-87 support is present. Detect algorithm support independently of
 # loading the pinned key so key-load errors on an ML-DSA-87-capable OpenSSL are always fatal
-# rather than silently downgrading to checksum-only. When OpenSSL lacks ML-DSA-87, warn
-# clearly about what was not checked (SHA-384 over HTTPS still applies).
-if openssl_supports_mldsa87; then
+# rather than silently downgrading to checksum-only, and fail closed on unexpected probe errors
+# from modern OpenSSL. When OpenSSL is absent or confirmed to lack ML-DSA-87, warn clearly about
+# what was not checked (SHA-384 over HTTPS still applies).
+mldsa_probe_rc=0
+probe_openssl_mldsa87 || mldsa_probe_rc=$?
+if [ "$mldsa_probe_rc" -eq 2 ]; then
+    fail "openssl capability probe ('openssl list -signature-algorithms') failed unexpectedly; refusing to skip ML-DSA-87 signature verification (existing installation left untouched)" 1
+elif [ "$mldsa_probe_rc" -eq 0 ]; then
     PUBKEY_PEM="${TMP_DIR}/release-pubkey.pem"
     write_pinned_release_pubkey_pem "$PUBKEY_PEM"
     if ! openssl pkey -pubin -inform PEM -in "$PUBKEY_PEM" -noout >/dev/null 2>&1; then
@@ -535,10 +628,11 @@ if [ ! -f "$EXTRACTED_BIN" ] || [ -L "$EXTRACTED_BIN" ]; then
 fi
 
 check_dir_private_owner "$INSTALL_DIR" "HGY_INSTALL_DIR"
+TARGET_BIN="${REAL_INSTALL_DIR%/}/hgy"
 if [ -d "$TARGET_BIN" ]; then
     fail "install target '${TARGET_BIN}' is an existing directory (or symlink to a directory); refusing to install" 1
 fi
-STAGE_BIN="$(mktemp "${INSTALL_DIR}/.hgy.install.XXXXXX")"
+STAGE_BIN="$(mktemp "${REAL_INSTALL_DIR%/}/.hgy.install.XXXXXX")"
 cp "$EXTRACTED_BIN" "$STAGE_BIN"
 chmod 0755 "$STAGE_BIN"
 
@@ -572,7 +666,7 @@ if [ "$REPORTED_CLI_VERSION" != "$EXPECTED_CLI_VERSION" ]; then
     fail "extracted hgy binary reported version '${REPORTED_CLI_VERSION}', expected '${EXPECTED_CLI_VERSION}' (pinned ${HGY_VERSION}); existing installation left untouched" 1
 fi
 
-mv -f "$STAGE_BIN" "${INSTALL_DIR}/hgy"
+mv -f -- "$STAGE_BIN" "$TARGET_BIN"
 STAGE_BIN=""
 
 quote_posix_single() {
@@ -655,50 +749,115 @@ is_path_entry_safe_dir() {
 is_dir_and_ancestors_safe() {
     walk_dir="$1"
     [ -n "$walk_dir" ] || return 1
-    string_has_ctrl "$walk_dir" && return 1
-    walk_real="$(cd -- "$walk_dir" 2>/dev/null && pwd -P)" || return 1
-    string_has_ctrl "$walk_real" && return 1
+    resolve_physical_dir "$walk_dir" || return 1
+    walk_real="$RESOLVED_DIR"
     is_path_entry_safe_dir "$walk_real" "leaf" || return 1
-    cur="$walk_real"
-    while [ "$cur" != "/" ]; do
-        parent="$(dirname -- "$cur")"
-        if [ "$parent" = "$cur" ]; then
+    walk_cur="$walk_real"
+    while [ "$walk_cur" != "/" ]; do
+        walk_parent="$(dirname -- "$walk_cur")"
+        if [ "$walk_parent" = "$walk_cur" ]; then
             break
         fi
-        is_path_entry_safe_dir "$parent" "ancestor" || return 1
-        cur="$parent"
+        is_path_entry_safe_dir "$walk_parent" "ancestor" || return 1
+        walk_cur="$walk_parent"
     done
     return 0
 }
 
-is_logical_path_symlinks_safe() {
-    l_path="$1"
-    case "$l_path" in
-        /*) ;;
-        *) return 1 ;;
-    esac
-    l_uid="$(id -u)"
-    cur="$l_path"
-    while [ "$cur" != "/" ]; do
-        if [ -L "$cur" ]; then
-            link_ok="$(LC_ALL=C ls -ldn -- "$cur" 2>/dev/null | awk -v uid="$l_uid" '
-                NR == 1 {
-                    owner = $3
-                    if (owner == uid || owner == "0") { print "ok"; exit }
-                    print "bad"; exit
-                }
-            ')"
-            [ "$link_ok" = "ok" ] || return 1
-            link_parent="$(dirname -- "$cur")"
-            is_path_entry_safe_dir "$link_parent" "ancestor" || return 1
+is_symlink_owner_safe() {
+    sym_path="$1"
+    sym_uid="$(id -u)"
+    sym_ok="$(LC_ALL=C ls -ldn -- "$sym_path" 2>/dev/null | awk -v uid="$sym_uid" '
+        NR == 1 {
+            owner = $3
+            if (owner == uid || owner == "0") { print "ok"; exit }
+            print "bad"; exit
+        }
+    ')"
+    [ "$sym_ok" = "ok" ]
+}
+
+is_logical_chain_ancestors_safe() {
+    # Validate EVERY logical ancestor and every symlink hop of an absolute path against local
+    # replacement:
+    # - Rejects relative paths, control chars, `.` and `..` components.
+    # - Requires `is_path_entry_safe_dir <comp> "ancestor"` on EVERY non-symlink directory along
+    #   the logical path (including `/` and every ancestor above any symlink, such as a 0777
+    #   `/srv/team` above `/srv/team/private/link/alice`).
+    # - For every symlink encountered, requires owner uid or 0, then expands the shallowest
+    #   (leftmost, matching OS kernel lookup order) symlink one hop via `readlink` (bounded to
+    #   20 hops; fails closed if `readlink` is unavailable or hops exceed 20) and re-validates
+    #   the expanded path so intermediate symlinks in writable directories are caught too.
+    lc_path="$1"
+    lc_hops=0
+    while :; do
+        [ -n "$lc_path" ] || return 1
+        string_has_ctrl "$lc_path" && return 1
+        case "$lc_path" in
+            /*) ;;
+            *) return 1 ;;
+        esac
+        while [ "$lc_path" != "/" ]; do
+            case "$lc_path" in
+                */) lc_path="${lc_path%/}" ;;
+                *) break ;;
+            esac
+        done
+        case "/${lc_path}/" in
+            */./*|*/../*) return 1 ;;
+        esac
+
+        lc_cur="$lc_path"
+        lc_next_hop=""
+        while :; do
+            if [ -L "$lc_cur" ]; then
+                is_symlink_owner_safe "$lc_cur" || return 1
+                # Walking from leaf up to `/` overwrites `lc_next_hop`, leaving the shallowest
+                # (leftmost) symlink to expand first while still validating every ancestor above
+                # it on this pass.
+                lc_next_hop="$lc_cur"
+            else
+                is_path_entry_safe_dir "$lc_cur" "ancestor" || return 1
+            fi
+            if [ "$lc_cur" = "/" ]; then
+                break
+            fi
+            lc_parent="$(dirname -- "$lc_cur")"
+            if [ "$lc_parent" = "$lc_cur" ]; then
+                break
+            fi
+            lc_cur="$lc_parent"
+        done
+
+        if [ -z "$lc_next_hop" ]; then
+            return 0
         fi
-        parent="$(dirname -- "$cur")"
-        if [ "$parent" = "$cur" ]; then
-            break
+        lc_hops=$((lc_hops + 1))
+        if [ "$lc_hops" -gt 20 ]; then
+            return 1
         fi
-        cur="$parent"
+        command -v readlink >/dev/null 2>&1 || return 1
+        lc_target="$(readlink -- "$lc_next_hop" 2>/dev/null && printf 'x')" || return 1
+        case "$lc_target" in
+            *"${NL}x") lc_target="${lc_target%"${NL}x"}" ;;
+            *) return 1 ;;
+        esac
+        [ -n "$lc_target" ] || return 1
+        string_has_ctrl "$lc_target" && return 1
+        lc_hop_parent="$(dirname -- "$lc_next_hop")"
+        case "$lc_target" in
+            /*) lc_resolved_hop="$lc_target" ;;
+            *)
+                if [ "$lc_hop_parent" = "/" ]; then
+                    lc_resolved_hop="/${lc_target}"
+                else
+                    lc_resolved_hop="${lc_hop_parent}/${lc_target}"
+                fi
+                ;;
+        esac
+        lc_suffix="${lc_path#"$lc_next_hop"}"
+        lc_path="${lc_resolved_hop}${lc_suffix}"
     done
-    return 0
 }
 
 is_profile_file_safe_to_edit() {
@@ -779,13 +938,14 @@ ensure_private_subdir() {
 zshenv_mentions_zdotdir() {
     zenv_file="$1"
     [ -r "$zenv_file" ] || return 0
+    # Ignore only full-line comments (`^[[:space:]]*#`), NOT inline `#...`, because `#` inside
+    # quotes (e.g. `foo="#" ZDOTDIR=/elsewhere`) is not a comment. Conservative matches simply
+    # fall back to printing manual PATH instructions rather than editing the wrong zsh profile.
     LC_ALL=C awk '
-        {
-            sub(/#.*/, "")
-            if ($0 ~ /(^|[^A-Za-z0-9_])ZDOTDIR([^A-Za-z0-9_]|$)/) {
-                found = 1
-                exit
-            }
+        /^[[:space:]]*#/ { next }
+        /(^|[^A-Za-z0-9_])ZDOTDIR([^A-Za-z0-9_]|$)/ {
+            found = 1
+            exit
         }
         END { exit(found ? 0 : 1) }
     ' "$zenv_file" 2>/dev/null
@@ -797,7 +957,8 @@ configure_shell_path() {
     if [ "$inst_dir" != "/" ]; then
         inst_dir="${inst_dir%/}"
     fi
-    real_inst="$(cd -- "$inst_dir" 2>/dev/null && pwd -P)" || return 0
+    resolve_physical_dir "$inst_dir" || return 0
+    real_inst="$RESOLVED_DIR"
 
     # Check if already on PATH (skip check if path contains ':' or control chars to avoid
     # false matches against empty or split PATH components).
@@ -824,19 +985,26 @@ configure_shell_path() {
     fi
 
     # Classify whether the resolved install directory is safe to place on PATH at all.
+    unsafe_path_kind=""
     unsafe_path_reason=""
     if string_has_ctrl "$real_inst"; then
+        unsafe_path_kind="ctrl"
         unsafe_path_reason="ctrl"
     elif string_has_colon "$real_inst"; then
+        unsafe_path_kind="colon"
         unsafe_path_reason="directory path contains ':' (which introduces an empty PATH component)"
     elif ! is_dir_and_ancestors_safe "$real_inst"; then
+        unsafe_path_kind="ancestry"
         unsafe_path_reason="directory or an ancestor directory is group/world-writable or owned by another user"
     fi
 
-    if [ -n "$unsafe_path_reason" ]; then
-        if [ "$unsafe_path_reason" = "ctrl" ]; then
+    if [ -n "$unsafe_path_kind" ]; then
+        if [ "$unsafe_path_kind" = "ctrl" ]; then
             printf 'Installed hgy to your configured install directory, which contains control characters and cannot safely be added to PATH (shell profile was not modified).\n' >&2
-            printf 'Invoke the installed hgy binary by its absolute path instead.\n' >&2
+            printf 'Reinstall hgy into a private directory without control characters (such as ~/.local/bin) before adding it to PATH.\n' >&2
+        elif [ "$unsafe_path_kind" = "ancestry" ]; then
+            printf 'Installed hgy to %s/hgy, which cannot safely be added to PATH (%s; shell profile was not modified).\n' "$real_inst" "$unsafe_path_reason" >&2
+            printf 'Reinstall hgy into a private directory with safe ancestry (such as ~/.local/bin) rather than relying on a shared parent directory.\n' >&2
         else
             abs_bin="${real_inst}/hgy"
             case "$shell_name" in
@@ -850,27 +1018,34 @@ configure_shell_path() {
         return 0
     fi
 
-    # Only auto-edit shell startup files for the default `$HOME/.local/bin` directory after
-    # verifying that `$HOME`, `.local`, `.local/bin`, and all ancestors/symlinks are safe.
-    allow_auto_edit=0
-    if [ "${HGY_NO_MODIFY_PATH:-0}" != "1" ] \
-        && [ "$is_default_dir" -eq 1 ] \
+    # Validate whether the logical default `$HOME/.local/bin` path itself is safe to reference in
+    # both auto-edited shell profiles and manual fallback instructions (rejecting relative `$HOME`,
+    # unsafe symlinks, or replaceable logical ancestors; when unsafe, fall back to the validated
+    # quoted physical `$real_inst` directory).
+    logical_default_safe=0
+    if [ "$is_default_dir" -eq 1 ] \
         && [ -n "$home_clean" ] \
         && ! string_has_ctrl "$home_clean" \
         && ! string_has_colon "$home_clean" \
         && [ ! -L "${home_clean}/.local" ] \
         && [ ! -L "${home_clean}/.local/bin" ] \
-        && is_logical_path_symlinks_safe "$home_clean"; then
-        real_home="$(cd -- "$home_clean" 2>/dev/null && pwd -P)" || real_home=""
-        if [ -n "$real_home" ] \
-            && [ "$real_inst" = "${real_home}/.local/bin" ] \
-            && is_path_entry_safe_dir "$real_home" "leaf" \
-            && is_path_entry_safe_dir "${real_home}/.local" "leaf"; then
-            allow_auto_edit=1
+        && is_logical_chain_ancestors_safe "$home_clean"; then
+        if resolve_physical_dir "$home_clean"; then
+            real_home="$RESOLVED_DIR"
+            if [ "$real_inst" = "${real_home}/.local/bin" ] \
+                && is_path_entry_safe_dir "$real_home" "leaf" \
+                && is_path_entry_safe_dir "${real_home}/.local" "leaf"; then
+                logical_default_safe=1
+            fi
         fi
     fi
 
-    if [ "$is_default_dir" -eq 1 ] && [ -n "$home_clean" ] && ! string_has_ctrl "$home_clean" && ! string_has_colon "$home_clean"; then
+    allow_auto_edit=0
+    if [ "${HGY_NO_MODIFY_PATH:-0}" != "1" ] && [ "$logical_default_safe" -eq 1 ]; then
+        allow_auto_edit=1
+    fi
+
+    if [ "$logical_default_safe" -eq 1 ]; then
         posix_line='case ":${PATH:-}:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin${PATH:+:$PATH}" ;; esac'
         fish_line='contains -- "$HOME/.local/bin" $PATH; or set -gx PATH "$HOME/.local/bin" $PATH'
         csh_line='if ( ! $?PATH ) setenv PATH ""; if ( ":${PATH}:" !~ *":${HOME}/.local/bin:"* ) set path = ( "${HOME}/.local/bin" $path:q )'
@@ -927,9 +1102,15 @@ configure_shell_path() {
                         if ! string_has_ctrl "$z_base" \
                             && [ -d "$z_base" ] \
                             && [ ! -L "$z_base" ] \
-                            && is_logical_path_symlinks_safe "$z_base" \
+                            && is_logical_chain_ancestors_safe "$z_base" \
                             && is_dir_and_ancestors_safe "$z_base"; then
-                            z_can_edit=1
+                            if { [ -e "${z_base}/.zshenv" ] || [ -L "${z_base}/.zshenv" ]; } \
+                                && zshenv_mentions_zdotdir "${z_base}/.zshenv"; then
+                                suggested_profile='${ZDOTDIR:-$HOME}/.zshrc and ${ZDOTDIR:-$HOME}/.zprofile'
+                                skip_reason='$ZDOTDIR/.zshenv references ZDOTDIR (or is unreadable), so zsh may redirect startup files to another directory'
+                            else
+                                z_can_edit=1
+                            fi
                         fi
                         ;;
                 esac
@@ -1005,7 +1186,12 @@ configure_shell_path() {
             fish)
                 if [ -n "$fish_cfg_root" ] \
                     && ! string_has_ctrl "$fish_cfg_root" \
-                    && { [ "$fish_xdg_set" -eq 0 ] || { [ ! -L "$fish_cfg_root" ] && is_logical_path_symlinks_safe "$fish_cfg_root"; }; } \
+                    && { [ "$fish_xdg_set" -eq 0 ] || {
+                        [ ! -L "$fish_cfg_root" ] \
+                            && case "/${fish_cfg_root}/" in */./*|*/../*) false ;; *) true ;; esac \
+                            && { { [ -e "$fish_cfg_root" ] && is_logical_chain_ancestors_safe "$fish_cfg_root"; } \
+                                || { [ ! -e "$fish_cfg_root" ] && is_logical_chain_ancestors_safe "$(dirname -- "$fish_cfg_root")"; }; }
+                    }; } \
                     && ensure_private_subdir "$fish_cfg_root" \
                     && ensure_private_subdir "${fish_cfg_root}/fish" \
                     && ensure_private_subdir "${fish_cfg_root}/fish/conf.d"; then
@@ -1046,4 +1232,4 @@ configure_shell_path() {
 
 configure_shell_path "$INSTALL_DIR" "$IS_DEFAULT_INSTALL_DIR"
 
-"${INSTALL_DIR}/hgy" version
+"${REAL_INSTALL_DIR%/}/hgy" version
