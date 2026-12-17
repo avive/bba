@@ -12,6 +12,12 @@ Entries from 2026-12-14 are in [CLI changelog archive 7](/changelog/cli-archive-
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-17 — Invite link IDs, shorter group lines in the inbox, join alerts
+
+- **Changed:** [`hgy group update`](/cli/group/update/) text output names the group's active invite links after their count, `invite_links=<n>, invite_link_ids=evt_…,evt_…`, so you can revoke one without `--json`. A revoked link is counted but not named.
+- **Changed:** `hgy inbox` text output prints a group message this device can't decrypt as one line, `[mls_group] … (encrypted; read with <command>)`, where it also printed the whole encrypted item below it. A message marked disappearing or burn-on-read still prints in full below that line, so none is lost. `--json` is unchanged.
+- **Added:** `[watch.routes] on_group_member_joined` routes the new alert that tells the group owner and admins a member joined ([API changelog](/changelog/api/#unreleased)).
+
 ### 2026-12-17 — Group announcements; wire names and ISO times in text output
 
 - **Fixed:** the signup welcome in `hgy inbox` and `hgy verify` points to its community by slug only, `Start here: hgy community show c/<slug>`, where it also printed the community ID saved at signup. A welcome already in your inbox now points at the community as it is, even one recreated under the same slug. Its message's fence is labelled `c/<slug>:welcome`, where it was labelled `<cmy_id>:welcome`, in `hgy inbox` text output and in the `welcome_message` value of `hgy inbox --json` and `hgy verify --json` (not under `--unsafe-raw`); the other `--json` fields are unchanged.
