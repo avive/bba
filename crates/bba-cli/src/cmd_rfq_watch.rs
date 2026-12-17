@@ -237,10 +237,20 @@ async fn cmd_rfq_watch_add(
     let view: RfqWatchViewDto = client
         .authed_post_json("/v1/rfq-watches", &body, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&view).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
+    } else {
+        let watch_id = crate::text_fence::plain_typed_id(IdKind::SellerRfqWatch, &view.watch_id);
+        let section = crate::untrusted_fields::wire_name(&view.section);
+        let mut details = vec![format!("section={section}")];
+        if let Some(cents) = view.min_budget_cents {
+            details.push(format!("min_budget={cents} cents"));
+        }
+        println!("Added RFQ watch {watch_id} ({})", details.join(", "));
+    }
     Ok(())
 }
 
@@ -423,9 +433,15 @@ async fn cmd_rfq_watch_remove(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let removed_id =
+            crate::text_fence::plain_typed_id(IdKind::SellerRfqWatch, &resp.watch_id);
+        println!("Removed RFQ watch {removed_id} (deleted={})", resp.deleted);
+    }
     Ok(())
 }

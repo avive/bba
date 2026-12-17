@@ -54,6 +54,7 @@ async fn market_relay_reply_pre_send_hook_receives_listing_and_recipient()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "send",
@@ -74,6 +75,7 @@ async fn market_relay_reply_pre_send_hook_receives_listing_and_recipient()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "send",
@@ -94,6 +96,7 @@ async fn market_relay_reply_pre_send_hook_receives_listing_and_recipient()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "send",
@@ -225,6 +228,7 @@ async fn market_relay_reply_pre_send_hook_receives_listing_and_recipient()
             &server.url,
             &hooks_path,
             &[
+                "--json",
                 "market",
                 "relay",
                 "reply",

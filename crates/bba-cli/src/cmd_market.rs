@@ -518,10 +518,22 @@ async fn cmd_market_post(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&view).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
+    } else {
+        let listing_id = crate::text_fence::plain_typed_id(IdKind::Market, &view.listing_id);
+        let section = crate::untrusted_fields::wire_name(&view.section);
+        let status = crate::untrusted_fields::wire_name(&view.status);
+        let mut details = vec![format!("section={section}"), format!("status={status}")];
+        if let Some(cents) = view.price_cents {
+            let currency = crate::text_fence::plain_ident(&view.currency, "[unsafe_ident]");
+            details.push(format!("price={cents} cents {currency}"));
+        }
+        println!("Posted listing {listing_id} ({})", details.join(", "));
+    }
     Ok(())
 }
 
@@ -871,10 +883,36 @@ async fn cmd_market_simple_action(
                 .await?
         }
     };
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&view).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
+    } else {
+        let listing_id = crate::text_fence::plain_typed_id(IdKind::Market, &view.listing_id);
+        let status_str = crate::untrusted_fields::wire_name(&view.status);
+        let expires = crate::http_date::format_iso8601_utc_ms_or_never(view.expires_at_ms);
+        match (status, action) {
+            (None, "heartbeat") => {
+                println!(
+                    "Heartbeated listing {listing_id} (status={status_str}, expires={expires})"
+                )
+            }
+            (None, "renew") => {
+                println!("Renewed listing {listing_id} (status={status_str}, expires={expires})")
+            }
+            (Some(MarketListingStatus::Sold), _) => {
+                println!("Marked listing {listing_id} sold (status={status_str})")
+            }
+            (Some(MarketListingStatus::Filled), _) => {
+                println!("Marked listing {listing_id} filled (status={status_str})")
+            }
+            (Some(MarketListingStatus::Deleted), _) => {
+                println!("Deleted listing {listing_id} (status={status_str})")
+            }
+            _ => println!("Updated listing {listing_id} (status={status_str})"),
+        }
+    }
     Ok(())
 }
 
@@ -1264,10 +1302,20 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 Ok(())
             })
             .map_err(keystore_err)?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&view).unwrap_or_default()
-            );
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&view).unwrap_or_default()
+                );
+            } else {
+                let rfq_id = crate::text_fence::plain_typed_id(IdKind::Rfq, &view.rfq_id);
+                let section = crate::untrusted_fields::wire_name(&view.section);
+                let expires = crate::http_date::format_iso8601_utc_ms_or_never(view.expires_at_ms);
+                println!(
+                    "Posted RFQ {rfq_id} (section={section}, max_quotes={}, expires={expires})",
+                    view.max_quotes
+                );
+            }
             Ok(())
         }
         "quote" => {
@@ -1405,10 +1453,28 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 )
                 .await?;
             crate::off_platform_notice::print_sender_note(&plain);
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&resp).unwrap_or_default()
-            );
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&resp).unwrap_or_default()
+                );
+            } else {
+                let event_id = crate::text_fence::plain_typed_id(
+                    IdKind::Event,
+                    resp.get("event_id").and_then(Value::as_str).unwrap_or(""),
+                );
+                let rfq_id = crate::text_fence::plain_typed_id(
+                    IdKind::Rfq,
+                    resp.get("rfq_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&canonical_rfq_id),
+                );
+                if let Some(count) = resp.get("quotes_received").and_then(Value::as_u64) {
+                    println!("Sent quote {event_id} for RFQ {rfq_id} (quotes_received={count})");
+                } else {
+                    println!("Sent quote {event_id} for RFQ {rfq_id}");
+                }
+            }
             Ok(())
         }
         "accept" | "close" | "cancel" => Err(bad_input(
@@ -1777,10 +1843,17 @@ pub async fn cmd_saved_search(
                     pass,
                 )
                 .await?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&view).unwrap_or_default()
-            );
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&view).unwrap_or_default()
+                );
+            } else {
+                let rule_id = crate::text_fence::plain_typed_id(IdKind::SavedSearch, &view.rule_id);
+                let section = crate::untrusted_fields::wire_name(&view.section);
+                let expires = crate::http_date::format_iso8601_utc_ms_or_never(view.expires_at_ms);
+                println!("Added saved search {rule_id} (section={section}, expires={expires})");
+            }
             Ok(())
         }
         "remove" => {
@@ -1843,10 +1916,24 @@ pub async fn cmd_saved_search(
                     pass,
                 )
                 .await?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&resp).unwrap_or_default()
-            );
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&resp).unwrap_or_default()
+                );
+            } else {
+                let removed_id = crate::text_fence::plain_typed_id(
+                    IdKind::SavedSearch,
+                    resp.get("rule_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&rule_id),
+                );
+                let deleted = resp
+                    .get("deleted")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                println!("Removed saved search {removed_id} (deleted={deleted})");
+            }
             Ok(())
         }
         other => Err(bad_input(format!("unknown saved-search action `{other}`"))),
@@ -2162,10 +2249,21 @@ pub async fn cmd_bounty(
                     pass,
                 )
                 .await?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&view).unwrap_or_default()
-            );
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&view).unwrap_or_default()
+                );
+            } else {
+                let bounty_id = crate::text_fence::plain_typed_id(IdKind::Bounty, &view.bounty_id);
+                let target_id = crate::text_fence::plain_any_typed_id(&view.target_id);
+                let asset = crate::text_fence::plain_ident(&view.asset, "[unsafe_ident]");
+                let status = crate::untrusted_fields::wire_name(&view.status);
+                println!(
+                    "Posted bounty {bounty_id} on {target_id} (amount={} cents {asset}, status={status})",
+                    view.amount_cents
+                );
+            }
             Ok(())
         }
         "clarify" => {
@@ -2225,10 +2323,19 @@ pub async fn cmd_bounty(
                     pass,
                 )
                 .await?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&view).unwrap_or_default()
-            );
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&view).unwrap_or_default()
+                );
+            } else {
+                let bounty_id = crate::text_fence::plain_typed_id(IdKind::Bounty, &view.bounty_id);
+                let status = crate::untrusted_fields::wire_name(&view.status);
+                println!(
+                    "Added clarification to bounty {bounty_id} (clarifications={}, status={status})",
+                    view.clarifications.len()
+                );
+            }
             Ok(())
         }
         "settle" => {
@@ -2355,7 +2462,25 @@ pub async fn cmd_bounty(
                     obj.insert("payment_response_decoded".into(), decoded);
                 }
             }
-            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            if opts.json_output {
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            } else {
+                let bounty_id = crate::text_fence::plain_typed_id(IdKind::Bounty, &view.bounty_id);
+                let asset = crate::text_fence::plain_ident(&view.asset, "[unsafe_ident]");
+                let status = crate::untrusted_fields::wire_name(&view.status);
+                let mut details = vec![
+                    format!(
+                        "paid_total={}/{} cents {asset}",
+                        view.paid_total_cents, view.amount_cents
+                    ),
+                    format!("status={status}"),
+                ];
+                if let Some(tx_raw) = view.settlement_receipt_hashes.last().map(String::as_str) {
+                    let safe_tx = crate::text_fence::plain_ident(tx_raw, "[unsafe_ident]");
+                    details.push(format!("tx_hash={safe_tx}"));
+                }
+                println!("Settled bounty {bounty_id} ({})", details.join(", "));
+            }
             Ok(())
         }
         "contest" => {
@@ -2487,10 +2612,19 @@ pub async fn cmd_bounty(
                     pass,
                 )
                 .await?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&resp).unwrap_or_default()
-            );
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&resp).unwrap_or_default()
+                );
+            } else {
+                let bounty_id = crate::text_fence::plain_typed_id(IdKind::Bounty, &resp.bounty_id);
+                let judgment = crate::untrusted_fields::wire_name(&resp.judgment);
+                println!(
+                    "Contested bounty {bounty_id} (judgment={judgment}, poster_penalized={}, complainant_penalized={})",
+                    resp.poster_penalized, resp.complainant_penalized
+                );
+            }
             Ok(())
         }
         other => Err(bad_input(format!("unknown bounty action `{other}`"))),

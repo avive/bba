@@ -38,6 +38,7 @@ async fn market_relay_two_way_reply_roundtrip() -> Result<(), Box<dyn std::error
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "send",
@@ -129,6 +130,7 @@ async fn market_relay_two_way_reply_roundtrip() -> Result<(), Box<dyn std::error
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "reply",
@@ -219,6 +221,7 @@ async fn market_relay_two_way_reply_roundtrip() -> Result<(), Box<dyn std::error
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "reply",

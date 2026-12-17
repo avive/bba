@@ -157,6 +157,7 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "send",
@@ -216,6 +217,7 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "send",

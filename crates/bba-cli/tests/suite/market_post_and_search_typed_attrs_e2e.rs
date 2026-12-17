@@ -610,6 +610,7 @@ async fn market_post_and_search_typed_attrs_e2e() -> Result<(), Box<dyn std::err
         &pass_file,
         Some(&hooks_toml_path),
         &[
+            "--json",
             "market",
             "post",
             "--section",
@@ -673,6 +674,7 @@ async fn market_post_and_search_typed_attrs_e2e() -> Result<(), Box<dyn std::err
         &pass_file,
         None,
         &[
+            "--json",
             "market",
             "post",
             "--attr",
@@ -718,6 +720,7 @@ async fn market_post_and_search_typed_attrs_e2e() -> Result<(), Box<dyn std::err
         &pass_file,
         None,
         &[
+            "--json",
             "market",
             "post",
             "--section",
@@ -753,6 +756,7 @@ async fn market_post_and_search_typed_attrs_e2e() -> Result<(), Box<dyn std::err
         &pass_file,
         None,
         &[
+            "--json",
             "market",
             "post",
             "--section",
@@ -852,6 +856,7 @@ async fn market_post_and_search_typed_attrs_e2e() -> Result<(), Box<dyn std::err
         &pass_file,
         None,
         &[
+            "--json",
             "market",
             "post",
             "--section",

@@ -51,6 +51,7 @@ async fn market_relay_key_lookup_cache_and_rate_limit_recovery()
             .run_bba(
                 &server.url,
                 &[
+                    "--json",
                     "market",
                     "relay",
                     "send",
@@ -77,6 +78,7 @@ async fn market_relay_key_lookup_cache_and_rate_limit_recovery()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "send",

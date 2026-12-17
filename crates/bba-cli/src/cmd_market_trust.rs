@@ -188,10 +188,21 @@ pub(crate) async fn cmd_market_flag(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let listing_id = crate::text_fence::plain_typed_id(IdKind::Market, &resp.listing_id);
+        let status = crate::text_fence::plain_ident(&resp.verification_status, "[unsafe_ident]");
+        println!(
+            "Flagged listing {listing_id} (kind={}, flags={}, quorum_reached={}, status={status})",
+            resp.kind.as_slug(),
+            resp.flag_count,
+            resp.quorum_reached
+        );
+    }
     Ok(())
 }
 
@@ -328,10 +339,18 @@ pub(crate) async fn cmd_market_rate(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&view).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
+    } else {
+        let ratee = crate::text_fence::plain_typed_id(IdKind::Agent, &view.ratee_agent_id);
+        let listing_id = crate::text_fence::plain_typed_id(IdKind::Market, &view.listing_id);
+        let rating_id = crate::text_fence::plain_typed_id(IdKind::Event, &view.rating_id);
+        let outcome = crate::untrusted_fields::wire_name(&view.outcome);
+        println!("Rated {ratee} on listing {listing_id} (rating_id={rating_id}, outcome={outcome})");
+    }
     Ok(())
 }
 
@@ -977,9 +996,18 @@ pub(crate) async fn cmd_market_resolve(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let target_id = crate::text_fence::plain_any_typed_id(&resp.target_id);
+        let resolution = crate::text_fence::plain_ident(&resp.resolution, "[unsafe_ident]");
+        println!(
+            "Resolved flag on {target_id} (resolution={resolution}, cleanup_timer_cancelled={})",
+            resp.cleanup_timer_cancelled
+        );
+    }
     Ok(())
 }

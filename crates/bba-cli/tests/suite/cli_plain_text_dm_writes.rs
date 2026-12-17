@@ -228,6 +228,8 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
     let refund_tx = "0x2222222222222222222222222222222222222222222222222222222222222222";
     let hostile_mode = Arc::new(AtomicBool::new(false));
     let srv_hostile = Arc::clone(&hostile_mode);
+    let receipt_only_mode = Arc::new(AtomicBool::new(false));
+    let srv_receipt_only = Arc::clone(&receipt_only_mode);
 
     let srv_alice_id = alice_id.clone();
     let srv_bob_id = bob_id.clone();
@@ -246,7 +248,8 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
                             paid_ask_asset: Option<String>,
                             payment_tx_hash: Option<String>,
                             refund_tx_hash: Option<String>,
-                            hostile: bool| {
+                            hostile: bool,
+                            receipt_only: bool| {
             DmViewDto {
                 dm_id: if hostile {
                     "dm_bad\nFORGED_LINE".to_string()
@@ -291,8 +294,9 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
                 created_at_ms: now_ms,
                 updated_at_ms: now_ms,
                 expires_at_ms: now_ms + 86_400_000,
-                receipt_only: false,
-                terminal_receipt_reason: None,
+                receipt_only,
+                terminal_receipt_reason: receipt_only
+                    .then_some(bba_proto::TerminalReceiptReason::CounterpartyDeleted),
                 receipt_sha384_hex: None,
                 reply_by_ms: None,
                 reply_state: None,
@@ -335,6 +339,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
                     }
                     let path_no_query = path.split('?').next().unwrap_or(&path);
                     let hostile = srv_hostile.load(Ordering::Relaxed);
+                    let receipt_only = srv_receipt_only.load(Ordering::Relaxed);
                     let (status, body): (u16, Vec<u8>) = if method == "GET"
                         && path_no_query == format!("/v1/agents/{srv_bob_id}/keys")
                     {
@@ -348,6 +353,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
                             None,
                             None,
                             hostile,
+                            false,
                         );
                         (201, serde_json::to_vec(&dto).unwrap_or_default())
                     } else if method == "POST" && path_no_query == format!("/v1/dms/{srv_dm_id}/accept") {
@@ -359,6 +365,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
                             None,
                             None,
                             hostile,
+                            false,
                         );
                         (200, serde_json::to_vec(&dto).unwrap_or_default())
                     } else if method == "POST" && path_no_query == format!("/v1/dms/{srv_dm_id}/decline") {
@@ -370,6 +377,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
                             None,
                             None,
                             hostile,
+                            false,
                         );
                         (200, serde_json::to_vec(&dto).unwrap_or_default())
                     } else if method == "POST" && path_no_query == format!("/v1/dms/{srv_dm_id}/waive") {
@@ -381,6 +389,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
                             None,
                             None,
                             hostile,
+                            false,
                         );
                         (200, serde_json::to_vec(&dto).unwrap_or_default())
                     } else if method == "POST" && path_no_query == format!("/v1/dms/{srv_dm_id}/settle") {
@@ -392,6 +401,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
                             Some(settle_tx.to_string()),
                             None,
                             hostile,
+                            receipt_only,
                         );
                         (200, serde_json::to_vec(&dto).unwrap_or_default())
                     } else if method == "POST" && path_no_query == format!("/v1/dms/{srv_dm_id}/refund") {
@@ -403,6 +413,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
                             Some(settle_tx.to_string()),
                             Some(refund_tx.to_string()),
                             hostile,
+                            receipt_only,
                         );
                         (200, serde_json::to_vec(&dto).unwrap_or_default())
                     } else if method == "GET" && path_no_query == "/v1/dms" {
@@ -414,6 +425,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
                                 None,
                                 None,
                                 None,
+                                false,
                                 false,
                             )],
                             next_cursor: None,
@@ -921,6 +933,78 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
         String::from_utf8_lossy(&out_hostile_cancel.stdout).trim(),
         "Cancelled scheduled DM [unsafe_id] in [unsafe_id] (cancelled=true)"
     );
+
+    let out_hostile_sched = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &[
+            "dm",
+            "schedule",
+            &dm_id,
+            "--deliver-at",
+            &deliver_str,
+            "--body",
+            "hostile scheduled",
+        ],
+    )
+    .await?;
+    assert_eq!(out_hostile_sched.status.code(), Some(0));
+    let hostile_sched_s = String::from_utf8_lossy(&out_hostile_sched.stdout);
+    assert_eq!(hostile_sched_s.trim().lines().count(), 1);
+    assert!(
+        hostile_sched_s
+            .trim()
+            .starts_with("Scheduled DM [unsafe_id] in [unsafe_id] (deliver_at=")
+            && hostile_sched_s
+                .trim()
+                .ends_with(&format!(", epoch={cur_epoch})"))
+            && !hostile_sched_s.contains("FORGED"),
+        "hostile dm schedule must neutralize IDs on one line: {hostile_sched_s}"
+    );
+
+    let proof_hostile_refund = make_proof_json("0xaa05", "2500000");
+    let out_hostile_refund = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "refund", &dm_id, "--proof", &proof_hostile_refund],
+    )
+    .await?;
+    assert_eq!(out_hostile_refund.status.code(), Some(0));
+    let hostile_refund_s = String::from_utf8_lossy(&out_hostile_refund.stdout);
+    assert_eq!(
+        hostile_refund_s.trim(),
+        "Refunded DM [unsafe_id] (status=refunded_post_settlement, group=[unsafe_id], tx_hash=[unsafe_ident])"
+    );
+    assert!(!hostile_refund_s.contains("FORGED"));
+
+    receipt_only_mode.store(true, Ordering::Relaxed);
+    let proof_hostile_ro = make_proof_json("0xaa06", "3000000");
+    let out_hostile_ro = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &hooks_path,
+        &["dm", "settle", &dm_id, "--proof", &proof_hostile_ro],
+    )
+    .await?;
+    assert_eq!(out_hostile_ro.status.code(), Some(0));
+    let hostile_ro_s = String::from_utf8_lossy(&out_hostile_ro.stdout);
+    assert_eq!(hostile_ro_s.trim().lines().count(), 1);
+    assert_eq!(
+        hostile_ro_s.trim(),
+        "Confirmed terminal DM settle receipt for [unsafe_id] (receipt_only=true, reason=counterparty_deleted, tx_hash=[unsafe_ident]): payment settled on-chain; no DM thread was opened or granted (do not send a fresh payment proof)."
+    );
+    assert!(!hostile_ro_s.contains("FORGED"));
 
     let _ = stop_tx.send(());
     while tasks.join_next().await.is_some() {}

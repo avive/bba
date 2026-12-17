@@ -76,6 +76,7 @@ async fn market_relay_multidevice_selection_and_validation()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "send",
@@ -123,6 +124,7 @@ async fn market_relay_multidevice_selection_and_validation()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "send",

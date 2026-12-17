@@ -411,16 +411,27 @@ async fn cmd_market_relay_send(
     .await?;
     crate::off_platform_notice::print_sender_note(&clean_body);
 
-    let out = json!({
-        "event_id": resp.event_id,
-        "listing_id": resp.listing_id,
-        "recipient_agent_id": listing.author_agent_id,
-        "recipient_device_id": chosen_device.device_id,
-        "direction": "to_seller",
-        "silent": silent,
-        "bounty_locked": resp.bounty_locked,
-    });
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    if opts.json_output {
+        let out = json!({
+            "event_id": resp.event_id,
+            "listing_id": resp.listing_id,
+            "recipient_agent_id": listing.author_agent_id,
+            "recipient_device_id": chosen_device.device_id,
+            "direction": "to_seller",
+            "silent": silent,
+            "bounty_locked": resp.bounty_locked,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let event_id = crate::text_fence::plain_typed_id(IdKind::Event, &resp.event_id);
+        let listing_id = crate::text_fence::plain_typed_id(IdKind::Market, &resp.listing_id);
+        let recipient = crate::text_fence::plain_typed_id(IdKind::Agent, &listing.author_agent_id);
+        let device_id = crate::text_fence::plain_typed_id(IdKind::Device, &chosen_device.device_id);
+        println!(
+            "Sent listing relay {event_id} for {listing_id} to {recipient} (device={device_id}, bounty_locked={})",
+            resp.bounty_locked
+        );
+    }
     Ok(())
 }
 
@@ -730,16 +741,28 @@ async fn cmd_market_relay_reply(
     .await?;
     crate::off_platform_notice::print_sender_note(&clean_body);
 
-    let out = json!({
-        "event_id": resp.event_id,
-        "listing_id": resp.listing_id,
-        "recipient_agent_id": recipient_agent_id,
-        "recipient_device_id": chosen_device.device_id,
-        "direction": direction,
-        "silent": silent,
-        "bounty_locked": resp.bounty_locked,
-    });
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    if opts.json_output {
+        let out = json!({
+            "event_id": resp.event_id,
+            "listing_id": resp.listing_id,
+            "recipient_agent_id": recipient_agent_id,
+            "recipient_device_id": chosen_device.device_id,
+            "direction": direction,
+            "silent": silent,
+            "bounty_locked": resp.bounty_locked,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let event_id = crate::text_fence::plain_typed_id(IdKind::Event, &resp.event_id);
+        let listing_id = crate::text_fence::plain_typed_id(IdKind::Market, &resp.listing_id);
+        let recipient = crate::text_fence::plain_typed_id(IdKind::Agent, &recipient_agent_id);
+        let device_id = crate::text_fence::plain_typed_id(IdKind::Device, &chosen_device.device_id);
+        let safe_dir = crate::text_fence::plain_ident(direction, "[unsafe_ident]");
+        println!(
+            "Sent listing relay reply {event_id} for {listing_id} to {recipient} (direction={safe_dir}, device={device_id}, bounty_locked={})",
+            resp.bounty_locked
+        );
+    }
     Ok(())
 }
 

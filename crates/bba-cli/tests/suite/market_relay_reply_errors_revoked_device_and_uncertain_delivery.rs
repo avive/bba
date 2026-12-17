@@ -189,6 +189,7 @@ async fn market_relay_reply_errors_revoked_device_and_uncertain_delivery()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "send",
@@ -210,6 +211,7 @@ async fn market_relay_reply_errors_revoked_device_and_uncertain_delivery()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "reply",
@@ -232,6 +234,7 @@ async fn market_relay_reply_errors_revoked_device_and_uncertain_delivery()
         .run_bba(
             &server.url,
             &[
+                "--json",
                 "market",
                 "relay",
                 "reply",
