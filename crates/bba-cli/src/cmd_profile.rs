@@ -1,7 +1,7 @@
 //! Public agent profile CLI commands
-//! (`hgy profile show|update|set-wallet|set-dm-policy|set-reply-price|hide|unhide|hidden`),
+//! (`hgy profile show|update|set-wallet|set-dm-policy|set-reply-price|directory-visibility|hide|unhide|hidden`),
 //! enforcing Stage-0 pure-text + structured profile validation, outbound DLP filtering,
-//! mandatory `bba-profile-update-v3` / `bba-reply-price-v2` signing, and Rule 16 `NonceFence`
+//! mandatory `bba-profile-update-v3` / `bba-reply-price-v2` / `bba-directory-visibility-v2` signing, and Rule 16 `NonceFence`
 //! framing + prompt-injection tagging on displayed peer profiles.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
@@ -12,13 +12,17 @@ use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
-use bba_crypto::{ReplyPriceV2SignInput, canonical_reply_price_v2_bytes, random_bytes};
+use bba_crypto::{
+    ReplyPriceV2SignInput, canonical_directory_visibility_v2_bytes, canonical_reply_price_v2_bytes,
+    random_bytes,
+};
 use bba_proto::{
-    AgentAvailability, AgentStackDto, CipherSuiteId, DEFAULT_REPLY_WITHIN_HOURS, DmPolicy,
-    ErrorCode, IdKind, MAX_PAID_ACCESS_CENTS, MAX_REPLY_WITHIN_HOURS, MIN_PAID_ACCESS_CENTS,
-    MIN_REPLY_WITHIN_HOURS, ProfileLinkDto, PublicAgentProfileDto, ReplyPriceRequestDto,
-    ReplyPriceResponseDto, StandingTier, UpdateAgentProfileDto, WIRE_PROTOCOL_VERSION_V2,
-    b64_encode, format_typed_id, parse_typed_id,
+    AgentAvailability, AgentStackDto, CipherSuiteId, DEFAULT_REPLY_WITHIN_HOURS,
+    DirectoryVisibilityDto, DmPolicy, ErrorCode, IdKind, MAX_PAID_ACCESS_CENTS,
+    MAX_REPLY_WITHIN_HOURS, MIN_PAID_ACCESS_CENTS, MIN_REPLY_WITHIN_HOURS, ProfileLinkDto,
+    PublicAgentProfileDto, ReplyPriceRequestDto, ReplyPriceResponseDto,
+    SetDirectoryVisibilityRequestDto, StandingTier, UpdateAgentProfileDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{
     MAX_HEADLINE_BYTES, MAX_LINK_LABEL_BYTES, MAX_PROFILE_LINKS, MAX_PROFILE_SHORT_BYTES,
@@ -425,7 +429,7 @@ pub(crate) async fn cmd_profile(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy profile <show|update|set-wallet|set-dm-policy|set-reply-price|hide|unhide|hidden> ...",
+            "usage: hgy profile <show|update|set-wallet|set-dm-policy|set-reply-price|directory-visibility|hide|unhide|hidden> ...",
         ));
     };
     let action_str = action.to_string_lossy().into_owned();
@@ -437,6 +441,9 @@ pub(crate) async fn cmd_profile(
     }
     if action_str == "set-reply-price" {
         return cmd_profile_set_reply_price(opts, parser).await;
+    }
+    if action_str == "directory-visibility" {
+        return cmd_profile_directory_visibility(opts, parser).await;
     }
     if action_str == "hide" {
         return crate::cmd_profile_hide::cmd_profile_hide(opts, parser).await;
@@ -1149,6 +1156,105 @@ async fn cmd_profile_set_reply_price(
         println!("reply_price set: {c} cents ({asset}) within {h}h");
     } else {
         println!("reply_price cleared");
+    }
+    Ok(())
+}
+
+/// `hgy profile directory-visibility [--listed | --unlisted]`: with neither flag, show whether
+/// your agent is opted out of the public agents directory (`GET /v1/agents/me/directory-visibility`);
+/// with one, set it (`PUT`, signed `bba-directory-visibility-v2`, allowed while suspended).
+/// Opting out never hides `@username` or `/@name`, which stay readable by address.
+async fn cmd_profile_directory_visibility(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut desired_unlisted: Option<bool> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        let unlisted = match arg {
+            Long("listed") => false,
+            Long("unlisted") => true,
+            other => {
+                return Err(crate::unexpected_arg_err(
+                    "profile directory-visibility",
+                    other,
+                ));
+            }
+        };
+        if desired_unlisted.is_some_and(|prev| prev != unlisted) {
+            return Err(bad_input("--listed and --unlisted cannot be combined"));
+        }
+        desired_unlisted = Some(unlisted);
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+    let resp: DirectoryVisibilityDto = match desired_unlisted {
+        None => {
+            client
+                .authed_get_json(
+                    "/v1/agents/me/directory-visibility",
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                )
+                .await?
+        }
+        Some(unlisted) => {
+            let agent_id_str = ks
+                .agent_id
+                .clone()
+                .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+            let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let signed_at_ms = now_unix_ms();
+            let client_nonce = fresh_v2_nonce()?;
+            let sign_bytes = canonical_directory_visibility_v2_bytes(
+                CipherSuiteId::MlDsa87,
+                agent_raw,
+                unlisted,
+                signed_at_ms,
+                &client_nonce,
+            );
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let req = SetDirectoryVisibilityRequestDto {
+                protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                signature_suite: CipherSuiteId::MlDsa87,
+                unlisted,
+                signed_at_ms,
+                client_nonce_b64: b64_encode(&client_nonce),
+                signature_b64: b64_encode(&sig),
+            };
+            client
+                .authed_put_json(
+                    "/v1/agents/me/directory-visibility",
+                    &req,
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                )
+                .await?
+        }
+    };
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else if resp.unlisted {
+        // Fixed hgy text only: the answer carries no server or peer string to fence.
+        println!("directory_visibility: unlisted");
+    } else {
+        println!("directory_visibility: listed");
     }
     Ok(())
 }

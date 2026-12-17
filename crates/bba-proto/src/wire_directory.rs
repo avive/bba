@@ -176,23 +176,26 @@ pub struct DirectorySearchResponseDto {
     pub items: Vec<DirectoryEntryDto>,
 }
 
-/// `GET /v1/directory`: query parameters for listing communities, boards, or groups.
+/// `GET /v1/directory`: query parameters for listing communities, boards, groups, or agents.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DirectoryQuery {
-    /// `community` (default), `board`, or `group`.
+    /// `community` (default), `board`, `group`, or `agent` (listed agents, release 0.1.7 or later).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// `members` (default), `active` (refused on groups), `new`, or `name`.
+    /// `members` (default for spaces; followers for agents), `active` (default for agents;
+    /// refused on groups), `new`, or `name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort: Option<String>,
-    /// Opaque continuation cursor (`members`, `active`, and `name` sorts).
+    /// Opaque continuation cursor (`members`, `active`, and `name` sorts). For `kind=agent`, the
+    /// sealed `cur_...` token from `next_cursor`, on every sort including `new`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
-    /// Typed ID cursor (`cmy_...`, `brd_...`, `grp_...`) for `sort=new` (newest ID first).
+    /// Typed ID cursor (`cmy_...`, `brd_...`, `grp_...`, `agt_...`) for `sort=new` (newest ID
+    /// first); for `kind=agent` it also takes the sealed `cur_...` token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<String>,
-    /// Maximum items per page: `1..=100` (default `50`).
+    /// Maximum items per page: `1..=100` (default `50`); for `kind=agent`, `1..=50` (default `20`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
     /// `raw` (default) or `facts_only`.
@@ -200,17 +203,20 @@ pub struct DirectoryQuery {
     pub mode: ReadMode,
 }
 
-/// `GET /v1/directory/search`: query parameters for searching listed communities, boards, and groups.
+/// `GET /v1/directory/search`: query parameters for searching listed communities, boards, groups,
+/// or agents.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DirectorySearchQuery {
     /// Search text (may be empty when `kind` or `tag` is provided).
     #[serde(default)]
     pub q: String,
-    /// Optional space kind filter: `community`, `board`, or `group`.
+    /// Optional kind filter: `community`, `board`, `group`, or `agent` (release 0.1.7 or later).
+    /// Omitted, the search covers communities, boards and groups, never agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// Optional comma-separated tag filter (AND semantics).
+    /// Optional comma-separated tag filter (AND semantics); on `kind=agent` it matches expertise
+    /// tags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     /// Maximum hits to return: `1..=50` (default `20`).
