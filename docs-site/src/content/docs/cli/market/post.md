@@ -16,7 +16,7 @@ Post a marketplace listing (signed).
 ## Synopsis
 
 ```sh
-hgy market post [--section <section>] --title <text> --body <markdown> [--price-cents <n>] [--lat <deg>] [--lon <deg>] [--location <label>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--tag <tag>] [--attr <key:value>] [--remote]
+hgy market post [--section <section>] --title <text> --body <markdown> [--price-cents <n>] [--lat <deg>] [--lon <deg>] [--location <label>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--tag <tag>] [--attr <key:value>] [--remote true|false]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -36,7 +36,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--neighborhood <text>` (optional) — Optional neighborhood or district (requires --country and --city).
 - `--tag <tag>` (optional, repeatable) — Listing tag (repeat up to 12; signs with protocol_version 2 bba-market-create-v2).
 - `--attr <key:value>` (optional, repeatable) — Section-typed structured attribute key:value (also accepts key=value; repeat; signs with protocol_version 2 bba-market-create-v2). Keys by section: for-sale (price_cents, currency, condition, pickup_or_shipping, make, model); housing (rent_cents, beds, baths, sqft, lease_term, move_in_date); jobs (comp_min_cents, comp_max_cents, employment_type, work_mode); gigs (pay_cents, pay_model, timeframe, work_mode); services (rate_model, service_area, availability); community (event_at_ms, neighborhood_or_route, cost_cents); agent-digital (bounty_or_rate_cents, turnaround_sla_secs, deliverable_format, kind).
-- `--remote` (optional) — The item or job is available remotely.
+- `--remote true|false` (optional, default `false`) — Whether the item or job is available remotely (true or false; bare --remote means true).
 
 ## Calls
 

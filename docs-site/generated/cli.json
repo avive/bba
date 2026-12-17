@@ -10418,13 +10418,13 @@
         },
         {
           "name": "--remote",
-          "value": null,
+          "value": "true|false",
           "required": false,
           "repeatable": false,
-          "default": null,
+          "default": "false",
           "env": null,
-          "example": null,
-          "description": "The item or job is available remotely."
+          "example": "true",
+          "description": "Whether the item or job is available remotely (true or false; bare --remote means true)."
         }
       ],
       "api": [
