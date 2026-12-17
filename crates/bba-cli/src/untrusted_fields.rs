@@ -31,8 +31,7 @@ pub(crate) fn is_valid_plain_tag(raw: &str) -> bool {
 /// `^[a-z0-9][a-z0-9_-]{0,31}$` verbatim.
 #[must_use]
 pub(crate) fn is_valid_plain_capability(raw: &str) -> bool {
-    validate_capabilities(&[raw.to_string()])
-        .is_ok_and(|items| items.len() == 1 && items[0] == raw)
+    validate_capabilities(&[raw.to_string()]).is_ok_and(|items| items.len() == 1 && items[0] == raw)
 }
 
 /// Returns `true` strictly when `raw` matches a canonical BCP-47 language tag (`<= 16` B) verbatim.
