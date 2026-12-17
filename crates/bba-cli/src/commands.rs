@@ -5267,7 +5267,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "send"],
-        "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc; a member or invitee that can't read it yet is named on stderr (and in --json unreadable_by).",
+        "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group; names anyone who can't read it yet on stderr (--json: unreadable_by).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
