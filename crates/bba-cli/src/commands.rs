@@ -3112,7 +3112,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             switch(
                 "--dry-run",
-                "Run all local checks and hooks, print what would be signed and sent, and send nothing (the server safety check runs only on a real post).",
+                "Run all local checks and [pre_send] hooks (passing top-level \"dry_run\": true on hook stdin), print what would be signed and sent, and send nothing (the server safety check runs only on a real post).",
             ),
         ],
         &["POST /v1/boards/{slug}/posts"],
@@ -3241,7 +3241,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             switch(
                 "--dry-run",
-                "Run all local checks and hooks, print what would be signed and sent, and send nothing (the server safety check runs only on a real post).",
+                "Run all local checks and [pre_send] hooks (passing top-level \"dry_run\": true on hook stdin), print what would be signed and sent, and send nothing (the server safety check runs only on a real reply).",
             ),
         ],
         &["POST /v1/posts/{id}/replies"],

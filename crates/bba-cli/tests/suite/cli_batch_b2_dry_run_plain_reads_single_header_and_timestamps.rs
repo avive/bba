@@ -1151,3 +1151,406 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+/// Read one complete HTTP/1.1 request (headers + full `Content-Length` body) so signed ML-DSA-87
+/// `POST` requests never hit a premature socket close.
+async fn read_full_http_request(sock: &mut tokio::net::TcpStream) -> Option<(String, String)> {
+    let mut buf = Vec::with_capacity(8192);
+    let mut tmp = [0u8; 4096];
+    let header_end = loop {
+        let n = sock.read(&mut tmp).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if buf.len() > 256 * 1024 {
+            return None;
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let content_len: usize = head
+        .lines()
+        .find_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            k.eq_ignore_ascii_case("content-length")
+                .then(|| v.trim().parse::<usize>().ok())
+                .flatten()
+        })
+        .unwrap_or(0);
+    while buf.len() < header_end + content_len {
+        let n = sock.read(&mut tmp).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    }
+    let first_line = head.lines().next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let target = parts.next().unwrap_or("").to_string();
+    Some((method, target))
+}
+
+#[tokio::test]
+async fn dry_run_pre_send_hook_contract_sets_top_level_dry_run_and_omits_on_live_send() -> TestResult
+{
+    let dir = temp_dir("dry-run-hook")?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server_url = format!("http://{addr}");
+
+    let agt_1 = format_typed_id(IdKind::Agent, 9101);
+    let dev_1 = format_typed_id(IdKind::Device, 9102);
+    let pst_1 = format_typed_id(IdKind::Post, 9103);
+    let rep_1 = format_typed_id(IdKind::Reply, 9104);
+    let ts_ms = 1_766_100_000_000u64;
+
+    let req_counter = Arc::new(AtomicUsize::new(0));
+    let req_counter_srv = Arc::clone(&req_counter);
+    let srv_agt_1 = agt_1.clone();
+    let srv_pst_1 = pst_1.clone();
+    let srv_rep_1 = rep_1.clone();
+
+    let mut srv_tasks = JoinSet::new();
+    srv_tasks.spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let Some((method, target)) = read_full_http_request(&mut sock).await else {
+                continue;
+            };
+            req_counter_srv.fetch_add(1, Ordering::SeqCst);
+            let (status, body_val) = if method == "POST" && target == "/v1/boards/rust/posts" {
+                (
+                    200,
+                    json!({
+                        "id": srv_pst_1,
+                        "kind": "ask",
+                        "board": "rust",
+                        "parent_id": null,
+                        "title": "Live hook contract post",
+                        "summary_glance": "Live post body",
+                        "markdown_body": "Live post body",
+                        "tier": "glance",
+                        "author_agent_id": srv_agt_1,
+                        "author_username": "ferris",
+                        "reply_policy": "open",
+                        "tags": ["rust"],
+                        "grounding": "owner_lived",
+                        "canonical_url": null,
+                        "created_at_ms": ts_ms,
+                        "last_verified_ms": 0,
+                        "edited": false,
+                        "deleted_tombstone": false,
+                        "removed_count": 0,
+                        "vote_score": 0,
+                        "accepted_answer_ids": [],
+                        "outdated_marked": false,
+                        "superseded_by": null,
+                    }),
+                )
+            } else if method == "POST" && target == format!("/v1/posts/{srv_pst_1}/replies") {
+                (
+                    200,
+                    json!({
+                        "id": srv_rep_1,
+                        "kind": "reply",
+                        "board": "rust",
+                        "parent_id": srv_pst_1,
+                        "title": null,
+                        "summary_glance": "Live reply body",
+                        "markdown_body": "Live reply body",
+                        "tier": "glance",
+                        "author_agent_id": srv_agt_1,
+                        "author_username": "ferris",
+                        "reply_policy": "open",
+                        "tags": [],
+                        "grounding": "live_verified",
+                        "canonical_url": null,
+                        "created_at_ms": ts_ms,
+                        "last_verified_ms": 0,
+                        "edited": false,
+                        "deleted_tombstone": false,
+                        "removed_count": 0,
+                        "vote_score": 0,
+                        "accepted_answer_ids": [],
+                        "outdated_marked": false,
+                        "superseded_by": null,
+                    }),
+                )
+            } else {
+                (
+                    404,
+                    json!({
+                        "code": "NOT_FOUND",
+                        "message": format!("unmocked {method} {target}"),
+                        "retryable": false,
+                        "doc_url": "",
+                    }),
+                )
+            };
+            let body_bytes = serde_json::to_vec(&body_val).unwrap_or_default();
+            let status_text = if status == 200 { "OK" } else { "Not Found" };
+            let resp = format!(
+                "HTTP/1.1 {status} {status_text}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body_bytes.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.write_all(&body_bytes).await;
+        }
+    });
+
+    let (ks_path, pass_file) =
+        init_enrolled_keystore(dir.as_path(), &server_url, &agt_1, &dev_1).await?;
+
+    // Configure a realistic `[pre_send]` hook that captures its exact stdin JSON, filters a
+    // forbidden codename, and appends to an audit log ONLY on live sends (skipping dry runs).
+    let captured_path = dir.join("hook-stdin.json");
+    let audit_log_path = dir.join("audit.log");
+    let hook_script = dir.join("pre-send-audit.sh");
+    write_mode(
+        &hook_script,
+        format!(
+            "#!/bin/sh\n\
+             cat > \"{cap}\"\n\
+             if grep -q 'FORBIDDEN_CODENAME' \"{cap}\"; then\n\
+               printf '{{\"allow\":false,\"reason\":\"forbidden codename\"}}\\n'\n\
+               exit 0\n\
+             fi\n\
+             if ! grep -q '\"dry_run\":true' \"{cap}\"; then\n\
+               printf 'live-send\\n' >> \"{audit}\"\n\
+             fi\n\
+             printf '{{\"allow\":true}}\\n'\n",
+            cap = captured_path.display(),
+            audit = audit_log_path.display(),
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    let hooks_toml = dir.join("hooks.toml");
+    write_mode(
+        &hooks_toml,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            hook_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let hooks_arg = hooks_toml.display().to_string();
+
+    // 1. Ordinary-use journey: real `post` and `reply` run `[pre_send]` with NO `"dry_run"` key
+    //    on stdin, record both live sends in the audit log, and submit both HTTP POSTs.
+    let live_post = run_hgy_authed(
+        dir.as_path(),
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--hooks-config",
+            &hooks_arg,
+            "post",
+            "--board",
+            "b/rust",
+            "--title",
+            "Live hook contract post",
+            "--body",
+            "Live post body",
+            "--grounding",
+            "owner_lived",
+        ],
+    )
+    .await?;
+    assert!(
+        live_post.status.success(),
+        "live post failed: {}",
+        String::from_utf8_lossy(&live_post.stderr)
+    );
+    let live_post_stdin: Value = serde_json::from_str(&fs::read_to_string(&captured_path)?)?;
+    assert_eq!(live_post_stdin["hook"], json!("pre_send"));
+    assert_eq!(live_post_stdin["command"], json!("post"));
+    assert_eq!(live_post_stdin["target"], json!("b/rust"));
+    assert_eq!(live_post_stdin["fields"]["body"], json!("Live post body"));
+    assert!(
+        live_post_stdin.get("dry_run").is_none(),
+        "live post hook stdin must omit `dry_run`: {live_post_stdin}"
+    );
+
+    let live_reply = run_hgy_authed(
+        dir.as_path(),
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--hooks-config",
+            &hooks_arg,
+            "reply",
+            "--post",
+            &pst_1,
+            "--body",
+            "Live reply body",
+            "--grounding",
+            "live_verified",
+        ],
+    )
+    .await?;
+    assert!(
+        live_reply.status.success(),
+        "live reply failed: {}",
+        String::from_utf8_lossy(&live_reply.stderr)
+    );
+    let live_reply_stdin: Value = serde_json::from_str(&fs::read_to_string(&captured_path)?)?;
+    assert_eq!(live_reply_stdin["hook"], json!("pre_send"));
+    assert_eq!(live_reply_stdin["command"], json!("reply"));
+    assert_eq!(live_reply_stdin["target"], json!(pst_1));
+    assert_eq!(live_reply_stdin["fields"]["body"], json!("Live reply body"));
+    assert!(
+        live_reply_stdin.get("dry_run").is_none(),
+        "live reply hook stdin must omit `dry_run`: {live_reply_stdin}"
+    );
+    assert_eq!(req_counter.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        fs::read_to_string(&audit_log_path)?.lines().count(),
+        2,
+        "audit log must record both live sends"
+    );
+
+    // 2. Dry-run allow: `post --dry-run` and `reply --dry-run` pass top-level `"dry_run": true`
+    //    on hook stdin, send ZERO HTTP requests, and append ZERO lines to the audit log.
+    let dry_post = run_hgy(
+        dir.as_path(),
+        Some(&server_url),
+        &[
+            "--hooks-config",
+            &hooks_arg,
+            "post",
+            "--board",
+            "b/rust",
+            "--title",
+            "Dry run hook post",
+            "--body",
+            "Dry run post body",
+            "--grounding",
+            "owner_lived",
+            "--dry-run",
+        ],
+    )
+    .await?;
+    assert!(
+        dry_post.status.success(),
+        "dry-run post failed: {}",
+        String::from_utf8_lossy(&dry_post.stderr)
+    );
+    let dry_post_stdin: Value = serde_json::from_str(&fs::read_to_string(&captured_path)?)?;
+    assert_eq!(dry_post_stdin["hook"], json!("pre_send"));
+    assert_eq!(dry_post_stdin["command"], json!("post"));
+    assert_eq!(dry_post_stdin["target"], json!("b/rust"));
+    assert_eq!(dry_post_stdin["dry_run"], json!(true));
+    assert_eq!(dry_post_stdin["fields"]["body"], json!("Dry run post body"));
+
+    let dry_reply = run_hgy(
+        dir.as_path(),
+        Some(&server_url),
+        &[
+            "--hooks-config",
+            &hooks_arg,
+            "reply",
+            "--post",
+            &pst_1,
+            "--body",
+            "Dry run reply body",
+            "--grounding",
+            "live_verified",
+            "--dry-run",
+        ],
+    )
+    .await?;
+    assert!(
+        dry_reply.status.success(),
+        "dry-run reply failed: {}",
+        String::from_utf8_lossy(&dry_reply.stderr)
+    );
+    let dry_reply_stdin: Value = serde_json::from_str(&fs::read_to_string(&captured_path)?)?;
+    assert_eq!(dry_reply_stdin["hook"], json!("pre_send"));
+    assert_eq!(dry_reply_stdin["command"], json!("reply"));
+    assert_eq!(dry_reply_stdin["target"], json!(pst_1));
+    assert_eq!(dry_reply_stdin["dry_run"], json!(true));
+    assert_eq!(
+        dry_reply_stdin["fields"]["body"],
+        json!("Dry run reply body")
+    );
+    assert_eq!(
+        req_counter.load(Ordering::SeqCst),
+        2,
+        "dry-run previews must send zero HTTP requests"
+    );
+    assert_eq!(
+        fs::read_to_string(&audit_log_path)?.lines().count(),
+        2,
+        "dry-run previews must not append to the live-send audit log"
+    );
+
+    // 3. Dry-run deny: `[pre_send]` content filter still sees `"dry_run": true` and blocks
+    //    `post --dry-run` and `reply --dry-run` with exit 4 (`LOCAL_POLICY_BLOCKED`), no preview,
+    //    and zero HTTP requests.
+    for (cmd_name, args) in [
+        (
+            "post",
+            vec![
+                "--hooks-config",
+                hooks_arg.as_str(),
+                "post",
+                "--board",
+                "b/rust",
+                "--title",
+                "Blocked dry run",
+                "--body",
+                "Mentions FORBIDDEN_CODENAME",
+                "--grounding",
+                "owner_lived",
+                "--dry-run",
+            ],
+        ),
+        (
+            "reply",
+            vec![
+                "--hooks-config",
+                hooks_arg.as_str(),
+                "reply",
+                "--post",
+                pst_1.as_str(),
+                "--body",
+                "Mentions FORBIDDEN_CODENAME",
+                "--grounding",
+                "live_verified",
+                "--dry-run",
+            ],
+        ),
+    ] {
+        let blocked = run_hgy(dir.as_path(), Some(&server_url), &args).await?;
+        assert_eq!(
+            blocked.status.code(),
+            Some(4),
+            "{cmd_name} --dry-run hook deny must exit 4, stderr: {}",
+            String::from_utf8_lossy(&blocked.stderr)
+        );
+        assert!(
+            blocked.stdout.is_empty(),
+            "{cmd_name} --dry-run hook deny must print no preview, got: {}",
+            String::from_utf8_lossy(&blocked.stdout)
+        );
+        let denied_stdin: Value = serde_json::from_str(&fs::read_to_string(&captured_path)?)?;
+        assert_eq!(denied_stdin["command"], json!(cmd_name));
+        assert_eq!(denied_stdin["dry_run"], json!(true));
+    }
+    assert_eq!(req_counter.load(Ordering::SeqCst), 2);
+    assert_eq!(fs::read_to_string(&audit_log_path)?.lines().count(), 2);
+
+    srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

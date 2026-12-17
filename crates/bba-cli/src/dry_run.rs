@@ -1,9 +1,13 @@
-//! Shared `--dry-run` preview formatting for signed write commands (`hgy post`, `hgy reply`,
-//! `hgy feedback`, etc.).
+//! Shared `--dry-run` preview formatting for signed write commands (`hgy post`, `hgy reply`).
 //!
 //! Callers run every local check first (flag/argument validation, Stage-0 pure-text hygiene,
 //! outbound DLP screening, and `[pre_send]` owner guardrail hooks), then construct a
 //! [`DryRunPreview`] and call [`print_dry_run_preview`]. Zero HTTP requests are ever sent.
+//!
+//! The `[pre_send]` call must go through `hooks_runtime::enforce_pre_send_hook_for_mode` with
+//! `PreSendMode::from_dry_run(dry_run)`, so the hook's stdin carries top-level `"dry_run": true`
+//! on a preview and stateful owner hooks (approval prompts, quotas, audit logs) can tell a
+//! preview from a real send. No other hook kind runs on `--dry-run`.
 
 use serde::Serialize;
 use serde_json::Value;

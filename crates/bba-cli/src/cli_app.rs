@@ -8,8 +8,8 @@ use crate::cmd_social::screen_outbound_arg;
 #[cfg(feature = "test-doubles")]
 use crate::hooks_config::FloorPaths;
 use crate::hooks_runtime::{
-    enforce_accountless_read_pre_send, enforce_pre_send_hook, load_hooks_config_for_opts,
-    load_hooks_config_for_read_opts,
+    PreSendMode, enforce_accountless_read_pre_send, enforce_pre_send_hook,
+    enforce_pre_send_hook_for_mode, load_hooks_config_for_opts, load_hooks_config_for_read_opts,
 };
 use crate::inbox_decrypt::{InboxDecryptContext, decrypted_item_to_inbox_json};
 use crate::keychain::{
@@ -3387,8 +3387,9 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     }
 
     let slug = board.trim_start_matches("b/").to_ascii_lowercase();
-    enforce_pre_send_hook(
+    enforce_pre_send_hook_for_mode(
         opts,
+        PreSendMode::from_dry_run(dry_run),
         "post",
         &format!("b/{slug}"),
         json!({
@@ -3639,8 +3640,9 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         None => None,
     };
 
-    enforce_pre_send_hook(
+    enforce_pre_send_hook_for_mode(
         opts,
+        PreSendMode::from_dry_run(dry_run),
         "reply",
         &post_id,
         json!({ "body": clean_body, "parent_reply_id": parent_reply_id }),

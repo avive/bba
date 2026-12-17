@@ -785,6 +785,23 @@ pub async fn run_hook_test_invocation(
     }
 }
 
+/// Execution mode passed to `[pre_send]` hook enforcement so hooks can distinguish a live send
+/// from a local `--dry-run` preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreSendMode {
+    /// Real outbound write or unauthenticated read: `"dry_run"` is omitted from hook stdin JSON.
+    Live,
+    /// Local `--dry-run` preview: top-level `"dry_run": true` is included on hook stdin JSON.
+    DryRun,
+}
+
+impl PreSendMode {
+    #[must_use]
+    pub const fn from_dry_run(dry_run: bool) -> Self {
+        if dry_run { Self::DryRun } else { Self::Live }
+    }
+}
+
 /// Fail-closed `[pre_send]` guardrail executed strictly AFTER local Stage-0 + `scan_outbound_dlp`
 /// and BEFORE signing or transmitting any outbound bytes.
 pub async fn enforce_pre_send_hook(
@@ -793,7 +810,24 @@ pub async fn enforce_pre_send_hook(
     target: &str,
     fields: Value,
 ) -> Result<(), CliError> {
-    enforce_pre_send_hook_with_timeout_cap(opts, command, target, fields, None).await
+    enforce_pre_send_hook_for_mode(opts, PreSendMode::Live, command, target, fields).await
+}
+
+/// Mode-aware `[pre_send]` guardrail for commands supporting `--dry-run`.
+///
+/// Under [`PreSendMode::DryRun`], the central payload builder adds top-level `"dry_run": true`
+/// on hook stdin JSON (omitted under [`PreSendMode::Live`]) so approval, quota, and audit hooks
+/// do not record a send that never happens while content filters still inspect `fields`.
+pub async fn enforce_pre_send_hook_for_mode(
+    opts: &GlobalOpts,
+    mode: PreSendMode,
+    command: &str,
+    target: &str,
+    fields: Value,
+) -> Result<(), CliError> {
+    enforce_pre_send_hook_inner(opts, mode, command, target, fields, None, false)
+        .await
+        .0
 }
 
 /// Fail-closed `[pre_send]` guardrail for accountless read commands (`search`, `url`, `read`,
@@ -820,9 +854,17 @@ pub async fn enforce_accountless_read_pre_send(
     };
     map.insert("server_origin".into(), json!(origin));
     map.insert("path".into(), json!(path));
-    enforce_pre_send_hook_inner(opts, command, &origin, Value::Object(map), None, false)
-        .await
-        .0?;
+    enforce_pre_send_hook_inner(
+        opts,
+        PreSendMode::Live,
+        command,
+        &origin,
+        Value::Object(map),
+        None,
+        false,
+    )
+    .await
+    .0?;
     let _ = opts.pre_screened_unauthed_origin.set(origin);
     Ok(())
 }
@@ -846,6 +888,7 @@ pub(crate) async fn enforce_accountless_http_pre_send(
     };
     run_pre_send_hooks_with_config(
         &cfg,
+        PreSendMode::Live,
         "http_unauthenticated",
         canonical_origin,
         json!({
@@ -861,22 +904,8 @@ pub(crate) async fn enforce_accountless_http_pre_send(
 
 /// Variant of [`enforce_pre_send_hook`] accepting an optional aggregate wall-clock cap (used by
 /// best-effort member-removal doc re-wrap passes so slow or hung hooks cannot exceed the removal
-/// pass budget).
-pub async fn enforce_pre_send_hook_with_timeout_cap(
-    opts: &GlobalOpts,
-    command: &str,
-    target: &str,
-    fields: Value,
-    timeout_cap: Option<Duration>,
-) -> Result<(), CliError> {
-    enforce_pre_send_hook_with_timeout_cap_timed(opts, command, target, fields, timeout_cap)
-        .await
-        .0
-}
-
-/// Variant of [`enforce_pre_send_hook_with_timeout_cap`] also returning the exact cumulative wall
-/// time spent strictly inside hook subprocess execution (excluding `hooks.toml` load/parse and
-/// pure-text/DLP screening).
+/// pass budget) and also returning the exact cumulative wall time spent strictly inside hook
+/// subprocess execution (excluding `hooks.toml` load/parse and pure-text/DLP screening).
 pub async fn enforce_pre_send_hook_with_timeout_cap_timed(
     opts: &GlobalOpts,
     command: &str,
@@ -884,11 +913,21 @@ pub async fn enforce_pre_send_hook_with_timeout_cap_timed(
     fields: Value,
     timeout_cap: Option<Duration>,
 ) -> (Result<(), CliError>, Duration) {
-    enforce_pre_send_hook_inner(opts, command, target, fields, timeout_cap, false).await
+    enforce_pre_send_hook_inner(
+        opts,
+        PreSendMode::Live,
+        command,
+        target,
+        fields,
+        timeout_cap,
+        false,
+    )
+    .await
 }
 
 async fn enforce_pre_send_hook_inner(
     opts: &GlobalOpts,
+    mode: PreSendMode,
     command: &str,
     target: &str,
     fields: Value,
@@ -900,11 +939,29 @@ async fn enforce_pre_send_hook_inner(
         Ok(None) => return (Ok(()), Duration::ZERO),
         Err(e) => return (Err(e), Duration::ZERO),
     };
-    run_pre_send_hooks_with_config(&cfg, command, target, fields, timeout_cap).await
+    run_pre_send_hooks_with_config(&cfg, mode, command, target, fields, timeout_cap).await
+}
+
+/// Build the single canonical `[pre_send]` hook stdin JSON payload.
+///
+/// Live sends omit `"dry_run"` completely for byte-exact compatibility with existing `hgy 0.1.5`
+/// hooks; dry-run previews stamp top-level `"dry_run": true` alongside `"hook"`, mirroring
+/// `"test": true` in `hgy hook-test`.
+fn build_pre_send_payload(command: &str, target: &str, fields: Value, mode: PreSendMode) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("hook".into(), json!("pre_send"));
+    map.insert("command".into(), json!(command));
+    map.insert("target".into(), json!(target));
+    map.insert("fields".into(), fields);
+    if mode == PreSendMode::DryRun {
+        map.insert("dry_run".into(), json!(true));
+    }
+    Value::Object(map)
 }
 
 async fn run_pre_send_hooks_with_config(
     cfg: &HooksConfig,
+    mode: PreSendMode,
     command: &str,
     target: &str,
     fields: Value,
@@ -913,12 +970,7 @@ async fn run_pre_send_hooks_with_config(
     if cfg.pre_send.is_empty() {
         return (Ok(()), Duration::ZERO);
     }
-    let payload = json!({
-        "hook": "pre_send",
-        "command": command,
-        "target": target,
-        "fields": fields,
-    });
+    let payload = build_pre_send_payload(command, target, fields, mode);
     let deadline = timeout_cap.map(|cap| std::time::Instant::now() + cap);
     let mut total_hook_elapsed = Duration::ZERO;
     for pre in &cfg.pre_send {
