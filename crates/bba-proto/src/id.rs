@@ -94,7 +94,9 @@ impl IdKind {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum IdParseError {
-    #[error("invalid id format: expected `<prefix>_<crockford-base32>`")]
+    #[error(
+        "invalid id format: expected `<prefix>_<13 lowercase letters and digits>` (for example `pst_01hq3k5m7n9pc`)"
+    )]
     MissingPrefix,
     #[error("unknown id prefix `{0}`")]
     UnknownPrefix(String),
@@ -103,7 +105,9 @@ pub enum IdParseError {
         expected: &'static str,
         actual: String,
     },
-    #[error("invalid Crockford Base32 payload in id")]
+    #[error(
+        "malformed id: expected `<prefix>_<13 lowercase letters and digits>` (for example `pst_01hq3k5m7n9pc`)"
+    )]
     InvalidEncoding,
 }
 

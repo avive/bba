@@ -1134,11 +1134,7 @@ impl BbaHttpClient {
             }
             let mut fallback = CliError::local(
                 fallback_error_code_for_status(status),
-                format!(
-                    "HTTP {}: {}",
-                    status.as_u16(),
-                    String::from_utf8_lossy(&bytes).trim()
-                ),
+                format_non_api_http_error(status, content_type.as_deref(), &bytes),
             );
             fallback.server_http_status = Some(status.as_u16());
             if status.is_server_error() {
@@ -1323,6 +1319,11 @@ impl BbaHttpClient {
         }
         crate::version_skew::observe_response_headers(&canonical_origin, resp.headers());
         if !status.is_success() {
+            let content_type = resp
+                .headers()
+                .get(http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let bytes = read_bounded_body_with_cap(
                 resp.into_body(),
                 self.timeout,
@@ -1335,11 +1336,7 @@ impl BbaHttpClient {
             }
             return Err(CliError::local(
                 fallback_error_code_for_status(status),
-                format!(
-                    "HTTP {}: {}",
-                    status.as_u16(),
-                    String::from_utf8_lossy(&bytes)
-                ),
+                format_non_api_http_error(status, content_type.as_deref(), &bytes),
             ));
         }
         Ok(resp)
@@ -1871,7 +1868,7 @@ impl BbaHttpClient {
         Ok((status, headers, bytes))
     }
 
-    fn http_error_from_probe(status: StatusCode, bytes: &[u8]) -> CliError {
+    fn http_error_from_probe(status: StatusCode, headers: &HeaderMap, bytes: &[u8]) -> CliError {
         if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(bytes) {
             let mut cli_err = CliError::from_api_with_payment_required(err, None);
             cli_err.server_http_status = Some(status.as_u16());
@@ -1880,13 +1877,12 @@ impl BbaHttpClient {
             }
             return cli_err;
         }
+        let content_type = headers
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok());
         let mut fallback = CliError::local(
             fallback_error_code_for_status(status),
-            format!(
-                "HTTP {}: {}",
-                status.as_u16(),
-                String::from_utf8_lossy(bytes)
-            ),
+            format_non_api_http_error(status, content_type, bytes),
         );
         fallback.server_http_status = Some(status.as_u16());
         if status.is_server_error() {
@@ -1903,7 +1899,7 @@ impl BbaHttpClient {
         let canonical_origin = self.validate_transport_policy()?;
         let (status, headers, bytes) = self.send_version_probe(&canonical_origin).await?;
         if !status.is_success() {
-            return Err(Self::http_error_from_probe(status, &bytes));
+            return Err(Self::http_error_from_probe(status, &headers, &bytes));
         }
         Ok(crate::version_skew::record_live_probe_success(
             &canonical_origin,
@@ -2297,13 +2293,12 @@ impl BbaHttpClient {
                 }
                 return Err(cli_err);
             }
+            let content_type = resp_headers
+                .get(http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok());
             let mut fallback = CliError::local(
                 fallback_error_code_for_status(status),
-                format!(
-                    "HTTP {}: {}",
-                    status.as_u16(),
-                    String::from_utf8_lossy(&bytes)
-                ),
+                format_non_api_http_error(status, content_type, &bytes),
             );
             fallback.set_payment_required(payment_required);
             fallback.server_http_status = Some(status.as_u16());
@@ -2319,15 +2314,71 @@ impl BbaHttpClient {
             return Ok((parsed, status, resp_headers, server_clock));
         }
         let parsed = serde_json::from_slice(&bytes).map_err(|e| {
-            let mut err = CliError::local(
-                ErrorCode::InternalError,
-                format!("decode response JSON: {e}"),
-            );
+            let msg = if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
+                let content_type = resp_headers
+                    .get(http::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok());
+                format_non_api_http_error(status, content_type, &bytes)
+            } else {
+                format!("decode response JSON: {e}")
+            };
+            let mut err = CliError::local(ErrorCode::InternalError, msg);
             err.delivery_uncertain = true;
             err
         })?;
         Ok((parsed, status, resp_headers, server_clock))
     }
+}
+
+/// Name what kind of body came back when it is not an hg answer: a web page, JSON, or other
+/// bytes. The body itself is never echoed: it is untrusted text from whatever answered.
+fn describe_non_api_body(content_type: Option<&str>, bytes: &[u8]) -> &'static str {
+    let ct = content_type
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let head: Vec<u8> = bytes
+        .iter()
+        .skip_while(|b| b.is_ascii_whitespace())
+        .take(16)
+        .map(u8::to_ascii_lowercase)
+        .collect();
+    let looks_html = [&b"<!"[..], b"<html", b"<head", b"<body"]
+        .iter()
+        .any(|tag| head.starts_with(tag));
+    if ct == "text/html" || ct == "application/xhtml+xml" || looks_html {
+        "a web page"
+    } else if ct == "application/json"
+        || ct.ends_with("+json")
+        || serde_json::from_slice::<serde_json::Value>(bytes).is_ok()
+    {
+        "JSON"
+    } else {
+        "a body that is not JSON"
+    }
+}
+
+/// The one message for an HTTP answer that is not hg's JSON: a proxy, a captive portal, a web
+/// server at the wrong `--server`, or a failing gateway in front of hg.
+fn format_non_api_http_error(
+    status: StatusCode,
+    content_type: Option<&str>,
+    bytes: &[u8],
+) -> String {
+    let what = describe_non_api_body(content_type, bytes);
+    let advice = if status.is_server_error() {
+        "a proxy in front of hg may be failing; try again later, or check --server"
+    } else {
+        "check --server (or HGY_SERVER) points at an hg server"
+    };
+    format!(
+        "the server answered HTTP {} with {what} ({} bytes), not an hg answer; {advice}",
+        status.as_u16(),
+        bytes.len()
+    )
 }
 
 async fn read_bounded_body_with_cap(

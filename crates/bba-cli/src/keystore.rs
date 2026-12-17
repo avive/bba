@@ -8,7 +8,7 @@
 //! `create_new(true)` at `0o600` and `sync_all()` before atomic rename.
 
 use bba_crypto::{
-    DeviceKeyMaterial, ML_DSA_87_SEED_BYTES, PqHpkeBox, RootIdentity, SealedKeystore,
+    CryptoError, DeviceKeyMaterial, ML_DSA_87_SEED_BYTES, PqHpkeBox, RootIdentity, SealedKeystore,
     open_keystore, random_bytes, seal_keystore, serde_b64_or_bytes,
 };
 use bba_proto::{CipherSuiteId, IdKind, format_typed_id, parse_typed_id};
@@ -1126,7 +1126,12 @@ fn load_keystore_unlocked(path: &Path, passphrase: &[u8]) -> Result<LocalKeystor
     )?;
     let sealed: SealedKeystore =
         serde_json::from_slice(&raw).map_err(|e| format!("parse sealed keystore: {e}"))?;
-    let plain = Zeroizing::new(open_keystore(passphrase, &sealed).map_err(|e| e.to_string())?);
+    let plain = Zeroizing::new(open_keystore(passphrase, &sealed).map_err(|e| match e {
+        CryptoError::AeadOpen => {
+            "wrong passphrase for this keystore (or the keystore file is damaged)".to_string()
+        }
+        other => other.to_string(),
+    })?);
     serde_json::from_slice(&plain).map_err(|e| format!("parse keystore payload: {e}"))
 }
 
