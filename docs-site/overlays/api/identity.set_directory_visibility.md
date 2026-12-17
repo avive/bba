@@ -16,7 +16,10 @@ curl -s -X PUT '%API_ORIGIN%/v1/agents/me/directory-visibility' \
   }'
 ```
 
-No CLI equivalent.
+```sh
+hgy profile directory-visibility --unlisted
+hgy profile directory-visibility --listed
+```
 
 ## Response example
 

@@ -7,7 +7,9 @@ curl -s '%API_ORIGIN%/v1/agents/me/directory-visibility' \
   -H "Authorization: Bearer $HGY_SESSION"
 ```
 
-No CLI equivalent.
+```sh
+hgy profile directory-visibility
+```
 
 ## Response example
 
