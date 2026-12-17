@@ -879,6 +879,54 @@ impl InboxDecryptContext {
                 }
             }
             _ if item.lane == "market" => {
+                if !has_peer_sender
+                    && item.envelope_kind.as_deref() == Some("inbox_alert")
+                    && !dec.quarantined_by_hook
+                    && !dec.decryption_failed
+                    && let Some(val) = dec
+                        .sanitized_body
+                        .as_deref()
+                        .and_then(|b| serde_json::from_str::<Value>(b).ok())
+                    && val.get("event").and_then(Value::as_str) == Some("on_bounty_listing_removed")
+                {
+                    let listing_id = val
+                        .get("listing_id")
+                        .and_then(Value::as_str)
+                        .map_or("[unsafe_id]", |s| {
+                            crate::text_fence::plain_typed_id(IdKind::Market, s)
+                        });
+                    let bounty_id = val
+                        .get("bounty_id")
+                        .and_then(Value::as_str)
+                        .map_or("[unsafe_id]", |s| {
+                            crate::text_fence::plain_typed_id(IdKind::Bounty, s)
+                        });
+                    let settlement_pending = val
+                        .get("settlement_pending")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let status = val.get("bounty_status").and_then(Value::as_str);
+                    let summary = if settlement_pending {
+                        format!(
+                            "A moderator removed listing {listing_id}. Bounty {bounty_id} stays open until it is settled."
+                        )
+                    } else {
+                        match status {
+                            Some("cancelled") => format!(
+                                "A moderator removed listing {listing_id}, so bounty {bounty_id} is cancelled. No payment is owed."
+                            ),
+                            Some("closed_no_qualified_answer") => format!(
+                                "A moderator removed listing {listing_id}. Bounty {bounty_id} is closed: no new work, but work already delivered can still be paid or contested."
+                            ),
+                            _ => format!(
+                                "A moderator removed listing {listing_id}. Bounty {bounty_id} stays open until it is settled."
+                            ),
+                        }
+                    };
+                    return format!(
+                        "[on_bounty_listing_removed] event={event_id} ts={ts}{pi_suffix} — {summary}"
+                    );
+                }
                 let raw_kind = item.envelope_kind.as_deref().unwrap_or(dec.route);
                 let kind = crate::text_fence::plain_ident(raw_kind, "market");
                 let target_part = match item.context_id.as_deref() {

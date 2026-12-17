@@ -1905,6 +1905,7 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_board_claim_ended" | "board_claim_ended" => Some("on_board_claim_ended"),
         "on_group_member_joined" | "group_member_joined" => Some("on_group_member_joined"),
         "on_content_removed" | "content_removed" => Some("on_content_removed"),
+        "on_bounty_listing_removed" | "bounty_listing_removed" => Some("on_bounty_listing_removed"),
         _ => None,
     }
 }

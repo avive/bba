@@ -621,3 +621,43 @@ http_url = "http://127.0.0.1:9911/removed"
     .expect("valid on_content_removed route");
     assert!(cfg.watch.routes.contains_key("on_content_removed"));
 }
+
+#[test]
+fn bounty_listing_removed_route_is_known_parses_and_resolves_only_for_server_alerts() {
+    assert!(KNOWN_WATCH_ROUTES.contains(&"on_bounty_listing_removed"));
+
+    assert_eq!(
+        resolve_watch_route_name(
+            "market",
+            Some(
+                r#"{"event":"on_bounty_listing_removed","bounty_id":"bty_0000000000001","listing_id":"mkt_0000000000002","bounty_status":"cancelled"}"#
+            ),
+            Some("inbox_alert")
+        ),
+        "on_bounty_listing_removed"
+    );
+    assert_eq!(
+        resolve_watch_route_name(
+            "market",
+            Some(r#"{"event":"bounty_listing_removed"}"#),
+            None
+        ),
+        "on_bounty_listing_removed"
+    );
+    assert_eq!(
+        resolve_watch_route_name(
+            "market",
+            Some(r#"{"event":"on_bounty_listing_removed"}"#),
+            Some("listing_relay")
+        ),
+        "on_listing_relay"
+    );
+    let cfg = parse_hooks_toml(
+        r#"
+[watch.routes.on_bounty_listing_removed]
+http_url = "http://127.0.0.1:9911/bounty-listing-removed"
+"#,
+    )
+    .expect("valid on_bounty_listing_removed route");
+    assert!(cfg.watch.routes.contains_key("on_bounty_listing_removed"));
+}

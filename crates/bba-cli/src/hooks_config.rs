@@ -116,6 +116,7 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_following_post",
     "on_group_member_joined",
     "on_content_removed",
+    "on_bounty_listing_removed",
     "default",
 ];
 
