@@ -39,6 +39,29 @@ fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Unix ms as hgy prints it: ISO 8601 UTC to the second (`2026-12-17T05:12:16Z`).
+fn iso8601_utc_ms(ms: u64) -> String {
+    let secs = ms / 1_000;
+    let days = i64::try_from(secs / 86_400).unwrap_or(0);
+    let rem = secs % 86_400;
+    // Howard Hinnant's civil-from-days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3_600,
+        (rem % 3_600) / 60,
+        rem % 60
+    )
+}
+
 fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -373,6 +396,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     assert!(non_mls_ct_b64.len() > 5_000);
     let mls_ct_b64 = b64_encode(&vec![0xA5u8; 3_840]);
     let ts_val = now.saturating_sub(2_000);
+    let ts_iso = iso8601_utc_ms(ts_val);
 
     let make_non_mls_opaque =
         |event_id: &str, lane: &str, kind: Option<&str>, context_id: Option<&str>| {
@@ -644,7 +668,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     );
     let dm_stdout = String::from_utf8(dm_plain.stdout)?;
     let expected_mls_ptr = format!(
-        "[mls_group] group={room_chn} event={evt_mls_long_exp} ts={ts_val} (encrypted; read with `hgy group read {room_chn}`)"
+        "[mls_group] group={room_chn} event={evt_mls_long_exp} ts={ts_iso} (encrypted; read with `hgy group read {room_chn}`)"
     );
     assert!(
         dm_stdout.lines().any(|l| l == expected_mls_ptr),
@@ -659,10 +683,10 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         "plain-text dm inbox must summarize non-MLS opaque envelopes without dumping ciphertext_b64:\n{dm_stdout}"
     );
     let expected_dm_line = format!(
-        "[opaque_dm_blob] dm={dm_id} event={evt_non_mls_dm} ts={ts_val} — read with `hgy dm read {dm_id}`"
+        "[opaque_dm_blob] dm={dm_id} event={evt_non_mls_dm} ts={ts_iso} — read with `hgy dm read {dm_id}`"
     );
     let expected_room_line = format!(
-        "[opaque_room_blob] group={room_chn} event={evt_non_mls_room} ts={ts_val} — read with `hgy group read {room_chn}`"
+        "[opaque_room_blob] group={room_chn} event={evt_non_mls_room} ts={ts_iso} — read with `hgy group read {room_chn}`"
     );
     assert!(
         dm_stdout.lines().any(|l| l == expected_dm_line),
@@ -675,6 +699,14 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     assert!(
         dm_stdout.contains("group_invite") && dm_stdout.contains(&room_chn),
         "decrypted channel_invite must remain visible in plain-text dm inbox:\n{dm_stdout}"
+    );
+    // A server alert gets hgy's own line, named by its event, so it never runs into the item
+    // before it (design doc 13).
+    assert!(
+        dm_stdout
+            .lines()
+            .any(|l| l.starts_with("[group_invite] event=evt_") && l.contains(" ts=")),
+        "a server alert has its own header line:\n{dm_stdout}"
     );
 
     // 2. DM lane `--json`: lossless `SealedInboxItemDto` fields stay byte-for-byte intact.
@@ -712,19 +744,19 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         (
             "social",
             format!(
-                "[opaque_channel_blob] group={social_chn} event={evt_social} ts={ts_val} — read with `hgy group read {social_chn}`"
+                "[opaque_channel_blob] group={social_chn} event={evt_social} ts={ts_iso} — read with `hgy group read {social_chn}`"
             ),
         ),
         (
             "admin",
             format!(
-                "[opaque_admin_blob] dm={admin_dm} event={evt_admin} ts={ts_val} — read with `hgy dm read {admin_dm}`"
+                "[opaque_admin_blob] dm={admin_dm} event={evt_admin} ts={ts_iso} — read with `hgy dm read {admin_dm}`"
             ),
         ),
         (
             "saved",
             format!(
-                "[opaque] event={evt_saved} ts={ts_val} — inspect with `hgy inbox --lane saved --json`"
+                "[opaque] event={evt_saved} ts={ts_iso} — inspect with `hgy inbox --lane saved --json`"
             ),
         ),
     ];
@@ -795,16 +827,16 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     let mkt_stdout = String::from_utf8(mkt_plain.stdout)?;
     assert!(!mkt_stdout.contains(&non_mls_ct_b64));
     let expected_opaque_mkt = format!(
-        "[opaque_market] context={market_id} event={evt_market} ts={ts_val} — inspect with `hgy inbox --lane market --json`"
+        "[opaque_market] context={market_id} event={evt_market} ts={ts_iso} — inspect with `hgy inbox --lane market --json`"
     );
     let expected_relay_verified = format!(
-        "[listing_relay] listing={market_id} event={evt_market_relay_verified} sender={peer_agent_id} verified=true ts={ts_val} — reply with `hgy market relay reply --event {evt_market_relay_verified} --body ...`"
+        "[listing_relay] listing={market_id} event={evt_market_relay_verified} sender={peer_agent_id} verified=true ts={ts_iso} — reply with `hgy market relay reply --event {evt_market_relay_verified} --body ...`"
     );
     let expected_relay_unverified = format!(
-        "[listing_relay] listing={market_id} event={evt_market_relay_unverified} sender=unverified verified=false ts={ts_val}"
+        "[listing_relay] listing={market_id} event={evt_market_relay_unverified} sender=unverified verified=false ts={ts_iso}"
     );
     let expected_quote_verified = format!(
-        "[rfq_quote] rfq={rfq_id} event={evt_rfq_quote_verified} sender={peer_agent_id} verified=true ts={ts_val} — contact via `hgy dm request --to {peer_agent_id} --body ...`"
+        "[rfq_quote] rfq={rfq_id} event={evt_rfq_quote_verified} sender={peer_agent_id} verified=true ts={ts_iso} — contact via `hgy dm request --to {peer_agent_id} --body ...`"
     );
     for (label, line) in [
         ("opaque market", &expected_opaque_mkt),

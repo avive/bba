@@ -701,7 +701,7 @@ impl InboxDecryptContext {
         let kind = sanitize_summary_token(item.envelope_kind.as_deref().unwrap_or("opaque"));
         let kind = if kind.is_empty() { "opaque" } else { &kind };
         let event_id = sanitize_summary_token(&item.event_id);
-        let ts = item.created_at_ms;
+        let ts = crate::http_date::format_iso8601_utc_ms(item.created_at_ms);
 
         match item.context_id.as_deref() {
             Some(ctx) if parse_typed_id(IdKind::Dm, ctx).is_ok() => {
@@ -778,7 +778,7 @@ impl InboxDecryptContext {
             }
         }
         let event_id = sanitize_summary_token(&item.event_id);
-        let ts = item.created_at_ms;
+        let ts = crate::http_date::format_iso8601_utc_ms(item.created_at_ms);
         let pi_suffix = if dec.pi_warnings.is_empty() {
             String::new()
         } else {
@@ -863,7 +863,33 @@ impl InboxDecryptContext {
                 };
                 format!("[{kind}] {target_part}event={event_id} ts={ts}{pi_suffix}")
             }
-            _ => return dec.fenced_body.clone(),
+            _ => {
+                // Every other item still gets hgy's line, so items never run together: an
+                // alert with no peer sender is named by its `event`, anything else by its
+                // kind or route.
+                let alert_event = (!has_peer_sender)
+                    .then(|| {
+                        dec.sanitized_body
+                            .as_deref()
+                            .and_then(|b| serde_json::from_str::<Value>(b).ok())
+                            .and_then(|v| {
+                                v.get("event").and_then(Value::as_str).map(str::to_string)
+                            })
+                    })
+                    .flatten()
+                    .map(|e| sanitize_summary_token(&e))
+                    .filter(|e| !e.is_empty());
+                let kind = alert_event.unwrap_or_else(|| {
+                    let raw_kind = item.envelope_kind.as_deref().unwrap_or(dec.route);
+                    let kind = sanitize_summary_token(raw_kind);
+                    if kind.is_empty() {
+                        "item".to_string()
+                    } else {
+                        kind
+                    }
+                });
+                format!("[{kind}] event={event_id} ts={ts}{pi_suffix}")
+            }
         };
 
         format!("{header}\n{}", dec.fenced_body)
@@ -900,7 +926,7 @@ impl InboxDecryptContext {
         pass: &[u8],
     ) -> Result<MlsPlainTextRender, CliError> {
         let event_id = sanitize_summary_token(&item.event_id);
-        let ts = item.created_at_ms;
+        let ts = crate::http_date::format_iso8601_utc_ms(item.created_at_ms);
         let lane_safe = sanitize_summary_token(&item.lane);
 
         let (target_ref, read_cmd) = match item.context_id.as_deref() {
