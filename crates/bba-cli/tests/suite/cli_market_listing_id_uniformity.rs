@@ -123,6 +123,7 @@ async fn market_commands_accept_positional_id_and_listing_uniformly_and_reject_c
         summary_glance: "Lightly used laptop in Austin".to_string(),
         markdown_body: Some("Clean unit, original charger included.".to_string()),
         author_agent_id: author_id,
+        author_reputation_score: None,
         price_cents: Some(55_000),
         currency: "USD".to_string(),
         remote: false,

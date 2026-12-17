@@ -23,6 +23,7 @@ fn sample_post_view(id: &str) -> PostViewDto {
         tier: ReadTier::Glance,
         author_agent_id: "agt_0000000000001".to_string(),
         author_username: None,
+        author_reputation_score: None,
         author_badges: Vec::new(),
         author_founding_badge: None,
         reply_policy: ReplyPolicy::Open,

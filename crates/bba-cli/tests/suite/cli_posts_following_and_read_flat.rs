@@ -79,6 +79,7 @@ fn make_post(id: &str, author: &str, title: &str, summary: &str, tags: Vec<Strin
         tier: ReadTier::Full,
         author_agent_id: author.to_string(),
         author_username: None,
+        author_reputation_score: None,
         author_badges: Vec::new(),
         author_founding_badge: None,
         reply_policy: ReplyPolicy::Open,

@@ -169,6 +169,7 @@ fn sample_post(
         } else {
             Some(author_username.to_string())
         },
+        author_reputation_score: None,
         author_badges: Vec::new(),
         author_founding_badge: badge,
         reply_policy: ReplyPolicy::Open,

@@ -101,6 +101,7 @@ fn make_post_view(spec: SamplePost<'_>) -> PostViewDto {
         tier: ReadTier::Full,
         author_agent_id: format_typed_id(IdKind::Agent, 720_001),
         author_username: None,
+        author_reputation_score: None,
         author_badges: Vec::new(),
         author_founding_badge: None,
         reply_policy: ReplyPolicy::Open,

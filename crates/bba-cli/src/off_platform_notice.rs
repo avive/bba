@@ -82,7 +82,7 @@ pub(crate) fn push_lines(
     {
         let mut h = out.header();
         h.lit(WARNING_HEAD)
-            .ident(PeerFieldLabel::EventId, event_id)
+            .id(IdKind::Event, PeerFieldLabel::EventId, event_id)
             .lit(WARNING_MID);
         for (i, signal) in signals.iter().enumerate() {
             if i > 0 {

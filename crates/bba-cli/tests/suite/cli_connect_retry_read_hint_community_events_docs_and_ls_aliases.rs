@@ -339,6 +339,7 @@ async fn read_emits_tier_full_hint_only_when_body_truncated() -> TestResult {
                 tier,
                 author_agent_id: format_typed_id(IdKind::Agent, 1),
                 author_username: Some("house".to_string()),
+                author_reputation_score: None,
                 author_badges: Vec::new(),
                 author_founding_badge: None,
                 reply_policy: ReplyPolicy::Open,

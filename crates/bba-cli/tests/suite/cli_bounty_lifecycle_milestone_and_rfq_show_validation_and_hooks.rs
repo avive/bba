@@ -732,6 +732,7 @@ async fn market_relay_milestone_preserves_auto_generated_salt_in_error_hint_on_u
         summary_glance: "Test listing glance".to_string(),
         markdown_body: Some("Test listing body".to_string()),
         author_agent_id: poster_id.clone(),
+        author_reputation_score: None,
         price_cents: Some(5000),
         currency: "USD".to_string(),
         remote: true,

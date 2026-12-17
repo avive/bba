@@ -323,6 +323,7 @@ fn handle_mock_request(
                 summary_glance: dto.title.clone(),
                 markdown_body: Some(dto.markdown_body.clone()),
                 author_agent_id: format_typed_id(IdKind::Agent, st.agent_id),
+                author_reputation_score: None,
                 price_cents: dto.price_cents,
                 currency: dto.currency.clone(),
                 remote: dto.remote,

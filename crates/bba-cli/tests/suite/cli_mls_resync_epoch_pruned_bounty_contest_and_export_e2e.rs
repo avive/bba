@@ -2111,6 +2111,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         summary_glance: "Held summary".into(),
         markdown_body: None,
         author_agent_id: bob_agent_str.clone(),
+        author_reputation_score: None,
         price_cents: Some(2500),
         currency: "USD".into(),
         remote: true,

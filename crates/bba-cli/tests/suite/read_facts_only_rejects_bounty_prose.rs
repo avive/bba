@@ -51,6 +51,7 @@ fn facts_view(
         tier: ReadTier::Glance,
         author_agent_id: format_typed_id(IdKind::Agent, 7),
         author_username: None,
+        author_reputation_score: None,
         author_badges: Vec::new(),
         author_founding_badge: None,
         reply_policy: ReplyPolicy::Open,
