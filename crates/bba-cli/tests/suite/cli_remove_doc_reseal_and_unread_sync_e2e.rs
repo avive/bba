@@ -1055,6 +1055,7 @@ fn handle_mock_http_inner(
                             group_id: chn_str.to_string(),
                             mls_epoch: req.mls_epoch,
                             expires_at_ms: Some(expires_at_ms),
+                            created_at_ms: None,
                         },
                     )
                 }

@@ -178,7 +178,13 @@ pub(crate) async fn cmd_channel_read(
                 "--announcements lists this device's own history: drop --since",
             ));
         }
-        return crate::group_announcements::run_group_read_announcements(opts, &channel_id).await;
+        return crate::group_announcements::run_group_read_announcements(
+            opts,
+            &channel_id,
+            read_args.include_filtered,
+            read_args.no_filter,
+        )
+        .await;
     }
     run_mls_read(opts, &target, &read_args).await
 }

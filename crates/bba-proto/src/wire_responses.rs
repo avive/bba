@@ -340,6 +340,10 @@ pub struct SendGroupMessageResponseDto {
     /// Authoritative hard wall-clock expiry timestamp in Unix ms for this message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_ms: Option<u64>,
+    /// When the server stored the message, in Unix ms: the `created_at_ms` every reader sees.
+    /// Absent when an idempotent retry replays the first answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at_ms: Option<u64>,
 }
 
 /// One item of `GET /v1/groups/{id}/messages` and `GET /v1/dms/{dm_id}/messages`: an opaque

@@ -610,6 +610,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                                             group_id: format_typed_id(IdKind::Channel, chn_raw),
                                             mls_epoch: req.mls_epoch,
                                             expires_at_ms: Some(9_999_999_999_999),
+                                            created_at_ms: None,
                                         },
                                     )
                                 }

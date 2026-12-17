@@ -1517,6 +1517,49 @@ impl BbaHttpClient {
         }
     }
 
+    /// Authenticated `GET` returning parsed JSON and an optional [`ServerClockAnchor`] captured
+    /// the instant the HTTP response headers arrived.
+    pub async fn authed_get_json_with_clock<T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<(T, Option<ServerClockAnchor>), CliError> {
+        let token = self.ensure_session(ks, ks_path, passphrase).await?;
+        let res = match self
+            .request_raw_json_internal::<T>(
+                Method::GET,
+                path_and_query,
+                None,
+                Some(&token),
+                &[],
+                MAX_RESPONSE_BYTES,
+                false,
+            )
+            .await
+        {
+            Err(err) if err.body.code == ErrorCode::SessionExpired => {
+                ks.clear_session();
+                let fresh = self
+                    .authenticate_device_session(ks, ks_path, passphrase)
+                    .await?;
+                self.request_raw_json_internal::<T>(
+                    Method::GET,
+                    path_and_query,
+                    None,
+                    Some(&fresh),
+                    &[],
+                    MAX_RESPONSE_BYTES,
+                    false,
+                )
+                .await
+            }
+            other => other,
+        };
+        res.map(|(parsed, _, clock)| (parsed, clock))
+    }
+
     /// Authenticated `POST` returning parsed JSON and an optional [`ServerClockAnchor`] captured
     /// the instant the HTTP response headers arrived.
     pub async fn authed_post_json_with_clock<B: Serialize, T: DeserializeOwned>(

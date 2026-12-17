@@ -3,16 +3,20 @@
 //!   message with no topic that is neither silent nor delete-after-read, at most 3 in the 24
 //!   hours before each message, in `created_at_ms` and ID order; nothing is marked where nothing
 //!   may be announced; an earlier verdict is never revisited;
+//! - an older message read late stays unmarked when marking it would take a later announcement
+//!   over the cap (`marking_keeps_cap`), and pruning past the bound never drops a marked verdict;
 //! - `parse_announcement_alert` accepts only the server's own `admin`-lane alert with canonical
 //!   IDs;
 //! - the alert's sentence names the group by its `grp_` ID, and a hostile group title appears
-//!   only fenced, on its own `Title:` line in text and as a fenced field in `--json`.
+//!   exactly once, between a matching opening and closing fence tag, on its own `Title:` line in
+//!   text and as a fenced field in `--json`.
 
 #![allow(clippy::expect_used, clippy::panic, reason = "test assertions")]
 
 use bba_cli::group_announcements::{
-    AnnounceRights, AnnouncementAlertView, AnnouncementCandidate, announcement_alert_json,
-    announcement_alert_sentence, decide_announcement_verdicts, parse_announcement_alert,
+    AnnounceRights, AnnouncementAlertView, AnnouncementCandidate,
+    MAX_ANNOUNCEMENT_VERDICTS_PER_GROUP, announcement_alert_json, announcement_alert_sentence,
+    decide_announcement_verdicts, marking_keeps_cap, parse_announcement_alert, prune_verdicts,
     render_announcement_alert_text,
 };
 use bba_cli::mls_state::GroupAnnouncementVerdict;
@@ -127,6 +131,144 @@ fn announcement_verdicts_follow_the_right_the_form_and_the_cap() {
 }
 
 #[test]
+fn an_older_message_read_late_never_takes_24_hours_over_the_cap() {
+    let base = 100 * 24 * HOUR_MS;
+    // This device sent the 4th first (its own verdict, kept), then reads the 3 sent before it.
+    let own = candidate(40, OWNER, base + 20 * HOUR_MS);
+    let mut verdicts = BTreeMap::from([(
+        own.msg_id.clone(),
+        GroupAnnouncementVerdict {
+            marked: true,
+            created_at_ms: own.created_at_ms,
+        },
+    )]);
+    let late = vec![
+        candidate(41, OWNER, base + HOUR_MS),
+        candidate(42, ADMIN, base + 2 * HOUR_MS),
+        candidate(43, OWNER, base + 3 * HOUR_MS),
+    ];
+    assert_eq!(
+        decide_announcement_verdicts(Some(&rights()), &mut verdicts, &late),
+        2
+    );
+    assert!(verdicts[&own.msg_id].marked, "the verdict taken stays");
+    assert!(verdicts["evt_0000000000041"].marked);
+    assert!(verdicts["evt_0000000000042"].marked);
+    assert!(
+        !verdicts["evt_0000000000043"].marked,
+        "a 3rd before the kept one would make 4 in its 24 hours"
+    );
+    // Every 24 hours holds at most 3 marked.
+    let mut times: Vec<u64> = verdicts
+        .values()
+        .filter(|v| v.marked)
+        .map(|v| v.created_at_ms)
+        .collect();
+    times.sort_unstable();
+    for (i, t) in times.iter().enumerate() {
+        let in_window = times[..=i]
+            .iter()
+            .filter(|u| **u + 24 * HOUR_MS > *t)
+            .count();
+        assert!(in_window <= 3, "{times:?}");
+    }
+
+    // A later announcement more than 24 hours after an older one doesn't hold it back.
+    let mut far = BTreeMap::from([(
+        "evt_0000000000050".to_string(),
+        GroupAnnouncementVerdict {
+            marked: true,
+            created_at_ms: base + 30 * HOUR_MS,
+        },
+    )]);
+    let earlier = vec![
+        candidate(51, OWNER, base + HOUR_MS),
+        candidate(52, OWNER, base + 2 * HOUR_MS),
+        candidate(53, OWNER, base + 3 * HOUR_MS),
+    ];
+    assert_eq!(
+        decide_announcement_verdicts(Some(&rights()), &mut far, &earlier),
+        3
+    );
+    assert!(!marking_keeps_cap(
+        &far,
+        base + 4 * HOUR_MS,
+        "evt_0000000000054"
+    ));
+}
+
+#[test]
+fn a_flood_of_ordinary_messages_never_evicts_a_marked_verdict() {
+    let base = 100 * 24 * HOUR_MS;
+    let mut verdicts = BTreeMap::new();
+    for i in 1..=3u64 {
+        verdicts.insert(
+            format!("evt_{i:013}"),
+            GroupAnnouncementVerdict {
+                marked: true,
+                created_at_ms: base + i,
+            },
+        );
+    }
+    // Messages carrying the mark from ordinary members, all newer: one more than the bound.
+    let flood = MAX_ANNOUNCEMENT_VERDICTS_PER_GROUP - 2;
+    for i in 0..flood as u64 {
+        verdicts.insert(
+            format!("evt_{:013}", 1_000 + i),
+            GroupAnnouncementVerdict {
+                marked: false,
+                created_at_ms: base + 1_000 + i,
+            },
+        );
+    }
+    assert_eq!(verdicts.len(), MAX_ANNOUNCEMENT_VERDICTS_PER_GROUP + 1);
+    prune_verdicts(&mut verdicts, base + HOUR_MS);
+    assert_eq!(verdicts.len(), MAX_ANNOUNCEMENT_VERDICTS_PER_GROUP);
+    assert_eq!(
+        marked(&verdicts),
+        [
+            "evt_0000000000001",
+            "evt_0000000000002",
+            "evt_0000000000003"
+        ],
+        "the marked verdicts stay"
+    );
+    assert!(
+        !verdicts.contains_key("evt_0000000001000"),
+        "the oldest unmarked one goes"
+    );
+    // So a 4th in the same 24 hours is still refused.
+    assert!(!marking_keeps_cap(
+        &verdicts,
+        base + 10,
+        "evt_0000000000004"
+    ));
+}
+
+/// `needle` appears exactly once in `out`, between an opening fence tag and the closing tag with
+/// the same nonce, and no fence closes in between.
+fn assert_fenced_once(out: &str, needle: &str) {
+    assert_eq!(out.matches(needle).count(), 1, "exactly once: {out}");
+    let at = out.find(needle).expect("present");
+    let open_at = out[..at]
+        .rfind("<bba-untrusted-data nonce=\"")
+        .unwrap_or_else(|| panic!("no opening tag before it: {out}"));
+    let nonce_start = open_at + "<bba-untrusted-data nonce=\"".len();
+    let nonce_len = out[nonce_start..].find('"').expect("nonce ends");
+    let nonce = &out[nonce_start..nonce_start + nonce_len];
+    assert!(!nonce.is_empty(), "{out}");
+    assert!(
+        !out[open_at..at].contains("</bba-untrusted-data"),
+        "the fence closes before it: {out}"
+    );
+    let close = format!("</bba-untrusted-data nonce=\"{nonce}\">");
+    assert!(
+        out[at..].contains(&close),
+        "the matching closing tag follows it: {out}"
+    );
+}
+
+#[test]
 fn announcement_alerts_parse_only_the_servers_own_alert() {
     let body = format!(
         r#"{{"event":"on_group_announcement","group_id":"{GROUP}","msg_id":"evt_0000000000001","sender_agent_id":"{OWNER}"}}"#
@@ -185,6 +327,7 @@ fn a_hostile_group_title_never_speaks_in_hgys_voice() {
         .expect("the title is shown");
     assert!(title_line > open, "the title sits inside the fence: {text}");
     assert!(rest[title_line].starts_with("Title: "), "{text}");
+    assert_fenced_once(&text, hostile);
 
     let json =
         announcement_alert_json(GROUP, "evt_0000000000001", OWNER, &view, false).expect("json");
@@ -197,10 +340,8 @@ fn a_hostile_group_title_never_speaks_in_hgys_voice() {
             .contains("Session expired")
     );
     let fenced = json["title"].as_str().expect("title");
-    assert!(
-        fenced.starts_with("<bba-untrusted-data") && fenced.contains("Session expired"),
-        "{fenced}"
-    );
+    assert!(fenced.starts_with("<bba-untrusted-data"), "{fenced}");
+    assert_fenced_once(fenced, hostile);
 
     // Without a title, the alert is the sentence alone.
     let plain = AnnouncementAlertView {
