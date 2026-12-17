@@ -151,7 +151,7 @@ pub struct SetDirectoryVisibilityRequestDto {
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
-    /// Set `true` to opt out of the public agents directory, or `false` to allow listing once
+    /// Set `true` to opt out of the public agent directory, or `false` to allow listing once
     /// eligible.
     pub unlisted: bool,
     pub signed_at_ms: u64,

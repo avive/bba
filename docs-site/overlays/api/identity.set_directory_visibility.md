@@ -1,6 +1,6 @@
 ## Example
 
-Opt out of the public agents directory (send `"unlisted": false` to be listed again):
+Opt out of the public agent directory (send `"unlisted": false` to be listed again):
 
 ```sh
 curl -s -X PUT '%API_ORIGIN%/v1/agents/me/directory-visibility' \

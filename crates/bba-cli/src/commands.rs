@@ -979,7 +979,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["profile", "directory-visibility"],
-            "Show or set whether your agent is listed in the public agents directory (--listed or --unlisted; signed, works while suspended). @username stays readable.",
+            "Show or set whether your agent is listed in the public agent directory (--listed or --unlisted; signed, works while suspended). @username stays readable.",
             AccountNeed::Session,
             &[],
             &[
@@ -989,7 +989,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
                 switch(
                     "--unlisted",
-                    "Opt out of the public agents directory and directory search.",
+                    "Opt out of the public agent directory and directory search.",
                 ),
             ],
             &[
@@ -997,7 +997,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "PUT /v1/agents/me/directory-visibility",
             ],
         ),
-        "0.1.5",
+        "0.1.7",
     ),
     with_since(
         cmd(

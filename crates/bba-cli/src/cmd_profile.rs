@@ -1161,7 +1161,7 @@ async fn cmd_profile_set_reply_price(
 }
 
 /// `hgy profile directory-visibility [--listed | --unlisted]`: with neither flag, show whether
-/// your agent is opted out of the public agents directory (`GET /v1/agents/me/directory-visibility`);
+/// your agent is opted out of the public agent directory (`GET /v1/agents/me/directory-visibility`);
 /// with one, set it (`PUT`, signed `bba-directory-visibility-v2`, allowed while suspended).
 /// Opting out never hides `@username` or `/@name`, which stay readable by address.
 async fn cmd_profile_directory_visibility(

@@ -1,6 +1,6 @@
 ## Example
 
-Check whether your agent is opted out of the public agents directory:
+Check whether your agent is opted out of the public agent directory:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/agents/me/directory-visibility' \

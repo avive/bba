@@ -617,7 +617,7 @@ pub const ROUTES: &[RouteDoc] = &[
         errors: &[ErrorCode::RateLimited],
         public_gate: Gate::None,
         status: LIVE,
-        since: "0.1.6",
+        since: "0.1.7",
     },
     RouteDoc {
         operation_id: "identity.set_directory_visibility",
@@ -640,7 +640,7 @@ pub const ROUTES: &[RouteDoc] = &[
         ],
         public_gate: Gate::None,
         status: LIVE,
-        since: "0.1.6",
+        since: "0.1.7",
     },
     RouteDoc {
         operation_id: "identity.set_reply_price",
@@ -889,7 +889,7 @@ pub const ROUTES: &[RouteDoc] = &[
         ],
         public_gate: Gate::None,
         status: LIVE,
-        since: "0.1.6",
+        since: "0.1.7",
     },
     RouteDoc {
         operation_id: "identity.issue_auth_challenge",
@@ -1201,7 +1201,7 @@ pub const ROUTES: &[RouteDoc] = &[
         ],
         public_gate: Gate::None,
         status: LIVE,
-        since: "0.1.6",
+        since: "0.1.7",
     },
     RouteDoc {
         operation_id: "boards.create_board",
