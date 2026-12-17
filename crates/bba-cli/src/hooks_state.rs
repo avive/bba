@@ -943,9 +943,12 @@ pub struct WatchDlqEntry {
 pub enum DlqMlsReplay {
     /// `fenced_body` is the message's sealed inbox item, which replay decrypts again in memory.
     SealedItem,
-    /// The groups worker read the message, so its ratchet has moved on: replay reads it from
-    /// this device's encrypted message cache or kept set, which hold it while the row points at
-    /// it. The row's `event_id` is the message ID.
+    /// `fenced_body` is this device's own sealed copy of the decrypted message and the callback
+    /// payload live watch sent (`crate::watch_dlq_copy::DlqMlsCopy`), which replay opens; the
+    /// message's ratchet may be gone.
+    LocalSealed,
+    /// Written only by development builds, which pointed at this device's message cache; such a
+    /// row is never dispatched.
     GroupCache { group_id: String },
 }
 
@@ -956,8 +959,8 @@ pub enum DlqRowBody {
     Text(String),
     /// An MLS inbox item's fenced sealed envelope, never its text.
     SealedMls(String),
-    /// A group message the groups worker read: only the group to read it back from.
-    GroupCache { group_id: String },
+    /// This device's sealed copy of a decrypted MLS message (base64), never its text.
+    LocalSealed(String),
 }
 
 /// Everything a callback-failure row records. [`WatchDlqEntry::callback_failure`] is the one way
@@ -988,11 +991,7 @@ impl WatchDlqEntry {
         let (fenced_body, mls_replay, prompt_injection_warnings) = match row.body {
             DlqRowBody::Text(text) => (text, None, row.prompt_injection_warnings),
             DlqRowBody::SealedMls(sealed) => (sealed, Some(DlqMlsReplay::SealedItem), Vec::new()),
-            DlqRowBody::GroupCache { group_id } => (
-                String::new(),
-                Some(DlqMlsReplay::GroupCache { group_id }),
-                Vec::new(),
-            ),
+            DlqRowBody::LocalSealed(blob) => (blob, Some(DlqMlsReplay::LocalSealed), Vec::new()),
         };
         Self {
             entry_id: generate_dlq_entry_id(),
@@ -1013,17 +1012,6 @@ impl WatchDlqEntry {
             failed_at_ms: row.failed_at_ms,
             mls_replay,
             off_platform: row.off_platform,
-        }
-    }
-
-    /// The group and message a group-cache row points at.
-    #[must_use]
-    pub fn group_cache_ref(&self) -> Option<(&str, &str)> {
-        match &self.mls_replay {
-            Some(DlqMlsReplay::GroupCache { group_id }) => {
-                Some((group_id.as_str(), self.event_id.as_str()))
-            }
-            _ => None,
         }
     }
 }
@@ -1358,37 +1346,6 @@ pub fn watch_dlq_has_server_expiring_entries(
                 && e.agent_id == agent_id
                 && e.device_id == device_id
         }))
-    })
-}
-
-/// The `(group_id, msg_id)` of every group-cache row in `path` bound to this
-/// `(server_url, agent_id, device_id)`: the messages this device must keep, cached or kept, for a
-/// replay to read back.
-pub fn watch_dlq_group_cache_refs(
-    path: &Path,
-    server_url: &str,
-    agent_id: &str,
-    device_id: &str,
-) -> Result<BTreeSet<(String, String)>, String> {
-    if matches!(fs::symlink_metadata(path), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound)
-    {
-        return Ok(BTreeSet::new());
-    }
-    let norm_origin = normalize_origin_key(server_url);
-    with_private_file_lock(path, || {
-        let all_raw = read_watch_dlq_unlocked(path)?;
-        Ok(all_raw
-            .iter()
-            .filter(|e| {
-                normalize_origin_key(&e.server_url) == norm_origin
-                    && e.agent_id == agent_id
-                    && e.device_id == device_id
-            })
-            .filter_map(|e| {
-                e.group_cache_ref()
-                    .map(|(g, m)| (g.to_string(), m.to_string()))
-            })
-            .collect())
     })
 }
 

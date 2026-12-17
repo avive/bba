@@ -28,7 +28,6 @@ mod group_store;
 mod io;
 mod types;
 
-pub use caches::dead_letter_pin_key;
 pub use group_store::{
     MlsGroupStore, canonical_device_id, canonical_group_id, device_groups_dir, groups_root_dir,
 };

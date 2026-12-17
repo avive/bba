@@ -1064,7 +1064,16 @@ impl InboxFilterEngine {
         // Checked strictly before `dec.is_opaque` so opaque `mls_channel` DM notifications (even
         // burn-on-read `dar = 0`) are silenced when explicitly matched to a user-muted `dm_id`.
         if let Some(reason) = self
-            .dm_thread_mute(&dec.lane, item, client, ks, ks_path, pass, now_ms)
+            .dm_thread_mute(
+                &dec.lane,
+                item.envelope_kind.as_deref(),
+                item.context_id.as_deref(),
+                client,
+                ks,
+                ks_path,
+                pass,
+                now_ms,
+            )
             .await
         {
             return FilterDecision::Suppress { reason };
@@ -1258,7 +1267,8 @@ impl InboxFilterEngine {
     pub async fn dm_thread_mute(
         &mut self,
         lane: &str,
-        item: &SealedInboxItemDto,
+        envelope_kind: Option<&str>,
+        context_id: Option<&str>,
         client: &BbaHttpClient,
         ks: &mut LocalKeystoreState,
         ks_path: &Path,
@@ -1268,7 +1278,7 @@ impl InboxFilterEngine {
         if !(matches!(lane, "dm" | "direct_private") && self.has_active_muted_dms(now_ms)) {
             return None;
         }
-        match (item.envelope_kind.as_deref(), item.context_id.as_deref()) {
+        match (envelope_kind, context_id) {
             (Some("dm_request"), Some(dm_id)) if self.is_dm_muted(dm_id, now_ms) => {
                 Some("muted_dm")
             }

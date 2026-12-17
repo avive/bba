@@ -1,20 +1,23 @@
 //! `hgy watch` dead-letter rows for MLS messages, and what this device keeps for them:
 //! - every writer builds its row with `WatchDlqEntry::callback_failure`: an MLS item keeps its
-//!   sealed envelope and a group message only a pointer, so a message's text never reaches the
-//!   file; rows written before the change read in place and are replayed as written;
-//! - a cached message a dead-letter row points at is pinned: neither Stage-2 trimming nor room
-//!   eviction drops it, and the pin goes once no row points at it;
+//!   sealed envelope or this device's sealed copy, so a message's text never reaches the file in
+//!   the clear; rows written before the change, and a development build's group-cache rows, read
+//!   in place;
+//! - a sealed copy opens only with this keystore and only for the row it names (origin, agent,
+//!   device, event, route, lane);
+//! - Stage-2 trimming spares a message a feed pinned;
 //! - a Unix-socket callback's failure keeps only the status, never the reply's own text.
 
 #![allow(clippy::expect_used, clippy::panic, reason = "test assertions")]
 
 use bba_cli::hooks_state::{
     CallbackFailureRow, DlqMlsReplay, DlqRowBody, WatchDlqEntry, WatchDlqEntryKind,
+    normalize_origin_key,
 };
-use bba_cli::mls_state::{CachedMlsMessage, LocalMlsStateV2, dead_letter_pin_key};
-use bba_crypto::RootIdentity;
+use bba_cli::mls_state::{CachedMlsMessage, LocalMlsStateV2};
+use bba_cli::watch_dlq_copy::DlqMlsCopy;
+use bba_crypto::{InboxRecoveryKeyCache, RootIdentity};
 use bba_proto::{IdKind, format_typed_id};
-use std::collections::BTreeSet;
 
 fn row(body: DlqRowBody) -> WatchDlqEntry {
     WatchDlqEntry::callback_failure(CallbackFailureRow {
@@ -53,24 +56,27 @@ fn callback_failure_rows_keep_no_mls_text_and_old_rows_read_in_place() {
     assert_eq!(sealed.mls_replay, Some(DlqMlsReplay::SealedItem));
     assert!(sealed.prompt_injection_warnings.is_empty());
 
-    // A group message the groups worker read keeps only where to read it back.
-    let group_id = format_typed_id(IdKind::Channel, 9401);
-    let cached = row(DlqRowBody::GroupCache {
-        group_id: group_id.clone(),
-    });
-    assert!(cached.fenced_body.is_empty(), "no text: {cached:?}");
-    assert!(cached.prompt_injection_warnings.is_empty());
-    assert_eq!(
-        cached.group_cache_ref(),
-        Some((group_id.as_str(), cached.event_id.as_str()))
-    );
-    let line = serde_json::to_string(&cached).expect("serialize");
+    // A decrypted MLS message keeps this device's sealed copy, and no warnings.
+    let local = row(DlqRowBody::LocalSealed("c2VhbGVk".to_string()));
+    assert_eq!(local.fenced_body, "c2VhbGVk");
+    assert_eq!(local.mls_replay, Some(DlqMlsReplay::LocalSealed));
+    assert!(local.prompt_injection_warnings.is_empty());
+    let line = serde_json::to_string(&local).expect("serialize");
     assert!(
-        line.contains(r#""mls_replay":{"kind":"group_cache","group_id":"#),
+        line.contains(r#""mls_replay":{"kind":"local_sealed"}"#),
         "{line}"
     );
     let back: WatchDlqEntry = serde_json::from_str(&line).expect("round trip");
-    assert_eq!(back.mls_replay, cached.mls_replay);
+    assert_eq!(back.mls_replay, local.mls_replay);
+
+    // A development build's group-cache row still reads (it is kept and never dispatched).
+    let mut dev_row = serde_json::to_value(&local).expect("value");
+    dev_row["mls_replay"] = serde_json::json!({"kind": "group_cache", "group_id": format_typed_id(IdKind::Channel, 9401)});
+    let dev: WatchDlqEntry = serde_json::from_value(dev_row).expect("a dev row reads");
+    assert!(matches!(
+        dev.mls_replay,
+        Some(DlqMlsReplay::GroupCache { .. })
+    ));
 
     // A row written before these fields reads in place: no marker, so it is replayed as
     // written, and nothing new is written for it.
@@ -112,45 +118,76 @@ fn cached_message(channel_id: &str, event_id: &str, created_at_ms: u64) -> Cache
 }
 
 #[test]
-fn stage_two_trimming_and_room_eviction_spare_dead_letter_pins() {
+fn stage_two_trimming_spares_pinned_messages() {
     let signer = RootIdentity::generate().expect("gen");
     let agent = format_typed_id(IdKind::Agent, 7303);
     let dev = format_typed_id(IdKind::Device, 8303);
     let group = format_typed_id(IdKind::Channel, 9501);
     let (mut state, _) =
         LocalMlsStateV2::init_fresh(&agent, &dev, "https://bbs.example", &signer).expect("init");
-    let held = format_typed_id(IdKind::Event, 9601);
     let feed_held = format_typed_id(IdKind::Event, 9602);
     let loose = format_typed_id(IdKind::Event, 9603);
-    for (i, id) in [&held, &feed_held, &loose].into_iter().enumerate() {
+    for (i, id) in [&feed_held, &loose].into_iter().enumerate() {
         state.record_cached_message(cached_message(&group, id, 1_000 + i as u64), 2_000);
     }
-    let dlq_key = dead_letter_pin_key(&group);
-    assert_eq!(dlq_key, format!("dlq|{group}"));
     let feed_key = format!("{group}|fed_1|src_1");
-    let (pinned, refused) = state.pin_cached_for_feed(&dlq_key, std::slice::from_ref(&held));
-    assert!(pinned.contains(&held) && refused.is_none());
     let (pinned, refused) = state.pin_cached_for_feed(&feed_key, std::slice::from_ref(&feed_held));
     assert!(pinned.contains(&feed_held) && refused.is_none());
 
     // Stage 2 trims every unpinned cached message, never a pinned one.
     let _ = state.evict_disposables_for_state_budget(usize::MAX);
-    assert!(state.cached_messages.contains_key(&held), "dead-letter pin");
     assert!(state.cached_messages.contains_key(&feed_held), "feed pin");
     assert!(!state.cached_messages.contains_key(&loose), "unpinned");
+}
 
-    // A row still points at the held message: its pin stays.
-    let referenced: BTreeSet<(String, String)> = [(group.clone(), held.clone())].into();
-    assert!(!state.retain_dead_letter_pins(&referenced));
-    assert!(state.feed_pins_for(&dlq_key).contains(&held));
+fn copy_for(row: &WatchDlqEntry) -> DlqMlsCopy {
+    DlqMlsCopy {
+        origin: normalize_origin_key(&row.server_url),
+        agent_id: row.agent_id.clone(),
+        device_id: row.device_id.clone(),
+        event_id: row.event_id.clone(),
+        route: row.route.clone(),
+        lane: row.lane.clone(),
+        group_id: Some(format_typed_id(IdKind::Channel, 9701)),
+        msg_id: Some(row.event_id.clone()),
+        sender_agent_id: Some(format_typed_id(IdKind::Agent, 7302)),
+        text_parts: vec!["the vault code is 4711".to_string()],
+        payload: serde_json::json!({"fenced_body": "the vault code is 4711"}),
+    }
+}
 
-    // No row points at it any more: the pin goes, and the feed's pin is untouched.
-    assert!(state.retain_dead_letter_pins(&BTreeSet::new()));
-    assert!(state.feed_pins_for(&dlq_key).is_empty());
-    assert!(state.feed_pins_for(&feed_key).contains(&feed_held));
-    let _ = state.evict_disposables_for_state_budget(usize::MAX);
-    assert!(!state.cached_messages.contains_key(&held), "unpinned now");
-    assert!(state.cached_messages.contains_key(&feed_held));
+#[test]
+fn a_sealed_copy_opens_only_for_its_own_row_and_keystore() {
+    let pass = b"dlq-copy-pass-123";
+    let mut cache = InboxRecoveryKeyCache::default();
+    let template = row(DlqRowBody::Text(String::new()));
+    let blob = copy_for(&template)
+        .seal(pass, Some(&mut cache))
+        .expect("seal");
+    assert!(!blob.contains("4711"), "sealed: {blob}");
+    let mut sealed_row = template.clone();
+    sealed_row.fenced_body = blob;
+    sealed_row.mls_replay = Some(DlqMlsReplay::LocalSealed);
+
+    let opened = DlqMlsCopy::open_for(&sealed_row, pass, Some(&mut cache)).expect("opens");
+    assert_eq!(opened.payload["fenced_body"], "the vault code is 4711");
+    assert_eq!(opened.text_parts, ["the vault code is 4711"]);
+    // A cold cache (another process) opens it too.
+    let mut cold = InboxRecoveryKeyCache::default();
+    assert!(DlqMlsCopy::open_for(&sealed_row, pass, Some(&mut cold)).is_ok());
+
+    // An edited route or lane, another device, or another keystore: the row is not sent.
+    for edit in ["route", "lane", "device"] {
+        let mut edited = sealed_row.clone();
+        match edit {
+            "route" => edited.route = "on_listing_relay".to_string(),
+            "lane" => edited.lane = "market".to_string(),
+            _ => edited.device_id = format_typed_id(IdKind::Device, 8399),
+        }
+        let err = DlqMlsCopy::open_for(&edited, pass, Some(&mut cache)).expect_err(edit);
+        assert!(err.contains("another row"), "{edit}: {err}");
+    }
+    assert!(DlqMlsCopy::open_for(&sealed_row, b"another-pass-456", None).is_err());
 }
 
 #[cfg(unix)]

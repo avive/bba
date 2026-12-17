@@ -908,6 +908,8 @@ struct GroupsWatchState {
     due_set: HashSet<String>,
     last_attempted: HashMap<String, Instant>,
     rate_paused_until: Option<Instant>,
+    /// The key cache for the sealed copies this worker's dead-letter rows keep.
+    dlq_copy_cache: bba_crypto::InboxRecoveryKeyCache,
 }
 
 impl GroupsWatchState {
@@ -1118,6 +1120,7 @@ pub(crate) fn spawn_groups_watch_worker(
             due_set: HashSet::new(),
             last_attempted: HashMap::new(),
             rate_paused_until: None,
+            dlq_copy_cache: bba_crypto::InboxRecoveryKeyCache::default(),
         };
 
         // Startup sweep queues every group the caller belongs to (Doc 05 §5).
@@ -1381,7 +1384,6 @@ async fn process_one_group_attempt(
         let mut cursor_dirty = false;
         let mut stopped_early = false;
         let mut highest_seen_on_page: Option<String> = None;
-        let mut dead_lettered: Vec<String> = Vec::new();
 
         for (deadline_opt, val) in page.output_items {
             if *stop_rx.borrow() {
@@ -1566,9 +1568,46 @@ async fn process_one_group_attempt(
                                 "hgy watch: group callback failed for {mid} past disappearing deadline; omitted from DLQ"
                             );
                         } else {
-                            // The read consumed the message's ratchet: the row points at this
-                            // device's cache or kept set, which hold it for the replay, and never
-                            // holds the text.
+                            // The read consumed the message's ratchet, and its cached copy may
+                            // not last: the row keeps its own sealed copy of what was sent, never
+                            // the text in the clear.
+                            let field =
+                                |v: &Value| v.as_str().map(crate::watch_dlq_copy::unfenced_text);
+                            let copy = crate::watch_dlq_copy::DlqMlsCopy {
+                                origin: origin_key.clone(),
+                                agent_id: cfg.agent_id.clone(),
+                                device_id: cfg.device_id.clone(),
+                                event_id: mid.clone(),
+                                route: "on_group_message".to_string(),
+                                lane: "group".to_string(),
+                                group_id: Some(group_id.to_string()),
+                                msg_id: Some(mid.clone()),
+                                sender_agent_id: val["sender_agent_id"]
+                                    .as_str()
+                                    .map(str::to_string),
+                                text_parts: [
+                                    field(&val["body"]),
+                                    field(&val["reply_to"]["excerpt"]),
+                                    field(&val["quote"]["quoted_text"]),
+                                ]
+                                .into_iter()
+                                .flatten()
+                                .collect(),
+                                payload: payload.clone(),
+                            };
+                            let sealed = match copy.seal(&cfg.pass, Some(&mut st.dlq_copy_cache)) {
+                                Ok(blob) => blob,
+                                Err(e) => {
+                                    // No row without its copy: the cursor stays before this
+                                    // message.
+                                    crate::cli_eprintln!(
+                                        "hgy watch: could not seal a dead-letter copy of group message {mid}: {}",
+                                        e.body.message
+                                    );
+                                    stopped_early = true;
+                                    break;
+                                }
+                            };
                             let dlq = WatchDlqEntry::callback_failure(CallbackFailureRow {
                                 server_url: origin_key.clone(),
                                 agent_id: cfg.agent_id.clone(),
@@ -1578,9 +1617,7 @@ async fn process_one_group_attempt(
                                 lane: "group".to_string(),
                                 prompt_injection_warnings: Vec::new(),
                                 off_platform: Vec::new(),
-                                body: DlqRowBody::GroupCache {
-                                    group_id: group_id.to_string(),
-                                },
+                                body: DlqRowBody::LocalSealed(sealed),
                                 retain_until_ms,
                                 server_retain_until_ms,
                                 error: err,
@@ -1595,7 +1632,6 @@ async fn process_one_group_attempt(
                                 stopped_early = true;
                                 break;
                             }
-                            dead_lettered.push(mid.clone());
                         }
                     }
                     if cfg.force_stdout {
@@ -1668,31 +1704,17 @@ async fn process_one_group_attempt(
             crate::cli_eprintln!("hgy watch: failed saving groups cursor: {e}");
         }
 
-        // A message a dead-letter row points at stays where replay reads it: a kept one out of
-        // Step 4 (as `hgy feed read` keeps an unshown retry), a cached one pinned. The rows of
-        // earlier rounds count too: a later read merges the kept message again.
-        if !dead_lettered.is_empty() || deferred_commit.has_kept_cleanup() {
-            let mut held: BTreeSet<String> = match crate::hooks_state::watch_dlq_group_cache_refs(
-                &cfg.watch_cfg.dead_letter_path,
-                &cfg.opts.server_url,
-                &cfg.agent_id,
-                &cfg.device_id,
-            ) {
-                Ok(refs) => refs
-                    .into_iter()
-                    .filter(|(g, _)| g == group_id)
-                    .map(|(_, m)| m)
-                    .collect(),
-                Err(e) => {
-                    // Without the rows, keep every kept message: Step 4 waits for a later round.
-                    crate::cli_eprintln!(
-                        "hgy watch: could not read the dead-letter file for {group_id}: {e}"
-                    );
-                    deferred_commit.kept_cleanup_ids().iter().cloned().collect()
-                }
-            };
-            held.extend(dead_lettered.iter().cloned());
-            deferred_commit.hold_for_dead_letter(&held);
+        // A targeted copy `hgy watch` claimed and is still sending stays kept: if the read here
+        // consumed its ratchet first, the claimant reads the message back from the kept set. Its
+        // kept copy still ends at its own deadline.
+        let claimed: BTreeSet<String> = st
+            .in_flight_inbox
+            .iter()
+            .filter(|(g, _)| g == group_id)
+            .map(|(_, m)| m.clone())
+            .collect();
+        if !claimed.is_empty() {
+            deferred_commit.keep_out_of_step4(&claimed);
         }
         // Complete Step 4 (drop flushed timer messages from kept set) and Step 5 (settle `.budget`).
         deferred_commit

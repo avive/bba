@@ -44,17 +44,6 @@ const fn max_cached_mls_messages() -> usize {
     MAX_CACHED_MLS_MESSAGES
 }
 
-/// The prefix of a dead-letter pin's source key in [`LocalMlsStateV2::feed_cache_pins`]; feed
-/// sources are keyed `"{channel_id}|{feed_id}|{sid}"`, so the two never collide.
-const DEAD_LETTER_PIN_PREFIX: &str = "dlq|";
-
-/// The pin source key for the dead-letter rows of `group_id`: the cached messages `hgy watch`
-/// failed to deliver there, held until a replay reads them back.
-#[must_use]
-pub fn dead_letter_pin_key(group_id: &str) -> String {
-    format!("{DEAD_LETTER_PIN_PREFIX}{group_id}")
-}
-
 impl LocalMlsStateV2 {
     /// Record a decrypted Shared Living Markdown Doc snapshot into the bounded rollback cache
     /// (`<= 64` docs/channel, `<= 10` versions/doc, `<= 12 MiB` aggregate UTF-8), bound to its
@@ -1504,20 +1493,6 @@ impl LocalMlsStateV2 {
         before != after
     }
 
-    /// Keep only the dead-letter pins whose `(group_id, msg_id)` a row still points at
-    /// (`referenced`). Returns whether anything changed.
-    pub fn retain_dead_letter_pins(&mut self, referenced: &BTreeSet<(String, String)>) -> bool {
-        let before: usize = self.feed_cache_pins.values().map(BTreeSet::len).sum();
-        for (key, ids) in &mut self.feed_cache_pins {
-            if let Some(group_id) = key.strip_prefix(DEAD_LETTER_PIN_PREFIX) {
-                ids.retain(|id| referenced.contains(&(group_id.to_string(), id.clone())));
-            }
-        }
-        self.drop_stale_feed_pins();
-        let after: usize = self.feed_cache_pins.values().map(BTreeSet::len).sum();
-        before != after
-    }
-
     /// Drop pins whose message is no longer cached (expired), and sources left with none.
     fn drop_stale_feed_pins(&mut self) {
         let cached = &self.cached_messages;
@@ -2043,8 +2018,8 @@ impl LocalMlsStateV2 {
             return freed;
         }
 
-        // Stage 2: already-decrypted `cached_messages` (oldest first), never a pinned one: a
-        // feed is about to show it, or a dead-letter row points at it.
+        // Stage 2: already-decrypted `cached_messages` (oldest first), never one a feed pinned
+        // to show next.
         if !self.cached_messages.is_empty() {
             let pinned: BTreeSet<&str> = self
                 .feed_cache_pins

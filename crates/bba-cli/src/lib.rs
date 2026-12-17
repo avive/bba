@@ -99,6 +99,7 @@ mod untrusted_fields;
 pub(crate) mod version_skew;
 mod watch;
 mod watch_hints;
+pub mod watch_dlq_copy;
 mod watch_stream;
 mod welcome_display;
 

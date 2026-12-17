@@ -1575,6 +1575,7 @@ impl MlsInboxDecrypted {
             fenced_body: outcome.fenced_body,
             pi_warnings,
             quarantined_by_hook: outcome.quarantined || outcome.hook_failed,
+            hook_failed: outcome.hook_failed,
         })
     }
 }
@@ -1595,6 +1596,9 @@ pub struct MlsInboxPlaintext {
     pub fenced_body: String,
     pub pi_warnings: Vec<&'static str>,
     pub quarantined_by_hook: bool,
+    /// The `[post_decrypt]` hook failed to run (timed out, crashed): no verdict, though the text
+    /// shown is the quarantine notice.
+    pub hook_failed: bool,
 }
 
 impl MlsInboxPlaintext {
@@ -1711,6 +1715,22 @@ pub async fn slow_in_memory_decrypt_for_tests() {
 #[cfg(not(feature = "test-doubles"))]
 pub async fn slow_in_memory_decrypt_for_tests() {}
 
+/// Tests turn `hgy watch`'s in-memory decrypt off (`HGY_TEST_WATCH_NO_IN_MEMORY_DECRYPT=1`), as
+/// when another step holds the MLS state lock, so an item shows its pointer and a failed
+/// callback's row keeps the sealed envelope.
+#[cfg(feature = "test-doubles")]
+#[must_use]
+pub fn in_memory_decrypt_off_for_tests() -> bool {
+    std::env::var("HGY_TEST_WATCH_NO_IN_MEMORY_DECRYPT").is_ok_and(|v| v == "1")
+}
+
+/// Without test doubles the in-memory decrypt is always on.
+#[cfg(not(feature = "test-doubles"))]
+#[must_use]
+pub const fn in_memory_decrypt_off_for_tests() -> bool {
+    false
+}
+
 /// One batch of in-memory `mls_group` decryption: one read-only snapshot of
 /// `mls-state.enc` holding the batch's groups, opened on its first MLS item, and one clone per
 /// group, used in message order and never saved. After
@@ -1750,19 +1770,6 @@ impl MlsReadOnlyBatch {
                 .collect(),
             ..Self::default()
         }
-    }
-
-    /// Also hold, in each snapshot, the cached messages `refs` names (`(group_id, msg_id)`), the
-    /// dead-letter rows [`Self::replay_cached`] reads back.
-    #[must_use]
-    pub fn with_cached(mut self, refs: impl IntoIterator<Item = (String, String)>) -> Self {
-        for (group_id, msg_id) in refs {
-            if parse_typed_id(IdKind::Channel, &group_id).is_ok() {
-                self.wanted_groups.insert(group_id.clone());
-                self.cached_refs.insert((group_id, msg_id));
-            }
-        }
-        self
     }
 
     /// Never wait for the MLS state lock: while another `hgy` step holds it, the batch decrypts
@@ -1840,6 +1847,34 @@ impl MlsReadOnlyBatch {
         })
     }
 
+    /// [`Self::decrypt`] for a targeted group copy `hgy watch` claimed from the groups worker
+    /// (`msg_id` in `group_id`): when the worker read the message first and its ratchet is gone,
+    /// the worker's verified cached or kept copy is read back instead.
+    ///
+    /// # Errors
+    /// Opening `mls-state.enc` failed (the batch then decrypts nothing more).
+    pub fn decrypt_claimed(
+        &mut self,
+        opts: &GlobalOpts,
+        ks: &LocalKeystoreState,
+        pass: &[u8],
+        item: &SealedInboxItemDto,
+        group_id: &str,
+        msg_id: &str,
+    ) -> Result<Option<MlsInboxDecrypted>, CliError> {
+        if !is_mls_inbox_item(item) {
+            return Ok(None);
+        }
+        match self.replay_sealed(opts, ks, pass, item)? {
+            MlsReplayRead::Readable(decrypted) => Ok(Some(decrypted)),
+            MlsReplayRead::Passed => match self.replay_cached(opts, ks, pass, group_id, msg_id)? {
+                MlsReplayRead::Readable(decrypted) => Ok(Some(decrypted)),
+                _ => Ok(None),
+            },
+            MlsReplayRead::Gone | MlsReplayRead::Unavailable => Ok(None),
+        }
+    }
+
     /// Decrypt a dead-letter row's sealed MLS item again, in memory.
     ///
     /// # Errors
@@ -1886,7 +1921,7 @@ impl MlsReadOnlyBatch {
     }
 
     /// Read back a group message the groups worker already read (its ratchet has moved on) from
-    /// this device's kept set or cache, asked for with [`Self::with_cached`].
+    /// this device's kept set or cache.
     ///
     /// # Errors
     /// Opening `mls-state.enc` failed (the batch then reads nothing more).

@@ -448,48 +448,6 @@ pub(crate) struct ReadOnlyMlsSnapshot {
 /// on drop.
 type ReadBackPayloads = BTreeMap<(String, String), (Option<String>, Zeroizing<Vec<u8>>)>;
 
-/// After a dead-letter replay: drop the kept copy of every group message the replay finished with
-/// (`finished`: delivered, muted, gone or expired), as Step 4 drops one a reader showed, unless
-/// another row still points at it; and keep only the dead-letter pins a row still points at
-/// (`referenced`).
-///
-/// # Errors
-/// Opening or saving the local MLS state failed.
-pub(crate) fn settle_dead_letter_holds(
-    opts: &GlobalOpts,
-    ks: &LocalKeystoreState,
-    pass: &[u8],
-    finished: &[(String, String)],
-    read_referenced: impl FnOnce() -> Result<std::collections::BTreeSet<(String, String)>, String>,
-) -> Result<(), CliError> {
-    let Some(mut session) = MlsSession::open_if_exists(opts, ks, pass)? else {
-        return Ok(());
-    };
-    // Read under the MLS state lock: a live `hgy watch` pins for a row only after writing it, and
-    // only under this lock, so no pin for a row written after this read is dropped here.
-    let referenced =
-        read_referenced().map_err(|e| CliError::local(bba_proto::ErrorCode::InternalError, e))?;
-    let referenced = &referenced;
-    let mut kept_changed = false;
-    for (group_id, msg_id) in finished {
-        if !referenced.contains(&(group_id.clone(), msg_id.clone()))
-            && session
-                .state
-                .remove_pending_undecrypted_message(group_id, msg_id)
-        {
-            kept_changed = true;
-        }
-    }
-    let pins_changed = session.state.retain_dead_letter_pins(referenced);
-    if kept_changed {
-        session.save_core_only(pass)?;
-    }
-    if pins_changed {
-        session.save_feed_pins()?;
-    }
-    Ok(())
-}
-
 impl ReadOnlyMlsSnapshot {
     /// Acquire `.bba-mls-state.lock`, load and verify an existing `mls-state.enc` + `index.enc`
     /// plus strictly the requested `group_ids` into memory, and immediately release the lock

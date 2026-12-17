@@ -149,11 +149,24 @@ pub fn seal_inbox_recovery_cached(
     secret_payload: &[u8],
     cache: Option<&mut InboxRecoveryKeyCache>,
 ) -> Result<SealedKeystore, CryptoError> {
+    seal_domain_cached(INBOX_RECOVERY_AAD, passphrase, secret_payload, cache)
+}
+
+/// Seal `secret_payload` under domain `aad` with Argon2id + AES-256-GCM, reusing an optional warm
+/// [`InboxRecoveryKeyCache`] (always a fresh CSPRNG 12-byte nonce; a fresh 16-byte random salt after
+/// 256 writes under one retained salt or whenever the passphrase changes). One cache serves one
+/// domain.
+fn seal_domain_cached(
+    aad: &[u8],
+    passphrase: &[u8],
+    secret_payload: &[u8],
+    cache: Option<&mut InboxRecoveryKeyCache>,
+) -> Result<SealedKeystore, CryptoError> {
     if passphrase.is_empty() || passphrase.iter().all(|b| b.is_ascii_whitespace()) {
         return Err(CryptoError::EmptyPassphrase);
     }
     let Some(c) = cache else {
-        return seal_inbox_recovery(passphrase, secret_payload);
+        return seal_passphrase_blob(passphrase, aad, secret_payload);
     };
     if let Some(salt) = c.salt
         && c.hmac_key_initialized
@@ -162,7 +175,7 @@ pub fn seal_inbox_recovery_cached(
         let mut candidate_digest = Zeroizing::new([0u8; 48]);
         compute_pass_hmac_into(&c.hmac_key, passphrase, &mut candidate_digest);
         if pass_digest_ct_eq(&c.pass_digest, &candidate_digest) {
-            let (nonce, ciphertext) = aes256_gcm_seal(&c.key, INBOX_RECOVERY_AAD, secret_payload)?;
+            let (nonce, ciphertext) = aes256_gcm_seal(&c.key, aad, secret_payload)?;
             c.writes_with_salt = c.writes_with_salt.saturating_add(1);
             return Ok(SealedKeystore {
                 suite: CipherSuiteId::KeystoreArgon2idAes256Gcm,
@@ -176,7 +189,7 @@ pub fn seal_inbox_recovery_cached(
     let mut derived_key = Zeroizing::new([0u8; 32]);
     derive_passphrase_key_into(passphrase, &salt, &mut derived_key)?;
     c.kdf_derivations = c.kdf_derivations.saturating_add(1);
-    let (nonce, ciphertext) = aes256_gcm_seal(&derived_key, INBOX_RECOVERY_AAD, secret_payload)?;
+    let (nonce, ciphertext) = aes256_gcm_seal(&derived_key, aad, secret_payload)?;
     c.ensure_hmac_key()?;
     compute_pass_hmac_into(&c.hmac_key, passphrase, &mut c.pass_digest);
     c.key.copy_from_slice(&*derived_key);
@@ -207,6 +220,18 @@ pub fn open_inbox_recovery_cached(
     sealed: &SealedKeystore,
     cache: Option<&mut InboxRecoveryKeyCache>,
 ) -> Result<Vec<u8>, CryptoError> {
+    open_domain_cached(INBOX_RECOVERY_AAD, passphrase, sealed, cache)
+}
+
+/// Open a blob sealed under domain `aad`, using an optional [`InboxRecoveryKeyCache`] (skipping
+/// Argon2id when `(passphrase_hmac, sealed.salt)` matches the cache, and filling the cache only after
+/// the AEAD check passes).
+fn open_domain_cached(
+    aad: &[u8],
+    passphrase: &[u8],
+    sealed: &SealedKeystore,
+    cache: Option<&mut InboxRecoveryKeyCache>,
+) -> Result<Vec<u8>, CryptoError> {
     if passphrase.is_empty() || passphrase.iter().all(|b| b.is_ascii_whitespace()) {
         return Err(CryptoError::EmptyPassphrase);
     }
@@ -214,29 +239,19 @@ pub fn open_inbox_recovery_cached(
         return Err(CryptoError::UnsupportedSuite(sealed.suite));
     }
     let Some(c) = cache else {
-        return open_inbox_recovery(passphrase, sealed);
+        return open_passphrase_blob(passphrase, aad, sealed);
     };
     if c.salt == Some(sealed.salt) && c.hmac_key_initialized {
         let mut candidate_digest = Zeroizing::new([0u8; 48]);
         compute_pass_hmac_into(&c.hmac_key, passphrase, &mut candidate_digest);
         if pass_digest_ct_eq(&c.pass_digest, &candidate_digest) {
-            return aes256_gcm_open(
-                &c.key,
-                &sealed.nonce,
-                INBOX_RECOVERY_AAD,
-                &sealed.ciphertext,
-            );
+            return aes256_gcm_open(&c.key, &sealed.nonce, aad, &sealed.ciphertext);
         }
     }
     let mut derived_key = Zeroizing::new([0u8; 32]);
     derive_passphrase_key_into(passphrase, &sealed.salt, &mut derived_key)?;
     c.kdf_derivations = c.kdf_derivations.saturating_add(1);
-    let plain = aes256_gcm_open(
-        &derived_key,
-        &sealed.nonce,
-        INBOX_RECOVERY_AAD,
-        &sealed.ciphertext,
-    )?;
+    let plain = aes256_gcm_open(&derived_key, &sealed.nonce, aad, &sealed.ciphertext)?;
     c.ensure_hmac_key()?;
     compute_pass_hmac_into(&c.hmac_key, passphrase, &mut c.pass_digest);
     c.key.copy_from_slice(&*derived_key);
@@ -244,4 +259,27 @@ pub fn open_inbox_recovery_cached(
     // Count the existing on-disk ciphertext as invocation 1 under this adopted salt.
     c.writes_with_salt = 1;
     Ok(plain)
+}
+
+/// Domain of the local sealed copy a `hgy watch` dead-letter row keeps of a decrypted MLS message.
+const WATCH_DLQ_COPY_AAD: &[u8] = b"bba-watch-dlq-mls-v1";
+
+/// Seal the copy a `hgy watch` dead-letter row keeps of a decrypted MLS message (Argon2id +
+/// AES-256-GCM, domain `bba-watch-dlq-mls-v1`, its own salt and a fresh random nonce per blob).
+/// Use a cache for this domain only.
+pub fn seal_watch_dlq_copy_cached(
+    passphrase: &[u8],
+    secret_payload: &[u8],
+    cache: Option<&mut InboxRecoveryKeyCache>,
+) -> Result<SealedKeystore, CryptoError> {
+    seal_domain_cached(WATCH_DLQ_COPY_AAD, passphrase, secret_payload, cache)
+}
+
+/// Open a copy sealed by [`seal_watch_dlq_copy_cached`].
+pub fn open_watch_dlq_copy_cached(
+    passphrase: &[u8],
+    sealed: &SealedKeystore,
+    cache: Option<&mut InboxRecoveryKeyCache>,
+) -> Result<Vec<u8>, CryptoError> {
+    open_domain_cached(WATCH_DLQ_COPY_AAD, passphrase, sealed, cache)
 }
