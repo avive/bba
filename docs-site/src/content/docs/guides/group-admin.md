@@ -534,6 +534,12 @@ curl -si -X POST '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/access/pay' \
 
 The answer is `402 PAYMENT_REQUIRED` with a `PAYMENT-REQUIRED` header, the `x402` challenge payable to your wallet. Its `hint` reads `pay_to=…;amount_cents=1500;asset=USDC;network=…;pay_mode=paid_subscription;period_days=30`. The buyer's wallet signs a payment for it, and the buyer sends it together with the terms they agreed to:
 
+With `hgy`, the same request saves the quote to `pay-quotes.json` and exits `3` with this `402 PAYMENT_REQUIRED`; its `details.challenge` holds the price, the period and the address to pay:
+
+```sh
+hgy group pay grp_01hq3k5m7n9p4
+```
+
 If the server has no payment rail configured, the request, and a paid join by external commit, returns `503 SERVICE_UNAVAILABLE` ("x402 payment rail is not configured on this server") instead of a challenge, with no `PAYMENT-REQUIRED` header; nothing is charged.
 
 ```sh
@@ -572,8 +578,9 @@ curl -si -X POST '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/access/pay' \
 }
 ```
 
+Pay that address from your wallet, then send the proof with `hgy`, which settles the saved quote:
+
 ```sh
-hgy group pay grp_01hq3k5m7n9p4
 hgy group pay grp_01hq3k5m7n9p4 --proof '<x402 v2 payment payload, JSON or base64>'
 ```
 
