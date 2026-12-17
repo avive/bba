@@ -127,7 +127,8 @@ pub struct MlsPlainTextRender {
     /// copy stays retained until usable display or expiry.
     pub decrypted_usable_plaintext: bool,
     /// `true` when the `[post_decrypt]` hook ran and quarantined the message by its own verdict (a
-    /// non-zero exit), not when it timed out, crashed or ran out of time: a burned item quarantined
+    /// non-zero exit, or a JSON answer that quarantines or doesn't allow it), not when it timed
+    /// out, crashed, answered unreadably or ran out of time: a burned item quarantined
     /// this way is done, as `hgy inbox --json` drops it, while a failed hook keeps it for a retry.
     pub hook_quarantined: bool,
 }

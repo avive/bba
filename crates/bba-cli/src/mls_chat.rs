@@ -4358,7 +4358,8 @@ pub(crate) struct BurnedInboxIngestResult {
     /// `true` strictly when usable unquarantined plaintext was emitted into `view`.
     pub decrypted_usable_plaintext: bool,
     /// `true` when the `[post_decrypt]` hook quarantined the item by its own verdict (a non-zero
-    /// exit), not when it timed out or crashed: the item is done, and its kept copy was dropped.
+    /// exit, or a JSON answer that quarantines or doesn't allow it), not when it timed out,
+    /// crashed or answered unreadably: the item is done, and its kept copy was dropped.
     pub hook_quarantined: bool,
     /// `(channel_id, msg_id)` to remove from `pending_undecrypted_messages` in Step 4 ONLY after
     /// stdout flushes cleanly (`stdout_ok == true`).
@@ -5210,9 +5211,10 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                     server_now_at_fetch,
                 );
         } else if quarantined {
-            let _ = session
-                .state
-                .remove_pending_undecrypted_message(channel_id, &item.event_id);
+            // The hook's own verdict ends the item, but only after the output carrying the
+            // quarantine notice flushed: a closed stdout or a crash before that leaves the staged
+            // ciphertext kept (no plaintext stored), so the next read screens it again.
+            pending_flush_drop = Some((channel_id.to_string(), item.event_id.clone()));
         } else {
             session
                 .state

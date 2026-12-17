@@ -6130,6 +6130,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     Some(mute_reason.to_string()),
                                     text_repr,
                                 ));
+                                note_text_burned_shown(can_drain, &mut burned_printed_drops);
                                 record_recovered_drain_or_note(
                                     can_drain || burned_done,
                                     eff_deadline,
@@ -6194,6 +6195,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         if !expired_dropped {
                             decoded_views.push((eff_deadline, view));
                             visible_text_items.push((eff_deadline, None, text_repr));
+                            note_text_burned_shown(can_drain, &mut burned_printed_drops);
                             record_recovered_drain_or_note(
                                 can_drain || burned_done,
                                 eff_deadline,
@@ -6247,6 +6249,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     Some(reason.to_string()),
                                     text_repr,
                                 ));
+                                note_text_burned_shown(can_drain, &mut burned_printed_drops);
                                 record_recovered_drain_or_note(
                                     can_drain || burned_done,
                                     eff_deadline,
