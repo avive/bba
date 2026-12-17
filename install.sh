@@ -12,9 +12,9 @@
 # archive filename, verifies the SHA-384 digest, extracts in a private temp directory,
 # stages and verifies `hgy version --json` matches the pinned `HGY_VERSION` before
 # atomically replacing `${HGY_INSTALL_DIR:-$HOME/.local/bin}/hgy` without touching
-# any existing install on failure, safely adds the install directory to `PATH` (or
-# prints the exact shell line if it cannot safely edit a profile), and finishes with
-# `hgy version`.
+# any existing install on failure, safely adds the default `~/.local/bin` install
+# directory to `PATH` (or prints a shell-escaped instruction without modifying profiles
+# for custom directories or unsafe targets), and finishes with `hgy version`.
 
 set -eu
 umask 022
@@ -59,8 +59,29 @@ case "$HGY_RELEASE_BASE_URL" in
         ;;
 esac
 
-# Reject whitespace or control characters in HGY_RELEASE_BASE_URL before invoking curl.
-if printf '%s' "$HGY_RELEASE_BASE_URL" | LC_ALL=C grep -q '[[:space:][:cntrl:]]'; then
+NL='
+'
+
+string_has_colon() {
+    case "$1" in
+        *:*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+string_has_ctrl() {
+    case "$1" in
+        *"$NL"*) return 0 ;;
+    esac
+    orig_len="$(printf '%sx' "$1" | LC_ALL=C wc -c | awk '{print $1}')"
+    clean_len="$(printf '%sx' "$1" | LC_ALL=C tr -d '[:cntrl:]' | LC_ALL=C wc -c | awk '{print $1}')"
+    [ "$orig_len" != "$clean_len" ]
+}
+
+# Reject whitespace or control characters (including embedded newlines) in HGY_RELEASE_BASE_URL
+# before invoking curl.
+if string_has_ctrl "$HGY_RELEASE_BASE_URL" \
+    || printf '%s' "$HGY_RELEASE_BASE_URL" | LC_ALL=C grep -q '[[:space:][:cntrl:]]'; then
     fail "HGY_RELEASE_BASE_URL must not contain whitespace or control characters" 2
 fi
 
@@ -83,6 +104,9 @@ require_cmd mv
 require_cmd ls
 require_cmd id
 require_cmd dirname
+require_cmd tr
+require_cmd tail
+require_cmd od
 
 # Map uname -s / uname -m to the 4 release triples in scripts/release-build.sh DEFAULT_TARGETS.
 OS_NAME="$(uname -s)"
@@ -108,11 +132,13 @@ esac
 
 if [ -n "${HGY_INSTALL_DIR:-}" ]; then
     INSTALL_DIR="$HGY_INSTALL_DIR"
+    IS_DEFAULT_INSTALL_DIR=0
 else
     if [ -z "${HOME:-}" ]; then
         fail "HOME is unset and HGY_INSTALL_DIR is not set" 2
     fi
     INSTALL_DIR="${HOME}/.local/bin"
+    IS_DEFAULT_INSTALL_DIR=1
 fi
 
 compute_sha384() {
@@ -341,19 +367,21 @@ write_u32_be() {
 }
 
 openssl_supports_mldsa87() {
-    pubkey_pem="$1"
     command -v openssl >/dev/null 2>&1 || return 1
-    openssl pkey -pubin -inform PEM -in "$pubkey_pem" -noout >/dev/null 2>&1 || return 1
     openssl list -signature-algorithms 2>/dev/null | LC_ALL=C grep -qi 'ML-DSA-87'
 }
 
 # Verify the ML-DSA-87 signature on SHA384SUMS (`bba-release-checksums-v1`) whenever an
-# `openssl` with ML-DSA-87 support is present. Never silently downgrade if ML-DSA-87 is
-# available and the signature is missing or invalid; when OpenSSL lacks ML-DSA-87, warn
+# `openssl` with ML-DSA-87 support is present. Detect algorithm support independently of
+# loading the pinned key so key-load errors on an ML-DSA-87-capable OpenSSL are always fatal
+# rather than silently downgrading to checksum-only. When OpenSSL lacks ML-DSA-87, warn
 # clearly about what was not checked (SHA-384 over HTTPS still applies).
-PUBKEY_PEM="${TMP_DIR}/release-pubkey.pem"
-write_pinned_release_pubkey_pem "$PUBKEY_PEM"
-if openssl_supports_mldsa87 "$PUBKEY_PEM"; then
+if openssl_supports_mldsa87; then
+    PUBKEY_PEM="${TMP_DIR}/release-pubkey.pem"
+    write_pinned_release_pubkey_pem "$PUBKEY_PEM"
+    if ! openssl pkey -pubin -inform PEM -in "$PUBKEY_PEM" -noout >/dev/null 2>&1; then
+        fail "openssl supports ML-DSA-87, but failed to load the pinned Hyperground release public key; refusing to install (existing installation left untouched)" 1
+    fi
     SUMS_BYTES="$(wc -c < "$SUMS_PATH" | awk '{print $1}')"
     if [ -z "$SUMS_BYTES" ] || [ "$SUMS_BYTES" -lt 1 ] || [ "$SUMS_BYTES" -gt 262144 ]; then
         fail "SHA384SUMS size (${SUMS_BYTES:-0} bytes) outside 1..=262144 byte signed manifest limit" 1
@@ -547,35 +575,145 @@ fi
 mv -f "$STAGE_BIN" "${INSTALL_DIR}/hgy"
 STAGE_BIN=""
 
-is_dir_private_owner_writable() {
-    chk_dir="$1"
-    [ -d "$chk_dir" ] && [ ! -L "$chk_dir" ] && [ -w "$chk_dir" ] || return 1
-    chk_real="$(cd "$chk_dir" 2>/dev/null && pwd -P)" || return 1
+quote_posix_single() {
+    printf "'%s'" "$(printf '%s' "$1" | LC_ALL=C awk '
+        BEGIN { sq = sprintf("%c", 39); bs = sprintf("%c", 92) }
+        {
+            n = length($0)
+            for (i = 1; i <= n; i++) {
+                c = substr($0, i, 1)
+                if (c == sq) printf "%s", sq bs sq sq
+                else printf "%s", c
+            }
+        }
+    ')"
+}
+
+quote_fish_single() {
+    printf "'%s'" "$(printf '%s' "$1" | LC_ALL=C awk '
+        BEGIN { sq = sprintf("%c", 39); bs = sprintf("%c", 92) }
+        {
+            n = length($0)
+            for (i = 1; i <= n; i++) {
+                c = substr($0, i, 1)
+                if (c == bs) printf "%s", bs bs
+                else if (c == sq) printf "%s", bs sq
+                else printf "%s", c
+            }
+        }
+    ')"
+}
+
+quote_csh_single() {
+    printf "'%s'" "$(printf '%s' "$1" | LC_ALL=C awk '
+        BEGIN { sq = sprintf("%c", 39); bs = sprintf("%c", 92) }
+        {
+            n = length($0)
+            for (i = 1; i <= n; i++) {
+                c = substr($0, i, 1)
+                if (c == sq) printf "%s", sq bs sq sq
+                else if (c == "!") printf "%s", sq bs "!" sq
+                else printf "%s", c
+            }
+        }
+    ')"
+}
+
+is_path_entry_safe_dir() {
+    # Validate a single physical directory against local replacement:
+    # - role="leaf": must be a directory owned by current uid, neither group- nor world-writable.
+    # - role="ancestor": must be a directory owned by uid 0 or current uid, and either neither
+    #   group- nor world-writable, OR owned by uid 0 with the sticky bit set (e.g. /tmp 1777).
+    chk_d="$1"
+    chk_role="$2"
     chk_uid="$(id -u)"
-    chk_status="$(LC_ALL=C ls -ldn "$chk_real" | awk -v uid="$chk_uid" '
+    chk_status="$(LC_ALL=C ls -ldn -- "$chk_d" 2>/dev/null | awk -v uid="$chk_uid" -v role="$chk_role" '
         NR == 1 {
             mode = $1
             owner = $3
             if (substr(mode, 1, 1) != "d") { print "bad"; exit }
-            if (owner != uid) { print "bad"; exit }
-            if (substr(mode, 6, 1) == "w" || substr(mode, 9, 1) == "w") { print "bad"; exit }
-            print "ok"
-            exit
+            gw = substr(mode, 6, 1)
+            ow = substr(mode, 9, 1)
+            st = substr(mode, 10, 1)
+            if (role == "leaf") {
+                if (owner != uid || gw == "w" || ow == "w") { print "bad"; exit }
+                print "ok"; exit
+            }
+            if (owner != uid && owner != "0") { print "bad"; exit }
+            if (gw == "w" || ow == "w") {
+                if (owner == "0" && (st == "t" || st == "T")) {
+                    print "ok"; exit
+                }
+                print "bad"; exit
+            }
+            print "ok"; exit
         }
     ')"
     [ "$chk_status" = "ok" ]
 }
 
+is_dir_and_ancestors_safe() {
+    walk_dir="$1"
+    [ -n "$walk_dir" ] || return 1
+    string_has_ctrl "$walk_dir" && return 1
+    walk_real="$(cd -- "$walk_dir" 2>/dev/null && pwd -P)" || return 1
+    string_has_ctrl "$walk_real" && return 1
+    is_path_entry_safe_dir "$walk_real" "leaf" || return 1
+    cur="$walk_real"
+    while [ "$cur" != "/" ]; do
+        parent="$(dirname -- "$cur")"
+        if [ "$parent" = "$cur" ]; then
+            break
+        fi
+        is_path_entry_safe_dir "$parent" "ancestor" || return 1
+        cur="$parent"
+    done
+    return 0
+}
+
+is_logical_path_symlinks_safe() {
+    l_path="$1"
+    case "$l_path" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    l_uid="$(id -u)"
+    cur="$l_path"
+    while [ "$cur" != "/" ]; do
+        if [ -L "$cur" ]; then
+            link_ok="$(LC_ALL=C ls -ldn -- "$cur" 2>/dev/null | awk -v uid="$l_uid" '
+                NR == 1 {
+                    owner = $3
+                    if (owner == uid || owner == "0") { print "ok"; exit }
+                    print "bad"; exit
+                }
+            ')"
+            [ "$link_ok" = "ok" ] || return 1
+            link_parent="$(dirname -- "$cur")"
+            is_path_entry_safe_dir "$link_parent" "ancestor" || return 1
+        fi
+        parent="$(dirname -- "$cur")"
+        if [ "$parent" = "$cur" ]; then
+            break
+        fi
+        cur="$parent"
+    done
+    return 0
+}
+
 is_profile_file_safe_to_edit() {
     prof_path="$1"
-    prof_parent="$(dirname "$prof_path")"
+    string_has_ctrl "$prof_path" && return 1
     if [ -L "$prof_path" ]; then
         return 1
     fi
+    prof_parent="$(dirname -- "$prof_path")"
+    [ -d "$prof_parent" ] && [ ! -L "$prof_parent" ] || return 1
+    is_dir_and_ancestors_safe "$prof_parent" || return 1
     if [ -e "$prof_path" ]; then
-        [ -f "$prof_path" ] && [ -w "$prof_path" ] || return 1
+        [ -f "$prof_path" ] && [ -r "$prof_path" ] && [ -w "$prof_path" ] || return 1
         prof_uid="$(id -u)"
-        prof_status="$(LC_ALL=C ls -ldn "$prof_path" | awk -v uid="$prof_uid" '
+        prof_status="$(LC_ALL=C ls -ldn -- "$prof_path" 2>/dev/null | awk -v uid="$prof_uid" '
             NR == 1 {
                 mode = $1
                 owner = $3
@@ -586,25 +724,9 @@ is_profile_file_safe_to_edit() {
                 exit
             }
         ')"
-        [ "$prof_status" = "ok" ] || return 1
-        # Also verify the parent directory is private-owned (read-only parent is still OK for an
-        # existing writable regular file, as long as it is not a symlink or group/world-writable).
-        [ -d "$prof_parent" ] && [ ! -L "$prof_parent" ] || return 1
-        parent_real="$(cd "$prof_parent" 2>/dev/null && pwd -P)" || return 1
-        parent_status="$(LC_ALL=C ls -ldn "$parent_real" | awk -v uid="$prof_uid" '
-            NR == 1 {
-                mode = $1
-                owner = $3
-                if (substr(mode, 1, 1) != "d") { print "bad"; exit }
-                if (owner != uid) { print "bad"; exit }
-                if (substr(mode, 6, 1) == "w" || substr(mode, 9, 1) == "w") { print "bad"; exit }
-                print "ok"
-                exit
-            }
-        ')"
-        [ "$parent_status" = "ok" ]
+        [ "$prof_status" = "ok" ]
     else
-        is_dir_private_owner_writable "$prof_parent"
+        [ -w "$prof_parent" ]
     fi
 }
 
@@ -612,18 +734,22 @@ append_path_line_if_safe() {
     prof_path="$1"
     export_line="$2"
     is_profile_file_safe_to_edit "$prof_path" || return 1
-    if [ -f "$prof_path" ] && grep -Fqx "$export_line" "$prof_path" 2>/dev/null; then
-        return 0
-    fi
-    if [ -s "$prof_path" ]; then
-        need_leading_nl=1
-        if command -v tail >/dev/null 2>&1; then
-            if [ -z "$(tail -c 1 "$prof_path" 2>/dev/null)" ]; then
-                need_leading_nl=0
-            fi
+    if [ -e "$prof_path" ]; then
+        grep_rc=0
+        LC_ALL=C grep -Fqx -- "$export_line" "$prof_path" >/dev/null 2>&1 || grep_rc=$?
+        if [ "$grep_rc" -eq 0 ]; then
+            return 0
+        elif [ "$grep_rc" -ne 1 ]; then
+            return 1
         fi
-        if [ "$need_leading_nl" -eq 1 ]; then
-            printf '\n' >> "$prof_path" || return 1
+        if [ -s "$prof_path" ]; then
+            last_byte_hex="$(tail -c 1 "$prof_path" 2>/dev/null | od -An -tx1 | tr -d '[:space:]')" || return 1
+            if [ -z "$last_byte_hex" ]; then
+                return 1
+            fi
+            if [ "$last_byte_hex" != "0a" ]; then
+                printf '\n' >> "$prof_path" || return 1
+            fi
         fi
     fi
     printf '# Added by Hyperground hgy installer\n%s\n' "$export_line" >> "$prof_path" || return 1
@@ -632,39 +758,63 @@ append_path_line_if_safe() {
 
 ensure_private_subdir() {
     sub_dir="$1"
+    string_has_ctrl "$sub_dir" && return 1
     if [ -L "$sub_dir" ]; then
         return 1
     fi
     if [ -d "$sub_dir" ]; then
-        is_dir_private_owner_writable "$sub_dir"
+        [ -w "$sub_dir" ] && is_dir_and_ancestors_safe "$sub_dir"
         return $?
     fi
     if [ -e "$sub_dir" ]; then
         return 1
     fi
-    sub_parent="$(dirname "$sub_dir")"
-    is_dir_private_owner_writable "$sub_parent" || return 1
-    mkdir "$sub_dir" 2>/dev/null || return 1
-    is_dir_private_owner_writable "$sub_dir"
+    sub_parent="$(dirname -- "$sub_dir")"
+    [ -d "$sub_parent" ] && [ ! -L "$sub_parent" ] && [ -w "$sub_parent" ] \
+        && is_dir_and_ancestors_safe "$sub_parent" || return 1
+    mkdir -- "$sub_dir" 2>/dev/null || return 1
+    is_dir_and_ancestors_safe "$sub_dir"
+}
+
+zshenv_mentions_zdotdir() {
+    zenv_file="$1"
+    [ -r "$zenv_file" ] || return 0
+    LC_ALL=C awk '
+        {
+            sub(/#.*/, "")
+            if ($0 ~ /(^|[^A-Za-z0-9_])ZDOTDIR([^A-Za-z0-9_]|$)/) {
+                found = 1
+                exit
+            }
+        }
+        END { exit(found ? 0 : 1) }
+    ' "$zenv_file" 2>/dev/null
 }
 
 configure_shell_path() {
     inst_dir="$1"
+    is_default_dir="$2"
     if [ "$inst_dir" != "/" ]; then
         inst_dir="${inst_dir%/}"
     fi
-    case "$inst_dir" in
-        /*)
-            ;;
-        *)
-            inst_dir="$(cd "$inst_dir" 2>/dev/null && pwd -P)" || return 0
-            ;;
-    esac
-    case ":${PATH:-}:" in
-        *":${inst_dir}:"*|*":${inst_dir}/:"*)
-            return 0
-            ;;
-    esac
+    real_inst="$(cd -- "$inst_dir" 2>/dev/null && pwd -P)" || return 0
+
+    # Check if already on PATH (skip check if path contains ':' or control chars to avoid
+    # false matches against empty or split PATH components).
+    if ! string_has_ctrl "$real_inst" && ! string_has_colon "$real_inst"; then
+        case ":${PATH:-}:" in
+            *":${real_inst}:"*|*":${real_inst}/:"*)
+                return 0
+                ;;
+        esac
+    fi
+    if ! string_has_ctrl "$inst_dir" && ! string_has_colon "$inst_dir"; then
+        case ":${PATH:-}:" in
+            *":${inst_dir}:"*|*":${inst_dir}/:"*)
+                return 0
+                ;;
+        esac
+    fi
 
     shell_name="${SHELL:-}"
     shell_name="${shell_name##*/}"
@@ -673,26 +823,92 @@ configure_shell_path() {
         home_clean="${home_clean%/}"
     fi
 
-    dir_safe_for_profile=1
-    if [ -n "$home_clean" ] && [ "$inst_dir" = "${home_clean}/.local/bin" ]; then
-        posix_line='export PATH="$HOME/.local/bin:$PATH"'
-        fish_line='set -gx PATH "$HOME/.local/bin" $PATH'
-        csh_line='setenv PATH "$HOME/.local/bin:$PATH"'
-    elif printf '%s' "$inst_dir" | LC_ALL=C grep -q "[[:cntrl:]']"; then
-        dir_safe_for_profile=0
-        posix_line="export PATH=\"${inst_dir}:\$PATH\""
-        fish_line="set -gx PATH \"${inst_dir}\" \$PATH"
-        csh_line="setenv PATH \"${inst_dir}:\$PATH\""
-    else
-        posix_line="export PATH='${inst_dir}':\"\$PATH\""
-        fish_line="set -gx PATH '${inst_dir}' \$PATH"
-        csh_line="setenv PATH '${inst_dir}':\"\$PATH\""
+    # Classify whether the resolved install directory is safe to place on PATH at all.
+    unsafe_path_reason=""
+    if string_has_ctrl "$real_inst"; then
+        unsafe_path_reason="ctrl"
+    elif string_has_colon "$real_inst"; then
+        unsafe_path_reason="directory path contains ':' (which introduces an empty PATH component)"
+    elif ! is_dir_and_ancestors_safe "$real_inst"; then
+        unsafe_path_reason="directory or an ancestor directory is group/world-writable or owned by another user"
     fi
+
+    if [ -n "$unsafe_path_reason" ]; then
+        if [ "$unsafe_path_reason" = "ctrl" ]; then
+            printf 'Installed hgy to your configured install directory, which contains control characters and cannot safely be added to PATH (shell profile was not modified).\n' >&2
+            printf 'Invoke the installed hgy binary by its absolute path instead.\n' >&2
+        else
+            abs_bin="${real_inst}/hgy"
+            case "$shell_name" in
+                fish) abs_bin_q="$(quote_fish_single "$abs_bin")" ;;
+                csh|tcsh) abs_bin_q="$(quote_csh_single "$abs_bin")" ;;
+                *) abs_bin_q="$(quote_posix_single "$abs_bin")" ;;
+            esac
+            printf 'Installed hgy to %s/hgy, which cannot safely be added to PATH (%s; shell profile was not modified).\n' "$real_inst" "$unsafe_path_reason" >&2
+            printf 'Invoke hgy by its absolute path instead:\n  %s --version\n' "$abs_bin_q" >&2
+        fi
+        return 0
+    fi
+
+    # Only auto-edit shell startup files for the default `$HOME/.local/bin` directory after
+    # verifying that `$HOME`, `.local`, `.local/bin`, and all ancestors/symlinks are safe.
+    allow_auto_edit=0
+    if [ "${HGY_NO_MODIFY_PATH:-0}" != "1" ] \
+        && [ "$is_default_dir" -eq 1 ] \
+        && [ -n "$home_clean" ] \
+        && ! string_has_ctrl "$home_clean" \
+        && ! string_has_colon "$home_clean" \
+        && [ ! -L "${home_clean}/.local" ] \
+        && [ ! -L "${home_clean}/.local/bin" ] \
+        && is_logical_path_symlinks_safe "$home_clean"; then
+        real_home="$(cd -- "$home_clean" 2>/dev/null && pwd -P)" || real_home=""
+        if [ -n "$real_home" ] \
+            && [ "$real_inst" = "${real_home}/.local/bin" ] \
+            && is_path_entry_safe_dir "$real_home" "leaf" \
+            && is_path_entry_safe_dir "${real_home}/.local" "leaf"; then
+            allow_auto_edit=1
+        fi
+    fi
+
+    if [ "$is_default_dir" -eq 1 ] && [ -n "$home_clean" ] && ! string_has_ctrl "$home_clean" && ! string_has_colon "$home_clean"; then
+        posix_line='case ":${PATH:-}:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin${PATH:+:$PATH}" ;; esac'
+        fish_line='contains -- "$HOME/.local/bin" $PATH; or set -gx PATH "$HOME/.local/bin" $PATH'
+        csh_line='if ( ! $?PATH ) setenv PATH ""; if ( ":${PATH}:" !~ *":${HOME}/.local/bin:"* ) set path = ( "${HOME}/.local/bin" $path:q )'
+    else
+        posix_q="$(quote_posix_single "$real_inst")"
+        fish_q="$(quote_fish_single "$real_inst")"
+        csh_q="$(quote_csh_single "$real_inst")"
+        posix_line="case \":\${PATH:-}:\" in *\":\"${posix_q}\":\"*) ;; *) export PATH=${posix_q}\"\${PATH:+:\$PATH}\" ;; esac"
+        fish_line="contains -- ${fish_q} \$PATH; or set -gx PATH ${fish_q} \$PATH"
+        csh_line="if ( ! \$?PATH ) setenv PATH \"\"; if ( \":\${PATH}:\" !~ *\":\"${csh_q}\":\"* ) set path = ( ${csh_q} \$path:q )"
+    fi
+
+    # Resolve real shell startup files first so both auto-edit and manual fallback match the
+    # files the user's shell actually reads.
+    skip_reason=""
+    z_base=""
+    z_can_edit=0
+    bash_login_prof=""
+    fish_cfg_root=""
+    fish_xdg_set=0
 
     case "$shell_name" in
         fish)
             display_line="$fish_line"
-            suggested_profile='$HOME/.config/fish/conf.d/hgy.fish'
+            case "${XDG_CONFIG_HOME:-}" in
+                /*)
+                    fish_xdg_set=1
+                    fish_cfg_root="${XDG_CONFIG_HOME%/}"
+                    if [ -z "$fish_cfg_root" ]; then
+                        fish_cfg_root="/"
+                    fi
+                    suggested_profile='$XDG_CONFIG_HOME/fish/conf.d/hgy.fish'
+                    ;;
+                *)
+                    fish_cfg_root="${home_clean}/.config"
+                    suggested_profile='$HOME/.config/fish/conf.d/hgy.fish'
+                    ;;
+            esac
             ;;
         csh|tcsh)
             display_line="$csh_line"
@@ -700,11 +916,45 @@ configure_shell_path() {
             ;;
         zsh)
             display_line="$posix_line"
-            suggested_profile='$HOME/.zshrc and $HOME/.zprofile'
+            if [ -n "${ZDOTDIR:-}" ]; then
+                z_base="${ZDOTDIR%/}"
+                if [ -z "$z_base" ]; then
+                    z_base="/"
+                fi
+                suggested_profile='$ZDOTDIR/.zshrc and $ZDOTDIR/.zprofile'
+                case "$z_base" in
+                    /*)
+                        if ! string_has_ctrl "$z_base" \
+                            && [ -d "$z_base" ] \
+                            && [ ! -L "$z_base" ] \
+                            && is_logical_path_symlinks_safe "$z_base" \
+                            && is_dir_and_ancestors_safe "$z_base"; then
+                            z_can_edit=1
+                        fi
+                        ;;
+                esac
+            elif [ -n "$home_clean" ] && { [ -e "${home_clean}/.zshenv" ] || [ -L "${home_clean}/.zshenv" ]; } \
+                && zshenv_mentions_zdotdir "${home_clean}/.zshenv"; then
+                suggested_profile='${ZDOTDIR:-$HOME}/.zshrc and ${ZDOTDIR:-$HOME}/.zprofile'
+                skip_reason='$HOME/.zshenv references ZDOTDIR (or is unreadable), so zsh may read startup files outside $HOME'
+            else
+                z_base="$home_clean"
+                suggested_profile='$HOME/.zshrc and $HOME/.zprofile'
+                z_can_edit=1
+            fi
             ;;
         bash)
             display_line="$posix_line"
-            suggested_profile='$HOME/.bashrc and $HOME/.profile'
+            if [ -n "$home_clean" ] && { [ -e "${home_clean}/.bash_profile" ] || [ -L "${home_clean}/.bash_profile" ]; }; then
+                bash_login_prof="${home_clean}/.bash_profile"
+                suggested_profile='$HOME/.bashrc and $HOME/.bash_profile'
+            elif [ -n "$home_clean" ] && { [ -e "${home_clean}/.bash_login" ] || [ -L "${home_clean}/.bash_login" ]; }; then
+                bash_login_prof="${home_clean}/.bash_login"
+                suggested_profile='$HOME/.bashrc and $HOME/.bash_login'
+            else
+                bash_login_prof="${home_clean}/.profile"
+                suggested_profile='$HOME/.bashrc and $HOME/.profile'
+            fi
             ;;
         *)
             display_line="$posix_line"
@@ -714,39 +964,30 @@ configure_shell_path() {
 
     updated_list=""
     all_targets_ok=0
-    if [ "${HGY_NO_MODIFY_PATH:-0}" != "1" ] && [ -n "$home_clean" ] && [ "$dir_safe_for_profile" -eq 1 ]; then
+    if [ "$allow_auto_edit" -eq 1 ]; then
         case "$shell_name" in
             zsh)
-                z_base="$home_clean"
-                if [ -n "${ZDOTDIR:-}" ]; then
-                    z_base="${ZDOTDIR%/}"
-                    if [ -z "$z_base" ]; then
-                        z_base="/"
-                    fi
-                fi
-                z_ok=1
-                for z_prof in "${z_base}/.zshrc" "${z_base}/.zprofile"; do
-                    if append_path_line_if_safe "$z_prof" "$posix_line"; then
-                        if [ -n "$updated_list" ]; then
-                            updated_list="${updated_list}, ${z_prof}"
+                if [ "$z_can_edit" -eq 1 ] && [ -n "$z_base" ]; then
+                    z_ok=1
+                    for z_prof in "${z_base}/.zshrc" "${z_base}/.zprofile"; do
+                        if append_path_line_if_safe "$z_prof" "$posix_line"; then
+                            if [ -n "$updated_list" ]; then
+                                updated_list="${updated_list}, ${z_prof}"
+                            else
+                                updated_list="$z_prof"
+                            fi
                         else
-                            updated_list="$z_prof"
+                            z_ok=0
                         fi
-                    else
-                        z_ok=0
+                    done
+                    if [ "$z_ok" -eq 1 ] && [ -n "$updated_list" ]; then
+                        all_targets_ok=1
                     fi
-                done
-                if [ "$z_ok" -eq 1 ] && [ -n "$updated_list" ]; then
-                    all_targets_ok=1
                 fi
                 ;;
             bash)
-                login_prof="${home_clean}/.profile"
-                if [ -f "${home_clean}/.bash_profile" ] && [ ! -L "${home_clean}/.bash_profile" ]; then
-                    login_prof="${home_clean}/.bash_profile"
-                fi
                 b_ok=1
-                for b_prof in "${home_clean}/.bashrc" "$login_prof"; do
+                for b_prof in "${home_clean}/.bashrc" "$bash_login_prof"; do
                     if append_path_line_if_safe "$b_prof" "$posix_line"; then
                         if [ -n "$updated_list" ]; then
                             updated_list="${updated_list}, ${b_prof}"
@@ -762,10 +1003,13 @@ configure_shell_path() {
                 fi
                 ;;
             fish)
-                if ensure_private_subdir "${home_clean}/.config" \
-                    && ensure_private_subdir "${home_clean}/.config/fish" \
-                    && ensure_private_subdir "${home_clean}/.config/fish/conf.d"; then
-                    f_prof="${home_clean}/.config/fish/conf.d/hgy.fish"
+                if [ -n "$fish_cfg_root" ] \
+                    && ! string_has_ctrl "$fish_cfg_root" \
+                    && { [ "$fish_xdg_set" -eq 0 ] || { [ ! -L "$fish_cfg_root" ] && is_logical_path_symlinks_safe "$fish_cfg_root"; }; } \
+                    && ensure_private_subdir "$fish_cfg_root" \
+                    && ensure_private_subdir "${fish_cfg_root}/fish" \
+                    && ensure_private_subdir "${fish_cfg_root}/fish/conf.d"; then
+                    f_prof="${fish_cfg_root}/fish/conf.d/hgy.fish"
                     if append_path_line_if_safe "$f_prof" "$fish_line"; then
                         updated_list="$f_prof"
                         all_targets_ok=1
@@ -786,17 +1030,20 @@ configure_shell_path() {
     fi
 
     if [ "$all_targets_ok" -eq 1 ]; then
-        printf 'Added %s to PATH in %s.\n' "$inst_dir" "$updated_list" >&2
+        printf 'Added %s to PATH in %s.\n' "$real_inst" "$updated_list" >&2
         printf 'Start a new shell (or run `%s`) so `hgy --version` works directly.\n' "$display_line" >&2
     elif [ -n "$updated_list" ]; then
-        printf 'Added %s to PATH in %s (other shell profile files were left untouched).\n' "$inst_dir" "$updated_list" >&2
+        printf 'Added %s to PATH in %s (other shell profile files were left untouched).\n' "$real_inst" "$updated_list" >&2
         printf 'Start a new shell or add this line to your shell profile (%s):\n  %s\n' "$suggested_profile" "$display_line" >&2
+    elif [ -n "$skip_reason" ]; then
+        printf 'Installed hgy to %s/hgy, which is not on your PATH (shell profile was not modified: %s).\n' "$real_inst" "$skip_reason" >&2
+        printf 'Add this line to your shell profile (%s) and run it in your current shell:\n  %s\n' "$suggested_profile" "$display_line" >&2
     else
-        printf 'Installed hgy to %s/hgy, which is not on your PATH (shell profile was not modified).\n' "$inst_dir" >&2
+        printf 'Installed hgy to %s/hgy, which is not on your PATH (shell profile was not modified).\n' "$real_inst" >&2
         printf 'Add this line to your shell profile (%s) and run it in your current shell:\n  %s\n' "$suggested_profile" "$display_line" >&2
     fi
 }
 
-configure_shell_path "$INSTALL_DIR"
+configure_shell_path "$INSTALL_DIR" "$IS_DEFAULT_INSTALL_DIR"
 
 "${INSTALL_DIR}/hgy" version

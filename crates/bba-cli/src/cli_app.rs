@@ -67,6 +67,10 @@ const SKILL_MD: &str = include_str!("../../../SKILL.md");
 pub(crate) struct GlobalOpts {
     pub(crate) server_url: String,
     pub(crate) keystore_path: PathBuf,
+    /// Explicit `--keystore <path>` argument passed on argv (unset when using `HGY_KEYSTORE` or
+    /// the default keystore path) so follow-up commands such as `hgy signup`'s `next_command`
+    /// carry a non-default explicit keystore cleanly.
+    pub(crate) explicit_keystore_arg: Option<PathBuf>,
     pub(crate) mls_state_path: Option<PathBuf>,
     pub(crate) cli_passphrase_file: Option<Zeroizing<String>>,
     pub(crate) cli_passphrase_fd: Option<Zeroizing<String>>,
@@ -151,6 +155,7 @@ impl GlobalOpts {
         Self {
             server_url: self.server_url.clone(),
             keystore_path: self.keystore_path.clone(),
+            explicit_keystore_arg: self.explicit_keystore_arg.clone(),
             mls_state_path: self.mls_state_path.clone(),
             cli_passphrase_file: self.cli_passphrase_file.clone(),
             cli_passphrase_fd: self.cli_passphrase_fd.clone(),
@@ -209,6 +214,7 @@ pub async fn run_watch_with_clock_and_shutdown(
     let mut opts = GlobalOpts {
         server_url: server_url.to_string(),
         keystore_path,
+        explicit_keystore_arg: None,
         mls_state_path,
         cli_passphrase_file: None,
         cli_passphrase_fd: None,
@@ -439,6 +445,7 @@ pub async fn run_with_args_and_floor_paths(
     let mut opts = GlobalOpts {
         server_url: server_url.to_string(),
         keystore_path,
+        explicit_keystore_arg: None,
         mls_state_path: None,
         cli_passphrase_file: None,
         cli_passphrase_fd: None,
@@ -983,6 +990,7 @@ async fn run() -> Result<(), CliError> {
         server_url: std::env::var("HGY_SERVER")
             .unwrap_or_else(|_| crate::commands::DEFAULT_SERVER_URL.to_string()),
         keystore_path: default_keystore_path(),
+        explicit_keystore_arg: None,
         mls_state_path: None,
         cli_passphrase_file: None,
         cli_passphrase_fd: None,
@@ -1046,7 +1054,9 @@ async fn run_parsed(
         match arg {
             Long("server") => opts.server_url = next_str(parser)?,
             Long("keystore") => {
-                opts.keystore_path = PathBuf::from(parser.value().map_err(parse_arg_err)?);
+                let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
+                opts.explicit_keystore_arg = Some(p.clone());
+                opts.keystore_path = p;
             }
             Long("mls-state") => {
                 opts.mls_state_path = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
@@ -1336,7 +1346,9 @@ pub(crate) fn apply_global_flag(
     match flag {
         GlobalFlag::Server => opts.server_url = next_str(parser)?,
         GlobalFlag::Keystore => {
-            opts.keystore_path = PathBuf::from(parser.value().map_err(parse_arg_err)?);
+            let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
+            opts.explicit_keystore_arg = Some(p.clone());
+            opts.keystore_path = p;
         }
         GlobalFlag::MlsState => {
             opts.mls_state_path = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
@@ -2743,6 +2755,75 @@ pub(crate) fn validate_and_canonicalize_signup_email(raw: &str) -> Result<String
     Ok(trimmed.to_ascii_lowercase())
 }
 
+fn validate_server_signup_token(raw: &str) -> Result<&str, CliError> {
+    if !(8..=128).contains(&raw.len())
+        || !raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(CliError::local(
+            ErrorCode::InternalError,
+            "server returned malformed signup_token; refusing to bind origin or build verification command",
+        ));
+    }
+    Ok(raw)
+}
+
+/// Quote a CLI flag argument for POSIX shells (`sh`, `bash`, `zsh`) whenever it is empty or
+/// contains any character outside a conservative unquoted set (`[A-Za-z0-9._/:@%+,-]`).
+///
+/// Notably excludes `[` / `]` (so IPv6 URLs such as `http://[::1]:8080` are single-quoted and
+/// never trigger zsh globbing) as well as `=` and `~` (so zsh `EQUALS` and tilde expansion cannot
+/// rewrite a path such as `=agents/a.json` or `~agent/a.json`).
+#[must_use]
+fn posix_shell_quote_if_needed(s: &str) -> String {
+    if !s.is_empty()
+        && s.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'.' | b'_' | b'/' | b':' | b'@' | b'%' | b'+' | b',' | b'-'
+                )
+        })
+    {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for ch in s.chars() {
+        if ch == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Resolve a keystore path to an absolute path by joining relative paths with the current working
+/// directory and canonicalizing the parent directory while preserving the file name.
+fn absolutize_keystore_path(path: &std::path::Path) -> PathBuf {
+    let abs = if path.is_relative() {
+        match std::env::current_dir() {
+            Ok(cwd) => cwd.join(path),
+            Err(_) => return path.to_path_buf(),
+        }
+    } else {
+        path.to_path_buf()
+    };
+    let Some(file_name) = abs.file_name() else {
+        return abs;
+    };
+    let Some(parent) = abs.parent() else {
+        return abs;
+    };
+    match std::fs::canonicalize(parent) {
+        Ok(canon_parent) => canon_parent.join(file_name),
+        Err(_) => abs,
+    }
+}
+
 fn validate_signup_token(raw: &str) -> Result<String, CliError> {
     let trimmed = raw.trim();
     scan_outbound_dlp(trimmed)?;
@@ -2955,6 +3036,10 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }
         err
     })?;
+    // Strictly validate the server-returned `signup_token` BEFORE binding `trusted_origin` or
+    // embedding it in `next_command` / plain-text output so a hostile server cannot inject shell
+    // metacharacters or poison `trusted_origin` on a malformed signup response.
+    let validated_token = validate_server_signup_token(&resp.signup_token)?;
     let signup_origin = opts.server_url.clone();
     // Derive enrollment state from the latest locked keystore (not the pre-request snapshot) so
     // a concurrent enrollment on another origin while `/v1/signup/request` was in flight never
@@ -2979,25 +3064,51 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             keystore_err(e)
         }
     })?;
-    // Carry a non-default server into the next command so running it verbatim reaches the
-    // origin this keystore was just bound to (identical across `--json` and plain-text output).
+    // Carry a non-default server and any explicit non-default `--keystore` (with relative paths
+    // made absolute and shell-unsafe characters or IPv6 brackets quoted) into `next_command` so
+    // running it verbatim reaches the bound origin and exact keystore (identical across `--json`
+    // and plain-text output).
     let bound_origin = crate::keystore::normalize_server_origin(&opts.server_url);
     let server_flag = if bound_origin
         == crate::keystore::normalize_server_origin(crate::commands::DEFAULT_SERVER_URL)
     {
         String::new()
     } else {
-        format!("--server {bound_origin} ")
+        format!("--server {} ", posix_shell_quote_if_needed(&bound_origin))
+    };
+    let keystore_flag = match opts.explicit_keystore_arg.as_deref() {
+        Some(explicit)
+            if absolutize_keystore_path(explicit)
+                != absolutize_keystore_path(&default_keystore_path()) =>
+        {
+            let display_path = if explicit.is_relative()
+                || explicit.components().any(|c| {
+                    matches!(
+                        c,
+                        std::path::Component::CurDir | std::path::Component::ParentDir
+                    )
+                }) {
+                absolutize_keystore_path(explicit)
+            } else {
+                explicit.to_path_buf()
+            };
+            match display_path.to_str() {
+                Some(s) if !s.bytes().any(|b| b < 0x20 || b == 0x7f) => {
+                    format!("--keystore {} ", posix_shell_quote_if_needed(s))
+                }
+                _ => String::new(),
+            }
+        }
+        _ => String::new(),
     };
     let next_command = format!(
-        "hgy {server_flag}verify --token {} --code <8-char-code>",
-        resp.signup_token
+        "hgy {server_flag}{keystore_flag}verify --token {validated_token} --code <8-char-code>"
     );
     if opts.json_output {
         println!(
             "{}",
             serde_json::to_string_pretty(&json!({
-                "signup_token": resp.signup_token,
+                "signup_token": validated_token,
                 "expires_in_secs": resp.expires_in_secs,
                 "next_command": next_command,
             }))

@@ -613,6 +613,7 @@ pub async fn run_market_get_with_keychain_for_test(
     let opts = GlobalOpts {
         server_url: server_url.to_string(),
         keystore_path,
+        explicit_keystore_arg: None,
         mls_state_path: None,
         cli_passphrase_file: None,
         cli_passphrase_fd: None,

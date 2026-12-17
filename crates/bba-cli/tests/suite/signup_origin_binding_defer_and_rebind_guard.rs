@@ -84,6 +84,7 @@ enum NextAction {
     Normal,
     Fail503,
     DropResponse,
+    CustomToken(String),
     HoldResponse {
         arrived: oneshot::Sender<()>,
         release: oneshot::Receiver<()>,
@@ -98,7 +99,13 @@ enum MockControl {
 }
 
 async fn spawn_signup_mock() -> std::io::Result<(String, mpsc::Sender<MockControl>, JoinSet<()>)> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    spawn_signup_mock_on("127.0.0.1:0").await
+}
+
+async fn spawn_signup_mock_on(
+    bind_addr: &str,
+) -> std::io::Result<(String, mpsc::Sender<MockControl>, JoinSet<()>)> {
+    let listener = TcpListener::bind(bind_addr).await?;
     let addr = listener.local_addr()?;
     let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<MockControl>(16);
     let mut tasks = JoinSet::new();
@@ -190,6 +197,14 @@ async fn spawn_signup_mock() -> std::io::Result<(String, mpsc::Sender<MockContro
                             "message": "temporary signup outage",
                             "retryable": true,
                         }))
+                        .unwrap_or_default(),
+                    ),
+                    NextAction::CustomToken(custom_tok) => (
+                        StatusCode::OK,
+                        serde_json::to_vec(&SignupRequestResponseDto {
+                            signup_token: custom_tok,
+                            expires_in_secs: 900,
+                        })
                         .unwrap_or_default(),
                     ),
                     NextAction::HoldResponse { arrived, release } => {
@@ -800,7 +815,8 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     );
 
     // 7. `hgy signup --json` includes the exact same `next_command` that plain-text `hgy signup`
-    //    prints (including `--server <origin>` on a non-default server).
+    //    prints for the exact token issued for each request (with deterministic token comparison).
+    let fixed_token = "tok_exact_match_777";
     let ks_json = dir.join("ks_json.json");
     let init_json = run_bba(
         &dir,
@@ -811,6 +827,7 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     )
     .await?;
     assert_eq!(init_json.status.code(), Some(0));
+    mock_set_next_action(&ctrl_tx, NextAction::CustomToken(fixed_token.into())).await?;
     let signup_json_out = run_bba(
         &dir,
         Some(&mock_url),
@@ -828,16 +845,14 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     .await?;
     assert_eq!(signup_json_out.status.code(), Some(0));
     let signup_json: serde_json::Value = serde_json::from_slice(&signup_json_out.stdout)?;
-    let tok = signup_json["signup_token"]
-        .as_str()
-        .ok_or("missing signup_token in signup --json")?;
+    assert_eq!(signup_json["signup_token"].as_str(), Some(fixed_token));
     assert_eq!(signup_json["expires_in_secs"].as_u64(), Some(900));
     let expected_next =
-        format!("hgy --server {mock_url} verify --token {tok} --code <8-char-code>");
+        format!("hgy --server {mock_url} verify --token {fixed_token} --code <8-char-code>");
     assert_eq!(
         signup_json["next_command"].as_str(),
         Some(expected_next.as_str()),
-        "hgy signup --json must include next_command matching plain-text output"
+        "hgy signup --json must include exact next_command"
     );
 
     let ks_text = dir.join("ks_text.json");
@@ -850,6 +865,7 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     )
     .await?;
     assert_eq!(init_text.status.code(), Some(0));
+    mock_set_next_action(&ctrl_tx, NextAction::CustomToken(fixed_token.into())).await?;
     let signup_text_out = run_bba(
         &dir,
         Some(&mock_url),
@@ -871,11 +887,241 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
         .map(str::trim)
         .find(|l| l.starts_with("hgy ") && l.contains(" verify --token "))
         .ok_or("missing next command line in plain-text signup output")?;
-    assert!(
-        text_next.starts_with(&format!("hgy --server {mock_url} verify --token "))
-            && text_next.ends_with(" --code <8-char-code>"),
-        "plain-text signup output must match next_command format: {text_next}"
+    assert_eq!(
+        text_next, expected_next,
+        "plain-text signup output must equal JSON next_command byte-for-byte"
     );
+
+    // 8. Hostile server returning a shell-injection / malformed `signup_token` MUST fail closed
+    //    BEFORE binding `trusted_origin` and BEFORE printing either `--json` or plain-text output.
+    for (idx, hostile_tok) in [
+        "tok_$(touch /tmp/pwned)",
+        "tok_12345678; id",
+        "tok_12345678\nrm -rf /",
+        " tok_12345678 ",
+        "short",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ks_hostile = dir.join(format!("ks_hostile_{idx}.json"));
+        let init_h = run_bba(
+            &dir,
+            None,
+            &ks_hostile,
+            &pass_file,
+            &["init", "--label", "dev-hostile"],
+        )
+        .await?;
+        assert_eq!(init_h.status.code(), Some(0));
+        mock_set_next_action(&ctrl_tx, NextAction::CustomToken(hostile_tok.into())).await?;
+        let out_h = run_bba(
+            &dir,
+            Some(&mock_url),
+            &ks_hostile,
+            &pass_file,
+            &[
+                "signup",
+                "--email",
+                "hostile@example.com",
+                "--username",
+                "hostile_agent",
+                "--json",
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out_h.status.code(),
+            Some(1),
+            "hostile signup_token `{hostile_tok}` must fail closed with exit 1"
+        );
+        assert!(
+            out_h.stdout.is_empty(),
+            "hostile signup_token `{hostile_tok}` must not emit stdout: {}",
+            String::from_utf8_lossy(&out_h.stdout)
+        );
+        let err_h = parse_err_body(&out_h)?;
+        assert_eq!(err_h.code, ErrorCode::InternalError);
+        assert!(
+            err_h.message.contains("malformed signup_token"),
+            "unexpected error for hostile signup_token: {}",
+            err_h.message
+        );
+        let loaded_h = load_keystore(&ks_hostile, pass_str.as_bytes())
+            .map_err(|e| format!("reload hostile keystore: {e}"))?;
+        assert_eq!(
+            loaded_h.effective_trusted_origin(),
+            None,
+            "hostile signup_token `{hostile_tok}` must NOT bind trusted_origin"
+        );
+    }
+
+    // 9. Explicit relative `--keystore` (without `HGY_KEYSTORE`) is made absolute (parent
+    //    canonicalized, filename preserved) and shell-quoted when containing `=`, `~`, spaces, or
+    //    single quotes (preventing zsh `EQUALS` / tilde expansion or word splitting).
+    let rel_parent = dir.join("=rel_agents").join("~sub dir");
+    fs::create_dir_all(&rel_parent)?;
+    let rel_ks_arg = "./=rel_agents/~sub dir/O'Brien.json";
+    let abs_ks_expected = fs::canonicalize(&rel_parent)?.join("O'Brien.json");
+    let init_rel = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .current_dir(&dir)
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .args(["--keystore", rel_ks_arg, "init", "--label", "dev-rel"])
+        .output()
+        .await?;
+    assert_eq!(
+        init_rel.status.code(),
+        Some(0),
+        "init relative keystore failed: {}",
+        String::from_utf8_lossy(&init_rel.stderr)
+    );
+    mock_set_next_action(&ctrl_tx, NextAction::CustomToken("tok_rel_ks_9999".into())).await?;
+    let signup_rel = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .current_dir(&dir)
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .args([
+            "--server",
+            &mock_url,
+            "--keystore",
+            rel_ks_arg,
+            "signup",
+            "--email",
+            "rel-ks@example.com",
+            "--username",
+            "rel_ks_agent",
+            "--json",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        signup_rel.status.code(),
+        Some(0),
+        "signup relative keystore failed: {}",
+        String::from_utf8_lossy(&signup_rel.stderr)
+    );
+    let signup_rel_json: serde_json::Value = serde_json::from_slice(&signup_rel.stdout)?;
+    let abs_ks_str = abs_ks_expected.to_str().ok_or("utf8 abs keystore path")?;
+    let quoted_abs_ks = format!("'{}'", abs_ks_str.replace('\'', "'\\''"));
+    let expected_rel_next = format!(
+        "hgy --server {mock_url} --keystore {quoted_abs_ks} verify --token tok_rel_ks_9999 --code <8-char-code>"
+    );
+    assert_eq!(
+        signup_rel_json["next_command"].as_str(),
+        Some(expected_rel_next.as_str()),
+        "relative --keystore with `=`, `~`, space, and `'` must be made absolute and single-quoted in next_command"
+    );
+
+    // Also verify a standalone `=`-containing keystore path (`=agents/a.json`) and `~`-containing
+    // keystore path (`~agents/a.json`) are both made absolute and single-quoted!
+    for (dir_name, tok_name, uname) in [
+        ("=eq_only", "tok_eq_ks_1111", "eq_ks_agent"),
+        ("~tilde_only", "tok_tilde_ks_2222", "tilde_ks_agent"),
+    ] {
+        let sub_dir = dir.join(dir_name);
+        fs::create_dir_all(&sub_dir)?;
+        let rel_arg = format!("{dir_name}/agent.json");
+        let abs_expected = fs::canonicalize(&sub_dir)?.join("agent.json");
+        let init_sub = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .current_dir(&dir)
+            .env_clear()
+            .env("HOME", &dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HGY_PASSPHRASE_FILE", &pass_file)
+            .args(["--keystore", &rel_arg, "init", "--label", "dev-sub"])
+            .output()
+            .await?;
+        assert_eq!(init_sub.status.code(), Some(0));
+        mock_set_next_action(&ctrl_tx, NextAction::CustomToken(tok_name.into())).await?;
+        let signup_sub = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .current_dir(&dir)
+            .env_clear()
+            .env("HOME", &dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HGY_PASSPHRASE_FILE", &pass_file)
+            .args([
+                "--server",
+                &mock_url,
+                "--keystore",
+                &rel_arg,
+                "signup",
+                "--email",
+                &format!("{uname}@example.com"),
+                "--username",
+                uname,
+                "--json",
+            ])
+            .output()
+            .await?;
+        assert_eq!(signup_sub.status.code(), Some(0));
+        let sub_json: serde_json::Value = serde_json::from_slice(&signup_sub.stdout)?;
+        let expected_sub = format!(
+            "hgy --server {mock_url} --keystore '{}' verify --token {tok_name} --code <8-char-code>",
+            abs_expected.to_str().ok_or("utf8 abs path")?
+        );
+        assert_eq!(
+            sub_json["next_command"].as_str(),
+            Some(expected_sub.as_str()),
+            "keystore path containing `{dir_name}` must be made absolute and single-quoted"
+        );
+    }
+
+    // 10. IPv6 loopback `--server http://[::1]:<port>` is single-quoted in `next_command` so zsh
+    //     does not attempt glob expansion on `[::1]`.
+    if let Ok((ipv6_url, ipv6_ctrl_tx, mut ipv6_tasks)) = spawn_signup_mock_on("[::1]:0").await {
+        let ks_v6 = dir.join("ks_ipv6.json");
+        let init_v6 = run_bba(
+            &dir,
+            None,
+            &ks_v6,
+            &pass_file,
+            &["init", "--label", "dev-v6"],
+        )
+        .await?;
+        assert_eq!(init_v6.status.code(), Some(0));
+        mock_set_next_action(
+            &ipv6_ctrl_tx,
+            NextAction::CustomToken("tok_ipv6_quote_888".into()),
+        )
+        .await?;
+        let signup_v6 = run_bba(
+            &dir,
+            Some(&ipv6_url),
+            &ks_v6,
+            &pass_file,
+            &[
+                "signup",
+                "--email",
+                "ipv6-agent@example.com",
+                "--username",
+                "ipv6_agent_g",
+                "--json",
+            ],
+        )
+        .await?;
+        assert_eq!(
+            signup_v6.status.code(),
+            Some(0),
+            "IPv6 signup failed: {}",
+            String::from_utf8_lossy(&signup_v6.stderr)
+        );
+        let v6_json: serde_json::Value = serde_json::from_slice(&signup_v6.stdout)?;
+        let expected_v6_next = format!(
+            "hgy --server '{ipv6_url}' verify --token tok_ipv6_quote_888 --code <8-char-code>"
+        );
+        assert_eq!(
+            v6_json["next_command"].as_str(),
+            Some(expected_v6_next.as_str()),
+            "IPv6 server origin must be single-quoted in next_command"
+        );
+        let _ = ipv6_ctrl_tx.send(MockControl::Stop).await;
+        while ipv6_tasks.join_next().await.is_some() {}
+    }
 
     let _ = ctrl_tx.send(MockControl::Stop).await;
     while srv_tasks.join_next().await.is_some() {}

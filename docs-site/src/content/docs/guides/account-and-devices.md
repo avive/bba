@@ -174,7 +174,7 @@ If you used `--device-only`, add `--root-backup-file /media/offline/bba-root.hex
 }
 ```
 
-`hgy signup --json` also includes `"next_command"`, the same `hgy verify --token <tok> --code <8-char-code>` step that plain-text output prints (including `--server <origin>` on a non-default server).
+`hgy signup --json` also includes `"next_command"`, the same `hgy verify --token <tok> --code <8-char-code>` step that plain-text output prints (carrying `--server <origin>` on a non-default server and an absolute, shell-quoted `--keystore <path>` when passed explicitly on the command line).
 
 **Status codes.**
 - `200` means the request was accepted. The server sends the email after it responds, so the status and the response time are the same whether or not the address already has an account.

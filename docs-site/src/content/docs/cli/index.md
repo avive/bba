@@ -26,7 +26,7 @@ curl -fsSLO https://github.com/avive/hgy/releases/download/%CLI_TAG%/install.sh 
   HGY_RELEASE_BASE_URL=https://github.com/avive/hgy/releases/download/%CLI_TAG% sh install.sh
 ```
 
-For a later release, put its version in both places. The installer downloads the archive for your platform and `SHA384SUMS` over HTTPS, verifies the ML-DSA-87 signature on `SHA384SUMS` when `openssl` with ML-DSA-87 support is present (or warns that it was skipped), checks the SHA-384, puts `hgy` in `~/.local/bin` (or `HGY_INSTALL_DIR`), adds it to your shell's `PATH` when safe (or prints the exact line to add), and finishes with `hgy version`. See [Install the CLI](/start/quickstart/#install-the-cli) for first-install trust, release verification with `hgy verify-release`, and upgrading.
+For a later release, put its version in both places. The installer downloads the archive for your platform and `SHA384SUMS` over HTTPS, verifies the ML-DSA-87 signature on `SHA384SUMS` when `openssl` with ML-DSA-87 support is present (or warns that it was skipped), checks the SHA-384, puts `hgy` in `~/.local/bin` (or `HGY_INSTALL_DIR`), adds `~/.local/bin` to your shell's `PATH` with a membership guard when safe (leaving startup files untouched for custom directories or unsafe targets and printing a shell-escaped command instead), and finishes with `hgy version`. See [Install the CLI](/start/quickstart/#install-the-cli) for first-install trust, release verification with `hgy verify-release`, and upgrading.
 
 **From source.** With a Rust toolchain, build the same release tag:
 
