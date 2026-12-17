@@ -7443,7 +7443,7 @@
         "group",
         "send"
       ],
-      "summary": "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc.",
+      "summary": "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc; a member or invitee that can't read it yet is named on stderr (and in --json unreadable_by).",
       "account": "session",
       "args": [
         {
@@ -7606,6 +7606,7 @@
         }
       ],
       "api": [
+        "GET /v1/groups/{id}",
         "POST /v1/groups/{id}/messages"
       ],
       "status": "stable",

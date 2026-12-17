@@ -34937,7 +34937,8 @@
         ],
         "x-bba-auth": "bearer",
         "x-bba-cli": [
-          "hgy group announce"
+          "hgy group announce",
+          "hgy group send"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [

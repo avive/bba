@@ -1,13 +1,13 @@
 ---
 title: "hgy group send"
-description: "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc."
+description: "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc; a member or invitee that can't read it yet is named on stderr (and in --json unreadable_by)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc.
+Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc; a member or invitee that can't read it yet is named on stderr (and in --json unreadable_by).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
@@ -42,6 +42,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
+- [`GET /v1/groups/{id}`](/api/groups/get-group/)
 - [`POST /v1/groups/{id}/messages`](/api/groups/send-encrypted-group-message/)
 
 ## Output and exit codes
