@@ -4359,7 +4359,8 @@ pub(crate) struct BurnedInboxIngestResult {
     pub decrypted_usable_plaintext: bool,
     /// `true` when the `[post_decrypt]` hook quarantined the item by its own verdict (a non-zero
     /// exit, or a JSON answer that quarantines or doesn't allow it), not when it timed out,
-    /// crashed or answered unreadably: the item is done, and its kept copy was dropped.
+    /// crashed or answered unreadably: the item is done, and its kept copy is dropped through
+    /// `pending_flush_drop` once the output carrying the notice flushed cleanly.
     pub hook_quarantined: bool,
     /// `(channel_id, msg_id)` to remove from `pending_undecrypted_messages` in Step 4 ONLY after
     /// stdout flushes cleanly (`stdout_ok == true`).
