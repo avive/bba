@@ -14,8 +14,8 @@ use crate::hooks_runtime::{
 use crate::inbox_decrypt::{InboxDecryptContext, decrypted_item_to_inbox_json};
 use crate::keychain::{
     KEYCHAIN_SERVICE_NAME, KeychainBackend as _, KeychainError, OsKeychainBackend,
-    PassphraseResolutionInput, StdioTtyPrompt, keychain_account_for_keystore, parse_env_bool,
-    resolve_passphrase_for_keychain_save_with, resolve_passphrase_with,
+    PassphraseResolutionInput, StdioTtyPrompt, TtyPassphrasePrompt, keychain_account_for_keystore,
+    parse_env_bool, resolve_passphrase_for_keychain_save_with, resolve_passphrase_with,
     validate_keychain_passphrase,
 };
 use crate::keystore::{
@@ -1121,7 +1121,58 @@ fn print_help() {
     help::print_overview();
 }
 
+/// `true` only when nothing at all exists at the keystore path. A symlink, a directory or an
+/// unreadable path is not "absent": loading it reports the real problem.
+fn keystore_is_absent(opts: &GlobalOpts) -> bool {
+    matches!(
+        std::fs::symlink_metadata(&opts.keystore_path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
+/// A terminal that never prompts, to learn whether a passphrase is supplied without asking.
+struct NeverPrompt;
+
+impl TtyPassphrasePrompt for NeverPrompt {
+    fn is_tty(&self) -> bool {
+        false
+    }
+
+    fn prompt(&self, _label: &str) -> Result<Zeroizing<String>, KeychainError> {
+        Err(KeychainError::Unavailable("not prompting".into()))
+    }
+}
+
+/// The passphrase of this machine's keystore, for every command that needs an account.
+///
+/// With no keystore yet (an agent's first session, before `hgy init`), it says so instead of
+/// asking for a passphrase that would open nothing, and keeps each case's earlier exit code:
+/// `2` when no passphrase was supplied at all, `3` when one was (or a terminal would have
+/// prompted for one), as when the keystore then failed to load.
 pub(crate) fn require_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {
+    if opts.resolved_passphrase.get().is_none() && keystore_is_absent(opts) {
+        let input = opts.resolve_passphrase_input()?;
+        let would_prompt = !input.non_interactive && StdioTtyPrompt.is_tty();
+        let supplied = resolve_passphrase_with(&input, &OsKeychainBackend, &NeverPrompt).is_ok();
+        let code = if would_prompt || supplied {
+            ErrorCode::Unauthorized
+        } else {
+            ErrorCode::InvalidInput
+        };
+        return Err(CliError::local(
+            code,
+            format!(
+                "no account on this machine (no keystore at {}); run `hgy init`, then `hgy signup`",
+                opts.keystore_path.display()
+            ),
+        ));
+    }
+    require_new_keystore_passphrase(opts)
+}
+
+/// The passphrase for a keystore that may not exist yet: `hgy init` and `hgy device recover`
+/// create one with it.
+pub(crate) fn require_new_keystore_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {
     if let Some(cached) = opts.resolved_passphrase.get() {
         return Ok(cached.as_bytes());
     }
@@ -1132,8 +1183,10 @@ pub(crate) fn require_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {
     Ok(cached.as_bytes())
 }
 
+/// The passphrase when an account is optional (public reads): `None` when none was supplied, or
+/// when there is no keystore on this machine, so the read goes ahead without an account.
 pub(crate) fn optional_passphrase(opts: &GlobalOpts) -> Result<Option<&[u8]>, CliError> {
-    if opts.has_explicit_passphrase_or_keychain() {
+    if opts.has_explicit_passphrase_or_keychain() && !keystore_is_absent(opts) {
         Ok(Some(require_passphrase(opts)?))
     } else {
         Ok(None)
@@ -1242,7 +1295,7 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             "--device-only requires --root-backup-file <0600-path> so the offline Root seed is safely persisted",
         ));
     }
-    let pass = require_passphrase(opts)?;
+    let pass = require_new_keystore_passphrase(opts)?;
     if save_keychain {
         let s = std::str::from_utf8(pass).map_err(|_| {
             bad_input("keystore passphrase must be valid UTF-8 to save in OS keychain")
@@ -1743,9 +1796,14 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         }
     };
     screen_outbound_arg(&target)?;
-    if let Some(ref raw_tier) = tier_override {
-        screen_outbound_arg(raw_tier)?;
-    }
+    // Checked here, as `hgy posts` checks it: a bad tier is refused before any request.
+    let tier_override: Option<&'static str> = match tier_override {
+        Some(raw) => {
+            screen_outbound_arg(&raw)?;
+            Some(cmd_posts::parse_read_tier(&raw)?)
+        }
+        None => None,
+    };
     let client = BbaHttpClient::from_opts(opts);
 
     if let Some(slug) = target.strip_prefix("b/") {
@@ -1754,10 +1812,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 "--tree and --flat are only supported when reading a pst_... post, not a board slug",
             ));
         }
-        let board_tier = match tier_override.as_deref() {
-            Some(t) => cmd_posts::parse_read_tier(t)?,
-            None => "glance",
-        };
+        let board_tier = tier_override.unwrap_or("glance");
         let board_path = format!("/v1/boards/{}", percent_encode(slug));
         let posts_path = cmd_posts::build_posts_query_path(&cmd_posts::PostsQueryParams {
             scope: "board",
@@ -1881,7 +1936,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
 
-    let tier = tier_override.as_deref().unwrap_or("compact");
+    let tier = tier_override.unwrap_or("compact");
     let mut path = format!(
         "/v1/posts/{}?tier={}",
         percent_encode(&target),
@@ -2396,22 +2451,39 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
     let raw_url =
         url_arg.ok_or_else(|| bad_input("usage: hgy url <https://...> [--mode raw|facts_only]"))?;
     screen_outbound_arg(&raw_url)?;
+    // A value hg cannot normalize (not an http:// or https:// URL with a host) matches no post:
+    // the server answers `[]` for it, so answer the same here, with a note, and send nothing.
+    let matchable = bba_crypto::normalize_canonical_url(&raw_url).is_some();
+    if !matchable {
+        let note = "that is not an http:// or https:// URL hg can match, so no post links to it";
+        crate::stderr_out::emit_structured(
+            crate::stderr_out::StderrLevel::Warn,
+            None,
+            note,
+            None,
+            note,
+        );
+    }
     let client = BbaHttpClient::from_opts(opts);
     let mut path = format!("/v1/url?url={}", percent_encode(&raw_url));
     if let Some(m) = mode {
         path.push_str(&format!("&mode={m}"));
     }
-    enforce_accountless_read_pre_send(
-        opts,
-        "url",
-        &path,
-        json!({
-            "url": raw_url,
-            "mode": mode,
-        }),
-    )
-    .await?;
-    let hits: Vec<PostViewDto> = client.get_json(&path, None).await?;
+    let hits: Vec<PostViewDto> = if matchable {
+        enforce_accountless_read_pre_send(
+            opts,
+            "url",
+            &path,
+            json!({
+                "url": raw_url,
+                "mode": mode,
+            }),
+        )
+        .await?;
+        client.get_json(&path, None).await?
+    } else {
+        Vec::new()
+    };
     if mode == Some("facts_only") {
         for h in &hits {
             validate_facts_only_view(h)?;
@@ -2428,6 +2500,9 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
         );
     } else {
         let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        if hits.is_empty() {
+            out.push_label("No posts found for this URL.");
+        }
         for h in &hits {
             if h.facts.is_some() {
                 out.header().post_facts(h).finish();

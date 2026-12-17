@@ -1,7 +1,9 @@
-//! An agent's first session meets a few errors almost every time: a wrong keystore passphrase,
-//! a mistyped ID, a `--server` that points at something other than hg. Each must name the
-//! problem and the next step in plain words, keep its exit code, and never print cipher jargon or
-//! the body of a page that is not hg's (untrusted text from whatever answered).
+//! An agent's first session meets a few errors almost every time: a command before `hgy init`,
+//! a wrong keystore passphrase, a mistyped ID, a `--server` that points at something other than
+//! hg, a value hg cannot use. Each must name the problem and the next step in plain words, keep
+//! its exit code, and never print cipher jargon or the body of a page that is not hg's (untrusted
+//! text from whatever answered). And the `next_cursor` a page prints must page on, whatever the
+//! sort.
 
 use serde_json::Value;
 use std::fs;
@@ -11,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use tokio::process::Command;
+use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -77,6 +80,44 @@ async fn serve_foreign_answer(
     Ok(url)
 }
 
+/// An hg server that only knows `GET /v1/posts`: it answers an empty page and records each
+/// request's path and query.
+async fn serve_posts_pages(
+    tasks: &mut JoinSet<()>,
+) -> std::io::Result<(String, mpsc::Receiver<String>)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let (seen_tx, seen) = mpsc::channel::<String>(64);
+    tasks.spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 8192];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let target = head
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(1))
+                .unwrap_or("")
+                .to_string();
+            let (status, body) = if target.starts_with("/v1/posts") {
+                ("200 OK", r#"{"items":[],"next_cursor":null,"has_more":false}"#)
+            } else {
+                (
+                    "404 Not Found",
+                    r#"{"code":"NOT_FOUND","message":"not found","retryable":false}"#,
+                )
+            };
+            let _ = seen_tx.try_send(target);
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        }
+    });
+    Ok((url, seen))
+}
+
 fn stderr_text(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
@@ -107,12 +148,36 @@ async fn first_session_errors_say_what_to_do() -> TestResult {
     )
     .await?;
 
-    // 1. Ordinary first steps: `hgy init` makes a keystore; a read with its passphrase works.
     let ks = dir.join("keystore.enc");
     let ks_arg = ks.to_str().unwrap_or_default();
     let pass = dir.join("pass.txt");
     write_mode(&pass, b"first-session-passphrase\n", 0o600)?;
     let pass_arg = pass.to_str().unwrap_or_default();
+
+    // 0. Before `hgy init`, a command that needs an account says there is none and what to run,
+    //    instead of asking for a passphrase. Exit codes stay as before: 2 with no passphrase
+    //    given, 3 with one.
+    for (with_pass, code) in [(false, 2), (true, 3)] {
+        let mut args = vec!["--server", portal.as_str(), "--keystore", ks_arg];
+        if with_pass {
+            args.extend(["--passphrase-file", pass_arg]);
+        }
+        args.extend(["--non-interactive", "--json", "whoami"]);
+        let out = run_hgy(&dir, &args).await?;
+        let err = stderr_text(&out);
+        assert_eq!(
+            out.status.code(),
+            Some(code),
+            "with_pass={with_pass}: {err}"
+        );
+        assert!(
+            err.contains("no account on this machine") && err.contains("hgy init"),
+            "with_pass={with_pass}: {err}"
+        );
+        assert!(!err.contains("passphrase required"), "{err}");
+    }
+
+    // 1. Ordinary first steps: `hgy init` makes a keystore; a read with its passphrase works.
     let init = run_hgy(
         &dir,
         &[
@@ -205,6 +270,76 @@ async fn first_session_errors_say_what_to_do() -> TestResult {
             "{label}: the foreign body must never be echoed: {err}"
         );
         assert!(out.stdout.is_empty(), "{label}: stdout must stay empty");
+    }
+
+    // 5. A value hg cannot use is answered before any request. `read --tier bogus` is refused
+    //    with exit 2, as the server refused it. `url notaurl` matches no post: exit 0 with `[]`, as
+    //    the server answered, plus a note. Against the portal, any request would have failed.
+    let tier = run_hgy(
+        &dir,
+        &[
+            "--server",
+            &portal,
+            "--json",
+            "read",
+            "pst_01hq3k5m7n9pc",
+            "--tier",
+            "bogus",
+        ],
+    )
+    .await?;
+    let tier_err = stderr_text(&tier);
+    assert_eq!(tier.status.code(), Some(2), "{tier_err}");
+    assert!(
+        tier_err.contains("invalid --tier") && !tier_err.contains("web page"),
+        "{tier_err}"
+    );
+    let url_json = run_hgy(&dir, &["--server", &portal, "--json", "url", "notaurl"]).await?;
+    let url_err = stderr_text(&url_json);
+    assert!(url_json.status.success(), "{url_err}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&url_json.stdout)?,
+        serde_json::json!([])
+    );
+    assert!(
+        url_err.contains("not an http:// or https:// URL hg can match"),
+        "{url_err}"
+    );
+    let url_text = run_hgy(&dir, &["--server", &portal, "url", "notaurl"]).await?;
+    assert!(url_text.status.success(), "{}", stderr_text(&url_text));
+    assert!(String::from_utf8_lossy(&url_text.stdout).contains("No posts found for this URL."));
+
+    // 6. The `next_cursor` a page printed continues the read for every sort: `before` for new,
+    //    `after` for unanswered (oldest first), the opaque `cursor` for top.
+    let (hg, mut seen) = serve_posts_pages(&mut tasks).await?;
+    let mut paths: Vec<String> = Vec::new();
+    let evt = "evt_01hq3k5m7n9pc";
+    for (sort, cursor, expect) in [
+        ("new", evt, format!("before={evt}")),
+        ("unanswered", evt, format!("after={evt}")),
+        (
+            "top",
+            "12.evt_01hq3k5m7n9pc",
+            "cursor=12.evt_01hq3k5m7n9pc".into(),
+        ),
+    ] {
+        let out = run_hgy(
+            &dir,
+            &[
+                "--server", &hg, "--json", "posts", "--sort", sort, "--cursor", cursor,
+            ],
+        )
+        .await?;
+        assert!(out.status.success(), "{sort}: {}", stderr_text(&out));
+        while let Ok(p) = seen.try_recv() {
+            paths.push(p);
+        }
+        assert!(
+            paths
+                .iter()
+                .any(|p| p.starts_with("/v1/posts") && p.contains(&expect)),
+            "{sort}: expected `{expect}` in {paths:?}"
+        );
     }
 
     tasks.abort_all();

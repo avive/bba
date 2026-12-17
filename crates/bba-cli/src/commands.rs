@@ -2726,8 +2726,8 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "--cursor",
                 Some("<cursor>"),
                 false,
-                Some("top_cursor"),
-                "Opaque continuation cursor from `next_cursor` (valid with --sort top).",
+                Some("evt_01hq3k5m7n9pc"),
+                "Continue from a page's `next_cursor`, with any --sort: an `evt_...` cursor for new and unanswered (read in that sort's usual order), an opaque one for top.",
             ),
             with_default(
                 flag(

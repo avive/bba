@@ -71,6 +71,21 @@ pub(crate) enum PostsCursorArg {
     Opaque(String),
 }
 
+impl PostsCursorArg {
+    /// The cursor that continues a read from a page's `next_cursor`: `--sort top` pages by its
+    /// opaque `cursor`; every other sort by `after` when the read runs oldest first, else
+    /// `before`. Both `--cursor` and the `--all` loop go through here, so they page alike.
+    fn continuing(sort: &str, ascending: bool, next_cursor: String) -> Self {
+        if sort == "top" {
+            Self::Opaque(next_cursor)
+        } else if ascending {
+            Self::After(next_cursor)
+        } else {
+            Self::Before(next_cursor)
+        }
+    }
+}
+
 /// Canonical query parameters for one `GET /v1/posts` request.
 #[derive(Debug, Clone)]
 pub(crate) struct PostsQueryParams<'a> {
@@ -606,10 +621,17 @@ pub(crate) async fn cmd_posts(
             "--kind announcement is only supported for all boards, --board, or --community with --sort new",
         ));
     }
+    // `--cursor` takes the `next_cursor` of any sort's page: outside `--sort top` it is an
+    // `evt_` publication cursor, continued in that sort's default direction.
+    let cursor = match cursor {
+        Some(PostsCursorArg::Opaque(raw)) if sort != "top" => Some(PostsCursorArg::continuing(
+            sort,
+            sort == "unanswered",
+            parse_event_cursor_arg("--cursor", &raw)?,
+        )),
+        other => other,
+    };
     match (&cursor, sort) {
-        (Some(PostsCursorArg::Opaque(_)), s) if s != "top" => {
-            return Err(bad_input("--cursor is only valid with --sort top"));
-        }
         (Some(PostsCursorArg::After(_)), "top") => {
             return Err(bad_input(
                 "--after is not valid with --sort top; use --cursor",
@@ -701,13 +723,11 @@ pub(crate) async fn cmd_posts(
         let Some(ref nc) = next_cursor else {
             break;
         };
-        cur_cursor = Some(if sort == "top" {
-            PostsCursorArg::Opaque(nc.clone())
-        } else if ascending_after {
-            PostsCursorArg::After(nc.clone())
-        } else {
-            PostsCursorArg::Before(nc.clone())
-        });
+        cur_cursor = Some(PostsCursorArg::continuing(
+            sort,
+            ascending_after,
+            nc.clone(),
+        ));
     }
 
     if opts.json_output {

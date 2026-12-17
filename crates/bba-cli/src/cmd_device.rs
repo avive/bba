@@ -1037,7 +1037,9 @@ async fn cmd_device_recover(
         } else {
             let write_pass = match out_pass {
                 Some(ref np) => Zeroizing::new(np.as_bytes().to_vec()),
-                None => Zeroizing::new(require_passphrase(opts)?.to_vec()),
+                None => {
+                    Zeroizing::new(crate::cli_app::require_new_keystore_passphrase(opts)?.to_vec())
+                }
             };
             (None, write_pass)
         };
