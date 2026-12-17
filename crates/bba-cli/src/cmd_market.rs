@@ -336,8 +336,10 @@ async fn cmd_market_post(
     let mut neighborhood: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
     let mut raw_attrs: Vec<String> = Vec::new();
+    let mut pending_remote_bool = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        let was_pending_remote = std::mem::take(&mut pending_remote_bool);
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
             apply_global_flag(opts, gf, parser)?;
@@ -361,7 +363,17 @@ async fn cmd_market_post(
             Long("neighborhood") => neighborhood = Some(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
             Long("attr") => raw_attrs.push(next_str(parser)?),
-            Long("remote") => remote = true,
+            Long("remote") => {
+                if let Some(val) = parser.optional_value() {
+                    remote = parse_bool_flag(&val.to_string_lossy(), "--remote")?;
+                } else {
+                    remote = true;
+                    pending_remote_bool = true;
+                }
+            }
+            Value(v) if was_pending_remote => {
+                remote = parse_bool_flag(&v.to_string_lossy(), "--remote")?;
+            }
             other => return Err(crate::unexpected_arg_err("market post", other)),
         }
     }

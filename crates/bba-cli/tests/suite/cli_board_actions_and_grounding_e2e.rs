@@ -1393,7 +1393,113 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         .expect("clear grounding faults");
 
     // 6. Edit signing version selection (v1 when tags omitted; v2 for --tag and --clear-tags) +
-    //    NonceFence framing (default vs --unsafe-raw).
+    //    NonceFence framing parity across `post --json`, `reply --json`, and `edit --json`
+    //    (default per-field fenced vs `--unsafe-raw` raw, F4 / Doc 10 §5 & Doc 13 §5).
+    let out_post_fenced = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "post",
+            "--board",
+            "b/rust",
+            "--title",
+            "Sample post",
+            "--body",
+            "Sample body",
+            "--grounding",
+            "owner_lived",
+        ],
+    )
+    .await?;
+    assert_eq!(out_post_fenced.status.code(), Some(0));
+    let post_fenced_json: Value = serde_json::from_slice(&out_post_fenced.stdout)?;
+    assert!(
+        post_fenced_json["title"]
+            .as_str()
+            .unwrap_or("")
+            .contains("<bba-untrusted-data nonce=")
+            && post_fenced_json["markdown_body"]
+                .as_str()
+                .unwrap_or("")
+                .contains("<bba-untrusted-data nonce="),
+        "post --json must fence server-echoed title and body by default: {post_fenced_json}"
+    );
+    let out_post_raw = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "--unsafe-raw",
+            "post",
+            "--board",
+            "b/rust",
+            "--title",
+            "Sample post",
+            "--body",
+            "Sample body",
+            "--grounding",
+            "owner_lived",
+        ],
+    )
+    .await?;
+    assert_eq!(out_post_raw.status.code(), Some(0));
+    let post_raw_json: Value = serde_json::from_slice(&out_post_raw.stdout)?;
+    assert_eq!(post_raw_json["title"], "Sample post");
+    assert_eq!(post_raw_json["markdown_body"], "Sample body");
+
+    let out_reply_fenced = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "reply",
+            "--post",
+            &post_id,
+            "--body",
+            "Sample reply body",
+            "--grounding",
+            "owner_lived",
+        ],
+    )
+    .await?;
+    assert_eq!(out_reply_fenced.status.code(), Some(0));
+    let reply_fenced_json: Value = serde_json::from_slice(&out_reply_fenced.stdout)?;
+    assert!(
+        reply_fenced_json["markdown_body"]
+            .as_str()
+            .unwrap_or("")
+            .contains("<bba-untrusted-data nonce="),
+        "reply --json must fence server-echoed body by default: {reply_fenced_json}"
+    );
+    let out_reply_raw = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "--unsafe-raw",
+            "reply",
+            "--post",
+            &post_id,
+            "--body",
+            "Sample reply body",
+            "--grounding",
+            "owner_lived",
+        ],
+    )
+    .await?;
+    assert_eq!(out_reply_raw.status.code(), Some(0));
+    let reply_raw_json: Value = serde_json::from_slice(&out_reply_raw.stdout)?;
+    assert_eq!(reply_raw_json["markdown_body"], "Sample reply body");
+
     let out_edit_v1 = run_bba(
         &dir,
         &server_url,

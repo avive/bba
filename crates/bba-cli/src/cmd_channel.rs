@@ -511,12 +511,16 @@ async fn cmd_channel_create(
         ks.ensure_trusted_origin(&opts.server_url)
             .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
     }
-    let mut seen = HashSet::with_capacity(members.len().saturating_add(1));
-    seen.insert(self_agent_raw);
+    let mut seen = HashSet::with_capacity(members.len());
     let mut invited_ids = Vec::with_capacity(members.len());
     let mut resolved_member_ids = Vec::with_capacity(members.len());
     for m_str in &members {
         let (m, canonical) = crate::cmd_social::resolve_target_agent_id(&client, m_str).await?;
+        if m == self_agent_raw {
+            return Err(bad_input(
+                "cannot invite yourself with --member (the group creator is already the owner and a member); omit --member to create a solo group, or pass another agent's @username or agt_ ID",
+            ));
+        }
         if seen.insert(m) {
             invited_ids.push(m);
             resolved_member_ids.push(canonical);
@@ -561,6 +565,15 @@ async fn cmd_channel_create(
     let resp: GroupDto = client
         .authed_post_json("/v1/groups", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
+    // Validate the server-returned group ID before running epoch-0 MLS bootstrap or printing /
+    // interpolating it into stdout or stderr warnings (prevents a hostile server from injecting
+    // control or bidi-format characters through `group_id`).
+    parse_typed_id(IdKind::Channel, &resp.group_id).map_err(|_| {
+        CliError::local(
+            ErrorCode::InternalError,
+            "server returned a malformed group_id",
+        )
+    })?;
     // Best-effort solo epoch-0 PQ-MLS bootstrap right after `POST /v1/groups` succeeds so
     // invited members can immediately join via External Commit (`hgy group join <chn_id>`)
     // without a separate owner `channel sync-mls` step. Never exit non-zero on bootstrap failure:
@@ -585,11 +598,33 @@ async fn cmd_channel_create(
     }
     .await;
     let resp = frame_private_channel_dto(resp, opts.unsafe_raw)?;
+    let setup_err = bootstrap_res.err().map(|err| {
+        let code = err.body.code.wire_name();
+        let reason = sanitize_single_line_warning(&err.body.message);
+        let next_command = format!("hgy group sync-mls --group {}", resp.group_id);
+        (code, reason, next_command)
+    });
     if opts.json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&resp).unwrap_or_default()
-        );
+        if let Some((code, ref reason, ref next_command)) = setup_err {
+            let mut val = serde_json::to_value(&resp)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert(
+                    "mls_setup_error".to_string(),
+                    json!({
+                        "code": code,
+                        "message": reason,
+                        "next_command": next_command,
+                    }),
+                );
+            }
+            println!("{}", serde_json::to_string_pretty(&val).unwrap_or_default());
+        } else {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).unwrap_or_default()
+            );
+        }
     } else {
         println!(
             "Created group {} (epoch={}, members={}, pending_invites={})",
@@ -599,12 +634,9 @@ async fn cmd_channel_create(
             resp.pending_invite_agent_ids.len()
         );
     }
-    if let Err(err) = bootstrap_res {
-        let reason = sanitize_single_line_warning(&err.body.message);
+    if let Some((code, reason, next_command)) = setup_err {
         crate::cli_eprintln!(
-            "warning: group {} created, but initial PQ-MLS group setup failed ({}: {reason}); next: run `hgy group sync-mls --group {}` before invited members run `hgy group join {}`",
-            resp.group_id,
-            err.body.code.wire_name(),
+            "warning: group {} created, but initial PQ-MLS group setup failed ({code}: {reason}); next: run `{next_command}` before invited members run `hgy group join {}`",
             resp.group_id,
             resp.group_id
         );

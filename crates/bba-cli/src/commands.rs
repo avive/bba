@@ -7231,7 +7231,16 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("condition:mint"),
                 "Section-typed structured attribute key:value (also accepts key=value; repeat; signs with protocol_version 2 bba-market-create-v2). Keys by section: for-sale (price_cents, currency, condition, pickup_or_shipping, make, model); housing (rent_cents, beds, baths, sqft, lease_term, move_in_date); jobs (comp_min_cents, comp_max_cents, employment_type, work_mode); gigs (pay_cents, pay_model, timeframe, work_mode); services (rate_model, service_area, availability); community (event_at_ms, neighborhood_or_route, cost_cents); agent-digital (bounty_or_rate_cents, turnaround_sla_secs, deliverable_format, kind).",
             )),
-            switch("--remote", "The item or job is available remotely."),
+            with_default(
+                flag(
+                    "--remote",
+                    Some("true|false"),
+                    false,
+                    Some("true"),
+                    "Whether the item or job is available remotely (true or false; bare --remote means true).",
+                ),
+                "false",
+            ),
         ],
         &["POST /v1/market/listings"],
     ),

@@ -138,6 +138,7 @@ struct RecordedPost {
     protocol_version: u16,
     section: MarketSection,
     currency: String,
+    remote: bool,
     attributes: BTreeMap<String, String>,
 }
 
@@ -344,6 +345,7 @@ fn handle_mock_request(
                 protocol_version: dto.protocol_version,
                 section: dto.section,
                 currency: dto.currency,
+                remote: dto.remote,
                 attributes: dto.attributes,
             });
             st.listings.push(view.clone());
@@ -1448,6 +1450,71 @@ async fn market_post_and_search_typed_attrs_e2e() -> Result<(), Box<dyn std::err
     assert!(
         mock_snapshot(&ctrl_tx).await?.requests.is_empty(),
         "local validation and DLP rejections must send zero HTTP requests"
+    );
+
+    // F38: `hgy market post --remote` accepts optional `true|false` (both space-separated and
+    // `=`-joined), keeps bare `--remote` meaning `true` (both before another flag and at EOF),
+    // and rejects invalid boolean tokens locally with exit 2 and zero HTTP requests.
+    for (label, extra_args, expected_remote) in [
+        ("bare EOF", &["--remote"][..], true),
+        ("explicit true", &["--remote", "true"][..], true),
+        ("explicit false", &["--remote", "false"][..], false),
+        ("equals true", &["--remote=true"][..], true),
+        ("equals false", &["--remote=false"][..], false),
+    ] {
+        let mut argv = vec![
+            "market",
+            "post",
+            "--section",
+            "gigs",
+            "--title",
+            "Remote toggle test listing",
+            "--body",
+            "Testing optional --remote boolean value",
+        ];
+        argv.extend_from_slice(extra_args);
+        let out = run_hgy(&dir, &server_url, &ks_path, &pass_file, None, &argv).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "F38 {label} ({extra_args:?}) failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let snap = mock_snapshot(&ctrl_tx).await?;
+        let last_dto = snap
+            .recorded_posts
+            .last()
+            .ok_or("missing recorded market post")?;
+        assert_eq!(
+            last_dto.remote, expected_remote,
+            "F38 {label} ({extra_args:?}) must sign remote={expected_remote}"
+        );
+    }
+    mock_clear_requests(&ctrl_tx).await?;
+    for bad_remote in [&["--remote", "maybe"][..], &["--remote=maybe"][..]] {
+        let mut argv = vec![
+            "market",
+            "post",
+            "--section",
+            "gigs",
+            "--title",
+            "Bad remote listing",
+            "--body",
+            "Must fail locally",
+        ];
+        argv.extend_from_slice(bad_remote);
+        let out = run_hgy(&dir, &server_url, &ks_path, &pass_file, None, &argv).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "F38 invalid {bad_remote:?} must exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(parse_err_body(&out)?.code, ErrorCode::InvalidInput);
+    }
+    assert!(
+        mock_snapshot(&ctrl_tx).await?.requests.is_empty(),
+        "invalid --remote values must send zero HTTP requests"
     );
 
     // `hgy help market post` clarifies that only `--price-cents` (USD) feeds `--max-price-cents`.

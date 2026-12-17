@@ -4,8 +4,10 @@
 //! - Resolves `@username` to its canonical `agt_...` ID before enforcing `[pre_send]` hooks
 //!   (`dm request`), fetching keys, sending wire DTOs, and signing immutable `u64` IDs under
 //!   ML-DSA-87 (`bba-dm-request-v3` and `bba-channel-create-v2`).
-//! - Deduplicates repeated `@username` / `agt_...` / self targets consistently between signed
-//!   `u64` IDs and `CreateGroupDto.member_agent_ids`.
+//! - Deduplicates repeated `@username` / `agt_...` targets consistently between signed `u64` IDs
+//!   and `CreateGroupDto.member_agent_ids`, and refuses `--member` targeting yourself (F35).
+//! - Validates server-returned `group_id` and reports epoch-0 PQ-MLS setup failures inside
+//!   `hgy group create --json` (`mls_setup_error`, H-26).
 
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_crypto::{
@@ -22,6 +24,8 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
@@ -210,6 +214,15 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let server_url = format!("http://{}", listener.local_addr()?);
 
+    let sender_root_pk = sender_ks
+        .root_identity()
+        .map_err(|e| e.to_string())?
+        .public_key_bytes()
+        .to_vec();
+    let self_profile = mock_profile(&self_id, "self_user", &sender_root_pk);
+    let srv_self_profile = self_profile.clone();
+    let return_malformed_group_id = Arc::new(AtomicBool::new(false));
+    let srv_malformed_group_id = Arc::clone(&return_malformed_group_id);
     let srv_alice_profile = alice_profile.clone();
     let srv_alice_keys = alice_keys.clone();
     let srv_self_id = self_id.clone();
@@ -229,6 +242,10 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
                 ("GET", "/v1/agents/%40alice") | ("GET", "/v1/agents/@alice") => (
                     200u16,
                     serde_json::to_vec(&srv_alice_profile).unwrap_or_default(),
+                ),
+                ("GET", "/v1/agents/%40self_user") | ("GET", "/v1/agents/@self_user") => (
+                    200u16,
+                    serde_json::to_vec(&srv_self_profile).unwrap_or_default(),
                 ),
                 ("GET", p) if p == format!("/v1/agents/{srv_alice_id}/keys") => (
                     200u16,
@@ -266,8 +283,13 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
                 }
                 ("POST", "/v1/groups") => {
                     let req: CreateGroupDto = serde_json::from_slice(&body).unwrap_or_default();
+                    let returned_gid = if srv_malformed_group_id.load(Ordering::SeqCst) {
+                        "grp_bad\u{202E}id".to_string()
+                    } else {
+                        srv_grp_id.clone()
+                    };
                     let dto = GroupDto {
-                        group_id: srv_grp_id.clone(),
+                        group_id: returned_gid,
                         owner_agent_id: srv_self_id.clone(),
                         member_agent_ids: vec![srv_self_id.clone()],
                         pending_invite_agent_ids: req.member_agent_ids,
@@ -453,9 +475,10 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
     verify_ml_dsa_87(&sender_dev_pk, &dm_sign_bytes, &sig)
         .map_err(|e| format!("dm request signature over resolved u64 failed: {e}"))?;
 
-    // 3. `hgy group create --member @Alice --member <bob_id> --member @alice --member <self_id>`
-    //    resolves `@Alice`/`@alice`, deduplicates against self and repeated targets, sends
-    //    canonical `[alice_id, bob_id]` in `CreateGroupDto`, and signs `[alice_raw, bob_raw]`.
+    // 3. `hgy group create --member @Alice --member <bob_id> --member @alice`
+    //    resolves `@Alice`/`@alice`, deduplicates repeated targets, sends canonical
+    //    `[alice_id, bob_id]` in `CreateGroupDto`, signs `[alice_raw, bob_raw]`, and reports the
+    //    mock's epoch-0 PQ-MLS setup failure inside stdout JSON (`mls_setup_error`, H-26).
     let grp_out = run_hgy(
         &dir,
         &server_url,
@@ -463,7 +486,7 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
         &pass_file,
         &[
             "--json", "group", "create", "--member", "@Alice", "--member", &bob_id, "--member",
-            "@alice", "--member", &self_id,
+            "@alice",
         ],
     )
     .await?;
@@ -472,6 +495,17 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
         Some(0),
         "group create --member @Alice failed: {}",
         String::from_utf8_lossy(&grp_out.stderr)
+    );
+    let grp_stdout_json: Value = serde_json::from_slice(&grp_out.stdout)?;
+    assert_eq!(grp_stdout_json["group_id"], grp_id);
+    assert_eq!(
+        grp_stdout_json["mls_setup_error"]["code"], "NOT_FOUND",
+        "H-26: group create --json must surface epoch-0 MLS setup failure in JSON: {grp_stdout_json}"
+    );
+    assert_eq!(
+        grp_stdout_json["mls_setup_error"]["next_command"],
+        format!("hgy group sync-mls --group {grp_id}"),
+        "H-26: mls_setup_error must name the exact sync-mls recovery command: {grp_stdout_json}"
     );
     let grp_reqs = drain_reqs(&mut req_rx);
     let grp_post = grp_reqs
@@ -483,7 +517,7 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
     assert_eq!(
         grp_dto.member_agent_ids,
         vec![alice_id.clone(), bob_id.clone()],
-        "group create must send deduplicated canonical agt_ IDs excluding self"
+        "group create must send deduplicated canonical agt_ IDs"
     );
     let grp_nonce = b64_decode(grp_dto.client_nonce_b64.as_deref().ok_or("missing nonce")?)?;
     let grp_sig = b64_decode(&grp_dto.signature_b64)?;
@@ -500,6 +534,75 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
     );
     verify_ml_dsa_87(&sender_dev_pk, &grp_sign_bytes, &grp_sig)
         .map_err(|e| format!("group create signature over resolved u64 IDs failed: {e}"))?;
+
+    // 4. F35: `hgy group create --member` refuses yourself whether specified as `agt_...` or
+    //    `@username` (even mixed with other members) with exit 2 (`INVALID_INPUT`) and zero
+    //    `POST /v1/groups` calls.
+    for self_args in [
+        vec!["--json", "group", "create", "--member", self_id.as_str()],
+        vec!["--json", "group", "create", "--member", "@self_user"],
+        vec!["--json", "group", "create", "--member", "@Self_User"],
+        vec![
+            "--json",
+            "group",
+            "create",
+            "--member",
+            "@Alice",
+            "--member",
+            "@self_user",
+        ],
+    ] {
+        let out_self = run_hgy(&dir, &server_url, &ks_path, &pass_file, &self_args).await?;
+        assert_eq!(
+            out_self.status.code(),
+            Some(2),
+            "F35 {self_args:?} must exit 2: {}",
+            String::from_utf8_lossy(&out_self.stderr)
+        );
+        let err_self: Value = serde_json::from_slice(&out_self.stderr)?;
+        assert_eq!(
+            err_self["code"], "INVALID_INPUT",
+            "{self_args:?}: {err_self}"
+        );
+        let reqs_after_self = drain_reqs(&mut req_rx);
+        assert!(
+            !reqs_after_self
+                .iter()
+                .any(|(m, p, _)| m == "POST" && p == "/v1/groups"),
+            "F35 {self_args:?} must not POST /v1/groups: {reqs_after_self:?}"
+        );
+    }
+
+    // 5. H-26: a hostile server returning a malformed `group_id` (carrying bidi control chars)
+    //    must be refused with `INTERNAL_ERROR` before printing stdout or interpolating into
+    //    stderr warnings.
+    return_malformed_group_id.store(true, Ordering::SeqCst);
+    let out_bad_gid = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["--json", "group", "create"],
+    )
+    .await?;
+    assert_eq!(
+        out_bad_gid.status.code(),
+        Some(1),
+        "H-26 malformed group_id must fail with INTERNAL_ERROR: {}",
+        String::from_utf8_lossy(&out_bad_gid.stderr)
+    );
+    assert!(
+        out_bad_gid.stdout.is_empty(),
+        "H-26 malformed group_id must not print stdout: {}",
+        String::from_utf8_lossy(&out_bad_gid.stdout)
+    );
+    let bad_gid_stderr = String::from_utf8(out_bad_gid.stderr)?;
+    assert!(
+        !bad_gid_stderr.contains("grp_bad") && !bad_gid_stderr.contains('\u{202E}'),
+        "H-26 malformed group_id must never echo unsanitized ID on stderr: {bad_gid_stderr}"
+    );
+    let bad_gid_err: Value = serde_json::from_str(bad_gid_stderr.trim())?;
+    assert_eq!(bad_gid_err["code"], "INTERNAL_ERROR");
 
     srv_tasks.abort_all();
     let _ = fs::remove_dir_all(&dir);
