@@ -34,7 +34,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--include-filtered` (optional) — Include messages matched by local discreet mutes annotated with filtered=true and filter_reason.
 - `--no-filter` (optional) — Bypass local discreet mutes completely.
 - `--topic <slug>` (optional) — Filter messages to a specific server-side group topic slug.
-- `--announcements` (optional) — Catch up, then list only the announcements this device verified, from its own decrypted history.
+- `--announcements` (optional) — List only the announcements this device verified, from its own decrypted history, reading no message from the server (run hgy group read first to catch up). Discreet mutes apply as in a group read.
 
 ## Calls
 

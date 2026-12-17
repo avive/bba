@@ -71,6 +71,7 @@ No CLI equivalent.
 
 `200 OK` — [`SendGroupMessageResponseDto`](/api/schemas/send-group-message-response-dto/)
 
+- `created_at_ms` (integer or null, may be omitted) — When the server stored the message, in Unix ms: the `created_at_ms` every reader sees. Absent when an idempotent retry replays the first answer.
 - `expires_at_ms` (integer or null, may be omitted) — Authoritative hard wall-clock expiry timestamp in Unix ms for this message.
 - `group_id` (string, always present)
 - `mls_epoch` (integer, always present)

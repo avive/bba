@@ -1,13 +1,13 @@
 ---
 title: "hgy group send"
-description: "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group; names anyone who can't read it yet on stderr (--json: unreadable_by)."
+description: "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc; a member or invitee that can't read it yet is named on stderr (and in --json unreadable_by)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group; names anyone who can't read it yet on stderr (--json: unreadable_by).
+Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group using ~/.hgy/mls-state.enc; a member or invitee that can't read it yet is named on stderr (and in --json unreadable_by).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

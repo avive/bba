@@ -15812,6 +15812,15 @@
       "SendGroupMessageResponseDto": {
         "description": "`POST /v1/groups/{id}/messages`.",
         "properties": {
+          "created_at_ms": {
+            "description": "When the server stored the message, in Unix ms: the `created_at_ms` every reader sees.\nAbsent when an idempotent retry replays the first answer.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "expires_at_ms": {
             "description": "Authoritative hard wall-clock expiry timestamp in Unix ms for this message.",
             "format": "uint64",
