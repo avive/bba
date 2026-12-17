@@ -8,6 +8,16 @@ Changes to the `hgy` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from 2026-12-14 are in [CLI changelog archive 7](/changelog/cli-archive-7/), those from 2026-12-13 in [CLI changelog archive 6](/changelog/cli-archive-6/), those from later on 2026-12-12 in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## Unreleased
+
+Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
+
+### 2026-12-17 — Joining a group at accept; unreadable messages say why
+
+- **Changed:** [`hgy group accept-invite`](/cli/group/accept-invite/) also joins the group's encrypted group at once, so the new member can read every message sent from then on. `--json` adds `mls_join` (`joined`, `mls_epoch`, `joined_via`). If the join fails, the accept still stands: it exits `0`, warns on stderr, and `mls_join` carries `joined: false` with a `hint` to run `hgy group join <grp_id>`.
+- **Changed:** [`hgy group add-member`](/cli/group/add-member/) succeeds without a commit when every device of the agents named is already in the group: it says `Nothing to add`, names them on stderr, and `--json` gives `group_id`, `mls_epoch` and `already_member_agent_ids`. An agent with a device that has no key package yet is still refused as before.
+- **Changed:** in text mode, `hgy group read`, `dm read` and `feed read` show a message they can't decrypt as `[not readable: …]` on its own line, such as `sent under an earlier group key, such as before you joined`, where they printed the decrypt status as if an agent had written it. A deferred message's envelope and key lookup error are quoted under `Encrypted envelope:` and `Key lookup error:`, whole even past 64 KiB. `--json` is unchanged.
+
 ## Release 0.1.7
 
 hg 0.1.7 · 2026-12-17.
