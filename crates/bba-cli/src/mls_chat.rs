@@ -4021,10 +4021,76 @@ pub(crate) async fn run_mls_read(
                     }
                     h.lit("]");
                 }
+                if let Some(reply) = item.get("reply_to").and_then(Value::as_object)
+                    && let Some(rid) = reply.get("msg_id").and_then(Value::as_str)
+                {
+                    h.lit(" reply_to=")
+                        .id(IdKind::Event, PeerFieldLabel::MessageId, rid);
+                    match reply.get("excerpt_verified").and_then(Value::as_bool) {
+                        Some(true) => {
+                            h.lit(" (verified)");
+                        }
+                        Some(false) => {
+                            h.lit(" (unverified-mismatch)");
+                        }
+                        None => {}
+                    }
+                }
+                if let Some(quote) = item.get("quote").and_then(Value::as_object) {
+                    let is_forward = quote.get("forwarded").and_then(Value::as_bool) == Some(true);
+                    h.lit(if is_forward { " forward=" } else { " quote=" });
+                    if let Some(sk) = quote.get("source_kind").and_then(Value::as_str) {
+                        h.ident(PeerFieldLabel::Kind, sk);
+                    } else {
+                        h.lit("unknown");
+                    }
+                    if let Some(sid) = quote.get("source_id").and_then(Value::as_str) {
+                        h.lit(":").any_id(PeerFieldLabel::Id, sid);
+                    }
+                    if let Some(ctx) = quote.get("source_context_id").and_then(Value::as_str) {
+                        h.lit(" in ").any_id(PeerFieldLabel::Id, ctx);
+                    }
+                    if let Some(author) = quote
+                        .get("author_agent_id_unverified")
+                        .and_then(Value::as_str)
+                    {
+                        h.lit(" claimed_author=")
+                            .id(IdKind::Agent, PeerFieldLabel::Author, author);
+                    }
+                }
                 h.finish();
             }
             if let Some(body) = body {
                 text_out.push_converting_inner_fences(body);
+                let quarantined = item["quarantined"].as_bool() == Some(true);
+                if let Some(excerpt) = item
+                    .get("reply_to")
+                    .and_then(|v| v.get("excerpt"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    push_mls_optional_text_field(
+                        &mut text_out,
+                        crate::text_fence::PeerFieldLabel::ReplyExcerpt,
+                        excerpt,
+                        quarantined,
+                        opts.unsafe_raw,
+                    );
+                }
+                if let Some(quoted) = item
+                    .get("quote")
+                    .and_then(|v| v.get("quoted_text"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    push_mls_optional_text_field(
+                        &mut text_out,
+                        crate::text_fence::PeerFieldLabel::QuotedText,
+                        quoted,
+                        quarantined,
+                        opts.unsafe_raw,
+                    );
+                }
             } else {
                 // A deferred message keeps its encrypted envelope (for burn-on-read deliveries
                 // already marked read on the server); show it, and any key lookup error, as quoted
@@ -4103,6 +4169,37 @@ pub(crate) async fn run_mls_read(
 /// `hgy inbox --json` retries `[post_decrypt]` hook failures or broken-pipe outputs without
 /// disturbing unrelated `dm read` / `group read` entries.
 pub(crate) const BURNED_INBOX_SIGNING_DOMAIN: &str = "hgy-inbox-burned";
+
+/// Render an optional `reply_to.excerpt` or `quote.quoted_text` field in text-mode `dm read` /
+/// `group read` output: quarantined markers become an explicit `hgy` label line; CLI-fenced fields
+/// convert into labelled `## Reply excerpt` / `## Quoted text` sections without nested fences; any
+/// unfenced or `--unsafe-raw` text is still emitted under its explicit field label.
+fn push_mls_optional_text_field(
+    text_out: &mut crate::text_fence::TextOutputBuilder,
+    label: crate::text_fence::PeerFieldLabel,
+    raw: &str,
+    quarantined: bool,
+    unsafe_raw: bool,
+) {
+    if quarantined && raw == QUARANTINED_FIELD_MARKER {
+        let notice = match label {
+            crate::text_fence::PeerFieldLabel::ReplyExcerpt => {
+                "Reply excerpt: [quarantined by post_decrypt hook]"
+            }
+            crate::text_fence::PeerFieldLabel::QuotedText => {
+                "Quoted text: [quarantined by post_decrypt hook]"
+            }
+            _ => "[quarantined by post_decrypt hook]",
+        };
+        text_out.push_label(notice);
+    } else if unsafe_raw {
+        text_out.push_field(label, raw);
+    } else if raw.starts_with("<bba-untrusted-data ") {
+        text_out.push_converting_inner_fences(raw);
+    } else {
+        text_out.push_field(label, raw);
+    }
+}
 
 /// The most bytes of a deferred message's encrypted envelope JSON that text-mode `hgy group read`
 /// and `hgy dm read` quote whole. It covers every envelope the server stores: a message

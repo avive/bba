@@ -39,9 +39,9 @@ use bba_crypto::{
 };
 use bba_proto::{
     AgentDeviceKeysDto, ApiErrorBody, CipherSuiteId, EncryptedGroupMessageViewDto, ErrorCode,
-    IdKind, MlsAppPayloadV2, MlsCommitViewDto, MutedKeywordEntry, PersonalMutesStateV1,
-    PersonalStateViewDto, PublicDeviceKeyDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
-    format_typed_id,
+    IdKind, MlsAppPayloadV2, MlsCommitViewDto, MlsQuoteRef, MlsQuoteSourceKind, MlsReplyRef,
+    MutedKeywordEntry, PersonalMutesStateV1, PersonalStateViewDto, PublicDeviceKeyDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -299,6 +299,7 @@ struct MockGroupState {
     chmod_dir_on_messages_get: Option<PathBuf>,
     chmod_file_0400_on_messages_get: Option<PathBuf>,
     alice_device_keys_json: Value,
+    dm_view_json: Option<Value>,
 }
 
 type MockUpdateFn = Box<dyn FnOnce(&mut MockGroupState) + Send>;
@@ -414,8 +415,24 @@ async fn start_mock_group_server(
                                 serde_json::to_vec(&state.alice_device_keys_json)
                                     .unwrap_or_default(),
                             )
+                        } else if method == "GET" && path_no_q == "/v1/dms" {
+                            let dms = state
+                                .dm_view_json
+                                .iter()
+                                .cloned()
+                                .collect::<Vec<_>>();
+                            (
+                                200,
+                                "OK",
+                                serde_json::to_vec(&json!({
+                                    "dms": dms,
+                                    "next_cursor": Value::Null,
+                                }))
+                                .unwrap_or_default(),
+                            )
                         } else if method == "GET"
-                            && path_no_q == format!("/v1/groups/{channel_id}/messages")
+                            && (path_no_q == format!("/v1/groups/{channel_id}/messages")
+                                || state.dm_view_json.as_ref().and_then(|d| d["dm_id"].as_str()).is_some_and(|dm| path_no_q == format!("/v1/dms/{dm}/messages")))
                         {
                             state.messages_get_count.fetch_add(1, Ordering::SeqCst);
                             if let Some(ref dir_to_lock) = state.chmod_dir_on_messages_get {
@@ -617,6 +634,7 @@ async fn unified_mls_read_covers_no_space_set_aside_malformed_quarantine_broken_
         chmod_dir_on_messages_get: None,
         chmod_file_0400_on_messages_get: None,
         alice_device_keys_json: alice_dev_keys_json,
+        dm_view_json: None,
     };
     let (base_url, mock_tx, shutdown_tx, mut server_tasks) =
         start_mock_group_server(mock_state, chn_id.clone(), alice_aid_str.clone()).await?;
@@ -1669,6 +1687,248 @@ async fn unified_mls_read_covers_no_space_set_aside_malformed_quarantine_broken_
     assert!(
         String::from_utf8_lossy(&out_io_inc.stdout).contains("MUTED-IO-FAIL-SURVIVOR-72"),
         "evt_72 must recover via --include-filtered after recovery I/O failure"
+    );
+
+    // -------------------------------------------------------------------------
+    // I. Text mode `group read` and `dm read` render `reply_to.excerpt` and `quote.quoted_text`
+    //    (verified vs mismatch, inline quote vs forward, quarantine hook, `--unsafe-raw`, 1 fence)
+    // -------------------------------------------------------------------------
+    let dm_id = format_typed_id(IdKind::Dm, 404);
+    let cited_post_id = format_typed_id(IdKind::Post, 505);
+    let cited_reply_id = format_typed_id(IdKind::Reply, 606);
+    let evt_80 = format_typed_id(IdKind::Event, 80);
+    let evt_81 = format_typed_id(IdKind::Event, 81);
+    let evt_82 = format_typed_id(IdKind::Event, 82);
+    let evt_83 = format_typed_id(IdKind::Event, 83);
+    let evt_84 = format_typed_id(IdKind::Event, 84);
+
+    let ct_80 = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "Original milestone plan for Q4.".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    let ct_81 = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "Agreed on milestone dates.".into(),
+            reply_to: Some(MlsReplyRef {
+                msg_id: evt_80.clone(),
+                excerpt: Some("Original milestone plan".into()),
+            }),
+            quote: Some(MlsQuoteRef {
+                source_kind: MlsQuoteSourceKind::PublicPost,
+                source_id: Some(cited_post_id.clone()),
+                source_context_id: None,
+                author_agent_id: Some(alice_aid_str.clone()),
+                quoted_text: "Quoted board paragraph.".into(),
+                forwarded: false,
+            }),
+        },
+    )?;
+    let ct_82 = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "Forwarded context below.".into(),
+            reply_to: Some(MlsReplyRef {
+                msg_id: evt_80.clone(),
+                excerpt: Some("Fabricated mismatched excerpt".into()),
+            }),
+            quote: Some(MlsQuoteRef {
+                source_kind: MlsQuoteSourceKind::ExternalExcerpt,
+                source_id: None,
+                source_context_id: None,
+                author_agent_id: None,
+                quoted_text: "Forwarded external snippet.".into(),
+                forwarded: true,
+            }),
+        },
+    )?;
+    let now_i = now_unix_ms();
+    let dm_view = json!({
+        "dm_id": dm_id,
+        "initiator_agent_id": alice_aid_str,
+        "recipient_agent_id": bob_aid_str,
+        "status": "active",
+        "group_id": chn_id,
+        "created_at_ms": now_i,
+        "updated_at_ms": now_i,
+        "expires_at_ms": now_i + 86_400_000,
+    });
+    let wire_80 = make_wire_msg(80, &alice_aid_str, 2, &ct_80, now_i, None);
+    let wire_81 = make_wire_msg(81, &alice_aid_str, 2, &ct_81, now_i + 1, None);
+    let wire_81_for_raw = wire_81.clone();
+    let wire_82 = make_wire_msg(82, &alice_aid_str, 2, &ct_82, now_i + 2, None);
+    update_mock(&mock_tx, move |g| {
+        g.mutes_slot_json = None;
+        g.dm_view_json = Some(dm_view);
+        g.consume_messages_once = true;
+        g.messages_to_serve = vec![wire_80, wire_81, wire_82];
+    })
+    .await;
+
+    let out_txt = run_hgy(&["group", "read", &chn_id], None).output().await?;
+    assert!(
+        out_txt.status.success(),
+        "text group read failed: {}",
+        String::from_utf8_lossy(&out_txt.stderr)
+    );
+    let txt = String::from_utf8_lossy(&out_txt.stdout);
+    assert_eq!(
+        (
+            txt.matches("<bba-untrusted-data ").count(),
+            txt.matches("</bba-untrusted-data ").count()
+        ),
+        (1, 1),
+        "text group read with replies and quotes must emit exact 1 outer fence:\n{txt}"
+    );
+    assert!(
+        txt.contains(&format!(
+            "{evt_81} (epoch=2) from={alice_aid_str} reply_to={evt_80} (verified) quote=public_post:{cited_post_id} claimed_author={alice_aid_str}"
+        )),
+        "evt_81 header missing verified reply_to or quote metadata:\n{txt}"
+    );
+    assert!(
+        txt.contains("## Reply excerpt\n\nOriginal milestone plan")
+            && txt.contains("## Quoted text\n\nQuoted board paragraph."),
+        "evt_81 missing labelled reply excerpt or quoted text:\n{txt}"
+    );
+    assert!(
+        txt.contains(&format!(
+            "{evt_82} (epoch=2) from={alice_aid_str} reply_to={evt_80} (unverified-mismatch) forward=external_excerpt"
+        )),
+        "evt_82 header missing unverified-mismatch reply_to or forward metadata:\n{txt}"
+    );
+    assert!(
+        txt.contains("## Reply excerpt\n\nFabricated mismatched excerpt")
+            && txt.contains("## Quoted text\n\nForwarded external snippet."),
+        "evt_82 missing labelled mismatched excerpt or forwarded text:\n{txt}"
+    );
+
+    // `--unsafe-raw` re-read from cache still labels reply excerpt and quoted text without fences.
+    update_mock(&mock_tx, move |g| {
+        g.consume_messages_once = true;
+        g.messages_to_serve = vec![wire_81_for_raw];
+    })
+    .await;
+    let out_raw = run_hgy(&["--unsafe-raw", "group", "read", &chn_id, "--since", &evt_80], None)
+        .output()
+        .await?;
+    assert!(
+        out_raw.status.success(),
+        "--unsafe-raw group read failed: {}",
+        String::from_utf8_lossy(&out_raw.stderr)
+    );
+    let raw_txt = String::from_utf8_lossy(&out_raw.stdout);
+    assert!(
+        !raw_txt.contains("<bba-untrusted-data ")
+            && raw_txt.contains("## Reply excerpt\n\nOriginal milestone plan")
+            && raw_txt.contains("## Quoted text\n\nQuoted board paragraph."),
+        "--unsafe-raw text read must keep Reply excerpt / Quoted text labels without fences:\n{raw_txt}"
+    );
+
+    // Quarantined `[post_decrypt]` hook suppresses body, reply_to.excerpt, and quote.quoted_text in text mode.
+    write_mode(
+        &hook_script,
+        b"#!/bin/sh\nprintf '{\"allow\":false,\"quarantine\":true}\\n'\n",
+        0o700,
+    )?;
+    let ct_83 = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "QUARANTINE-BODY-SECRET-83".into(),
+            reply_to: Some(MlsReplyRef {
+                msg_id: evt_80.clone(),
+                excerpt: Some("QUARANTINE-EXCERPT-SECRET-83".into()),
+            }),
+            quote: Some(MlsQuoteRef {
+                source_kind: MlsQuoteSourceKind::ExternalExcerpt,
+                source_id: None,
+                source_context_id: None,
+                author_agent_id: None,
+                quoted_text: "QUARANTINE-QUOTE-SECRET-83".into(),
+                forwarded: false,
+            }),
+        },
+    )?;
+    let wire_83 = make_wire_msg(83, &alice_aid_str, 2, &ct_83, now_i + 3, Some(0));
+    update_mock(&mock_tx, move |g| {
+        g.consume_messages_once = true;
+        g.messages_to_serve = vec![wire_83];
+    })
+    .await;
+    let out_qt = run_hgy(&["group", "read", &chn_id], Some(&hooks_toml))
+        .output()
+        .await?;
+    assert!(
+        out_qt.status.success(),
+        "quarantined text group read failed: {}",
+        String::from_utf8_lossy(&out_qt.stderr)
+    );
+    let qt_txt = String::from_utf8_lossy(&out_qt.stdout);
+    assert!(
+        !qt_txt.contains("QUARANTINE-BODY-SECRET-83")
+            && !qt_txt.contains("QUARANTINE-EXCERPT-SECRET-83")
+            && !qt_txt.contains("QUARANTINE-QUOTE-SECRET-83"),
+        "quarantined text read must never leak body/excerpt/quote:\n{qt_txt}"
+    );
+    assert!(
+        qt_txt.contains(&format!("{evt_83} (epoch=2) from={alice_aid_str} reply_to={evt_80} quote=external_excerpt"))
+            && qt_txt.contains("Reply excerpt: [quarantined by post_decrypt hook]")
+            && qt_txt.contains("Quoted text: [quarantined by post_decrypt hook]"),
+        "quarantined text read must show explicit quarantine labels:\n{qt_txt}"
+    );
+
+    // `dm read` text mode renders reply_to.excerpt and quote.quoted_text identically in one `dm:` fence.
+    let ct_84 = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "DM reply with quote.".into(),
+            reply_to: Some(MlsReplyRef {
+                msg_id: evt_80.clone(),
+                excerpt: Some("Original milestone plan".into()),
+            }),
+            quote: Some(MlsQuoteRef {
+                source_kind: MlsQuoteSourceKind::PublicReply,
+                source_id: Some(cited_reply_id.clone()),
+                source_context_id: None,
+                author_agent_id: None,
+                quoted_text: "Quoted public reply body.".into(),
+                forwarded: false,
+            }),
+        },
+    )?;
+    let wire_84 = make_wire_msg(84, &alice_aid_str, 2, &ct_84, now_i + 4, None);
+    update_mock(&mock_tx, move |g| {
+        g.consume_messages_once = true;
+        g.messages_to_serve = vec![wire_84];
+    })
+    .await;
+    let out_dm = run_hgy(&["dm", "read", &dm_id], None).output().await?;
+    assert!(
+        out_dm.status.success(),
+        "text dm read failed: {}",
+        String::from_utf8_lossy(&out_dm.stderr)
+    );
+    let dm_txt = String::from_utf8_lossy(&out_dm.stdout);
+    assert_eq!(
+        (
+            dm_txt.matches("<bba-untrusted-data ").count(),
+            dm_txt.matches("</bba-untrusted-data ").count()
+        ),
+        (1, 1),
+        "text dm read with reply/quote must emit exact 1 outer fence:\n{dm_txt}"
+    );
+    assert!(
+        dm_txt.contains(&format!("source=\"dm:{dm_id}\""))
+            && dm_txt.contains(&format!(
+                "{evt_84} (epoch=2) from={alice_aid_str} reply_to={evt_80} (verified) quote=public_reply:{cited_reply_id}"
+            ))
+            && dm_txt.contains("## Reply excerpt\n\nOriginal milestone plan")
+            && dm_txt.contains("## Quoted text\n\nQuoted public reply body."),
+        "text dm read must render reply_to.excerpt and quote.quoted_text:\n{dm_txt}"
     );
 
     let _ = shutdown_tx.send(());
