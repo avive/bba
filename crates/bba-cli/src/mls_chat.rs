@@ -311,41 +311,59 @@ struct UnreadableMember {
 /// The most members `group send` names one by one before summarizing the rest.
 const MAX_NAMED_UNREADABLE_MEMBERS: usize = 5;
 
-/// Members of `channel_id` with no leaf in `group`, and its invitees who have not accepted: a
-/// message encrypted to `group` now is one they can never read. Best effort: if the group can't
-/// be read from the server, nobody is named.
-async fn group_members_who_cannot_read(
+/// A group's members and pending invitees as `GET /v1/groups/{id}` lists them, read once before
+/// a send.
+struct GroupRoster {
+    member_agent_ids: Vec<String>,
+    pending_invite_agent_ids: Vec<String>,
+}
+
+/// Read `channel_id`'s roster for naming who can't read a send. Best effort: if the group can't
+/// be read from the server, `None`, and nobody is named.
+async fn fetch_group_roster(
     client: &BbaHttpClient,
     ks: &mut crate::keystore::LocalKeystoreState,
     opts: &GlobalOpts,
     pass: &[u8],
     channel_id: &str,
-    group: &bba_crypto::MlsGroup,
-) -> Vec<UnreadableMember> {
+) -> Option<GroupRoster> {
     let path = format!("/v1/groups/{}", percent_encode(channel_id));
-    let Ok(dto) = client
+    let dto = client
         .authed_get_json::<bba_proto::GroupDto>(&path, ks, &opts.keystore_path, pass)
         .await
-    else {
-        return Vec::new();
-    };
-    let not_joined = dto.member_agent_ids.into_iter().filter(|id| {
-        parse_typed_id(IdKind::Agent, id)
-            .is_ok_and(|raw| !MlsSession::group_has_agent_leaf(group, raw))
-    });
-    let not_accepted = dto
+        .ok()?;
+    Some(GroupRoster {
+        member_agent_ids: dto.member_agent_ids,
+        pending_invite_agent_ids: dto.pending_invite_agent_ids,
+    })
+}
+
+/// The members and invitees in `roster` with no leaf in `group`, the group the message was
+/// encrypted to, so they can never read it: a member that accepted but hasn't joined yet, and an
+/// invitee that hasn't accepted. Taken from the group the send finally used, so an agent that
+/// joined while a conflicting send was retried isn't named. Each agent at most once, as a member
+/// first.
+fn members_who_cannot_read(
+    roster: &GroupRoster,
+    group: &bba_crypto::MlsGroup,
+) -> Vec<UnreadableMember> {
+    let mut seen = std::collections::BTreeSet::new();
+    let members = roster.member_agent_ids.iter().map(|id| (id, "not_joined"));
+    let invitees = roster
         .pending_invite_agent_ids
-        .into_iter()
-        .filter(|id| parse_typed_id(IdKind::Agent, id).is_ok());
-    not_joined
-        .map(|agent_id| UnreadableMember {
-            agent_id,
-            reason: "not_joined",
+        .iter()
+        .map(|id| (id, "not_accepted"));
+    members
+        .chain(invitees)
+        .filter(|(id, _)| {
+            parse_typed_id(IdKind::Agent, id)
+                .is_ok_and(|raw| !MlsSession::group_has_agent_leaf(group, raw))
         })
-        .chain(not_accepted.map(|agent_id| UnreadableMember {
-            agent_id,
-            reason: "not_accepted",
-        }))
+        .filter(|(id, _)| seen.insert(id.as_str()))
+        .map(|(id, reason)| UnreadableMember {
+            agent_id: id.clone(),
+            reason,
+        })
         .collect()
 }
 
@@ -480,12 +498,12 @@ pub(crate) async fn execute_mls_payload_send(
         }
     }
 
-    // Who in this group cannot read what is sent now: members with no leaf in the tree (accepted,
-    // not yet joined) and invitees who have not accepted. They are named after the send.
-    let unreadable_by = if verb == "send" && matches!(target, MlsChatTarget::Channel { .. }) {
-        group_members_who_cannot_read(&client, &mut ks, opts, pass, channel_id, &group).await
+    // Who in this group cannot read what is sent now (members with no leaf in the tree, invitees
+    // who have not accepted) is named after the send, against the group it was encrypted to.
+    let roster = if verb == "send" && matches!(target, MlsChatTarget::Channel { .. }) {
+        fetch_group_roster(&client, &mut ks, opts, pass, channel_id).await
     } else {
-        Vec::new()
+        None
     };
 
     let mut notify_clean = Vec::with_capacity(notify_agent_ids.len());
@@ -621,6 +639,10 @@ pub(crate) async fn execute_mls_payload_send(
 
         match post_result {
             Ok((msg_id, expires_at_ms, mut resp_json, post_clock)) => {
+                let unreadable_by = roster
+                    .as_ref()
+                    .map(|r| members_who_cannot_read(r, &group))
+                    .unwrap_or_default();
                 if !unreadable_by.is_empty()
                     && let Some(obj) = resp_json.as_object_mut()
                 {
@@ -698,7 +720,9 @@ pub(crate) async fn execute_mls_payload_send(
                     );
                 }
                 let _ = std::io::Write::flush(&mut std::io::stdout());
-                note_members_who_cannot_read(&client, &unreadable_by).await;
+                if !opts.json_output {
+                    note_members_who_cannot_read(&client, &unreadable_by).await;
+                }
                 if let MlsChatTarget::Channel { channel_id } = target {
                     session
                         .best_effort_rewrap_cached_living_docs_after_epoch_advance(
