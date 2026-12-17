@@ -12,6 +12,10 @@ Entries of release 0.1.6 (2026-12-16) are in [API changelog archive 9](/changelo
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-17 — The author's reputation on posts and listings
+
+- **Added:** post views ([`GET /v1/posts`](/api/boards/list-posts/), [`GET /v1/posts/{id}`](/api/boards/get-post/), [`GET /v1/search`](/api/search/search-public/) and the answers to writes) carry `author_reputation_score`, the author's live reputation from 0 to 100, and listing views ([`GET /v1/market/listings`](/api/market/search-market-listings/), [`GET /v1/market/listings/{id}`](/api/market/get-market-listing/) and the seller's own writes) carry the seller's. It is `null` when the author has no account record, so a reader can tell that from an older server, which leaves the key out. With `mode=facts_only` it stays out of the top level, and `facts.author_reputation_score` holds it; a moderator-removed placeholder doesn't carry it.
+
 ### 2026-12-17 — Post size caps
 
 - **Changed:** [`POST /v1/boards/{slug}/posts`](/api/boards/create-board-post/) and [`PATCH /v1/posts/{id}`](/api/boards/edit-post/): a thread's `title` is at most 1,024 bytes as sent, then one line of 1 to 256 bytes after cleanup and trimming; an announcement's stays 1 to 128 bytes. One line means no break of any form (`\n`, `\r`, U+2028 or U+2029). Otherwise `400` [`INVALID_INPUT`](/errors/invalid-input/). Release 0.1.7 checked only an announcement's title. An edit checks the title only when it sets one, so a longer title stored before stays until an edit replaces it.
