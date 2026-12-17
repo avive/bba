@@ -288,7 +288,7 @@ async fn read_tree_with_hostile_bodies_parses_with_no_html_link_or_definition() 
     ] {
         let header = inner
             .lines()
-            .find(|l| l.starts_with(id))
+            .find(|l| l.strip_prefix("## ").unwrap_or(l).starts_with(id))
             .ok_or_else(|| format!("no column-0 header for {id}:\n{inner}"))?;
         match depth {
             Some(d) => assert!(
@@ -301,7 +301,8 @@ async fn read_tree_with_hostile_bodies_parses_with_no_html_link_or_definition() 
     assert!(
         !inner
             .lines()
-            .any(|l| l.starts_with(' ') && l.contains(" | grounding=")),
+            .any(|l| l.strip_prefix("## ").unwrap_or(l).starts_with(' ')
+                && l.contains(" | grounding=")),
         "no hgy line is indented:\n{inner}"
     );
     Ok(())
@@ -385,8 +386,12 @@ async fn community_show_pinned_titles_parse_with_no_html_link_or_definition() ->
     );
     let inner = assert_inert_markdown("community show", &stdout);
     assert!(
-        inner.lines().any(|l| l == "pst_0000000000007")
-            && inner.lines().any(|l| l == r"Title: [board]\: /other"),
+        inner
+            .lines()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == "pst_0000000000007")
+            && inner
+                .lines()
+                .any(|l| l.strip_prefix("## ").unwrap_or(l) == r"Title: [board]\: /other"),
         "the pinned title is a column-0 Title: line:\n{inner}"
     );
     Ok(())

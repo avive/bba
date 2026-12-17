@@ -1011,7 +1011,9 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         "[mls_group] group={room_chn} event={evt_mls_long_exp} ts={ts_iso} (encrypted; read with `hgy group read {room_chn}`)"
     );
     assert!(
-        dm_stdout.lines().any(|l| l == expected_mls_ptr),
+        dm_stdout
+            .lines()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == expected_mls_ptr),
         "missing expected unsynced MLS pointer line `{expected_mls_ptr}` in:\n{dm_stdout}"
     );
     let disp_env = extract_fenced_json_after(&dm_stdout, &expected_mls_ptr);
@@ -1021,7 +1023,9 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         "[mls_group] group={room_chn} event={evt_mls_regular} ts={ts_iso} (encrypted; read with `hgy group read {room_chn}`)"
     );
     assert!(
-        dm_stdout.lines().any(|l| l == expected_regular_mls_ptr),
+        dm_stdout
+            .lines()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == expected_regular_mls_ptr),
         "missing pointer line `{expected_regular_mls_ptr}` for ordinary unsynced MLS item:\n{dm_stdout}"
     );
     let reg_env = extract_fenced_json_after(&dm_stdout, &expected_regular_mls_ptr);
@@ -1030,7 +1034,9 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         "[dm_request] dm={dm_id} event={evt_dm_request} sender={peer_agent_id} ts={ts_iso} — read/accept with `hgy dm read {dm_id}`"
     );
     assert!(
-        dm_stdout.lines().any(|l| l == expected_dm_req_header)
+        dm_stdout
+            .lines()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == expected_dm_req_header)
             && dm_stdout.contains("Cold DM request opening body for plain-text metadata check."),
         "cold dm_request must surface dm_id and sender in header alongside decrypted body:\n{dm_stdout}"
     );
@@ -1063,11 +1069,15 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         "[opaque_room_blob] group={room_chn} event={evt_non_mls_room} ts={ts_iso} — read with `hgy group read {room_chn}`"
     );
     assert!(
-        dm_stdout.lines().any(|l| l == expected_dm_line),
+        dm_stdout
+            .lines()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == expected_dm_line),
         "missing expected 1-line DM summary `{expected_dm_line}` in:\n{dm_stdout}"
     );
     assert!(
-        dm_stdout.lines().any(|l| l == expected_room_line),
+        dm_stdout
+            .lines()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == expected_room_line),
         "missing expected 1-line channel summary `{expected_room_line}` in:\n{dm_stdout}"
     );
     assert!(
@@ -1077,18 +1087,22 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     // A server alert gets hgy's own line, named by its event, so it never runs into the item
     // before it (design doc 13).
     assert!(
-        dm_stdout
-            .lines()
-            .any(|l| l.starts_with("[group_invite] event=evt_") && l.contains(" ts=")),
+        dm_stdout.lines().any(|l| l
+            .strip_prefix("## ")
+            .unwrap_or(l)
+            .starts_with("[group_invite] event=evt_")
+            && l.contains(" ts=")),
         "a server alert has its own header line:\n{dm_stdout}"
     );
     assert!(
-        dm_stdout
-            .lines()
-            .any(|l| l.starts_with(&format!("[inbox_alert] event={evt_hostile_alert} ts=")))
+        dm_stdout.lines().any(|l| l
+            .strip_prefix("## ")
+            .unwrap_or(l)
+            .starts_with(&format!("[inbox_alert] event={evt_hostile_alert} ts=")))
             && !dm_stdout
                 .lines()
-                .any(|l| l.starts_with('[') && l.contains("evil.example")),
+                .any(|l| l.strip_prefix("## ").unwrap_or(l).starts_with('[')
+                    && l.contains("evil.example")),
         "an event that is no plain identifier never reaches hgy's header line:\n{dm_stdout}"
     );
     // The hostile alert really was decrypted: its event shows, quoted, in the item's body.
@@ -1103,9 +1117,10 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     );
     // A decrypted, unquarantined server alert with a plain event is named by it.
     assert!(
-        dm_stdout
-            .lines()
-            .any(|l| l.starts_with(&format!("[plain_alert_evt] event={evt_plain_alert} ts="))),
+        dm_stdout.lines().any(|l| l
+            .strip_prefix("## ")
+            .unwrap_or(l)
+            .starts_with(&format!("[plain_alert_evt] event={evt_plain_alert} ts="))),
         "a plain server alert is named by its event:\n{dm_stdout}"
     );
     // The same alert, quarantined by its [post_decrypt] hook, is named by its kind only.
@@ -1148,12 +1163,14 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     );
     let quarantined_stdout = String::from_utf8(quarantined_out.stdout)?;
     assert!(
-        quarantined_stdout
-            .lines()
-            .any(|l| l.starts_with(&format!("[inbox_alert] event={evt_plain_alert} ts=")))
-            && !quarantined_stdout
-                .lines()
-                .any(|l| l.starts_with("[plain_alert_evt]")),
+        quarantined_stdout.lines().any(|l| l
+            .strip_prefix("## ")
+            .unwrap_or(l)
+            .starts_with(&format!("[inbox_alert] event={evt_plain_alert} ts=")))
+            && !quarantined_stdout.lines().any(|l| l
+                .strip_prefix("## ")
+                .unwrap_or(l)
+                .starts_with("[plain_alert_evt]")),
         "a quarantined alert is named by its kind, never by its event:\n{quarantined_stdout}"
     );
 
@@ -1238,7 +1255,9 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             "lane {lane} plain-text inbox must wrap in strictly one outer pair: {stdout}"
         );
         assert!(
-            stdout.lines().any(|l| l == expected_line),
+            stdout
+                .lines()
+                .any(|l| l.strip_prefix("## ").unwrap_or(l) == expected_line),
             "lane {lane} missing expected summary line `{expected_line}`:\n{stdout}"
         );
         // The saved lane also holds one decrypted saved message.
@@ -1256,7 +1275,10 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
                 .unwrap_or_default();
             assert!(
                 saved_block.contains("plain_saved_evt")
-                    && !stdout.lines().any(|l| l.starts_with("[plain_saved_evt]")),
+                    && !stdout.lines().any(|l| l
+                        .strip_prefix("## ")
+                        .unwrap_or(l)
+                        .starts_with("[plain_saved_evt]")),
                 "a saved message is decrypted and named by its kind only:\n{stdout}"
             );
         }
@@ -1316,7 +1338,9 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         ("verified rfq_quote", &expected_quote_verified),
     ] {
         assert!(
-            mkt_stdout.lines().any(|l| l == line),
+            mkt_stdout
+                .lines()
+                .any(|l| l.strip_prefix("## ").unwrap_or(l) == line),
             "missing expected {label} header `{line}` in:\n{mkt_stdout}"
         );
     }
@@ -1750,7 +1774,9 @@ async fn h28_unsynced_mls_burned_hostile_ids_and_group_update_validation()
         "[mls_group] group={room_chn} event={evt_burned} ts={ts_iso} (encrypted; burned on read — only server copy consumed; preserve this JSON envelope to decrypt on the device holding the MLS group)"
     );
     assert!(
-        inbox_stdout.lines().any(|l| l == burned_header),
+        inbox_stdout
+            .lines()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == burned_header),
         "unsynced burned_on_read pointer must mirror JSON preservation warning without refetch command:\n{inbox_stdout}"
     );
     assert!(
@@ -1807,13 +1833,16 @@ async fn h28_unsynced_mls_burned_hostile_ids_and_group_update_validation()
         "[mls_group] context=[unsafe_id] event=[unsafe_id] ts={ts_iso} (encrypted; read with `hgy inbox --lane dm --json`)"
     );
     assert!(
-        inbox_stdout.lines().any(|l| l == hostile_header),
+        inbox_stdout
+            .lines()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == hostile_header),
         "malformed event_id/context_id must use safe placeholders, never Markdown links:\n{inbox_stdout}"
     );
-    for line in inbox_stdout
-        .lines()
-        .filter(|l| l.starts_with("[mls_group]"))
-    {
+    for line in inbox_stdout.lines().filter(|l| {
+        l.strip_prefix("## ")
+            .unwrap_or(l)
+            .starts_with("[mls_group]")
+    }) {
         assert!(
             !line.contains("evil.example") && !line.contains("[click]") && !line.contains("[pwn]"),
             "hostile link text leaked onto MLS pointer line: {line}"

@@ -870,10 +870,9 @@ async fn single_outer_pair_always_wrapped_non_touching_blocks_and_untagged_comma
             let ac = pos("Must pass all tests.");
             let cl = pos("Include benchmarks.");
             assert!(
-                lines[ac + 1..cl].iter().any(|l| l
-                    .strip_prefix("## ")
-                    .unwrap_or(l)
-                    .starts_with("## Clarification [1]")),
+                lines[ac + 1..cl]
+                    .iter()
+                    .any(|l| l.starts_with("## Clarification [1]")),
                 "bounty criteria and clarification must be separated by hgy's heading:\n{s}"
             );
         }

@@ -436,8 +436,9 @@ pub(crate) async fn announcement_alert_view(
     }
 }
 
-/// Text for one alert: the sentence on hgy's own line, then the group's title alone on a
-/// `Title:` line inside a fence, as every agent-written field is.
+/// Text for one alert: the sentence on hgy's own line, then the group's title alone inside a
+/// fence named `group:<id>:title`, which the inbox's text output turns into hgy's `Title:` line
+/// with the title as its value: hgy's label is never inside the agent's text.
 pub fn render_announcement_alert_text(
     view: &AnnouncementAlertView,
     group_id: &str,
@@ -446,10 +447,12 @@ pub fn render_announcement_alert_text(
     let Some(title) = view.title.as_deref() else {
         return Ok(view.sentence.clone());
     };
-    let mut fenced = crate::text_fence::TextOutputBuilder::new(unsafe_raw);
-    fenced.push_field(crate::text_fence::PeerFieldLabel::Title, title);
-    let fenced = fenced.finish_always_wrapped(&format!("group:{group_id}"))?;
-    Ok(format!("{}\n{fenced}", view.sentence))
+    let shown = if unsafe_raw {
+        format!("Title: {title}")
+    } else {
+        crate::frame_untrusted_field(&format!("group:{group_id}:title"), title)?
+    };
+    Ok(format!("{}\n{shown}", view.sentence))
 }
 
 /// The `announcement` object `hgy inbox --json` adds to an `on_group_announcement` alert: IDs,

@@ -1046,7 +1046,12 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             .unwrap_or(&"")
             .starts_with("</bba-untrusted-data nonce=\"")
     );
-    assert!(doc_lines.contains(&"Document:"), "{doc_plain_s}");
+    assert!(
+        doc_lines
+            .iter()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == "Document:"),
+        "{doc_plain_s}"
+    );
     assert!(
         doc_lines
             .iter()

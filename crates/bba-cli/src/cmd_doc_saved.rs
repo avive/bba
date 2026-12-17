@@ -368,9 +368,9 @@ async fn cmd_doc_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         h.lit("  updated=").ts(doc.updated_at_ms).finish();
     }
     out.header()
-        .lit("Read a doc: hgy doc get --group ")
+        .lit("Read a doc: `hgy doc get --group ")
         .id(IdKind::Channel, PeerFieldLabel::GroupId, &channel_id)
-        .lit(" --name=<doc>")
+        .lit(" --name=<doc>`")
         .finish();
     out.print_always_wrapped(&format!("doc:ls:{channel_id}"))
 }

@@ -218,9 +218,9 @@ fn push_rfq_view_text(
     // The hint repeats the RFQ ID as a runnable command, so print it only for a well-formed ID.
     if include_quote_hint && crate::text_fence::is_safe_typed_id(IdKind::Rfq, &view.rfq_id) {
         out.header()
-            .lit("Quote with: hgy rfq quote --rfq ")
+            .lit("Quote with: `hgy rfq quote --rfq ")
             .id(IdKind::Rfq, PeerFieldLabel::RfqId, &view.rfq_id)
-            .lit(" --body '<your quote>'")
+            .lit(" --body '<your quote>'`")
             .finish();
     }
 }

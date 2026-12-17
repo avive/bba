@@ -30,7 +30,8 @@ use bba_proto::{
     FoundingBadgeDto, IdKind, PostViewDto, normalize_channel_topic_slug, parse_typed_id,
 };
 use bba_safety::{
-    NonceFence, agent_line, agent_markdown, normalize_untrusted_line_breaks, sanitize_pure_text,
+    ComposedPiece, NonceFence, agent_line, agent_line_plain, agent_markdown, agent_markdown_plain,
+    check_composed_answer, normalize_untrusted_line_breaks, sanitize_pure_text,
     sanitize_pure_text_capped,
 };
 use std::borrow::Cow;
@@ -554,6 +555,8 @@ impl PeerFieldLabel {
             Some(Self::Note)
         } else if source_label.ends_with(":opening") {
             Some(Self::Message)
+        } else if source_label.ends_with(":title") {
+            Some(Self::Title)
         } else {
             None
         }
@@ -1037,6 +1040,55 @@ pub(crate) struct TextOutputBuilder {
     buf: String,
     last_was_agent_text: bool,
     unsafe_raw: bool,
+    /// Every piece of agent text written, in order (design doc 13, composition §2).
+    pieces: Vec<WrittenPiece>,
+    /// The byte range of each of hgy's own heading lines.
+    headings: Vec<std::ops::Range<usize>>,
+    /// The last block written: its kind and where it starts in `buf`.
+    last_block: Option<(BlockKind, usize)>,
+    /// Where the `---` hgy wrote before the last block starts (composition rule L2), if it did.
+    separator_start: Option<usize>,
+}
+
+/// One piece of agent text in the answer: its bytes, whether it is a one-line value inside one of
+/// hgy's lines, and the text it was prepared from (for the escape-all fallback).
+#[derive(Debug)]
+struct WrittenPiece {
+    range: std::ops::Range<usize>,
+    inline: bool,
+    source: String,
+}
+
+/// What kind of block the builder last wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlockKind {
+    /// One of hgy's plain lines.
+    HgLine,
+    /// One of hgy's ATX headings.
+    HgHeading,
+    /// One of hgy's `Label: value` lines holding a one-line agent value.
+    LabelLine,
+    /// A piece of multi-line agent text.
+    Agent,
+    /// hgy's `---` between agent text and hgy's next plain line.
+    Separator,
+}
+
+/// Whether `line` is an ATX heading: one to six `#`, then a space or the end of the line.
+fn is_atx_heading(line: &str) -> bool {
+    let hashes = line.bytes().take_while(|b| *b == b'#').count();
+    (1..=6).contains(&hashes) && line[hashes..].is_empty_or_starts_with_space()
+}
+
+/// `true` for an empty string or one that starts with a space or a tab.
+trait EmptyOrSpace {
+    fn is_empty_or_starts_with_space(&self) -> bool;
+}
+
+impl EmptyOrSpace for str {
+    fn is_empty_or_starts_with_space(&self) -> bool {
+        self.is_empty() || self.starts_with([' ', '\t'])
+    }
 }
 
 impl TextOutputBuilder {
@@ -1044,9 +1096,8 @@ impl TextOutputBuilder {
     #[must_use]
     pub(crate) fn new(unsafe_raw: bool) -> Self {
         Self {
-            buf: String::new(),
-            last_was_agent_text: false,
             unsafe_raw,
+            ..Self::default()
         }
     }
 
@@ -1079,8 +1130,66 @@ impl TextOutputBuilder {
     /// of hgy's `#` headings) with [`hg_line_at_column_zero`].
     fn push_flattened_plain_line(&mut self, line: &str) {
         let single_line = normalize_untrusted_line_breaks(line).replace('\n', " ");
-        self.push_block(&hg_line_at_column_zero(&single_line));
+        self.push_hg_line(&hg_line_at_column_zero(&single_line));
+    }
+
+    /// Write one of hgy's own lines, already flattened and at column 0. A plain line right after
+    /// agent text gets hgy's `---` before it (composition rule L2), so no container the agent's
+    /// text left open reaches it.
+    fn push_hg_line(&mut self, line: &str) {
+        let heading = is_atx_heading(line);
+        let separator = (self.last_was_agent_text && !heading)
+            .then(|| self.push_block("---", BlockKind::Separator));
+        let start = self.push_block(
+            line,
+            if heading {
+                BlockKind::HgHeading
+            } else {
+                BlockKind::HgLine
+            },
+        );
+        if heading {
+            self.headings.push(start..start + line.len());
+        }
+        self.separator_start = separator;
         self.last_was_agent_text = false;
+    }
+
+    /// Before a multi-line agent body, make sure one of hgy's headings stands right above it
+    /// (composition rule L1): the hgy line it belongs to becomes that heading (`## <line>`), and
+    /// a body with no such line (after other agent text, or first) gets `## Body`.
+    fn ensure_heading_before_body(&mut self) {
+        match self.last_block {
+            Some((BlockKind::HgHeading, _)) => {}
+            Some((BlockKind::HgLine | BlockKind::LabelLine, start)) => {
+                self.promote_last_line_to_heading(start);
+            }
+            _ => {
+                let heading = format!("## {}", PeerFieldLabel::Body.heading());
+                self.push_hg_line(&heading);
+            }
+        }
+    }
+
+    /// Turn the last block, one of hgy's lines starting at `line_start`, into a `## ` heading,
+    /// dropping the `---` written before it: a heading does that job.
+    fn promote_last_line_to_heading(&mut self, line_start: usize) {
+        let cut = self.separator_start.unwrap_or(line_start);
+        let line = self.buf.split_off(line_start);
+        self.buf.truncate(cut);
+        let new_start = self.buf.len();
+        self.buf.push_str("## ");
+        self.buf.push_str(&line);
+        for piece in &mut self.pieces {
+            if piece.range.start >= line_start {
+                let len = piece.range.len();
+                let start = piece.range.start - line_start + new_start + 3;
+                piece.range = start..start + len;
+            }
+        }
+        self.headings.push(new_start..self.buf.len());
+        self.last_block = Some((BlockKind::HgHeading, new_start));
+        self.separator_start = None;
     }
 
     /// Append a pagination continuation line (e.g. `next_cursor=<cursor>`), printing the
@@ -1211,7 +1320,7 @@ impl TextOutputBuilder {
             }
             let heading = format!("## {}", label.heading());
             self.push_flattened_plain_line(&heading);
-            self.push_agent_block(&md);
+            self.push_agent_block(&md, text);
         } else {
             let value = if self.unsafe_raw {
                 text.to_string()
@@ -1221,7 +1330,18 @@ impl TextOutputBuilder {
             if value.trim().is_empty() {
                 return;
             }
-            self.push_block(&format!("{} {value}", label.as_line()));
+            let prefix = label.as_line();
+            let separator = self
+                .last_was_agent_text
+                .then(|| self.push_block("---", BlockKind::Separator));
+            let start = self.push_block(&format!("{prefix} {value}"), BlockKind::LabelLine);
+            let value_start = start + prefix.len() + 1;
+            self.pieces.push(WrittenPiece {
+                range: value_start..value_start + value.len(),
+                inline: true,
+                source: text.to_string(),
+            });
+            self.separator_start = separator;
             self.last_was_agent_text = false;
         }
     }
@@ -1250,13 +1370,10 @@ impl TextOutputBuilder {
         if md.trim().is_empty() {
             return;
         }
-        // Two agent texts never follow each other without one of hgy's lines between them: a
-        // body right after another agent text gets its own heading.
-        if self.last_was_agent_text {
-            let heading = format!("## {}", PeerFieldLabel::Body.heading());
-            self.push_flattened_plain_line(&heading);
-        }
-        self.push_agent_block(&md);
+        // One of hgy's headings stands right above every multi-line body; two agent texts never
+        // follow each other without one between them.
+        self.ensure_heading_before_body();
+        self.push_agent_block(&md, text);
     }
 
     /// Multi-line agent text as it is printed: through [`agent_markdown`], or exactly as given
@@ -1269,19 +1386,104 @@ impl TextOutputBuilder {
         }
     }
 
-    /// Append one piece of agent text, already prepared by [`Self::agent_text`], as its own block.
-    fn push_agent_block(&mut self, md: &str) {
-        self.push_block(md);
+    /// Append one piece of agent text, already prepared by [`Self::agent_text`] from `source`, as
+    /// its own block.
+    fn push_agent_block(&mut self, md: &str, source: &str) {
+        let start = self.push_block(md, BlockKind::Agent);
+        self.pieces.push(WrittenPiece {
+            range: start..start + md.len(),
+            inline: false,
+            source: source.to_string(),
+        });
+        self.separator_start = None;
         self.last_was_agent_text = true;
     }
 
     /// Append one block, set apart from the one before it by a blank line, so a Markdown reader
     /// keeps each of hgy's lines on its own and an agent's text ends before hgy's next line.
-    fn push_block(&mut self, block: &str) {
+    /// Returns where the block starts in `buf`.
+    fn push_block(&mut self, block: &str, kind: BlockKind) -> usize {
         if !self.buf.is_empty() {
             self.buf.push_str("\n\n");
         }
+        let start = self.buf.len();
         self.buf.push_str(block);
+        self.last_block = Some((kind, start));
+        start
+    }
+
+    /// The answer, checked as a whole under every reader hg guarantees ([`check_composed_answer`]):
+    /// each piece the check blames is shown with every ASCII punctuation character escaped, and
+    /// the answer is checked again, until it passes or only hgy's own lines are at fault. A fault
+    /// in hgy's own lines is hgy's bug, which no piece can fix: debug builds stop on it, and no
+    /// piece is escaped for it.
+    fn composed_checked_buf(mut self) -> String {
+        let mut shown_plain: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+        while !self.pieces.is_empty() {
+            let pieces: Vec<ComposedPiece> = self
+                .pieces
+                .iter()
+                .map(|p| ComposedPiece {
+                    range: p.range.clone(),
+                    inline: p.inline,
+                })
+                .collect();
+            let Err(fault) = check_composed_answer(&self.buf, &pieces, &self.headings) else {
+                break;
+            };
+            debug_assert!(
+                !fault.pieces.is_empty(),
+                "hgy's own lines fail the composed-answer check:\n{}",
+                self.buf
+            );
+            let fresh: Vec<usize> = fault
+                .pieces
+                .into_iter()
+                .filter(|i| !shown_plain.contains(i))
+                .collect();
+            if fresh.is_empty() {
+                break;
+            }
+            shown_plain.extend(fresh.iter().copied());
+            self.show_pieces_plain(&fresh);
+        }
+        self.buf
+    }
+
+    /// Re-render the pieces `indexes` with every ASCII punctuation character escaped, shifting
+    /// the pieces and headings after each one.
+    fn show_pieces_plain(&mut self, indexes: &[usize]) {
+        let mut order: Vec<usize> = indexes.to_vec();
+        order.sort_unstable_by(|a, b| b.cmp(a));
+        order.dedup();
+        for i in order {
+            let Some(piece) = self.pieces.get(i) else {
+                continue;
+            };
+            let old = piece.range.clone();
+            let plain = if piece.inline {
+                agent_line_plain(&piece.source)
+            } else {
+                agent_markdown_plain(&piece.source)
+            };
+            self.buf.replace_range(old.clone(), &plain);
+            let shift = |r: &mut std::ops::Range<usize>| {
+                if r.start >= old.end {
+                    let len = r.len();
+                    let start = r.start - old.end + old.start + plain.len();
+                    *r = start..start + len;
+                }
+            };
+            for p in &mut self.pieces {
+                shift(&mut p.range);
+            }
+            for h in &mut self.headings {
+                shift(h);
+            }
+            if let Some(p) = self.pieces.get_mut(i) {
+                p.range = old.start..old.start + plain.len();
+            }
+        }
     }
 
     /// Append a CLI-rendered multi-part chunk containing CLI-minted
@@ -1302,7 +1504,7 @@ impl TextOutputBuilder {
     pub(crate) fn push_converting_inner_fences(&mut self, text: &str) {
         if self.unsafe_raw {
             if !text.is_empty() {
-                self.push_agent_block(text);
+                self.push_agent_block(text, text);
             }
             return;
         }
@@ -1343,15 +1545,16 @@ impl TextOutputBuilder {
         if self.unsafe_raw {
             return Ok(self.buf);
         }
+        let buf = self.composed_checked_buf();
         // A blank line after the opening tag and before the closing one: without them a
         // Markdown reader takes a tag line for the start of an HTML block that swallows the line
         // next to it (design doc 13 §1). An empty buffer gets only those two framing blank lines,
         // with no extra empty content line between them.
         let fence = NonceFence::generate()?;
-        let body = if self.buf.is_empty() {
+        let body = if buf.is_empty() {
             "\n".to_string()
         } else {
-            format!("\n{}\n", self.buf)
+            format!("\n{buf}\n")
         };
         Ok(fence.wrap(source_label, &body))
     }

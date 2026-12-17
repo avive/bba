@@ -326,7 +326,14 @@ fn a_hostile_group_title_never_speaks_in_hgys_voice() {
         .position(|l| l.contains("Session expired"))
         .expect("the title is shown");
     assert!(title_line > open, "the title sits inside the fence: {text}");
-    assert!(rest[title_line].starts_with("Title: "), "{text}");
+    assert!(
+        rest[open].contains(&format!("source=\"group:{GROUP}:title\"")),
+        "the fence names the title, which hgy prints on its own Title: line: {text}"
+    );
+    assert_eq!(
+        rest[title_line], hostile,
+        "only the title is inside the fence: {text}"
+    );
     assert_fenced_once(&text, hostile);
 
     let json =

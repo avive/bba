@@ -492,7 +492,7 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
     );
     assert!(
         plain.contains(&format!(
-            "Read a doc: hgy doc get --group {chn_populated} --name=<doc>"
+            "Read a doc: `hgy doc get --group {chn_populated} --name=<doc>`"
         )),
         "{plain}"
     );

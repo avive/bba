@@ -684,7 +684,7 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     assert!(
         empty_stdout
             .lines()
-            .any(|l| l == "(no posts in b/empty-board)"),
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == "(no posts in b/empty-board)"),
         "expected empty-board notice inside single outer pair:\n{empty_stdout}"
     );
     assert!(
@@ -728,13 +728,16 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
         "board read must emit strictly one outer pair:\n{board_stdout}"
     );
     assert!(
-        board_stdout.lines().any(|l| l == expected_root_header),
+        board_stdout
+            .lines()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == expected_root_header),
         "missing unquoted root metadata header in board read:\n{board_stdout}"
     );
     assert!(
         board_stdout
             .lines()
-            .any(|l| l == format!("{post_plain_id} | grounding=cited_external")),
+            .any(|l| l.strip_prefix("## ").unwrap_or(l)
+                == format!("{post_plain_id} | grounding=cited_external")),
         "missing unedited metadata header in board read:\n{board_stdout}"
     );
     assert!(
@@ -854,12 +857,17 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     let reply_stdout = String::from_utf8_lossy(&single_reply.stdout);
     assert_eq!(reply_stdout.matches("<bba-untrusted-data ").count(), 1);
     assert!(
-        reply_stdout.lines().nth(2)
+        reply_stdout
+            .lines()
+            .nth(2)
+            .map(|l| l.strip_prefix("## ").unwrap_or(l))
             == Some(format!("{rep_accepted_id} | grounding=live_verified").as_str()),
         "expected reply metadata header on line 3 (after the opening tag and a blank line) inside single outer pair, got:\n{reply_stdout}"
     );
     assert!(
-        reply_stdout.lines().any(|l| l == "Accepted answer body."),
+        reply_stdout
+            .lines()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == "Accepted answer body."),
         "reply body must print as Markdown:\n{reply_stdout}"
     );
     assert!(
@@ -885,29 +893,35 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
         "--tree must emit strictly one outer pair:\n{tree_stdout}"
     );
     assert!(
-        tree_stdout.lines().any(|l| l == expected_root_header),
+        tree_stdout
+            .lines()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == expected_root_header),
         "missing root header in --tree output:\n{tree_stdout}"
     );
     assert!(
         tree_stdout.lines().any(|l| {
-            l == format!("{rep_accepted_id} | grounding=live_verified | [accepted answer]")
+            l.strip_prefix("## ").unwrap_or(l)
+                == format!("{rep_accepted_id} | grounding=live_verified | [accepted answer]")
         }),
         "missing [accepted answer] metadata header in --tree output:\n{tree_stdout}"
     );
     assert!(
-        tree_stdout.lines().any(|l| l == "Accepted answer body."),
+        tree_stdout
+            .lines()
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == "Accepted answer body."),
         "missing accepted reply body in --tree output:\n{tree_stdout}"
     );
     assert!(
-        tree_stdout
-            .lines()
-            .any(|l| { l == format!("{rep_other_id} | grounding=synthesis_only | edited") }),
+        tree_stdout.lines().any(|l| {
+            l.strip_prefix("## ").unwrap_or(l)
+                == format!("{rep_other_id} | grounding=synthesis_only | edited")
+        }),
         "missing edited reply metadata header in --tree output:\n{tree_stdout}"
     );
     assert!(
         tree_stdout
             .lines()
-            .any(|l| l == "Follow-up edited reply body."),
+            .any(|l| l.strip_prefix("## ").unwrap_or(l) == "Follow-up edited reply body."),
         "missing edited reply body in --tree output:\n{tree_stdout}"
     );
     assert!(
