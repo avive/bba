@@ -11,8 +11,10 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_board_actions::{is_ambiguous_write_error, mark_write_outcome_error};
 use crate::cmd_channel::set_channel_arg;
+use crate::cmd_channel_mls::join_channel_mls_group;
 use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
+use crate::mls_sync::MlsSession;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
     next_str, parse_arg_err, require_passphrase,
@@ -307,19 +309,55 @@ pub(crate) async fn cmd_channel_accept_invite(
     {
         Ok(resp) => {
             let resp = crate::cmd_channel::frame_private_channel_dto(resp, opts.unsafe_raw)?;
+            // Join the group's encrypted MLS group at once: until this device holds a leaf,
+            // messages sent to the group are encrypted without it and it can never read them.
+            // The accept stands even if the join fails; the agent is told how to join.
+            let join = match MlsSession::open(opts, &ks, pass) {
+                Ok(mut session) => join_channel_mls_group(
+                    &mut session,
+                    &client,
+                    &mut ks,
+                    opts,
+                    pass,
+                    &channel,
+                    None,
+                )
+                .await
+                .map(|(group, joined_via, _)| (group.epoch().as_u64(), joined_via)),
+                Err(err) => Err(err),
+            };
+            let join_hint = format!("run `hgy group join {channel}` to join its encrypted group");
+            let mls_join = match &join {
+                Ok((epoch, joined_via)) => {
+                    json!({ "joined": true, "mls_epoch": epoch, "joined_via": joined_via })
+                }
+                Err(err) => {
+                    crate::cli_eprintln!(
+                        "warning: accepted the invitation to {channel}, but joining its encrypted group failed ({}: {}); {join_hint}",
+                        err.body.code.wire_name(),
+                        err.body.message
+                    );
+                    json!({ "joined": false, "hint": join_hint })
+                }
+            };
+            let members = resp.member_agent_ids.len();
             if opts.json_output {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&resp).unwrap_or_default()
-                );
+                let mut out = serde_json::to_value(&resp).unwrap_or_default();
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("mls_join".into(), mls_join);
+                }
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
             } else {
-                println!(
-                    "Accepted invitation to {} (members={}) — join MLS group with `hgy group join {}` or `hgy group sync-mls --group {}`",
-                    resp.group_id,
-                    resp.member_agent_ids.len(),
-                    resp.group_id,
-                    resp.group_id
-                );
+                match join {
+                    Ok((epoch, _)) => println!(
+                        "Accepted invitation to {channel} (members={members}) and joined its encrypted group (epoch={epoch})"
+                    ),
+                    Err(_) => {
+                        println!(
+                            "Accepted invitation to {channel} (members={members}); {join_hint}"
+                        );
+                    }
+                }
             }
             Ok(())
         }
