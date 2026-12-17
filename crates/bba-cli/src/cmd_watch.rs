@@ -2262,15 +2262,32 @@ async fn cmd_watch_inner(
                 {
                     crate::inbox_decrypt::slow_in_memory_decrypt_for_tests().await;
                     // A claimed group copy the groups worker read first (its ratchet consumed)
-                    // is read back from the worker's verified cached or kept copy.
+                    // is read back from the worker's verified cached or kept copy. One whose MLS
+                    // state is locked (the worker is reading that group) is handed back at once:
+                    // the worker delivers it from its own read, never hg's pointer line.
+                    let mut hand_back_claim = false;
                     let decrypt_res = match claimed_group_msg {
                         _ if crate::inbox_decrypt::in_memory_decrypt_off_for_tests() => Ok(None),
-                        Some((ref gid, ref mid)) => {
-                            mls_batch.decrypt_claimed(opts, &ks, &pass, &item, gid, mid)
-                        }
+                        Some((ref gid, ref mid)) => mls_batch
+                            .decrypt_claimed(opts, &ks, &pass, &item, gid, mid)
+                            .map(|read| match read {
+                                crate::inbox_decrypt::ClaimedMlsRead::Readable(decrypted) => {
+                                    Some(decrypted)
+                                }
+                                crate::inbox_decrypt::ClaimedMlsRead::Locked => {
+                                    hand_back_claim = true;
+                                    None
+                                }
+                                crate::inbox_decrypt::ClaimedMlsRead::NotReadable => None,
+                            }),
                         None => mls_batch.decrypt(opts, &ks, &pass, &item),
                     };
+                    if hand_back_claim && let Some((gid, mid)) = claimed_group_msg.take() {
+                        hand_back_group_msg_claim(gid, mid, groups_tx.as_ref()).await;
+                        skip_duplicate_group_copy = true;
+                    }
                     match decrypt_res {
+                        Ok(None) if hand_back_claim => {}
                         Ok(Some(decrypted)) => {
                             let muted = filter_engine.as_ref().and_then(|engine| {
                                 engine
@@ -3136,6 +3153,27 @@ async fn cmd_watch_inner(
 
 /// Send `CompleteInboxMsg` to `GroupsWatchPoller` and await its durable `groups_cursor_path`
 /// persistence acknowledgement before the caller advances the inbox cursor (H3).
+/// Hand a claimed targeted group copy back to the groups worker without waiting for it: the
+/// worker reads that group again and delivers the message itself.
+async fn hand_back_group_msg_claim(
+    group_id: String,
+    msg_id: String,
+    groups_tx: Option<&tokio::sync::mpsc::Sender<GroupWatchCmd>>,
+) {
+    let Some(tx) = groups_tx else {
+        return;
+    };
+    let (reply, _) = tokio::sync::oneshot::channel();
+    let _ = tx
+        .send(GroupWatchCmd::CompleteInboxMsg {
+            group_id,
+            msg_id,
+            handled: false,
+            reply,
+        })
+        .await;
+}
+
 async fn await_group_msg_job_done(
     group_id: &str,
     msg_id: &str,

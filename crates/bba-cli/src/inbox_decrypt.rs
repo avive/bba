@@ -1839,6 +1839,18 @@ pub struct MlsReadOnlyBatch {
     groups: HashMap<String, MlsGroup>,
     attempted: usize,
     never_wait: bool,
+    /// The last [`Self::prepare`] found the MLS state lock held and opened nothing.
+    lock_blocked: bool,
+}
+
+/// What `hgy watch` gets back for a targeted group copy it claimed.
+pub enum ClaimedMlsRead {
+    Readable(MlsInboxDecrypted),
+    /// Another step (usually the groups worker, reading that group) holds the MLS state lock: the
+    /// claim is handed back, and the worker delivers the message from its own read.
+    Locked,
+    /// Not readable on this device (read before, gone, no state): hg's pointer line.
+    NotReadable,
 }
 
 /// What a dead-letter replay gets back for one MLS message.
@@ -1902,7 +1914,12 @@ impl MlsReadOnlyBatch {
                 self.groups.clear();
             }
         }
-        if self.snapshot.is_none() && self.never_wait && mls_state_lock_is_held(opts) {
+        self.lock_blocked = false;
+        if self.snapshot.is_none()
+            && self.never_wait
+            && (mls_state_lock_is_held(opts) || mls_state_lock_held_for_tests())
+        {
+            self.lock_blocked = true;
             return Ok(false);
         }
         if self.snapshot.is_none() {
@@ -1957,18 +1974,19 @@ impl MlsReadOnlyBatch {
         item: &SealedInboxItemDto,
         group_id: &str,
         msg_id: &str,
-    ) -> Result<Option<MlsInboxDecrypted>, CliError> {
+    ) -> Result<ClaimedMlsRead, CliError> {
         if !is_mls_inbox_item(item) {
-            return Ok(None);
+            return Ok(ClaimedMlsRead::NotReadable);
         }
-        match self.replay_sealed(opts, ks, pass, item)? {
-            MlsReplayRead::Readable(decrypted) => Ok(Some(decrypted)),
-            MlsReplayRead::Passed => match self.replay_cached(opts, ks, pass, group_id, msg_id)? {
-                MlsReplayRead::Readable(decrypted) => Ok(Some(decrypted)),
-                _ => Ok(None),
-            },
-            MlsReplayRead::Gone | MlsReplayRead::Unavailable => Ok(None),
-        }
+        let read = match self.replay_sealed(opts, ks, pass, item)? {
+            MlsReplayRead::Passed => self.replay_cached(opts, ks, pass, group_id, msg_id)?,
+            other => other,
+        };
+        Ok(match read {
+            MlsReplayRead::Readable(decrypted) => ClaimedMlsRead::Readable(decrypted),
+            MlsReplayRead::Unavailable if self.lock_blocked => ClaimedMlsRead::Locked,
+            _ => ClaimedMlsRead::NotReadable,
+        })
     }
 
     /// Decrypt a dead-letter row's sealed MLS item again, in memory.
@@ -2067,6 +2085,19 @@ impl MlsReadOnlyBatch {
 
 /// `true` when another step holds this device's MLS state lock right now (checked without
 /// waiting; a missing lock file is free).
+/// Tests make `hgy watch` find the MLS state lock held (`HGY_TEST_WATCH_MLS_LOCK_HELD=1`), as when
+/// the groups worker is reading the same group.
+#[cfg(feature = "test-doubles")]
+fn mls_state_lock_held_for_tests() -> bool {
+    std::env::var("HGY_TEST_WATCH_MLS_LOCK_HELD").is_ok_and(|v| v == "1")
+}
+
+/// Without test doubles only the real lock counts.
+#[cfg(not(feature = "test-doubles"))]
+const fn mls_state_lock_held_for_tests() -> bool {
+    false
+}
+
 fn mls_state_lock_is_held(opts: &GlobalOpts) -> bool {
     let state_path = crate::mls_state::resolve_mls_state_path(
         opts.mls_state_path.as_deref(),

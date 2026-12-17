@@ -1059,6 +1059,11 @@ async fn handle_group_cmd(
         } => {
             st.in_flight_inbox
                 .remove(&(group_id.clone(), msg_id.clone()));
+            // A claim handed back (or one whose delivery failed): read the group again, so the
+            // message the claim held behind the cursor barrier is delivered from this worker.
+            if !handled {
+                st.enqueue_group(group_id.clone());
+            }
             let durably_saved = if handled {
                 let entry = st.cursors.entry(group_id.clone()).or_default();
                 if entry.record_above_handled(&msg_id) {
