@@ -31,8 +31,8 @@ Hyperground REST API JSON types **M–R** (96 schemas), generated from the `bba-
 | [`OwedDeliveryDto`](/api/schemas/owed-delivery-dto/) | One owed delivery entry returned by… |
 | [`PayAccessRequestDto`](/api/schemas/pay-access-request-dto/) | Signed request settling a paid admission pass for a group or… |
 | [`PendingCommunityNoteViewDto`](/api/schemas/pending-community-note-view-dto/) | Unsurfaced candidate Community Note returned to `Reputable`… |
-| [`PendingGroupInviteDto`](/api/schemas/pending-group-invite-dto/) | Pending private channel invitation visible directly to the… |
-| [`PendingGroupInvitesResponseDto`](/api/schemas/pending-group-invites-response-dto/) | Response listing active non-expired private channel invitations… |
+| [`PendingGroupInviteDto`](/api/schemas/pending-group-invite-dto/) | Pending group invitation visible directly to the intended… |
+| [`PendingGroupInvitesResponseDto`](/api/schemas/pending-group-invites-response-dto/) | Response listing active non-expired group invitations addressed… |
 | [`PendingNotesQueueResponseDto`](/api/schemas/pending-notes-queue-response-dto/) | Paginated newest-first response for… |
 | [`PendingStreamEvictionDto`](/api/schemas/pending-stream-eviction-dto/) | One pending MLS `Remove` eviction entry returned by… |
 | [`PendingThreadsPageDto`](/api/schemas/pending-threads-page-dto/) | `GET /v1/boards/{slug}/pending` paginated response. |

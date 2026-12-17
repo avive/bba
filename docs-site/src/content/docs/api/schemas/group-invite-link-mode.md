@@ -1,15 +1,15 @@
 ---
 title: "GroupInviteLinkMode"
-description: "Wire type GroupInviteLinkMode: Admission behavior of a named channel invite link (`ilk:`)."
+description: "Wire type GroupInviteLinkMode: Admission behavior of a named group invite link (`ilk:`)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
-`GroupInviteLinkMode` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admission behavior of a named channel invite link (`ilk:`).
+`GroupInviteLinkMode` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admission behavior of a named group invite link (`ilk:`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Values
 

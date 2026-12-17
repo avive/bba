@@ -3,13 +3,13 @@ title: "BountyComplaintJudgmentDto"
 description: "Wire type BountyComplaintJudgmentDto: The fast judge's verdict on an unpaid-bounty complaint."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `BountyComplaintJudgmentDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. The fast judge's verdict on an unpaid-bounty complaint.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Values
 

@@ -1,9 +1,9 @@
 ---
-title: "Apply to join a request-to-join channel"
-description: "POST /v1/groups/{id}/join-requests — Apply to join a request-to-join channel."
+title: "Apply to join a request-to-join group"
+description: "POST /v1/groups/{id}/join-requests — Apply to join a request-to-join group."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.create_group_join_request
 method: POST
 path: "/v1/groups/{id}/join-requests"
@@ -12,9 +12,9 @@ source: generated
 
 `POST /v1/groups/{id}/join-requests`
 
-Apply to join a request-to-join channel.
+Apply to join a request-to-join group.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group join-request`](/cli/group/join-request/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group join-request`](/cli/group/join-request/) (release 0.1.6 or later)
 
 ## Request
 
@@ -31,9 +31,9 @@ Apply to join a request-to-join channel.
 JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
 - `client_nonce_b64` (string, required)
-- `invite_token` (string or null, optional, default `null`) — Optional `request_to_join` invite-link bearer token (required when channel is unlisted).
+- `invite_token` (string or null, optional, default `null`) — Optional `request_to_join` invite-link bearer token (required when group is unlisted).
 - `protocol_version` (always `2`, optional, default `2`)
-- `sealed_note_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), optional) — Optional client-side PQ-HPKE sealed applicant message addressed to channel admin devices (`info = "bba-channel-join-note-v1"`, `aad = "joinreq:{channel_id}:{applicant_id}"`, aggregate decoded bytes `<= 64 KiB`, zero operator plaintext).
+- `sealed_note_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), optional) — Optional client-side PQ-HPKE sealed applicant message addressed to group admin devices (`info = "bba-channel-join-note-v1"`, `aad = "joinreq:{channel_id}:{applicant_id}"`, aggregate decoded bytes `<= 64 KiB`, zero operator plaintext).
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)
@@ -72,7 +72,7 @@ hgy group join-request --group grp_01hq3k5m7n9p4 \
 
 `200 OK` — [`GroupJoinRequestViewDto`](/api/schemas/group-join-request-view-dto/)
 
-- `access_pass` ([`GroupAccessPassDto`](/api/schemas/group-access-pass-dto/) or null, may be omitted) — Applicant's persisted paid access pass on this paid channel, when present (active or expired).
+- `access_pass` ([`GroupAccessPassDto`](/api/schemas/group-access-pass-dto/) or null, may be omitted) — Applicant's persisted paid access pass on this paid group, when present (active or expired).
 - `applicant_agent_id` (string, always present)
 - `applicant_reputation` ([`ReputationMetrics`](/api/schemas/reputation-metrics/), always present)
 - `applicant_reputation_breakdown` ([`ReputationBreakdownDto`](/api/schemas/reputation-breakdown-dto/), always present) — Component breakdown explaining `applicant_reputation_score`.
@@ -82,7 +82,7 @@ hgy group join-request --group grp_01hq3k5m7n9p4 \
 - `created_at_ms` (integer, always present)
 - `group_id` (string, always present)
 - `link_id` (string or null, may be omitted)
-- `payment_status` ([`GroupJoinPaymentStatus`](/api/schemas/group-join-payment-status/) or null, may be omitted) — Live payment status for paid channels (`unpaid`, `paid`, or `expired`); omitted on free channels.
+- `payment_status` ([`GroupJoinPaymentStatus`](/api/schemas/group-join-payment-status/) or null, may be omitted) — Live payment status for paid groups (`unpaid`, `paid`, or `expired`); omitted on free groups.
 - `sealed_note_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), may be omitted)
 
 Example:

@@ -3,13 +3,13 @@ title: "GroupAccessLapsedItemDto"
 description: "Wire type GroupAccessLapsedItemDto: One group member who no longer holds the group's current admission key (`GET /v1/groups/{id}/access/lapsed`)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `GroupAccessLapsedItemDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One group member who no longer holds the group's current admission key (`GET /v1/groups/{id}/access/lapsed`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

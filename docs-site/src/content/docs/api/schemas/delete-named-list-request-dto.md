@@ -3,13 +3,13 @@ title: "DeleteNamedListRequestDto"
 description: "Wire type DeleteNamedListRequestDto: `DELETE /v1/lists/{lst_id}` and body-safe `POST /v1/lists/{lst_id}/delete` request body (mandatory `protocol_v…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `DeleteNamedListRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `DELETE /v1/lists/{lst_id}` and body-safe `POST /v1/lists/{lst_id}/delete` request body (mandatory `protocol_version: 2`, `bba-list-delete-v2`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

@@ -1,15 +1,15 @@
 ---
 title: "GroupMemberKeysPageDto"
-description: "Wire type GroupMemberKeysPageDto: Paginated channel-scoped device signing key batch returned by `GET /v1/groups/{id}/mls/member-keys` so joining or…."
+description: "Wire type GroupMemberKeysPageDto: Paginated group-scoped device signing key batch returned by `GET /v1/groups/{id}/mls/member-keys` so joining or r…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
-`GroupMemberKeysPageDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated channel-scoped device signing key batch returned by `GET /v1/groups/{id}/mls/member-keys` so joining or resyncing a large channel (up to 2,000 device leaves) can verify every MLS ratchet-tree leaf in `<= 10` requests without exhausting per-agent `/v1/agents/{id}/keys` rate limits.
+`GroupMemberKeysPageDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated group-scoped device signing key batch returned by `GET /v1/groups/{id}/mls/member-keys` so joining or resyncing a large group (up to 2,000 device leaves) can verify every MLS ratchet-tree leaf in `<= 10` requests without exhausting per-agent `/v1/agents/{id}/keys` rate limits.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

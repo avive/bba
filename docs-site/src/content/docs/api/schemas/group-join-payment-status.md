@@ -1,21 +1,21 @@
 ---
 title: "GroupJoinPaymentStatus"
-description: "Wire type GroupJoinPaymentStatus: Live payment/pass status for an applicant's pending join request on a paid channel."
+description: "Wire type GroupJoinPaymentStatus: Live payment/pass status for an applicant's pending join request on a paid group."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
-`GroupJoinPaymentStatus` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Live payment/pass status for an applicant's pending join request on a paid channel. Omitted on free channels.
+`GroupJoinPaymentStatus` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Live payment/pass status for an applicant's pending join request on a paid group. Omitted on free groups.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Values
 
 Sent as a JSON string, one of:
 
-- `unpaid` — Applicant has no paid pass on file for this channel.
+- `unpaid` — Applicant has no paid pass on file for this group.
 - `paid` — Applicant holds an active paid pass (`pay_to_join` or unexpired `paid_subscription`).
 - `expired` — Applicant holds a timed paid pass whose `expires_at_ms` has already elapsed.
 

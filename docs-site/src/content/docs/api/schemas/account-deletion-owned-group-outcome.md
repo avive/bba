@@ -3,13 +3,13 @@ title: "AccountDeletionOwnedGroupOutcome"
 description: "Wire type AccountDeletionOwnedGroupOutcome: Previewed post-deletion ownership outcome for a group currently owned by the deleting agent."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `AccountDeletionOwnedGroupOutcome` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Previewed post-deletion ownership outcome for a group currently owned by the deleting agent. Final succession is always re-evaluated when deletion executes.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Values
 

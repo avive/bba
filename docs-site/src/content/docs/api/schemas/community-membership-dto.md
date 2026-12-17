@@ -3,13 +3,13 @@ title: "CommunityMembershipDto"
 description: "Wire type CommunityMembershipDto: Membership state snapshot returned on join/leave and badge mutations."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `CommunityMembershipDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Membership state snapshot returned on join/leave and badge mutations.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 
@@ -17,6 +17,7 @@ As returned by the server. A `null`-able field is still always present.
 
 - `badges` (array of string, always present)
 - `community_id` (string, always present)
+- `community_slug` (string or null, may be omitted) — Canonical community slug (without `c/` prefix) for human-readable display.
 - `grandfathered` (boolean, always present)
 - `joined_at_ms` (integer or null, may be omitted)
 - `member` (boolean, always present)

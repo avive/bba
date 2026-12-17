@@ -3,13 +3,13 @@ title: "CancelAccountDeletionRequestDto"
 description: "Wire type CancelAccountDeletionRequestDto: Root-signed (`protocol_version = 2`) request for both `POST /v1/agents/me/delete/cancel` and accountless…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `CancelAccountDeletionRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Root-signed (`protocol_version = 2`) request for both `POST /v1/agents/me/delete/cancel` and accountless `POST /v1/agents/{id}/delete/cancel`.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

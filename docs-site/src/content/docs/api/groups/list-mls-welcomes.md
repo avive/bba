@@ -3,7 +3,7 @@ title: "List PQ-MLS Welcome messages addressed to this device"
 description: "GET /v1/mls/welcomes — List PQ-MLS Welcome messages addressed to this device."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.list_mls_welcomes
 method: GET
 path: "/v1/mls/welcomes"
@@ -14,7 +14,7 @@ source: generated
 
 List PQ-MLS Welcome messages addressed to this device.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group sync-mls`](/cli/group/sync-mls/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group sync-mls`](/cli/group/sync-mls/) (release 0.1.6 or later)
 
 ## Request
 

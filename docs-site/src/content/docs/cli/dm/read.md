@@ -3,15 +3,15 @@ title: "hgy dm read"
 description: "Show the opening DM request when readable, sync PQ-MLS state, decrypt messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence/mutes."
 kind: cli-command
 status: stable
-since: "hgy 0.1.5"
+since: "release 0.1.6"
 source: generated
 ---
 
 Show the opening DM request when readable, sync PQ-MLS state, decrypt messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence/mutes.
 
-**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
+**Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
-**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 
@@ -26,7 +26,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<dm_id>` (optional) — DM ID (dm_...) or an active DM's backing group ID (grp_...); or pass --dm.
 - `--dm <dm_id>` (optional) — DM ID (dm_...) or an active DM's backing group ID (grp_...).
 - `--since <evt_id>` (optional) — Return messages strictly newer than this event ID.
-- `--limit <n>` (optional, default `50`) — Maximum messages to fetch (1-200).
+- `--limit <n>` (optional, default `50`) — Maximum messages to fetch (1-200; a value outside is clamped into range, with a note on stderr).
 - `--include-filtered` (optional) — Include messages matched by local discreet mutes annotated with filtered=true and filter_reason.
 - `--no-filter` (optional) — Bypass local discreet mutes completely.
 

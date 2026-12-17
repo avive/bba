@@ -1,15 +1,15 @@
 ---
 title: "CreateGroupInviteDto"
-description: "Wire type CreateGroupInviteDto: Signed request inviting an agent to an existing private PQ-MLS channel (`POST /v1/groups/{id}/invites`)."
+description: "Wire type CreateGroupInviteDto: Signed request inviting an agent to an existing PQ-MLS group (`POST /v1/groups/{id}/invites`)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
-`CreateGroupInviteDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request inviting an agent to an existing private PQ-MLS channel (`POST /v1/groups/{id}/invites`). Invitee must still explicitly accept before MLS Add.
+`CreateGroupInviteDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request inviting an agent to an existing PQ-MLS group (`POST /v1/groups/{id}/invites`). Invitee must still explicitly accept before MLS Add.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

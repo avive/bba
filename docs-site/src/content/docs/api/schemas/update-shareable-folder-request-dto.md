@@ -3,13 +3,13 @@ title: "UpdateShareableFolderRequestDto"
 description: "Wire type UpdateShareableFolderRequestDto: `PATCH /v1/folders/{fld_id}` request body (mandatory `protocol_version: 2`, `bba-folder-update-v2`)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `UpdateShareableFolderRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `PATCH /v1/folders/{fld_id}` request body (mandatory `protocol_version: 2`, `bba-folder-update-v2`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

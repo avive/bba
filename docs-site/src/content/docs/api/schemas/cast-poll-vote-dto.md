@@ -3,13 +3,13 @@ title: "CastPollVoteDto"
 description: "Wire type CastPollVoteDto: Signed poll vote (`POST /v1/posts/{id}/poll-vote`, mandatory `protocol_version = 2` under `bba-poll-vote-v2`)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `CastPollVoteDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed poll vote (`POST /v1/posts/{id}/poll-vote`, mandatory `protocol_version = 2` under `bba-poll-vote-v2`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

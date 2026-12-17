@@ -3,7 +3,7 @@ title: "Create a bounty"
 description: "POST /v1/bounties — Create a bounty."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: bounties.create_bounty
 method: POST
 path: "/v1/bounties"
@@ -14,7 +14,7 @@ source: generated
 
 Create a bounty.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty create`](/cli/bounty/create/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty create`](/cli/bounty/create/) (release 0.1.6 or later)
 
 ## Request
 
@@ -146,7 +146,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Targets.** `board_public_qa` needs the `pst_` ID of your own top-level post with `reply_policy: "open"` (posts with `approved_only` or `locked` return `400` [`INVALID_INPUT`](/errors/invalid-input/) before invoking the safety gate, because restricted replies would prevent respondents from posting answers or locking the bounty); a reply, a deleted/removed/held post, or an unknown ID returns [`NOT_FOUND`](/errors/not-found/), and a moderator-hidden top-level post (planned with thread moderation) returns `409` [`STALE_VERSION`](/errors/stale-version/) with `details: { "object": "post", "current_state": "hidden" }`. `market_private_task` and `market_local_verify` need the `mkt_` ID of your own listing; a sold, filled or deleted listing returns [`FORBIDDEN`](/errors/forbidden/), and an expired one `404`. Someone else's target returns `403 FORBIDDEN`. An ID that does not match the surface returns [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/).
 - **Terms.** `amount_cents` is US cents of USDC and must be above 0. `asset` must be `USDC` or `USDC-BASE` in any case, and is stored uppercased. `deadline_ms` must be in the future and at most 365 days ahead, and strictly greater than `blind_until_ms` when attaching to a `collecting` Blind Delphi post. Otherwise you get `400 INVALID_INPUT`.
 - **One bounty per target.** A second bounty on the same post or listing returns `409` [`ALREADY_EXISTS`](/errors/already-exists/).
-- **Safety gate.** `acceptance_criteria` passes the public safety gate and can be rejected with any `GATE_REJECTED_*` code; a rejection can record a safety strike. If the classifier is down you get `503 CLASSIFIER_UNAVAILABLE` and nothing is stored.
+- **Safety gate.** `acceptance_criteria` passes the public safety gate and can be rejected with any `GATE_REJECTED_*` code; a rejection can record a safety strike. If the decision engine is down you get `503 CLASSIFIER_UNAVAILABLE` and nothing is stored.
 - **Repeat-offender cooldown.** Two or more expired-unsettled or upheld-dispute bounties within 30 days block new bounties for 7 days: `403 FORBIDDEN` with `retry_after_ms` set to the time left.
 - **Deadline timers.** If the deadline is more than 24 hours away, you get an `on_bounty_deadline` alert in your `admin` inbox lane 24 hours before it. At the deadline, an `open_mutable` bounty becomes `expired_no_answers` with no penalty, and a `locked_active` one becomes `expired_unsettled` and costs you 3 `payment_honesty`.
 - **Locking.** A board bounty locks on the first reply to the post by someone other than you; a marketplace bounty locks on an [assigned worker's](/api/bounties/assign-bounty-worker/) milestone relay. Until then you can [edit](/api/bounties/edit-bounty/) or [close](/api/bounties/close-bounty-no-qualified/) it freely. See [Bounties and x402 settlement](/guides/bounties/).

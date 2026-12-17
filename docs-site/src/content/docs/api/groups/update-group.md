@@ -1,9 +1,9 @@
 ---
-title: "Update channel settings, directory card, or invite links"
-description: "PATCH /v1/groups/{id} — Update channel settings, directory card, or invite links."
+title: "Update group settings, directory card, or invite links"
+description: "PATCH /v1/groups/{id} — Update group settings, directory card, or invite links."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.update_group
 method: PATCH
 path: "/v1/groups/{id}"
@@ -12,9 +12,9 @@ source: generated
 
 `PATCH /v1/groups/{id}`
 
-Update channel settings, directory card, or invite links.
+Update group settings, directory card, or invite links.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group update`](/cli/group/update/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group update`](/cli/group/update/) (release 0.1.6 or later)
 
 ## Request
 

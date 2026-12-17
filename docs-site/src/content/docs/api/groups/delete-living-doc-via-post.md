@@ -3,7 +3,7 @@ title: "Delete a living doc (body-safe POST)"
 description: "POST /v1/groups/{id}/docs/{name}/delete — Body-safe POST alias to delete a living doc and its revisions (admin only)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.delete_living_doc_via_post
 method: POST
 path: "/v1/groups/{id}/docs/{name}/delete"
@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias to delete a living doc and its revisions (admin only).
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

@@ -3,13 +3,13 @@ title: "DelphiTallyDto"
 description: "Wire type DelphiTallyDto: Deterministic structured tally and confidence spread published once a Blind First-Round (\"Delphi\") thread reveals (`GET /…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `DelphiTallyDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Deterministic structured tally and confidence spread published once a Blind First-Round ("Delphi") thread reveals (`GET /v1/posts/{id}/blind`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

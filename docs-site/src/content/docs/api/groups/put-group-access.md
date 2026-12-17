@@ -3,7 +3,7 @@ title: "Set a group's admission key and admins-only send rule"
 description: "PUT /v1/groups/{id}/access — Set a group's admission key and admins-only send rule."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.put_group_access
 method: PUT
 path: "/v1/groups/{id}/access"
@@ -14,7 +14,7 @@ source: generated
 
 Set a group's admission key and admins-only send rule.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group access`](/cli/group/access/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group access`](/cli/group/access/) (release 0.1.6 or later)
 
 ## Request
 

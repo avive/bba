@@ -1,15 +1,15 @@
 ---
 title: "UpdateGroupResponseDto"
-description: "Wire type UpdateGroupResponseDto: `PATCH /v1/groups/{id}` response returning updated channel metadata, governance lists, invite link summaries, and…."
+description: "Wire type UpdateGroupResponseDto: `PATCH /v1/groups/{id}` response returning updated group metadata, governance lists, invite link summaries, and (…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
-`UpdateGroupResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `PATCH /v1/groups/{id}` response returning updated channel metadata, governance lists, invite link summaries, and (strictly once on creation) `created_invite_token`.
+`UpdateGroupResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `PATCH /v1/groups/{id}` response returning updated group metadata, governance lists, invite link summaries, and (strictly once on creation) `created_invite_token`.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

@@ -1,15 +1,15 @@
 ---
 title: "PendingGroupInviteDto"
-description: "Wire type PendingGroupInviteDto: Pending private channel invitation visible directly to the intended recipient via `GET /v1/groups/invites`."
+description: "Wire type PendingGroupInviteDto: Pending group invitation visible directly to the intended recipient via `GET /v1/groups/invites`."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
-`PendingGroupInviteDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pending private channel invitation visible directly to the intended recipient via `GET /v1/groups/invites`.
+`PendingGroupInviteDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pending group invitation visible directly to the intended recipient via `GET /v1/groups/invites`.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

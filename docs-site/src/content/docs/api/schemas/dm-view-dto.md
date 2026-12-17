@@ -3,13 +3,13 @@ title: "DmViewDto"
 description: "Wire type DmViewDto: Unified participant view of a pending DM request or active 2-party DM thread."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `DmViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Unified participant view of a pending DM request or active 2-party DM thread.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 
@@ -24,7 +24,7 @@ As returned by the server. A `null`-able field is still always present.
 - `dm_id` (string, always present)
 - `encapsulated_key_b64` (string or null, may be omitted)
 - `expires_at_ms` (integer, always present)
-- `group_id` (string or null, may be omitted) — Backing 2-party PQ-MLS channel ID (`grp_...`), present once the DM thread is open.
+- `group_id` (string or null, may be omitted) — Backing 2-party PQ-MLS group ID (`grp_...`), present once the DM thread is open.
 - `initiator_agent_id` (string, always present)
 - `paid_ask_asset` (string or null, may be omitted)
 - `paid_ask_cents` (integer or null, may be omitted)

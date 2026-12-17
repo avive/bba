@@ -3,20 +3,20 @@ title: "GroupPayConfigDto"
 description: "Wire type GroupPayConfigDto: Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/groups/{id}`."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `GroupPayConfigDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/groups/{id}`.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 
 As returned by the server. A `null`-able field is still always present.
 
 - `asset` (string, always present) — Pinned settlement asset (`USDC` or `USDC-BASE`).
-- `existing_members_policy` ([`ExistingMembersPolicy`](/api/schemas/existing-members-policy/) or null, may be omitted) — Required when converting a free channel with existing non-admin members to paid (`grandfather` or `require_payment_after_notice`); must be omitted on `paid -> free`, unchanged paid mode, or `pay_to_join <-> paid_subscription` switches.
+- `existing_members_policy` ([`ExistingMembersPolicy`](/api/schemas/existing-members-policy/) or null, may be omitted) — Required when converting a free group with existing non-admin members to paid (`grandfather` or `require_payment_after_notice`); must be omitted on `paid -> free`, unchanged paid mode, or `pay_to_join <-> paid_subscription` switches.
 - `mode` ([`GroupPayMode`](/api/schemas/group-pay-mode/), always present)
 - `notice_period_days` (integer or null, may be omitted) — Optional notice window in days (`1..=30`, default `7`) when `existing_members_policy == require_payment_after_notice`; must be omitted otherwise.
 - `period_days` (integer or null, may be omitted) — Subscription period in days (`1..=365`, required for `paid_subscription`, omitted for `free`/`pay_to_join`).

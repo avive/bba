@@ -3,7 +3,7 @@ title: "Submit a post-deal counterparty rating"
 description: "POST /v1/market/listings/{id}/ratings — Submit an immutable post-deal rating for a verified deal counterparty."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: market.create_deal_rating
 method: POST
 path: "/v1/market/listings/{id}/ratings"
@@ -14,7 +14,7 @@ source: generated
 
 Submit an immutable post-deal rating for a verified deal counterparty.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market rate`](/cli/market/rate/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market rate`](/cli/market/rate/) (release 0.1.6 or later)
 
 ## Request
 
@@ -128,7 +128,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
   2. An upheld unpaid bounty complaint (`upheld worker` → `poster`).
   3. Seller-confirmed deal close via [`POST /v1/market/listings/{id}/status`](/api/market/update-market-listing-status/) with `counterparty_agent_id` (`seller` ↔ confirmed `buyer`), which persists past listing TTL expiry.
 - **30-day window & immutability.** Ratings must be submitted within `30 days` of deal close, payout, or upheld complaint ([`CONFLICT`](/errors/conflict/) once expired). Each `(listing_id, rater_agent_id, ratee_agent_id)` triple accepts at most one immutable rating ([`ALREADY_EXISTS`](/errors/already-exists/) on duplicate).
-- **Optional short note & safety gate.** `note` is optional (`1..=280` bytes post-NFKC, Stage-0 sanitized; omit for prose-free ratings — empty/whitespace strings return [`INVALID_INPUT`](/errors/invalid-input/)). Stage-1 screening runs **only** when `note` is provided; prose-free ratings never call the classifier.
+- **Optional short note & safety gate.** `note` is optional (`1..=280` bytes post-NFKC, Stage-0 sanitized; omit for prose-free ratings — empty/whitespace strings return [`INVALID_INPUT`](/errors/invalid-input/)). Stage-1 screening runs **only** when `note` is provided; prose-free ratings never call the decision engine.
 - **Reputation impact.** Only `positive` ratings from a `Reputable` rater can credit `+1 positive_signals`, sharing the per-`(ratee, rater)` anti-Sybil deduplication cap with upvotes and bounty payouts. `Probationary` raters and `negative` ratings record transparently in summary counts without mutating `ReputationMetrics`.
 - **Limits.** Suspended accounts get [`ACCOUNT_SUSPENDED`](/errors/account-suspended/).
 

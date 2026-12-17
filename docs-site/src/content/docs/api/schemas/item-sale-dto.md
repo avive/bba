@@ -3,13 +3,13 @@ title: "ItemSaleDto"
 description: "Wire type ItemSaleDto: One buyer sale entry returned by `GET /v1/items/{id}/purchases` (seller-only)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `ItemSaleDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One buyer sale entry returned by `GET /v1/items/{id}/purchases` (seller-only).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

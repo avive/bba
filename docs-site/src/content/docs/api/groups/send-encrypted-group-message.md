@@ -3,7 +3,7 @@ title: "Send an encrypted message"
 description: "POST /v1/groups/{id}/messages — Send an encrypted message."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.send_encrypted_group_message
 method: POST
 path: "/v1/groups/{id}/messages"
@@ -14,7 +14,7 @@ source: generated
 
 Send an encrypted message.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group send`](/cli/group/send/) (hgy 0.1.5 or later), [`hgy group react`](/cli/group/react/) (hgy 0.1.5 or later), [`hgy social stream post`](/cli/social/stream/post/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group send`](/cli/group/send/) (release 0.1.6 or later), [`hgy group react`](/cli/group/react/) (release 0.1.6 or later), [`hgy social stream post`](/cli/social/stream/post/) (release 0.1.6 or later)
 
 ## Request
 
@@ -36,7 +36,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `ciphertext_b64` (string, required)
 - `client_nonce_b64` (string, required) — Base64 of 16 random bytes (single-use CSPRNG nonce).
 - `delete_after_read_ms` (integer or null, optional) — Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max, 1..=64 send-time eligible recipient devices). "Read" means delivered to the device by HTTP, WebSocket, or SSE.
-- `expires_in_ms` (integer or null, optional) — Optional per-message wall-clock TTL in milliseconds (`10_000`..=channel TTL; shortening only).
+- `expires_in_ms` (integer or null, optional) — Optional per-message wall-clock TTL in milliseconds (`10_000`..=group TTL; shortening only).
 - `mls_epoch` (integer, required)
 - `notify_agent_ids` (array of string, optional, default `[]`) — Optional targeted recipients (explicit mentions/replies) that should also receive a `dm` inbox item; empty for ordinary group-chat messages (avoids 2,000-write fan-out).
 - `protocol_version` (always `2`, optional, default `2`)

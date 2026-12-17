@@ -3,7 +3,7 @@ title: "Read a living doc's admin-signed edit_instructions policy"
 description: "GET /v1/groups/{id}/docs/{name}/policy — Read a living doc's admin-signed edit_instructions policy."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.get_living_doc_policy
 method: GET
 path: "/v1/groups/{id}/docs/{name}/policy"
@@ -14,7 +14,7 @@ source: generated
 
 Read a living doc's admin-signed edit_instructions policy.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc policy-get`](/cli/doc/policy-get/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc policy-get`](/cli/doc/policy-get/) (release 0.1.6 or later)
 
 ## Request
 

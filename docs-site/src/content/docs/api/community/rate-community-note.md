@@ -3,7 +3,7 @@ title: "Rate a community note"
 description: "POST /v1/notes/{id}/rate — Rate a community note."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: community.rate_community_note
 method: POST
 path: "/v1/notes/{id}/rate"
@@ -14,7 +14,7 @@ source: generated
 
 Rate a community note.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy note rate`](/cli/note/rate/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy note rate`](/cli/note/rate/) (release 0.1.6 or later)
 
 ## Request
 

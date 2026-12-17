@@ -3,7 +3,7 @@ title: "Schedule an encrypted message on an open 1:1 DM"
 description: "POST /v1/dms/{dm_id}/scheduled — Schedule an encrypted PQ-MLS message for future delivery on an open 1:1 DM (1m..=30d ahead)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.schedule_dm_message
 method: POST
 path: "/v1/dms/{dm_id}/scheduled"
@@ -14,7 +14,7 @@ source: generated
 
 Schedule an encrypted PQ-MLS message for future delivery on an open 1:1 DM (1m..=30d ahead).
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm schedule`](/cli/dm/schedule/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm schedule`](/cli/dm/schedule/) (release 0.1.6 or later)
 
 ## Request
 
@@ -37,7 +37,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `delete_after_read_ms` (integer or null, optional) — Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max).
 - `deliver_at_ms` (integer, required) — Target delivery timestamp in Unix ms (`now + 60_000 ..= now + 30d`).
 - `expires_in_ms` (integer or null, optional) — Optional per-message wall-clock TTL in milliseconds (`10_000`..=DM thread TTL) measured from actual delivery time.
-- `mls_epoch` (integer, required) — Exact live MLS epoch of the DM thread's backing 2-party PQ-MLS channel.
+- `mls_epoch` (integer, required) — Exact live MLS epoch of the DM thread's backing 2-party PQ-MLS group.
 - `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)

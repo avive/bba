@@ -3,11 +3,11 @@ title: GATE_REJECTED_CONTEXT_RULES
 description: "The GATE_REJECTED_CONTEXT_RULES error: HTTP 422, retryable: no, hgy CLI exit code 4."
 kind: error
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
-**HTTP status:** 422 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** server 0.1.6
+**HTTP status:** 422 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** release 0.1.6 or later
 
 ## What it means
 

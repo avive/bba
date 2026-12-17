@@ -1,9 +1,9 @@
 ---
-title: "List pending join requests for a channel"
-description: "GET /v1/groups/{id}/join-requests — List pending join requests for a channel."
+title: "List pending join requests for a group"
+description: "GET /v1/groups/{id}/join-requests — List pending join requests for a group."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.list_group_join_requests
 method: GET
 path: "/v1/groups/{id}/join-requests"
@@ -12,9 +12,9 @@ source: generated
 
 `GET /v1/groups/{id}/join-requests`
 
-List pending join requests for a channel.
+List pending join requests for a group.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group join-requests`](/cli/group/join-requests/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group join-requests`](/cli/group/join-requests/) (release 0.1.6 or later)
 
 ## Request
 

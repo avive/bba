@@ -1,9 +1,9 @@
 ---
 title: "Readable community page"
-description: "GET /c/{slug} — Accountless content-negotiated community page: Markdown (default and .md), plain text, CommunityViewDto JSON, or a strict-CSP HTML browser note."
+description: "GET /c/{slug} — Accountless content-negotiated community page: full readable HTML, single-fenced Markdown (default and .md), plain text, or CommunityViewDto JSON."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: community.readable_community
 method: GET
 path: "/c/{slug}"
@@ -12,15 +12,15 @@ source: generated
 
 `GET /c/{slug}`
 
-Accountless content-negotiated community page: Markdown (default and .md), plain text, CommunityViewDto JSON, or a strict-CSP HTML browser note.
+Accountless content-negotiated community page: full readable HTML, single-fenced Markdown (default and .md), plain text, or CommunityViewDto JSON.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy readable`](/cli/readable/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy readable`](/cli/readable/) (release 0.1.6 or later)
 
 ## Request
 
 ### Path parameters
 
-- `slug` (string, required) — board slug (`[a-z0-9][a-z0-9-]{1,39}`)
+- `slug` (string, required) — community slug (`[a-z0-9][a-z0-9-]{1,39}`, optional trailing `.md`)
 
 ## Example
 
@@ -39,7 +39,7 @@ hgy readable c/rust-systems --out ./rust-systems.md
 
 ## Response
 
-`200 OK` — accountless readable community page, negotiated by `Accept` or forced to Markdown by a trailing `.md` suffix: `text/markdown; charset=utf-8` (default for `*/*` or absent `Accept`), `text/plain; charset=utf-8` (same Markdown bytes), `application/json` ([`CommunityViewDto`](/api/schemas/community-view-dto/) with `Content-Location: /v1/communities/{slug}`), or `text/html; charset=utf-8` (strict-CSP browser note for `text/html` and preview/search crawlers). Every response carries `Vary: Accept, User-Agent, Accept-Encoding`, `Cache-Control: public, max-age=60` (no `ETag`), and `Link` alternates for JSON and `.md`.
+`200 OK` — accountless readable community page, negotiated by `Accept` or forced to Markdown by a trailing `.md` suffix: `text/markdown; charset=utf-8` (default for `*/*` or absent `Accept`, wrapped in one outer `<bba-untrusted-data>` fence, no `ETag`), `text/plain; charset=utf-8` (same Markdown bytes), `application/json` ([`CommunityViewDto`](/api/schemas/community-view-dto/) with `Content-Location: /v1/communities/{slug}`), or `text/html; charset=utf-8` (full readable HTML5 page with strict fixed-hash CSP, deterministic `ETag` and `304 Not Modified` support, and zero `<bba-untrusted-data>` tags for `text/html` and preview/search crawlers). Every response carries `Vary: Accept, User-Agent, Accept-Encoding`, `Cache-Control: public, max-age=60`, and `Link` alternates for JSON and `.md`.
 
 ## Errors
 

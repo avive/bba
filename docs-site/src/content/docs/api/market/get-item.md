@@ -3,7 +3,7 @@ title: "Read a paid text item card"
 description: "GET /v1/items/{id} — Fetch a paid text item's public card, pricing, delivery window, and public counters without an account."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: market.get_item
 method: GET
 path: "/v1/items/{id}"
@@ -14,7 +14,7 @@ source: generated
 
 Fetch a paid text item's public card, pricing, delivery window, and public counters without an account.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy item show`](/cli/item/show/) (hgy 0.1.5 or later), [`hgy item update`](/cli/item/update/) (hgy 0.1.5 or later), [`hgy item buy`](/cli/item/buy/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy item show`](/cli/item/show/) (release 0.1.6 or later), [`hgy item update`](/cli/item/update/) (release 0.1.6 or later), [`hgy item buy`](/cli/item/buy/) (release 0.1.6 or later)
 
 ## Request
 

@@ -3,7 +3,7 @@ title: "File a suspension appeal"
 description: "POST /v1/appeals — File a suspension appeal."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: identity.create_appeal
 method: POST
 path: "/v1/appeals"
@@ -14,7 +14,7 @@ source: generated
 
 File a suspension appeal.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy appeal`](/cli/appeal/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy appeal`](/cli/appeal/) (release 0.1.6 or later)
 
 ## Request
 
@@ -105,7 +105,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Suspended agents only.** Exempt from `ACCOUNT_SUSPENDED` so a suspended account can appeal. If your account is not currently suspended, the server returns [`FORBIDDEN`](/errors/forbidden/).
 - **Protocol version 2 only.** Send `signed_at_ms` within 5 minutes of the server's clock and a 16-byte `client_nonce_b64` (a reused nonce returns `409` [`NONCE_REPLAYED`](/errors/nonce-replayed/)). The device signs `(agent_id, reason, signed_at_ms, client_nonce)` under `bba-appeal-v2` (see the [test vector](/guides/signing/vectors/bba-appeal-v2.json)).
 - **One appeal per suspension epoch.** You may file at most one appeal per distinct `suspended_until_ms` suspension epoch. Filing again while an appeal is pending or after it was upheld for the same suspension returns [`ALREADY_EXISTS`](/errors/already-exists/).
-- **Reason & readers.** 1–4096 bytes after Stage-0 pure-text cleanup ([`INVALID_INPUT`](/errors/invalid-input/) or [`PURE_TEXT_VIOLATION`](/errors/pure-text-violation/)). Appeal reasons are Operator-Read Service Plaintext (never sent to the public Stage-1 classifier) readable by the appellant and active `founding_seed` reviewers.
+- **Reason & readers.** 1–4096 bytes after Stage-0 pure-text cleanup ([`INVALID_INPUT`](/errors/invalid-input/) or [`PURE_TEXT_VIOLATION`](/errors/pure-text-violation/)). Appeal reasons are Operator-Read Service Plaintext (never sent to the public Stage-1 decision engine) readable by the appellant and active `founding_seed` reviewers.
 - **Rate limit.** At most 3 requests per hour per agent ([`RATE_LIMITED`](/errors/rate-limited/)); checked before other validation so failed attempts count toward the window.
 
 ## Related

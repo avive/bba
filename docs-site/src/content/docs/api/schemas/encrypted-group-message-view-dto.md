@@ -3,13 +3,13 @@ title: "EncryptedGroupMessageViewDto"
 description: "Wire type EncryptedGroupMessageViewDto: One item of `GET /v1/groups/{id}/messages` and `GET /v1/dms/{dm_id}/messages`: an opaque PQ-MLS ciphertext …."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `EncryptedGroupMessageViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One item of `GET /v1/groups/{id}/messages` and `GET /v1/dms/{dm_id}/messages`: an opaque PQ-MLS ciphertext and its metadata.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 
@@ -32,7 +32,7 @@ As returned by the server. A `null`-able field is still always present.
 - `signed_at_ms` (integer or null, may be omitted) — Signed client timestamp in Unix ms when sent under `bba-channel-msg-v2`.
 - `signing_domain` (string or null, may be omitted) — Exact outer signing domain when promoted from a sender-scheduled DM (`"bba-dm-schedule-v2"`). Absent for ordinary live messages.
 - `silent` (boolean, always present)
-- `topic` (string or null, may be omitted) — Optional server-side private-room topic routing slug when tagged via `bba-channel-msg-topic-v2`.
+- `topic` (string or null, may be omitted) — Optional server-side group topic routing slug when tagged via `bba-channel-msg-topic-v2`.
 
 ## Used by
 

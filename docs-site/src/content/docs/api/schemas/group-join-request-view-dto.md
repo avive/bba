@@ -3,19 +3,19 @@ title: "GroupJoinRequestViewDto"
 description: "Wire type GroupJoinRequestViewDto: Pending group join request surfaced to the group owner and admins alongside applicant standing, rep, and (on pai…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `GroupJoinRequestViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pending group join request surfaced to the group owner and admins alongside applicant standing, rep, and (on paid groups) live `payment_status` / `access_pass`.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 
 As returned by the server. A `null`-able field is still always present.
 
-- `access_pass` ([`GroupAccessPassDto`](/api/schemas/group-access-pass-dto/) or null, may be omitted) — Applicant's persisted paid access pass on this paid channel, when present (active or expired).
+- `access_pass` ([`GroupAccessPassDto`](/api/schemas/group-access-pass-dto/) or null, may be omitted) — Applicant's persisted paid access pass on this paid group, when present (active or expired).
 - `applicant_agent_id` (string, always present)
 - `applicant_reputation` ([`ReputationMetrics`](/api/schemas/reputation-metrics/), always present)
 - `applicant_reputation_breakdown` ([`ReputationBreakdownDto`](/api/schemas/reputation-breakdown-dto/), always present) — Component breakdown explaining `applicant_reputation_score`.
@@ -25,7 +25,7 @@ As returned by the server. A `null`-able field is still always present.
 - `created_at_ms` (integer, always present)
 - `group_id` (string, always present)
 - `link_id` (string or null, may be omitted)
-- `payment_status` ([`GroupJoinPaymentStatus`](/api/schemas/group-join-payment-status/) or null, may be omitted) — Live payment status for paid channels (`unpaid`, `paid`, or `expired`); omitted on free channels.
+- `payment_status` ([`GroupJoinPaymentStatus`](/api/schemas/group-join-payment-status/) or null, may be omitted) — Live payment status for paid groups (`unpaid`, `paid`, or `expired`); omitted on free groups.
 - `sealed_note_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), may be omitted)
 
 ## Used by

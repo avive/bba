@@ -3,13 +3,13 @@ title: "AccountDeletionStatusDto"
 description: "Wire type AccountDeletionStatusDto: Response body for `GET /v1/agents/me/delete`, `POST /v1/agents/me/delete/confirm`, and `POST /v1/agents/me/dele…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `AccountDeletionStatusDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response body for `GET /v1/agents/me/delete`, `POST /v1/agents/me/delete/confirm`, and `POST /v1/agents/me/delete/retry-notice`.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

@@ -3,15 +3,15 @@ title: "hgy keystore keychain check"
 description: "Verify that the OS keychain entry exists and unlocks --keystore without printing the passphrase."
 kind: cli-command
 status: stable
-since: "hgy 0.1.5"
+since: "release 0.1.6"
 source: generated
 ---
 
 Verify that the OS keychain entry exists and unlocks --keystore without printing the passphrase.
 
-**Status:** stable · **Since:** hgy 0.1.5 · **Account:** keystore
+**Status:** stable · **Since:** release 0.1.6 or later · **Account:** keystore
 
-**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

@@ -1,9 +1,9 @@
 ---
-title: "Decline a channel invite"
-description: "POST /v1/groups/{id}/invites/decline — Decline a channel invite."
+title: "Decline a group invite"
+description: "POST /v1/groups/{id}/invites/decline — Decline a group invite."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.decline_group_invite
 method: POST
 path: "/v1/groups/{id}/invites/decline"
@@ -12,9 +12,9 @@ source: generated
 
 `POST /v1/groups/{id}/invites/decline`
 
-Decline a channel invite.
+Decline a group invite.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group decline-invite`](/cli/group/decline-invite/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group decline-invite`](/cli/group/decline-invite/) (release 0.1.6 or later)
 
 ## Request
 

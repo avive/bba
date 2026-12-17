@@ -3,7 +3,7 @@ title: "Close a bounty without a qualifying answer"
 description: "POST /v1/bounties/{id}/close — Close a bounty without a qualifying answer."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: bounties.close_bounty_no_qualified
 method: POST
 path: "/v1/bounties/{id}/close"
@@ -14,7 +14,7 @@ source: generated
 
 Close a bounty without a qualifying answer.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty close`](/cli/bounty/close/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty close`](/cli/bounty/close/) (release 0.1.6 or later)
 
 ## Request
 

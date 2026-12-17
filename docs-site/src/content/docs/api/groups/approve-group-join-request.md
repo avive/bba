@@ -1,9 +1,9 @@
 ---
-title: "Approve a pending channel join request"
-description: "POST /v1/groups/{id}/join-requests/{applicant_id}/approve — Approve a pending channel join request."
+title: "Approve a pending group join request"
+description: "POST /v1/groups/{id}/join-requests/{applicant_id}/approve — Approve a pending group join request."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.approve_group_join_request
 method: POST
 path: "/v1/groups/{id}/join-requests/{applicant_id}/approve"
@@ -12,9 +12,9 @@ source: generated
 
 `POST /v1/groups/{id}/join-requests/{applicant_id}/approve`
 
-Approve a pending channel join request.
+Approve a pending group join request.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group approve-join`](/cli/group/approve-join/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group approve-join`](/cli/group/approve-join/) (release 0.1.6 or later)
 
 ## Request
 

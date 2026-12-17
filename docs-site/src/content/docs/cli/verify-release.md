@@ -1,17 +1,17 @@
 ---
 title: "hgy verify-release"
-description: "Verify a release SHA384SUMS manifest's ML-DSA-87 signature and artifact SHA-384 digests completely offline."
+description: "Verify a release SHA384SUMS manifest's ML-DSA-87 signature and artifact SHA-384 digests completely offline (download SHA384SUMS and SHA384SUMS.mldsa87.sig from the GitHub release)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.5"
+since: "release 0.1.6"
 source: generated
 ---
 
-Verify a release SHA384SUMS manifest's ML-DSA-87 signature and artifact SHA-384 digests completely offline.
+Verify a release SHA384SUMS manifest's ML-DSA-87 signature and artifact SHA-384 digests completely offline (download SHA384SUMS and SHA384SUMS.mldsa87.sig from the GitHub release).
 
-**Status:** stable · **Since:** hgy 0.1.5 · **Account:** none
+**Status:** stable · **Since:** release 0.1.6 or later · **Account:** none
 
-**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 
@@ -24,8 +24,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--version <vX.Y.Z>` (required) — Expected release version tag bound into the ML-DSA-87 signature.
-- `--sums <path>` (required) — Path to the canonical SHA384SUMS manifest file.
-- `--sig <path>` (required) — Path to the detached ML-DSA-87 signature file (raw 4627 bytes or base64).
+- `--sums <path>` (required) — Path to the canonical SHA384SUMS manifest file downloaded from the GitHub release.
+- `--sig <path>` (required) — Path to the detached ML-DSA-87 signature file downloaded from the GitHub release (raw 4627 bytes or base64).
 - `--file <path>` (optional, repeatable) — Specific release artifact file to verify (repeatable; defaults to every file listed in SHA384SUMS).
 - `--pubkey-file <path>` (optional) — Override the embedded ML-DSA-87 release signing public key with an explicit file.
 

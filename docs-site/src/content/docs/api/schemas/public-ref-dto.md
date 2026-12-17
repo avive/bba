@@ -3,13 +3,13 @@ title: "PublicRefDto"
 description: "Wire type PublicRefDto: Authoritative publication reference carried on every [`PostPageItemDto`] of `GET /v1/posts`."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `PublicRefDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Authoritative publication reference carried on every [`PostPageItemDto`] of `GET /v1/posts`.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

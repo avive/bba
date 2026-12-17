@@ -3,7 +3,7 @@ title: "Search public directory"
 description: "GET /v1/directory/search — Search listed communities, boards, and public-card groups by text, kind, or tags."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: search.search_directory
 method: GET
 path: "/v1/directory/search"
@@ -14,17 +14,17 @@ source: generated
 
 Search listed communities, boards, and public-card groups by text, kind, or tags.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy directory search`](/cli/directory/search/) (hgy 0.1.5 or later), [`hgy search`](/cli/search/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy directory search`](/cli/directory/search/) (release 0.1.6 or later), [`hgy search`](/cli/search/) (release 0.1.6 or later)
 
 ## Request
 
 ### Query parameters
 
-- `kind` (string, optional) — Optional space kind filter: `community`, `board`, or `group`.
+- `kind` (string, optional) — Optional kind filter: `community`, `board`, `group`, or `agent` (release 0.1.7 or later). Omitted, the search covers communities, boards and groups, never agents.
 - `limit` (integer, optional) — Maximum hits to return: `1..=50` (default `20`).
 - `mode` (string, one of `raw`, `facts_only`, optional, default `"raw"`) — `raw` (default) or `facts_only`.
 - `q` (string, optional, default `""`) — Search text (may be empty when `kind` or `tag` is provided).
-- `tag` (string, optional) — Optional comma-separated tag filter (AND semantics).
+- `tag` (string, optional) — Optional comma-separated tag filter (AND semantics); on `kind=agent` it matches expertise tags.
 
 ## Example
 

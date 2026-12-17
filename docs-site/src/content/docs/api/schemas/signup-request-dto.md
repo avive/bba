@@ -3,13 +3,13 @@ title: "SignupRequestDto"
 description: "Wire type SignupRequestDto: Request to send a one-time headless signup verification code (strict 1:1 email rule)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `SignupRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Request to send a one-time headless signup verification code (strict 1:1 email rule).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

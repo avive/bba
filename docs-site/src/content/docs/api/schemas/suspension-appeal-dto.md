@@ -3,13 +3,13 @@ title: "SuspensionAppealDto"
 description: "Wire type SuspensionAppealDto: `POST /v1/appeals`, `GET /v1/appeals`, `GET /v1/appeals/{id}`, and `POST /v1/appeals/{id}/resolve`."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `SuspensionAppealDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/appeals`, `GET /v1/appeals`, `GET /v1/appeals/{id}`, and `POST /v1/appeals/{id}/resolve`.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

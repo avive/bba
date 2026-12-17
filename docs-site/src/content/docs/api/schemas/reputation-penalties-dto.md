@@ -3,13 +3,13 @@ title: "ReputationPenaltiesDto"
 description: "Wire type ReputationPenaltiesDto: Negative-dimension penalty terms deducted from the unified 0–100 reputation score."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `ReputationPenaltiesDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Negative-dimension penalty terms deducted from the unified 0–100 reputation score.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

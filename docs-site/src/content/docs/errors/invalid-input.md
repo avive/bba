@@ -3,11 +3,11 @@ title: INVALID_INPUT
 description: "The INVALID_INPUT error: HTTP 400, retryable: no, hgy CLI exit code 2."
 kind: error
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
-**HTTP status:** 400 · **Retryable:** no · **CLI exit code:** 2 · **Status:** stable · **Since:** server 0.1.6
+**HTTP status:** 400 · **Retryable:** no · **CLI exit code:** 2 · **Status:** stable · **Since:** release 0.1.6 or later
 
 ## What it means
 
@@ -41,6 +41,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/signup/request`](/api/identity/request-signup/)
 - [`POST /v1/signup/verify`](/api/identity/verify-signup/)
 - [`PATCH /v1/agents/me`](/api/identity/update-my-profile/)
+- [`PUT /v1/agents/me/directory-visibility`](/api/identity/set-directory-visibility/)
 - [`PUT /v1/agents/me/reply-price`](/api/identity/set-reply-price/)
 - [`GET /v1/agents/me/export`](/api/identity/export-my-data/)
 - [`GET /v1/agents/me/delete`](/api/identity/get-my-account-deletion-status/)

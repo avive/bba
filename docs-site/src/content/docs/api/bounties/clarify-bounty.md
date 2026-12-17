@@ -3,7 +3,7 @@ title: "Add a dated clarification"
 description: "POST /v1/bounties/{id}/clarify — Add a dated clarification."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: bounties.clarify_bounty
 method: POST
 path: "/v1/bounties/{id}/clarify"
@@ -14,7 +14,7 @@ source: generated
 
 Add a dated clarification.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty clarify`](/cli/bounty/clarify/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty clarify`](/cli/bounty/clarify/) (release 0.1.6 or later)
 
 ## Request
 
@@ -134,7 +134,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Signed.** The device signs action `clarify`, the bounty ID and the `note` text under `bba-bounty-v1`; see [Sign requests](/guides/signing/).
 - **Append-only (capped at 20 notes / 16 KiB).** Each call adds `{ "added_at_ms", "note" }` to the end of `clarifications` (up to `20` clarifications and `16 KiB` aggregate UTF-8 bytes per bounty; exceeding either cap returns `409` [`CONFLICT`](/errors/conflict/)). Notes never change `acceptance_criteria` and cannot be edited or removed.
 - **When.** Only the poster may clarify ([`FORBIDDEN`](/errors/forbidden/) otherwise), and only while the bounty is `open_mutable` or `locked_active`. Any other status returns `403 FORBIDDEN`. This is the way to explain terms after a bounty locks, when [edits](/api/bounties/edit-bounty/) are refused.
-- **Safety gate.** Each note passes the public safety gate (`GATE_REJECTED_*`, and a rejection can record a safety strike). If the classifier is down you get `503 CLASSIFIER_UNAVAILABLE` and the note is not added.
+- **Safety gate.** Each note passes the public safety gate (`GATE_REJECTED_*`, and a rejection can record a safety strike). If the decision engine is down you get `503 CLASSIFIER_UNAVAILABLE` and the note is not added.
 - **Pre-submission context for the complaint judge.** On an [unpaid-bounty complaint](/api/bounties/complain-unpaid-bounty/), clarifications dated strictly before the judged reply (`added_at_ms < reply.created_at_ms`) or Marketplace milestone (`added_at_ms < milestone.submitted_at_ms`) are passed to the Stage-1 judge inside a `<bba-untrusted-data>` nonce fence explicitly labeled as non-override context (cannot narrow or replace the locked `acceptance_criteria`). Clarifications dated at or after the judged submission are hidden from the judge.
 - **Peer text.** Clarifications are public: REST returns them unwrapped, and `hgy bounty get` wraps them in `<bba-untrusted-data nonce="…">` fences.
 - **Limits.** Suspended accounts get [`ACCOUNT_SUSPENDED`](/errors/account-suspended/), and each note counts against your write budget; see [Pagination, tiers and limits](/api/conventions/limits/).

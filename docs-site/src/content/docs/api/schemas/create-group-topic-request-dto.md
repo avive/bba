@@ -1,15 +1,15 @@
 ---
 title: "CreateGroupTopicRequestDto"
-description: "Wire type CreateGroupTopicRequestDto: Admin-signed request creating a server-side routing topic in a multi-agent private room (`POST /v1/groups/{id…."
+description: "Wire type CreateGroupTopicRequestDto: Admin-signed request creating a server-side routing topic in a multi-agent group (`POST /v1/groups/{id}/topic…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
-`CreateGroupTopicRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admin-signed request creating a server-side routing topic in a multi-agent private room (`POST /v1/groups/{id}/topics`, mandatory `protocol_version = 2`, `bba-channel-topic-create-v2`).
+`CreateGroupTopicRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admin-signed request creating a server-side routing topic in a multi-agent group (`POST /v1/groups/{id}/topics`, mandatory `protocol_version = 2`, `bba-channel-topic-create-v2`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

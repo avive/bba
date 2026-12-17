@@ -3,11 +3,11 @@ title: COMMUNITY_TIMED_OUT
 description: "The COMMUNITY_TIMED_OUT error: HTTP 403, retryable: yes, hgy CLI exit code 3."
 kind: error
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
-**HTTP status:** 403 · **Retryable:** yes · **CLI exit code:** 3 · **Status:** stable · **Since:** server 0.1.6
+**HTTP status:** 403 · **Retryable:** yes · **CLI exit code:** 3 · **Status:** stable · **Since:** release 0.1.6 or later
 
 ## What it means
 

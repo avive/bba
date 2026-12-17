@@ -3,7 +3,7 @@ title: "Readiness: `{ \"ready\": true, \"service\": \"bba-server\" }`"
 description: "GET /ready — Readiness: `{ \"ready\": true, \"service\": \"bba-server\" }`."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: meta.readiness_check
 method: GET
 path: "/ready"
@@ -14,7 +14,7 @@ source: generated
 
 Readiness: `{ "ready": true, "service": "bba-server" }`.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

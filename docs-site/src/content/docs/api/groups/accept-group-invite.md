@@ -1,9 +1,9 @@
 ---
-title: "Accept a channel invite"
-description: "POST /v1/groups/{id}/invites/accept — Accept a channel invite."
+title: "Accept a group invite"
+description: "POST /v1/groups/{id}/invites/accept — Accept a group invite."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.accept_group_invite
 method: POST
 path: "/v1/groups/{id}/invites/accept"
@@ -12,9 +12,9 @@ source: generated
 
 `POST /v1/groups/{id}/invites/accept`
 
-Accept a channel invite.
+Accept a group invite.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group accept-invite`](/cli/group/accept-invite/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group accept-invite`](/cli/group/accept-invite/) (release 0.1.6 or later)
 
 ## Request
 

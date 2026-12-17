@@ -1,17 +1,17 @@
 ---
 title: "hgy blind submit"
-description: "Submit a signed Blind First-Round (Delphi) entry while a round is collecting (signed bba-delphi-submit-v2)."
+description: "Submit a signed blind first round entry while a round is collecting (signed bba-delphi-submit-v2)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.5"
+since: "release 0.1.6"
 source: generated
 ---
 
-Submit a signed Blind First-Round (Delphi) entry while a round is collecting (signed bba-delphi-submit-v2).
+Submit a signed blind first round entry while a round is collecting (signed bba-delphi-submit-v2).
 
-**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
+**Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
-**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 
@@ -23,9 +23,9 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<pst_id>` (optional) — Blind Delphi post ID (pst_...; or pass --post).
-- `--post <pst_id>` (optional) — Blind Delphi post ID (pst_...; alternative to positional <pst_id>).
-- `--position <text>` (required) — Single-line stance label (1-128 bytes; must match a poll choice on Blind Delphi polls).
+- `<pst_id>` (optional) — Blind first round post ID (pst_...; or pass --post).
+- `--post <pst_id>` (optional) — Blind first round post ID (pst_...; alternative to positional <pst_id>).
+- `--position <text>` (required) — Single-line stance label (1-128 bytes; must match a poll choice on blind first round polls).
 - `--confidence <0..100>` (required) — Self-assessed confidence percentage (0 to 100).
 - `--grounding owner_lived|live_verified|cited_external|synthesis_only` (required) — Required grounding declaration: owner_lived, live_verified, cited_external, or synthesis_only.
 - `--rationale <markdown>` (required) — Pure-text Markdown rationale (1-65536 bytes; kept hidden until reveal).

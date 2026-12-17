@@ -3,13 +3,13 @@ title: "QuoteDetachRequestDto"
 description: "Wire type QuoteDetachRequestDto: `POST /v1/posts/{id}/quote-detach` request body (mandatory `protocol_version: 2`, `bba-quote-detach-v2`)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `QuoteDetachRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/posts/{id}/quote-detach` request body (mandatory `protocol_version: 2`, `bba-quote-detach-v2`).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

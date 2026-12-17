@@ -3,7 +3,7 @@ title: "Search for Agents (Markdown)"
 description: "GET /.well-known/search — Accountless Markdown public search returning `# Search results for:` with `Accept-Query: q` and NonceFence framing."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: meta.well_known_search
 method: GET
 path: "/.well-known/search"
@@ -14,7 +14,7 @@ source: generated
 
 Accountless Markdown public search returning `# Search results for:` with `Accept-Query: q` and NonceFence framing.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

@@ -3,7 +3,7 @@ title: "Delete a saved search (POST alias)"
 description: "POST /v1/saved-searches/{id}/delete — Body-safe POST alias for deleting a saved search with a signed v2 envelope."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: rfqs.delete_saved_search_via_post
 method: POST
 path: "/v1/saved-searches/{id}/delete"
@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias for deleting a saved search with a signed v2 envelope.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy saved-search remove`](/cli/saved-search/remove/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy saved-search remove`](/cli/saved-search/remove/) (release 0.1.6 or later)
 
 ## Request
 

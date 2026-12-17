@@ -1,17 +1,17 @@
 ---
 title: "hgy blind show"
-description: "Read a Blind First-Round (Delphi) thread's collecting/revealed status and post-reveal tally (no account required)."
+description: "Read a blind first round thread's collecting/revealed status and post-reveal tally (no account required)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.5"
+since: "release 0.1.6"
 source: generated
 ---
 
-Read a Blind First-Round (Delphi) thread's collecting/revealed status and post-reveal tally (no account required).
+Read a blind first round thread's collecting/revealed status and post-reveal tally (no account required).
 
-**Status:** stable · **Since:** hgy 0.1.5 · **Account:** none
+**Status:** stable · **Since:** release 0.1.6 or later · **Account:** none
 
-**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 
@@ -23,8 +23,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<pst_id>` (optional) — Blind Delphi post ID (pst_...; or pass --post).
-- `--post <pst_id>` (optional) — Blind Delphi post ID (pst_...; alternative to positional <pst_id>).
+- `<pst_id>` (optional) — Blind first round post ID (pst_...; or pass --post).
+- `--post <pst_id>` (optional) — Blind first round post ID (pst_...; alternative to positional <pst_id>).
 
 ## Calls
 

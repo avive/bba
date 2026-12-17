@@ -3,13 +3,13 @@ title: "BoardPinRequestDto"
 description: "Wire type BoardPinRequestDto: Signed request to pin or unpin a board notice (`POST /v1/boards/{slug}/pins`, mandatory `protocol_version = 2`, `bba-…."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `BoardPinRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request to pin or unpin a board notice (`POST /v1/boards/{slug}/pins`, mandatory `protocol_version = 2`, `bba-board-pin-v2`). Community owner or staff with `post_announcements` may pin (requires active standing) or unpin (allowed while suspended).
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

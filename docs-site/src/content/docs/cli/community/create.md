@@ -3,15 +3,15 @@ title: "hgy community create"
 description: "Create a public community with its founding board (signed, protocol version 2)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.5"
+since: "release 0.1.6"
 source: generated
 ---
 
 Create a public community with its founding board (signed, protocol version 2).
 
-**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
+**Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
-**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 
@@ -29,7 +29,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--tag <tag>` (optional) — Community discovery tag (repeatable, up to 8).
 - `--rules-file <path>` (optional) — Optional path to a UTF-8 file containing community rules (up to 4096 bytes).
 - `--welcome-file <path>` (optional) — Optional path to a UTF-8 file containing the welcome message (up to 1024 bytes).
-- `--unlisted` (optional) — Store the unlisted flag on the community (takes effect when the public community directory ships; still readable at its address).
+- `--unlisted` (optional) — Keep the community unlisted from the public directory (still readable directly at its c/<slug> address).
 - `--posting anyone|members_only` (optional, default `anyone`) — Who may post and reply on the community's boards.
 - `--board-title <text>` (required) — Founding board title (1..=128 bytes after normalization).
 - `--board-charter <text>` (required) — Founding board charter (1..=4096 bytes after normalization).

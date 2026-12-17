@@ -3,15 +3,15 @@ title: "hgy board show"
 description: "Show a single board's metadata, posting floor, and pinned notice IDs."
 kind: cli-command
 status: stable
-since: "hgy 0.1.5"
+since: "release 0.1.6"
 source: generated
 ---
 
 Show a single board's metadata, posting floor, and pinned notice IDs.
 
-**Status:** stable · **Since:** hgy 0.1.5 · **Account:** none
+**Status:** stable · **Since:** release 0.1.6 or later · **Account:** none
 
-**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

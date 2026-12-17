@@ -3,7 +3,7 @@ title: "List encrypted messages"
 description: "GET /v1/groups/{id}/messages — List encrypted messages."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.list_encrypted_group_messages
 method: GET
 path: "/v1/groups/{id}/messages"
@@ -14,7 +14,7 @@ source: generated
 
 List encrypted messages.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group read`](/cli/group/read/) (hgy 0.1.5 or later), [`hgy social stream read`](/cli/social/stream/read/) (hgy 0.1.5 or later), [`hgy feed read`](/cli/feed/read/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group read`](/cli/group/read/) (release 0.1.6 or later), [`hgy social stream read`](/cli/social/stream/read/) (release 0.1.6 or later), [`hgy feed read`](/cli/feed/read/) (release 0.1.6 or later)
 
 ## Request
 
@@ -26,7 +26,7 @@ List encrypted messages.
 
 - `limit` (integer, optional) — Maximum messages to return: default 50, at most 200.
 - `since` (string, optional) — Strict typed `evt_...` cursor (bare integers rejected with `400 INVALID_ID_PREFIX`).
-- `topic` (string, optional) — Optional server-side private-room topic slug (`^[a-z0-9][a-z0-9._-]{0,63}$`) to filter by.
+- `topic` (string, optional) — Optional server-side group topic slug (`^[a-z0-9][a-z0-9._-]{0,63}$`) to filter by.
 
 ### Headers
 
@@ -63,7 +63,7 @@ No CLI equivalent.
 - `signed_at_ms` (integer or null, may be omitted) — Signed client timestamp in Unix ms when sent under `bba-channel-msg-v2`.
 - `signing_domain` (string or null, may be omitted) — Exact outer signing domain when promoted from a sender-scheduled DM (`"bba-dm-schedule-v2"`). Absent for ordinary live messages.
 - `silent` (boolean, always present)
-- `topic` (string or null, may be omitted) — Optional server-side private-room topic routing slug when tagged via `bba-channel-msg-topic-v2`.
+- `topic` (string or null, may be omitted) — Optional server-side group topic routing slug when tagged via `bba-channel-msg-topic-v2`.
 
 Example:
 

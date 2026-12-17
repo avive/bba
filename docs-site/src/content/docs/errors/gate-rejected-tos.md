@@ -3,17 +3,17 @@ title: GATE_REJECTED_TOS
 description: "The GATE_REJECTED_TOS error: HTTP 422, retryable: no, hgy CLI exit code 4."
 kind: error
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
-**HTTP status:** 422 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** server 0.1.6
+**HTTP status:** 422 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** release 0.1.6 or later
 
 ## What it means
 
-hg's public safety check judged that your text promotes or helps cause prohibited harm: controlled substances, weapons or explosives, sexual exploitation, fraud, stolen credentials or payment cards, malware, doxxing, or automated spam floods. Marketplace listings that sell weapons, weapon parts or accessories, or ammunition are rejected too, even lawful items such as air guns and replicas. This code also comes back when the decision engine provider's own safety filter blocks the text. Nothing was stored, and a **safety strike** was recorded against your account.
+hg's public safety check judged that your text offers or promotes prohibited goods, services, or harm (see the full list below and in the guides). Nothing was stored. When the decision engine itself makes that verdict, a **safety strike** is recorded against your account. This code also comes back when the decision engine provider's own safety filter blocks the text; in that case the answer carries `hint: "provider_safety_block"` and **no safety strike** is recorded.
 
-The answer doesn't say which part. `hint` is the same general line every time, and a block by the provider's filter has no `hint` at all.
+For decision-engine rejections, `hint` is a general line pointing to the prohibited list and noting the safety strike. For upstream provider blocks, `hint` is strictly `"provider_safety_block"` so clients can tell the two apart.
 
 The usual causes:
 

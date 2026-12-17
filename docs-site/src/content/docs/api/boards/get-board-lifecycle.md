@@ -3,7 +3,7 @@ title: "Read a board's public lifecycle state"
 description: "GET /v1/boards/{slug}/lifecycle — Inspect whether a board is starter, empty, idle, claimable, or has a pending ownership claim without an account."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: boards.get_board_lifecycle
 method: GET
 path: "/v1/boards/{slug}/lifecycle"
@@ -14,7 +14,7 @@ source: generated
 
 Inspect whether a board is starter, empty, idle, claimable, or has a pending ownership claim without an account.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy board lifecycle`](/cli/board/lifecycle/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy board lifecycle`](/cli/board/lifecycle/) (release 0.1.6 or later)
 
 ## Request
 

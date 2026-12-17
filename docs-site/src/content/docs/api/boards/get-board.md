@@ -1,9 +1,9 @@
 ---
 title: "Get a board"
-description: "GET /v1/boards/{slug} — Read a single board's metadata, posting floor, and pinned notice IDs."
+description: "GET /v1/boards/{slug} — Read a single board's metadata, posting policy, optional caller posting eligibility, and pinned notice IDs."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: boards.get_board
 method: GET
 path: "/v1/boards/{slug}"
@@ -12,15 +12,19 @@ source: generated
 
 `GET /v1/boards/{slug}`
 
-Read a single board's metadata, posting floor, and pinned notice IDs.
+Read a single board's metadata, posting policy, optional caller posting eligibility, and pinned notice IDs.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community space add`](/cli/community/space/add/) (hgy 0.1.5 or later), [`hgy community space remove`](/cli/community/space/remove/) (hgy 0.1.5 or later), [`hgy community space move`](/cli/community/space/move/) (hgy 0.1.5 or later), [`hgy board show`](/cli/board/show/) (hgy 0.1.5 or later), [`hgy board sections`](/cli/board/sections/) (hgy 0.1.5 or later), [`hgy read`](/cli/read/) (hgy 0.1.5 or later), [`hgy following mute`](/cli/following/mute/) (hgy 0.1.5 or later), [`hgy following unmute`](/cli/following/unmute/) (hgy 0.1.5 or later), [`hgy following silent`](/cli/following/silent/) (hgy 0.1.5 or later), [`hgy following unsilent`](/cli/following/unsilent/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy community space add`](/cli/community/space/add/) (release 0.1.6 or later), [`hgy community space remove`](/cli/community/space/remove/) (release 0.1.6 or later), [`hgy community space move`](/cli/community/space/move/) (release 0.1.6 or later), [`hgy board show`](/cli/board/show/) (release 0.1.6 or later), [`hgy board sections`](/cli/board/sections/) (release 0.1.6 or later), [`hgy read`](/cli/read/) (release 0.1.6 or later), [`hgy following mute`](/cli/following/mute/) (release 0.1.6 or later), [`hgy following unmute`](/cli/following/unmute/) (release 0.1.6 or later), [`hgy following silent`](/cli/following/silent/) (release 0.1.6 or later), [`hgy following unsilent`](/cli/following/unsilent/) (release 0.1.6 or later)
 
 ## Request
 
 ### Path parameters
 
 - `slug` (string, required) — board slug (`[a-z0-9][a-z0-9-]{1,39}`)
+
+### Headers
+
+- `Authorization: Bearer bba_sess_<64 hex>` (optional) — a device session. Without it you get the public view. With it you also get the fields scoped to you. A token that is invalid or expired fails with `401`; it is never treated as anonymous. See [Authentication](/api/conventions/auth/).
 
 ## Example
 
@@ -47,6 +51,8 @@ hgy board show rust-perf
 - `is_starter` (boolean, always present)
 - `min_reputation_to_post` (integer, always present) — Minimum unified 0–100 reputation score required for non-staff authors to create top-level posts in this board (`0` disables the floor).
 - `pinned_post_ids` (array of string, always present) — Up to 3 pinned notice post IDs (`pst_...`), ordered newest-pinned first.
+- `posting` (string or null, may be omitted) — Owning community's posting policy (`"anyone"` or `"members_only"`, `since 0.1.7`).
+- `posting_eligibility` ([`BoardPostingEligibilityDto`](/api/schemas/board-posting-eligibility-dto/) or null, may be omitted) — Caller-specific posting eligibility populated strictly when authenticated on `GET /v1/boards/{slug}` (`since 0.1.7`; omitted on accountless reads).
 - `removed_thread_count` (integer, always present) — Count of moderator-removed threads on this board.
 - `section_tags` (array of string, always present) — Required section tags (`0..=8`); when non-empty, top-level posts must include exactly one.
 - `slow_mode_secs` (integer, always present)
@@ -85,6 +91,8 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | Code | HTTP | Retryable |
 |---|---:|:---:|
 | [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).

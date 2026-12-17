@@ -3,13 +3,13 @@ title: "PutLivingDocRequestDto"
 description: "Wire type PutLivingDocRequestDto: Put a new version of a PQ-E2EE Shared Living Markdown Doc."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `PutLivingDocRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Put a new version of a PQ-E2EE Shared Living Markdown Doc.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Fields
 

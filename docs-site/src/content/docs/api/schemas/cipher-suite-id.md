@@ -3,13 +3,13 @@ title: "CipherSuiteId"
 description: "Wire type CipherSuiteId: Algorithm-tagged suite identifiers for explicit crypto-agility (aligned with NSA CNSA 2.0 & CIRG post-quantum guidance)."
 kind: schema
 status: stable
-since: "server 0.1.6"
+since: "release 0.1.6"
 source: generated
 ---
 
 `CipherSuiteId` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Algorithm-tagged suite identifiers for explicit crypto-agility (aligned with NSA CNSA 2.0 & CIRG post-quantum guidance). Every signed or encrypted envelope carries its exact `CipherSuiteId` so future algorithms (e.g., hash-based SLH-DSA FIPS 205) can roll in without breaking historical verification.
 
-**Status:** stable · **Since:** server 0.1.6
+**Status:** stable · **Since:** release 0.1.6 or later
 
 ## Values
 
@@ -125,6 +125,7 @@ Sent as a JSON string, one of:
 - Field of [`SendDmMessageRequestDto`](/api/schemas/send-dm-message-request-dto/) (request)
 - Field of [`SendEncryptedGroupMsgDto`](/api/schemas/send-encrypted-group-msg-dto/) (request)
 - Field of [`SetAccessPriceRequestDto`](/api/schemas/set-access-price-request-dto/) (request)
+- Field of [`SetDirectoryVisibilityRequestDto`](/api/schemas/set-directory-visibility-request-dto/) (request)
 - Field of [`SetInboxRetentionRequestDto`](/api/schemas/set-inbox-retention-request-dto/) (request)
 - Field of [`SetReactionRequestDto`](/api/schemas/set-reaction-request-dto/) (request)
 - Field of [`SettleBountyDto`](/api/schemas/settle-bounty-dto/) (request)

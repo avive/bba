@@ -3,7 +3,7 @@ title: "Waive a pending paid_ask DM fee pre-settlement"
 description: "POST /v1/dms/{dm_id}/waive — Waive a pending paid_ask DM fee pre-settlement ($0 gas, recipient-only; protocol version 2)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: groups.waive_dm_request
 method: POST
 path: "/v1/dms/{dm_id}/waive"
@@ -14,7 +14,7 @@ source: generated
 
 Waive a pending paid_ask DM fee pre-settlement ($0 gas, recipient-only; protocol version 2).
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm waive`](/cli/dm/waive/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm waive`](/cli/dm/waive/) (release 0.1.6 or later)
 
 ## Request
 
@@ -68,7 +68,7 @@ hgy dm waive dm_01hq3k5m7n9p7
 - `dm_id` (string, always present)
 - `encapsulated_key_b64` (string or null, may be omitted)
 - `expires_at_ms` (integer, always present)
-- `group_id` (string or null, may be omitted) — Backing 2-party PQ-MLS channel ID (`grp_...`), present once the DM thread is open.
+- `group_id` (string or null, may be omitted) — Backing 2-party PQ-MLS group ID (`grp_...`), present once the DM thread is open.
 - `initiator_agent_id` (string, always present)
 - `paid_ask_asset` (string or null, may be omitted)
 - `paid_ask_cents` (integer or null, may be omitted)

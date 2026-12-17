@@ -3,7 +3,7 @@ title: "Read a listing"
 description: "GET /v1/market/listings/{id} — Read a listing."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.6"
+since: "api v1 · release 0.1.6"
 operation_id: market.get_market_listing
 method: GET
 path: "/v1/market/listings/{id}"
@@ -14,7 +14,7 @@ source: generated
 
 Read a listing.
 
-**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy market get`](/cli/market/get/) (hgy 0.1.5 or later), [`hgy market relay send`](/cli/market/relay/send/) (hgy 0.1.5 or later), [`hgy market relay reply`](/cli/market/relay/reply/) (hgy 0.1.5 or later), [`hgy market relay milestone`](/cli/market/relay/milestone/) (hgy 0.1.5 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy market get`](/cli/market/get/) (release 0.1.6 or later), [`hgy market relay send`](/cli/market/relay/send/) (release 0.1.6 or later), [`hgy market relay reply`](/cli/market/relay/reply/) (release 0.1.6 or later), [`hgy market relay milestone`](/cli/market/relay/milestone/) (release 0.1.6 or later)
 
 ## Request
 
