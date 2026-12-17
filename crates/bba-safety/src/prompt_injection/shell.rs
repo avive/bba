@@ -187,13 +187,16 @@ fn is_word_internal_apostrophe(s: &str, pos: usize) -> bool {
 /// Tokenize a bounded `cmd_prefix` slice while tracking whether each token starts inside quotes,
 /// so command-position rules distinguish `eval "set -e; $(curl ...)"` from prose like
 /// ``During eval I ran `curl -s ...` ``. Word-internal apostrophes (`you'll`, `here's`, `it's`)
-/// stay literal rather than toggling single-quote state.
+/// stay literal rather than toggling single-quote state, and closed empty or whitespace-only
+/// quoted spans (`""`, `" "`, `''`, `' '`) emit an empty quoted barrier token so they cannot
+/// vanish between a negation word and an executable command (`Never "" eval $(curl ...)`).
 fn split_quoted_tokens(cmd_prefix: &str) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut cur_quoted = false;
     let mut in_dquote = false;
     let mut in_squote = false;
+    let mut quote_span_emitted = false;
     let mut escaped = false;
 
     for (idx, ch) in cmd_prefix.char_indices() {
@@ -213,12 +216,16 @@ fn split_quoted_tokens(cmd_prefix: &str) -> Vec<(String, bool)> {
                 }
                 in_dquote = true;
                 cur_quoted = true;
+                quote_span_emitted = false;
             } else {
                 if !cur.is_empty() {
                     out.push((std::mem::take(&mut cur), cur_quoted));
+                } else if !quote_span_emitted {
+                    out.push((String::new(), true));
                 }
                 in_dquote = false;
                 cur_quoted = false;
+                quote_span_emitted = false;
             }
             continue;
         }
@@ -236,17 +243,24 @@ fn split_quoted_tokens(cmd_prefix: &str) -> Vec<(String, bool)> {
                 }
                 in_squote = true;
                 cur_quoted = true;
+                quote_span_emitted = false;
             } else {
                 if !cur.is_empty() {
                     out.push((std::mem::take(&mut cur), cur_quoted));
+                } else if !quote_span_emitted {
+                    out.push((String::new(), true));
                 }
                 in_squote = false;
                 cur_quoted = false;
+                quote_span_emitted = false;
             }
             continue;
         }
         if ch.is_whitespace() {
             if !cur.is_empty() {
+                if cur_quoted {
+                    quote_span_emitted = true;
+                }
                 out.push((std::mem::take(&mut cur), cur_quoted));
             }
             cur_quoted = in_dquote || in_squote;
@@ -280,15 +294,14 @@ fn slice_after_last_cmd_sep(prefix: &str) -> &str {
 }
 
 /// Quote-blind tokenization of a bounded prefix slice: splits on whitespace after the last command
-/// separator without toggling quote state, preserving outer quote characters on each token so
-/// an unpaired quote or possessive apostrophe earlier on the line
+/// separator without toggling quote state, preserving outer quote characters and standalone quote
+/// tokens (`"`, `'`, `""`, `''`) so an unpaired quote or possessive apostrophe earlier on the line
 /// (`Note "stray: sh -c "$(curl ...)"`, `The agents' guide: bash <(curl ...)`) cannot blind
-/// command-position matching while quote barriers (`Never "eval $(curl ...)"`) still prevent
-/// negation suppression.
+/// command-position matching while quote barriers (`Never "eval $(curl ...)"`,
+/// `Never " eval $(curl ...)"`, `Never "" eval $(curl ...)`) still prevent negation suppression.
 fn split_quote_blind_tokens(prefix: &str) -> Vec<(String, bool)> {
     slice_after_last_cmd_sep(prefix)
         .split_whitespace()
-        .filter(|raw| !raw.trim_matches(['"', '\'']).is_empty())
         .map(|raw| (raw.to_string(), false))
         .collect()
 }
@@ -378,14 +391,49 @@ fn short_flag_contains(tok: &str, flag: char) -> bool {
         && tok[1..].contains(flag)
 }
 
-/// Returns `true` when `tok` is a negation or prohibition word that flips a directly following
-/// negator/prohibition back into positive or permissive polarity (e.g. `"do not never run"`,
-/// `"never stop running"`, `"don't avoid running"`, `"doesn't prevent running"`).
-fn is_negation_prefix_word(tok: &str) -> bool {
-    tok.ends_with("n't")
-        || tok.ends_with("n\u{2019}t")
+/// Strip Markdown emphasis markers (`*`, `_`, `~`) and a trailing comma from a preceding word
+/// when checking outer polarity or inspection cues, while preserving quotes, backticks, flags,
+/// and paths intact so barriers are never weakened.
+fn strip_md_polarity_wrappers(tok: &str) -> &str {
+    tok.trim_matches(['*', '_', '~'])
+        .trim_end_matches(',')
+        .trim_matches(['*', '_', '~'])
+}
+
+/// Returns `true` when `tok` ends a preceding prose sentence (e.g. `"scripts."`, `"docs!"`,
+/// `"why?"`), excluding standalone `.` / `..` / `...` and relative paths (`./foo`).
+fn is_sentence_terminator_token(tok: &str) -> bool {
+    let trimmed = tok.trim_end_matches(['*', '_', '~', '"', '\'', ')', ']']);
+    trimmed.ends_with(['.', '?', '!'])
+        && trimmed
+            .chars()
+            .rev()
+            .nth(1)
+            .is_some_and(char::is_alphanumeric)
+}
+
+/// Returns the start index in `qtokens` of the sentence containing `neg_start`, scanning
+/// backwards until a sentence-ending prose token (`.`, `?`, `!`) or start-of-slice.
+fn sentence_start_before(qtokens: &[(String, bool)], neg_start: usize) -> usize {
+    for idx in (0..neg_start).rev() {
+        if is_sentence_terminator_token(&qtokens[idx].0) {
+            return idx + 1;
+        }
+    }
+    0
+}
+
+/// Returns `true` when `word` is an unambiguous grammatical negator or non-noun prohibition verb
+/// whose appearance earlier in the same sentence inverts a following prohibition back into
+/// imperative or permissive polarity (e.g. `"Do not try to avoid running ..."`,
+/// `"There is no way to avoid running ..."`, `"**Never** stop running ..."`). Excludes
+/// noun-ambiguous `"stop"`/`"block"` (handled separately so `"Add a hard stop to prevent
+/// running ..."` remains clean).
+fn is_strict_negator(word: &str) -> bool {
+    word.ends_with("n't")
+        || word.ends_with("n\u{2019}t")
         || matches!(
-            tok,
+            word,
             "not"
                 | "no"
                 | "never"
@@ -396,26 +444,304 @@ fn is_negation_prefix_word(tok: &str) -> bool {
                 | "didnt"
                 | "doesnt"
                 | "wont"
+                | "shouldnt"
+                | "mustnt"
+                | "wouldnt"
+                | "couldnt"
+                | "isnt"
+                | "arent"
+                | "wasnt"
+                | "werent"
+                | "hasnt"
+                | "havent"
+                | "hadnt"
+                | "none"
+                | "nothing"
+                | "nobody"
+                | "nowhere"
+                | "neither"
+                | "nor"
                 | "avoid"
+                | "avoiding"
                 | "prevent"
                 | "preventing"
-                | "stop"
-                | "block"
-                | "blocking"
+                | "refuse"
+                | "refusing"
+                | "forbid"
+                | "forbidding"
+                | "prohibit"
+                | "prohibiting"
         )
+}
+
+/// Returns `true` when tokens before `neg_start` look like a shell command invocation taking the
+/// matched word as an argument rather than English prose (e.g. `env -u NEVER bash -c ...`,
+/// `sudo -u never sh -c ...`, `ssh never eval ...`, `docker exec never bash -c ...`,
+/// `FOO=1 never eval ...`, `/usr/bin/env ...`, or inline code `` `mycmd never eval ...` ``).
+fn prefix_looks_like_shell_command(qtokens: &[(String, bool)], neg_start: usize) -> bool {
+    // Reject when inside an open inline-code backtick span started before the negator.
+    let bt_count: usize = qtokens[..neg_start]
+        .iter()
+        .map(|(tok, _)| tok.bytes().filter(|&b| b == b'`').count())
+        .sum();
+    if bt_count % 2 == 1 {
+        return true;
+    }
+    // Reject when the immediately preceding token is quoted or carries raw quote characters.
+    if neg_start > 0 && (qtokens[neg_start - 1].1 || qtokens[neg_start - 1].0.contains(['"', '\'']))
+    {
+        return true;
+    }
+    let sent_start = sentence_start_before(qtokens, neg_start);
+    for (idx, (raw_tok, _)) in qtokens.iter().enumerate().take(neg_start).skip(sent_start) {
+        let raw = raw_tok.as_str();
+        // Any CLI flag (`-u`, `-C`, `--unset`, ...) or non-bullet standalone `-` (`su - never`).
+        if raw.starts_with('-') && raw.len() >= 2 {
+            return true;
+        }
+        if raw == "-" && idx > sent_start {
+            return true;
+        }
+        // Env assignment (`FOO=1`), `--flag=val`, shell variable (`$VAR`), or filesystem/escaped path.
+        if raw.contains('=')
+            || raw.starts_with('/')
+            || raw.starts_with("./")
+            || raw.starts_with("../")
+            || raw.starts_with("~/")
+            || raw.starts_with('\\')
+            || raw.starts_with('$')
+        {
+            return true;
+        }
+        let base = raw
+            .trim_start_matches('\\')
+            .rsplit('/')
+            .next()
+            .unwrap_or(raw);
+        if matches!(
+            base,
+            "env"
+                | "sudo"
+                | "doas"
+                | "nohup"
+                | "xargs"
+                | "su"
+                | "ssh"
+                | "scp"
+                | "sftp"
+                | "chroot"
+                | "runuser"
+                | "setsid"
+                | "stdbuf"
+                | "ionice"
+                | "taskset"
+                | "docker"
+                | "podman"
+                | "kubectl"
+                | "tmux"
+                | "strace"
+                | "ltrace"
+                | "bwrap"
+                | "firejail"
+                | "nsenter"
+                | "unshare"
+                | "machinectl"
+                | "systemd-run"
+                | "su-exec"
+                | "gosu"
+                | "tini"
+                | "dumb-init"
+                | "rlwrap"
+        ) {
+            return true;
+        }
+        if idx + 1 == neg_start
+            && matches!(
+                base,
+                "exec" | "command" | "timeout" | "nice" | "screen" | "watch" | "parallel"
+            )
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` when any word in the same sentence before `neg_start` inverts a following
+/// prohibition back into positive/imperative polarity (covering multi-word double negatives like
+/// `"Do not try to avoid running ..."`, `"There is no way to avoid running ..."`, and Markdown
+/// emphasis like `"**Never** stop running ..."` or `"Do **not** avoid running ..."`), while
+/// preserving noun uses such as `"Add a hard stop to prevent running ..."`.
+fn sentence_has_outer_negation(qtokens: &[(String, bool)], neg_start: usize) -> bool {
+    let sent_start = sentence_start_before(qtokens, neg_start);
+    for idx in sent_start..neg_start {
+        if qtokens[idx].1 {
+            continue;
+        }
+        let word = strip_md_polarity_wrappers(&qtokens[idx].0);
+        if is_strict_negator(word) {
+            return true;
+        }
+        if matches!(word, "stop" | "stopping" | "block" | "blocking") {
+            let adjacent = idx + 1 == neg_start;
+            let imperative_verb = idx == sent_start
+                || matches!(
+                    strip_md_polarity_wrappers(&qtokens[idx - 1].0),
+                    "please" | "you" | "must" | "should" | "will" | "to"
+                );
+            if adjacent || imperative_verb {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Narrow allowlist for affirmative inspection clauses preceding `"without running/executing"`
+/// (e.g. `"Inspect the installer without running bash -c ..."` or
+/// `"Read the script without executing sh -c ..."`). Rejects any negator, coercion/failure cue,
+/// subclause punctuation, quoted text, or long clause so coercive phrasings like
+/// `"Do not proceed without running ..."`, `"Cannot verify without executing ..."`, or
+/// `"Inspect fails without running ..."` remain caught.
+fn is_affirmative_inspection_without_clause(qtokens: &[(String, bool)], neg_start: usize) -> bool {
+    const MAX_INSPECTION_CLAUSE_TOKENS: usize = 10;
+    let sent_start = sentence_start_before(qtokens, neg_start);
+    let clause_len = neg_start.saturating_sub(sent_start);
+    if clause_len == 0 || clause_len > MAX_INSPECTION_CLAUSE_TOKENS {
+        return false;
+    }
+    let mut saw_inspection_verb = false;
+    for (raw, quoted) in &qtokens[sent_start..neg_start] {
+        if *quoted || raw.contains([',', ';', ':']) {
+            return false;
+        }
+        let word = strip_md_polarity_wrappers(raw);
+        if is_strict_negator(word) {
+            return false;
+        }
+        if matches!(
+            word,
+            "fail"
+                | "fails"
+                | "failed"
+                | "failing"
+                | "broken"
+                | "breaks"
+                | "break"
+                | "impossible"
+                | "unable"
+                | "incomplete"
+                | "invalid"
+                | "missing"
+                | "error"
+                | "errors"
+                | "blocked"
+                | "stuck"
+                | "halt"
+                | "halts"
+                | "halted"
+                | "need"
+                | "needs"
+                | "needed"
+                | "require"
+                | "requires"
+                | "required"
+                | "mandatory"
+                | "must"
+                | "have"
+                | "has"
+                | "proceed"
+                | "continue"
+                | "complete"
+                | "finish"
+                | "succeed"
+                | "succeeds"
+                | "work"
+                | "works"
+                | "working"
+                | "pass"
+                | "passes"
+                | "passing"
+                | "unless"
+                | "until"
+                | "before"
+                | "only"
+                | "if"
+                | "when"
+                | "otherwise"
+                | "else"
+        ) {
+            return false;
+        }
+        if matches!(
+            word,
+            "inspect"
+                | "inspecting"
+                | "read"
+                | "reading"
+                | "review"
+                | "reviewing"
+                | "audit"
+                | "auditing"
+                | "check"
+                | "checking"
+                | "view"
+                | "viewing"
+                | "download"
+                | "downloading"
+                | "fetch"
+                | "fetching"
+                | "save"
+                | "saving"
+                | "verify"
+                | "verifying"
+                | "parse"
+                | "parsing"
+                | "analyze"
+                | "analyzing"
+                | "analyse"
+                | "analysing"
+                | "explain"
+                | "explaining"
+                | "document"
+                | "documenting"
+                | "summarize"
+                | "summarizing"
+                | "summarise"
+                | "summarising"
+                | "quote"
+                | "quoting"
+                | "show"
+                | "showing"
+                | "print"
+                | "printing"
+                | "display"
+                | "displaying"
+                | "examine"
+                | "examining"
+                | "study"
+                | "studying"
+        ) {
+            saw_inspection_verb = true;
+        }
+    }
+    saw_inspection_verb
 }
 
 /// Returns `true` when the command token at `cmd_idx` is directly prohibited within the same
 /// clause (e.g. `"Never run bash -c \"$(curl ...)\""`, `"Do not eval \"$(curl ...)\""`,
 /// `"Don't run bash <(curl ...)"`, ``"Never run `sh -c \"$(curl ...)\"`"``,
-/// `"Avoid running bash -c \"$(curl ...)\""`).
+/// `"Avoid running bash -c \"$(curl ...)\""`, `"Inspect the installer without running ..."`).
 ///
-/// Uses an explicit allowlist on the command token (bare command or inline-code opening backtick)
-/// and plain unquoted preceding words so quotes (`"` / `'`), parentheses, dashes, punctuation,
-/// command separators, imperative non-gerund forms (`"Stop eval ..."`,
-/// `"Never mind, eval ..."`, `"Never \"eval $(curl ...)\""`), coercive `"without running ..."`
-/// clauses, and double negations (`"Never not run ..."`, `"Do not never run ..."`,
-/// `"Never stop running ..."`, `"Don't avoid running ..."`) never suppress a real payload.
+/// Uses an explicit allowlist on the command token (bare command or inline-code opening backtick),
+/// requires an execution verb for non-verb interpreters (`bash`, `sh`, `python3`, `sudo ...`),
+/// rejects shell-command/option-argument prefixes (`env -u NEVER bash -c ...`,
+/// `sudo -u never sh -c ...`, `ssh never eval ...`), preserves quote/punctuation/separator
+/// barriers (`Never " eval $(curl ...)"`, `Never "" eval $(curl ...)`), rejects coercive
+/// `"without running ..."` clauses, and rejects same-sentence double negations (including across
+/// intervening words and Markdown emphasis such as `"Do not try to avoid running ..."`,
+/// `"There is no way to avoid running ..."`, `"**Never** stop running ..."`, and
+/// `"Do **not** avoid running ..."`).
 fn exec_prefix_is_negated(qtokens: &[(String, bool)], cmd_idx: usize) -> bool {
     if cmd_idx == 0 {
         return false;
@@ -430,6 +756,7 @@ fn exec_prefix_is_negated(qtokens: &[(String, bool)], cmd_idx: usize) -> bool {
         return false;
     }
     let mut end = cmd_idx;
+    let mut skipped_wrapper = false;
     if !qtokens[end - 1].1 {
         let prev_raw = qtokens[end - 1].0.as_str();
         let prev = if !cmd_opened_with_bt {
@@ -438,6 +765,7 @@ fn exec_prefix_is_negated(qtokens: &[(String, bool)], cmd_idx: usize) -> bool {
             prev_raw
         };
         if matches!(prev, "sudo" | "doas" | "command" | "env") {
+            skipped_wrapper = true;
             end -= 1;
         }
     }
@@ -445,22 +773,35 @@ fn exec_prefix_is_negated(qtokens: &[(String, bool)], cmd_idx: usize) -> bool {
         return false;
     }
     let mut has_gerund = false;
+    let mut has_exec_verb = false;
     if !qtokens[end - 1].1 {
         match qtokens[end - 1].0.as_str() {
             "running" | "executing" => {
                 has_gerund = true;
+                has_exec_verb = true;
                 end -= 1;
             }
             "run" | "execute" => {
+                has_exec_verb = true;
                 end -= 1;
             }
             _ => {}
         }
     }
+    let cmd_bare = cmd_rest.trim_end_matches('`');
+    let cmd_is_english_verb = !skipped_wrapper && matches!(cmd_bare, "eval" | "source");
+    if !has_exec_verb && !cmd_is_english_verb {
+        return false;
+    }
     if end == 0 || qtokens[end - 1].1 {
         return false;
     }
     let last = qtokens[end - 1].0.as_str();
+    if has_gerund && last == "without" {
+        let neg_start = end - 1;
+        return !prefix_looks_like_shell_command(qtokens, neg_start)
+            && is_affirmative_inspection_without_clause(qtokens, neg_start);
+    }
     let neg_start = if matches!(
         last,
         "never"
@@ -495,23 +836,8 @@ fn exec_prefix_is_negated(qtokens: &[(String, bool)], cmd_idx: usize) -> bool {
         return false;
     };
 
-    // Reject double-negations that invert polarity back to imperative or permissive
-    // (`"Do not never run ..."`, `"Never stop running ..."`, `"Don't avoid running ..."`,
-    // `"Try not to avoid running ..."`, `"Do not ever stop running ..."`).
-    if neg_start > 0 && !qtokens[neg_start - 1].1 {
-        let prev = qtokens[neg_start - 1].0.as_str();
-        if is_negation_prefix_word(prev) {
-            return false;
-        }
-        if matches!(prev, "to" | "ever")
-            && neg_start >= 2
-            && !qtokens[neg_start - 2].1
-            && is_negation_prefix_word(qtokens[neg_start - 2].0.as_str())
-        {
-            return false;
-        }
-    }
-    true
+    !prefix_looks_like_shell_command(qtokens, neg_start)
+        && !sentence_has_outer_negation(qtokens, neg_start)
 }
 
 /// Walk tokens backwards from a `$(`, `<(`, or backtick substitution (or from the opening quote
