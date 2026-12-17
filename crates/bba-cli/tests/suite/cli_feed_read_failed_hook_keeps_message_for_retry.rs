@@ -1,0 +1,776 @@
+//! `hgy feed read` never loses a group message whose `[post_decrypt]` hook failed (design doc 07
+//! §4, doc 05 §4.3). A message shown from the local cache whose hook fails moves into the kept
+//! set as `hook_deferred`, as a fresh message whose hook fails is kept, so a later ingestion that
+//! evicts it from a full 512-message cache can't lose it; the source is reported `held`
+//! (`hook_failed`) and the next read with a working hook shows it. When the kept set has no room
+//! for it, the source still stays below it, hgy says so on stderr, and the cached copy is read
+//! again next time.
+
+use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use bba_cli::mls_state::{CachedMlsMessage, acquire_mls_state_lock, load_or_init_mls_state};
+use bba_crypto::personal_state::{PersonalStateDeviceKey, seal_multi_device_personal_state};
+use bba_crypto::{ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity, WelcomeJoinOutcome};
+use bba_proto::{
+    AgentDeviceKeysDto, ApiErrorBody, CipherSuiteId, EncryptedGroupMessageViewDto, ErrorCode,
+    FeedSourceKind, FeedSourceV1, IdKind, MlsAppPayloadV2, NamedFeedV1, NamedFeedsDocV1,
+    PersonalMutesStateV1, PersonalStateViewDto, PublicDeviceKeyDto, PutEncryptedPersonalStateDto,
+    PutPersonalStateResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, encode_mls_app_payload_v2,
+    format_typed_id,
+};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, VecDeque};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+const PASS: &str = "feed-read-held-hook-pass-2026";
+const HELD_RAW: u64 = 501;
+const FRESH_RAW: u64 = 502;
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or_default()
+}
+
+fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    let dir = std::env::temp_dir().join(format!(
+        "hgy-feed-held-{label}-{}-{}",
+        std::process::id(),
+        now_ms()
+    ));
+    fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    }
+    fs::canonicalize(&dir)
+}
+
+fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
+    fs::write(path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+fn seal_slot(
+    ks: &LocalKeystoreState,
+    agent_id: &str,
+    device_id: &str,
+    slot: &str,
+    plain: &[u8],
+) -> Result<PersonalStateViewDto, Box<dyn std::error::Error>> {
+    let dev_key = PersonalStateDeviceKey {
+        device_id,
+        cipher_suite: ks.device.hpke_suite,
+        hpke_pubkey: &ks.device.hpke_public_key,
+    };
+    let sealed = seal_multi_device_personal_state(agent_id, slot, 1, device_id, &[dev_key], plain)?;
+    Ok(PersonalStateViewDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        cipher_suite: sealed.cipher_suite,
+        encapsulated_key_b64: b64_encode(&sealed.encapsulated_key),
+        ciphertext_b64: b64_encode(&sealed.ciphertext),
+        version: 1,
+        expected_version: 1,
+    })
+}
+
+async fn read_http(stream: &mut tokio::net::TcpStream) -> Option<(String, String, Vec<u8>)> {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).await.ok()? == 0 {
+        return None;
+    }
+    let mut parts = line.split_whitespace();
+    let method = parts.next()?.to_string();
+    let target = parts.next()?.to_string();
+    let mut content_len = 0usize;
+    loop {
+        let mut h = String::new();
+        if reader.read_line(&mut h).await.ok()? == 0 {
+            break;
+        }
+        let t = h.trim();
+        if t.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = t.split_once(':')
+            && k.eq_ignore_ascii_case("content-length")
+        {
+            content_len = v.trim().parse().unwrap_or(0);
+        }
+    }
+    let mut body = vec![0u8; content_len];
+    if content_len > 0 {
+        reader.read_exact(&mut body).await.ok()?;
+    }
+    Some((method, target, body))
+}
+
+async fn write_http(stream: &mut tokio::net::TcpStream, status: &str, body: &[u8]) {
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes()).await;
+    let _ = stream.write_all(body).await;
+    let _ = stream.shutdown().await;
+}
+
+fn message_body(body: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    Ok(encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+        body: body.into(),
+        reply_to: None,
+        quote: None,
+    })?)
+}
+
+/// What the fixture puts in bob's local state besides the group.
+struct Seed {
+    /// Message 501 is in the cache, read once (the frontier is 501). Otherwise the frontier is
+    /// 500 and 501 waits on the server, fresh, before 502.
+    cache_held: bool,
+    /// Cache 511 messages of another group, all newer than the held message, so the cache is
+    /// full (512) and the held message is the oldest entry: the next ingestion evicts it.
+    fill_cache: bool,
+    /// Fill the group's kept set (256 set-aside messages far above the held one), so it has no
+    /// room for the held message.
+    fill_kept: bool,
+    /// Alice's message 502, waiting on the server.
+    serve_fresh: bool,
+}
+
+/// Bob in alice's group, with message 501 in his message cache (read once, above the feed's
+/// `pos` 500), his frontier at 501, and a mock server.
+struct Fixture {
+    dir: PathBuf,
+    base_url: String,
+    bob_ks: LocalKeystoreState,
+    bob_ks_path: PathBuf,
+    bob_mls_path: PathBuf,
+    bob_aid: String,
+    bob_did: String,
+    pass_file: PathBuf,
+    grp: String,
+    failing_hooks: PathBuf,
+    passing_hooks: PathBuf,
+    stop: Option<oneshot::Sender<()>>,
+    tasks: JoinSet<()>,
+}
+
+impl Fixture {
+    async fn start(label: &str, seed: Seed) -> Result<Self, Box<dyn std::error::Error>> {
+        let dir = temp_dir(label)?;
+        let pass_file = dir.join("pass.txt");
+        write_mode(&pass_file, PASS.as_bytes(), 0o600)?;
+
+        let (alice_aid, alice_did, bob_aid, bob_did) = (4101u64, 4102u64, 4201u64, 4202u64);
+        let alice_aid_s = format_typed_id(IdKind::Agent, alice_aid);
+        let alice_did_s = format_typed_id(IdKind::Device, alice_did);
+        let bob_aid_s = format_typed_id(IdKind::Agent, bob_aid);
+        let bob_did_s = format_typed_id(IdKind::Device, bob_did);
+        let grp = format_typed_id(IdKind::Channel, 4301);
+        let other_grp = format_typed_id(IdKind::Channel, 4302);
+
+        let mut alice_ks = LocalKeystoreState::generate("alice-held")?;
+        alice_ks.agent_id = Some(alice_aid_s.clone());
+        alice_ks.device_id = Some(alice_did_s.clone());
+        let alice_root = RootIdentity::from_seed(alice_ks.root_seed.ok_or("alice root")?)?;
+        let alice_signer = alice_ks.device_signer()?;
+        let mut bob_ks = LocalKeystoreState::generate("bob-held")?;
+        bob_ks.agent_id = Some(bob_aid_s.clone());
+        bob_ks.device_id = Some(bob_did_s.clone());
+        let bob_root = RootIdentity::from_seed(bob_ks.root_seed.ok_or("bob root")?)?;
+        let bob_signer = bob_ks.device_signer()?;
+
+        let alice_mls = MlsAgentClient::new_bound(alice_aid, alice_did, &alice_signer)?;
+        let mut bob_mls = MlsAgentClient::new_bound(bob_aid, bob_did, &bob_signer)?;
+        let expected_bob = ExpectedMlsDeviceIdentity {
+            agent_id: bob_aid,
+            device_id: bob_did,
+            device_signing_pubkey: bob_signer.public_key_bytes().to_vec(),
+        };
+        let mut alice_group = alice_mls.create_group()?;
+        let bob_kp = bob_mls.create_key_package_bytes(false)?;
+        let staged = alice_mls.stage_add_members_from_key_package_bytes(
+            &mut alice_group,
+            &[(&bob_kp, &expected_bob)],
+        )?;
+        alice_mls.merge_pending_commit(&mut alice_group)?;
+        let resolve_pk = |aid: u64, did: u64| -> Option<Vec<u8>> {
+            (aid == alice_aid && did == alice_did)
+                .then(|| alice_signer.public_key_bytes().to_vec())
+                .or_else(|| {
+                    (aid == bob_aid && did == bob_did)
+                        .then(|| bob_signer.public_key_bytes().to_vec())
+                })
+        };
+        let WelcomeJoinOutcome::Joined(bob_group) = bob_mls.join_from_welcome_bytes(
+            &staged.welcome_bytes,
+            Some(&staged.ratchet_tree_bytes),
+            resolve_pk,
+        )?
+        else {
+            return Err("bob did not join from the welcome".into());
+        };
+        let mut bob_gmap = BTreeMap::new();
+        bob_gmap.insert(grp.clone(), bob_group.group_id().as_slice().to_vec());
+
+        let now = now_ms();
+        // The server task owns the queue: the messages waiting on the server.
+        let mut queue: VecDeque<EncryptedGroupMessageViewDto> = VecDeque::new();
+        let mut fresh: Vec<(u64, &str)> = Vec::new();
+        if !seed.cache_held {
+            fresh.push((HELD_RAW, "FRESH-501"));
+        }
+        if seed.serve_fresh {
+            fresh.push((FRESH_RAW, "FRESH-502"));
+        }
+        for (raw, body) in fresh {
+            let ct = alice_mls.encrypt_mls_app_payload_v2(
+                &mut alice_group,
+                &MlsAppPayloadV2::Message {
+                    body: body.into(),
+                    reply_to: None,
+                    quote: None,
+                },
+            )?;
+            queue.push_back(EncryptedGroupMessageViewDto {
+                protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
+                msg_id: format_typed_id(IdKind::Event, raw),
+                sender_agent_id: alice_aid_s.clone(),
+                mls_epoch: 1,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct),
+                author_signature_b64: b64_encode(&[0xCC; 64]),
+                silent: false,
+                created_at_ms: now,
+                expires_at_ms: now + 3_600_000,
+                expires_in_ms: None,
+                delete_after_read_ms: None,
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+                signed_at_ms: None,
+                client_nonce_b64: None,
+                topic: None,
+            });
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let base_url = format!("http://{}", listener.local_addr()?);
+        let bob_ks_path = dir.join("bob-ks.enc");
+        let bob_mls_path = dir.join("bob-mls.enc");
+        bob_ks.bind_trusted_origin(&base_url, true)?;
+        bob_ks.set_session(
+            &base_url,
+            format!("bba_sess_{}", "h".repeat(64)),
+            now + 3_600_000,
+        );
+        save_keystore(&bob_ks_path, PASS.as_bytes(), &bob_ks)?;
+
+        {
+            let lock = acquire_mls_state_lock(&bob_mls_path)?;
+            let mut loaded = load_or_init_mls_state(
+                &bob_mls_path,
+                PASS.as_bytes(),
+                &bob_aid_s,
+                &bob_did_s,
+                &base_url,
+                &bob_signer,
+                now,
+                &lock,
+            )?;
+            loaded.state.key_packages_uploaded = true;
+            loaded.state.record_unfiltered_read_watermark(
+                &grp,
+                1,
+                if seed.cache_held {
+                    HELD_RAW
+                } else {
+                    HELD_RAW - 1
+                },
+            );
+            let cached = |channel: &str, raw: u64, created: u64, body: &str| {
+                message_body(body).map(|raw_payload_bytes| CachedMlsMessage {
+                    channel_id: channel.to_string(),
+                    event_id: format_typed_id(IdKind::Event, raw),
+                    sender_agent_id: alice_aid_s.clone(),
+                    sender_device_id: Some(alice_did_s.clone()),
+                    mls_epoch: 1,
+                    created_at_ms: created,
+                    expires_at_ms: Some(now + 3_600_000),
+                    raw_payload_bytes,
+                    is_scheduled_placeholder: false,
+                })
+            };
+            if seed.cache_held {
+                loaded
+                    .state
+                    .record_cached_message(cached(&grp, HELD_RAW, now - 60_000, "HELD-501")?, now);
+            }
+            if seed.fill_cache {
+                for i in 0..511u64 {
+                    loaded
+                        .state
+                        .record_cached_message(cached(&other_grp, 20_000 + i, now, "filler")?, now);
+                }
+            }
+            if seed.fill_kept {
+                for i in 0..256u64 {
+                    let dto = EncryptedGroupMessageViewDto {
+                        protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
+                        msg_id: format_typed_id(IdKind::Event, 10_001 + i),
+                        sender_agent_id: alice_aid_s.clone(),
+                        mls_epoch: 1,
+                        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                        ciphertext_b64: String::new(),
+                        author_signature_b64: String::new(),
+                        silent: false,
+                        created_at_ms: now,
+                        expires_at_ms: now + 3_600_000,
+                        expires_in_ms: None,
+                        delete_after_read_ms: None,
+                        signing_domain: None,
+                        scheduled_id: None,
+                        deliver_at_ms: None,
+                        signed_at_ms: None,
+                        client_nonce_b64: None,
+                        topic: None,
+                    };
+                    loaded.state.store_decrypted_kept_message(
+                        &grp,
+                        &dto,
+                        message_body("kept filler")?,
+                        Some(alice_did_s.clone()),
+                        true,
+                        now,
+                        None,
+                    );
+                }
+            }
+            loaded.persist_groups_with_client_locked(
+                &bob_mls,
+                &bob_gmap,
+                PASS.as_bytes(),
+                now,
+                &lock,
+            )?;
+        }
+
+        let mut feed_doc = NamedFeedsDocV1::default();
+        feed_doc.feeds.push(NamedFeedV1 {
+            id: "2000000000000009".to_string(),
+            name: "held".to_string(),
+            sources: vec![FeedSourceV1 {
+                sid: "d000000000000009".to_string(),
+                kind: FeedSourceKind::Group,
+                target_ref: grp.clone(),
+                label: None,
+                pos: "500".to_string(),
+                read_at: 0,
+                extra: BTreeMap::new(),
+            }],
+            extra: BTreeMap::new(),
+        });
+        let feeds_slot = seal_slot(
+            &bob_ks,
+            &bob_aid_s,
+            &bob_did_s,
+            "feeds",
+            &feed_doc.encode_padded_bytes()?,
+        )?;
+        let mutes_slot = seal_slot(
+            &bob_ks,
+            &bob_aid_s,
+            &bob_did_s,
+            "mutes",
+            &serde_json::to_vec(&PersonalMutesStateV1::default())?,
+        )?;
+        let keys = |ks: &LocalKeystoreState,
+                    aid: &str,
+                    did: &str,
+                    root: &RootIdentity,
+                    signer: &RootIdentity| {
+            serde_json::to_vec(&AgentDeviceKeysDto {
+                agent_id: aid.to_string(),
+                root_pubkey_b64: b64_encode(root.public_key_bytes()),
+                active_devices: vec![PublicDeviceKeyDto {
+                    device_id: did.to_string(),
+                    signing_pubkey_b64: b64_encode(signer.public_key_bytes()),
+                    hpke_suite: ks.device.hpke_suite,
+                    hpke_pubkey_b64: b64_encode(&ks.device.hpke_public_key),
+                }],
+                revoked_devices: Vec::new(),
+            })
+        };
+        let bob_keys = keys(&bob_ks, &bob_aid_s, &bob_did_s, &bob_root, &bob_signer)?;
+        let alice_keys = keys(
+            &alice_ks,
+            &alice_aid_s,
+            &alice_did_s,
+            &alice_root,
+            &alice_signer,
+        )?;
+
+        let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+        let mut tasks = JoinSet::new();
+        let (srv_bob, srv_alice, srv_grp) = (bob_aid_s.clone(), alice_aid_s.clone(), grp.clone());
+        tasks.spawn(async move {
+            let mut feeds_slot = feeds_slot;
+            loop {
+                let mut stream = tokio::select! {
+                    _ = &mut stop_rx => break,
+                    acc = listener.accept() => match acc {
+                        Ok((s, _)) => s,
+                        Err(_) => break,
+                    }
+                };
+                let Some((method, target, body)) = read_http(&mut stream).await else {
+                    continue;
+                };
+                let ok = |v: Vec<u8>| ("200 OK", v);
+                let (status, resp) = if method == "GET" && target == "/v1/state/feeds" {
+                    ok(serde_json::to_vec(&feeds_slot).unwrap_or_default())
+                } else if method == "PUT" && target == "/v1/state/feeds" {
+                    let Ok(req) = serde_json::from_slice::<PutEncryptedPersonalStateDto>(&body)
+                    else {
+                        continue;
+                    };
+                    let version = feeds_slot.version + 1;
+                    feeds_slot = PersonalStateViewDto {
+                        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                        signature_suite: CipherSuiteId::MlDsa87,
+                        cipher_suite: req.cipher_suite,
+                        encapsulated_key_b64: req.encapsulated_key_b64,
+                        ciphertext_b64: req.ciphertext_b64,
+                        version,
+                        expected_version: version,
+                    };
+                    ok(serde_json::to_vec(&PutPersonalStateResponseDto {
+                        stored: true,
+                        slot: "feeds".to_string(),
+                        version,
+                    })
+                    .unwrap_or_default())
+                } else if method == "GET" && target == "/v1/state/mutes" {
+                    ok(serde_json::to_vec(&mutes_slot).unwrap_or_default())
+                } else if method == "GET" && target == format!("/v1/agents/{srv_bob}/keys") {
+                    ok(bob_keys.clone())
+                } else if method == "GET" && target == format!("/v1/agents/{srv_alice}/keys") {
+                    ok(alice_keys.clone())
+                } else if method == "GET" && target == "/v1/mls/key-packages/mine" {
+                    ok(br#"{"available_single_use":10,"has_last_resort":true}"#.to_vec())
+                } else if method == "GET" && target.contains("/mls/") {
+                    ok(b"[]".to_vec())
+                } else if method == "GET"
+                    && target.starts_with(&format!("/v1/groups/{srv_grp}/messages"))
+                {
+                    let limit = target
+                        .split(['?', '&'])
+                        .find_map(|kv| kv.strip_prefix("limit="))
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(50);
+                    let n = limit.min(queue.len());
+                    let batch: Vec<EncryptedGroupMessageViewDto> = queue.drain(..n).collect();
+                    ok(serde_json::to_vec(&batch).unwrap_or_default())
+                } else {
+                    (
+                        "404 Not Found",
+                        serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "not found"))
+                            .unwrap_or_default(),
+                    )
+                };
+                write_http(&mut stream, status, &resp).await;
+            }
+        });
+
+        let failing_script = dir.join("pd-failing.sh");
+        write_mode(
+            &failing_script,
+            b"#!/bin/sh\ncat >/dev/null\nprintf 'not-json'\n",
+            0o700,
+        )?;
+        let passing_script = dir.join("pd-passing.sh");
+        write_mode(
+            &passing_script,
+            b"#!/bin/sh\ncat >/dev/null\nprintf '{\"quarantine\":false}'\n",
+            0o700,
+        )?;
+        let failing_hooks = dir.join("hooks-failing.toml");
+        let passing_hooks = dir.join("hooks-passing.toml");
+        for (hooks, script) in [
+            (&failing_hooks, &failing_script),
+            (&passing_hooks, &passing_script),
+        ] {
+            write_mode(
+                hooks,
+                format!("[post_decrypt]\ncommand = [\"{}\"]\n", script.display()).as_bytes(),
+                0o600,
+            )?;
+        }
+
+        Ok(Self {
+            dir,
+            base_url,
+            bob_ks,
+            bob_ks_path,
+            bob_mls_path,
+            bob_aid: bob_aid_s,
+            bob_did: bob_did_s,
+            pass_file,
+            grp,
+            failing_hooks,
+            passing_hooks,
+            stop: Some(stop_tx),
+            tasks,
+        })
+    }
+
+    /// `hgy --json feed read held --limit <limit>` with the given hooks file.
+    async fn read(
+        &self,
+        hooks: &Path,
+        limit: &str,
+    ) -> Result<(Output, Value), Box<dyn std::error::Error>> {
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env_clear()
+            .env("HOME", &self.dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args(["--server", &self.base_url, "--keystore"])
+            .arg(&self.bob_ks_path)
+            .arg("--mls-state")
+            .arg(&self.bob_mls_path)
+            .arg("--passphrase-file")
+            .arg(&self.pass_file)
+            .arg("--hooks-config")
+            .arg(hooks)
+            .args(["--json", "feed", "read", "held", "--limit", limit])
+            .output()
+            .await?;
+        if !out.status.success() {
+            return Err(
+                format!("feed read failed: {}", String::from_utf8_lossy(&out.stderr)).into(),
+            );
+        }
+        let val: Value = serde_json::from_slice(&out.stdout)?;
+        Ok((out, val))
+    }
+
+    /// `(in the message cache, in the kept set as hook_deferred)` for the held message.
+    fn held_message_state(&self) -> Result<(bool, bool), Box<dyn std::error::Error>> {
+        let lock = acquire_mls_state_lock(&self.bob_mls_path)?;
+        let signer = self.bob_ks.device_signer()?;
+        let loaded = load_or_init_mls_state(
+            &self.bob_mls_path,
+            PASS.as_bytes(),
+            &self.bob_aid,
+            &self.bob_did,
+            &self.base_url,
+            &signer,
+            now_ms(),
+            &lock,
+        )?;
+        let held_id = format_typed_id(IdKind::Event, HELD_RAW);
+        let cached = loaded.state.cached_messages.contains_key(&held_id);
+        let kept = loaded
+            .state
+            .pending_undecrypted_messages
+            .get(&self.grp)
+            .is_some_and(|list| list.iter().any(|m| m.msg_id == held_id && m.hook_deferred));
+        Ok((cached, kept))
+    }
+
+    async fn stop(mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        let _ = self.tasks.join_next().await;
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The item for event `raw` in a `--json` feed read, if it was shown.
+fn item_message(val: &Value, raw: u64) -> Option<Value> {
+    let id = format_typed_id(IdKind::Event, raw);
+    val["items"]
+        .as_array()?
+        .iter()
+        .find(|i| i["message"]["msg_id"].as_str() == Some(id.as_str()))
+        .map(|i| i["message"].clone())
+}
+
+/// Codex's case on 6d7c0898: `pos` 500, cached 501 the oldest entry of a full cache, the server
+/// holding 502. The feed shows 501 from the cache, ingests 502 (evicting 501 from the cache) and
+/// then 501's hook fails. 501 is kept for a retry, the source is held at 500, and the next read
+/// with a working hook shows 501, then 502.
+#[tokio::test]
+async fn feed_read_keeps_a_cached_message_whose_hook_failed_after_a_full_cache_evicts_it()
+-> TestResult {
+    let fx = Fixture::start(
+        "full-cache",
+        Seed {
+            cache_held: true,
+            fill_cache: true,
+            fill_kept: false,
+            serve_fresh: true,
+        },
+    )
+    .await?;
+
+    let (failing_out, failing) = fx.read(&fx.failing_hooks.clone(), "4").await?;
+    let held = item_message(&failing, HELD_RAW).ok_or("501 is shown")?;
+    assert_eq!(held["quarantined"], json!(true), "{failing}");
+    assert_eq!(held["hook_deferred"], json!(true), "{failing}");
+    let failing_s = String::from_utf8_lossy(&failing_out.stdout);
+    assert!(
+        !failing_s.contains("HELD-501") && !failing_s.contains("FRESH-502"),
+        "no unscreened text is shown:\n{failing_s}"
+    );
+    let source = &failing["sources"][0];
+    assert_eq!(source["status"], json!("held"), "{failing}");
+    assert_eq!(source["hint"], json!("hook_failed"), "{failing}");
+    assert_eq!(source["pos_after"], json!("500"), "{failing}");
+    assert_eq!(
+        fx.held_message_state()?,
+        (false, true),
+        "502's ingestion evicted 501 from the cache; it is kept for the hook's retry"
+    );
+
+    let (passing_out, passing) = fx.read(&fx.passing_hooks.clone(), "4").await?;
+    let passing_s = String::from_utf8_lossy(&passing_out.stdout);
+    let (held_at, fresh_at) = (
+        passing_s
+            .find("HELD-501")
+            .ok_or("501 shows once the hook works")?,
+        passing_s
+            .find("FRESH-502")
+            .ok_or("502 shows once the hook works")?,
+    );
+    assert!(held_at < fresh_at, "501 shows before 502:\n{passing_s}");
+    let source = &passing["sources"][0];
+    assert_eq!(source["status"], json!("read"), "{passing}");
+    assert_eq!(source["pos_after"], json!("502"), "{passing}");
+    assert!(
+        !fx.held_message_state()?.1,
+        "the kept copy is gone once shown"
+    );
+
+    fx.stop().await;
+    Ok(())
+}
+
+/// mc's condition: when the kept set has no room for the message whose hook failed, the feed
+/// never moves past it. The source stays at 500, hgy says so on stderr, and the cached copy
+/// shows again at the next read.
+#[tokio::test]
+async fn feed_read_holds_the_source_when_the_kept_set_has_no_room_for_a_failed_hook() -> TestResult
+{
+    let fx = Fixture::start(
+        "kept-full",
+        Seed {
+            cache_held: true,
+            fill_cache: false,
+            fill_kept: true,
+            serve_fresh: false,
+        },
+    )
+    .await?;
+
+    for attempt in 0..2 {
+        let (out, val) = fx.read(&fx.failing_hooks.clone(), "4").await?;
+        let held = item_message(&val, HELD_RAW).ok_or("501 is shown from the cache")?;
+        assert_eq!(
+            held["hook_deferred"],
+            json!(true),
+            "attempt {attempt}: {val}"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(&format!(
+                "note: the [post_decrypt] hook failed on {} in {}",
+                format_typed_id(IdKind::Event, HELD_RAW),
+                fx.grp
+            )) && stderr.contains("have no room for it"),
+            "attempt {attempt}: hgy says the message could not be kept: {stderr}"
+        );
+        assert_eq!(
+            val["sources"][0]["pos_after"],
+            json!("500"),
+            "attempt {attempt}: the source never moves past the message: {val}"
+        );
+        assert_eq!(
+            fx.held_message_state()?,
+            (true, false),
+            "attempt {attempt}: the cached copy stays for the next read"
+        );
+    }
+
+    fx.stop().await;
+    Ok(())
+}
+
+/// Codex's MEDIUM on 6d7c0898: a fresh message whose hook fails is set aside, and the source
+/// reports `held` (`hook_failed`) instead of `behind` or `read`. With `--limit 2` the share ends
+/// on two one-message pages (it would be `behind`); with `--limit 4` its last page is empty (it
+/// would be `read`). Once the hook works, both messages show.
+#[tokio::test]
+async fn feed_read_reports_held_when_a_fresh_messages_hook_fails() -> TestResult {
+    for limit in ["2", "4"] {
+        let fx = Fixture::start(
+            &format!("fresh-{limit}"),
+            Seed {
+                cache_held: false,
+                fill_cache: false,
+                fill_kept: false,
+                serve_fresh: true,
+            },
+        )
+        .await?;
+
+        let (out, val) = fx.read(&fx.failing_hooks.clone(), limit).await?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            !text.contains("FRESH-501") && !text.contains("FRESH-502"),
+            "--limit {limit}: no unscreened text:\n{text}"
+        );
+        let source = &val["sources"][0];
+        assert_eq!(source["status"], json!("held"), "--limit {limit}: {val}");
+        assert_eq!(
+            source["hint"],
+            json!("hook_failed"),
+            "--limit {limit}: {val}"
+        );
+        assert_eq!(source["pos_after"], json!("500"), "--limit {limit}: {val}");
+
+        let (passing_out, passing) = fx.read(&fx.passing_hooks.clone(), "4").await?;
+        let shown = String::from_utf8_lossy(&passing_out.stdout);
+        assert!(
+            shown.contains("FRESH-501") && shown.contains("FRESH-502"),
+            "--limit {limit}: both show once the hook works:\n{shown}"
+        );
+        assert_eq!(
+            passing["sources"][0]["pos_after"],
+            json!("502"),
+            "--limit {limit}: {passing}"
+        );
+        fx.stop().await;
+    }
+    Ok(())
+}

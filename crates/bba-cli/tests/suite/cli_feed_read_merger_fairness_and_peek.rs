@@ -5114,25 +5114,10 @@ async fn feed_read_screens_cached_group_messages_with_post_decrypt_and_fences_un
         "the sender's schema label never stands as its own JSON value: {peek_val}"
     );
 
-    // 4. A hook that fails quarantines (fail closed): a normal read of the cached messages shows
-    //    neither message's text.
-    let failing = run_bob(&["--hooks-config", failing_hooks_s, "feed", "read", "screen"])
-        .output()
-        .await?;
-    assert!(
-        failing.status.success(),
-        "feed read with a failing hook failed: {}",
-        String::from_utf8_lossy(&failing.stderr)
-    );
-    let failing_txt = String::from_utf8_lossy(&failing.stdout);
-    assert!(
-        failing_txt.contains("[quarantined by post_decrypt hook]")
-            && !failing_txt.contains("H7-QUARANTINE-ME-501"),
-        "a failing hook fails closed on cached messages:\n{failing_txt}"
-    );
-
-    // 5. In `--json`, a failing hook marks the cached message `quarantined` and `hook_deferred`,
-    //    as for a fresh one, and the source's position stays below it: this read shows it again.
+    // 4. A hook that fails quarantines (fail closed). In `--json`, with `--limit 2` so the cached
+    //    502 is still waiting (the source would be `behind`), the cached 501 shows as the notice,
+    //    marked `quarantined` and `hook_deferred` as a fresh one is, and the source is held below
+    //    it as `held`, hint `hook_failed`.
     let failing_json = run_bob(&[
         "--hooks-config",
         failing_hooks_s,
@@ -5140,6 +5125,8 @@ async fn feed_read_screens_cached_group_messages_with_post_decrypt_and_fences_un
         "feed",
         "read",
         "screen",
+        "--limit",
+        "2",
     ])
     .output()
     .await?;
@@ -5153,21 +5140,21 @@ async fn feed_read_screens_cached_group_messages_with_post_decrypt_and_fences_un
     let marked_failed = failing_items
         .iter()
         .find(|i| {
-            i.to_string()
-                .contains(&format!("\"{}\"", format_typed_id(IdKind::Event, 501)))
+            i["message"]["msg_id"].as_str() == Some(format_typed_id(IdKind::Event, 501).as_str())
         })
-        .cloned()
+        .map(|i| i["message"].clone())
         .unwrap_or(Value::Null);
-    let marked_failed_s = marked_failed.to_string();
+    assert_eq!(marked_failed["quarantined"], json!(true), "{failing_val}");
+    assert_eq!(marked_failed["hook_deferred"], json!(true), "{failing_val}");
     assert!(
-        marked_failed_s.contains("\"quarantined\":true")
-            && marked_failed_s.contains("\"hook_deferred\":true")
-            && !marked_failed_s.contains("H7-QUARANTINE-ME-501"),
-        "a cached message whose hook failed is shown again, flagged quarantined and hook_deferred: {failing_val}"
+        !marked_failed.to_string().contains("H7-QUARANTINE-ME-501"),
+        "a failing hook fails closed on a cached message: {failing_val}"
     );
     let source = &failing_val["sources"][0];
+    // The source starts at 0 (its first read showed nothing): it moves to just below 501.
     assert_eq!(
-        source["pos_after"], source["pos_before"],
+        source["pos_after"],
+        json!("500"),
         "the source's position is held below the message whose hook failed: {failing_val}"
     );
     // Reported as `held` with the hint `hook_failed`, never `behind`: reading again at once
@@ -5175,12 +5162,35 @@ async fn feed_read_screens_cached_group_messages_with_post_decrypt_and_fences_un
     assert_eq!(source["status"], json!("held"), "{failing_val}");
     assert_eq!(source["hint"], json!("hook_failed"), "{failing_val}");
 
+    // 5. The message whose hook failed is now kept for the hook's retry (doc 05 §4.3): while the
+    //    hook still fails, the next read holds the source below it and shows none of its text.
+    let failing = run_bob(&["--hooks-config", failing_hooks_s, "feed", "read", "screen"])
+        .output()
+        .await?;
+    assert!(
+        failing.status.success(),
+        "feed read with a failing hook failed: {}",
+        String::from_utf8_lossy(&failing.stderr)
+    );
+    let failing_txt = String::from_utf8_lossy(&failing.stdout);
+    assert!(
+        !failing_txt.contains("H7-QUARANTINE-ME-501")
+            && failing_txt.contains("status=held hint=hook_failed"),
+        "a source held by a failed hook says so, and shows no unscreened text:\n{failing_txt}"
+    );
+
     // 6. The quarantining hook in `--json` marks the marked message `quarantined` only: its hook
     //    ran.
     let marked_q = by_id(501);
+    assert_eq!(
+        marked_q["message"]["quarantined"],
+        json!(true),
+        "{marked_q}"
+    );
     assert!(
-        marked_q.to_string().contains("\"quarantined\":true")
-            && marked_q.get("hook_deferred").is_none_or(Value::is_null),
+        marked_q["message"]
+            .get("hook_deferred")
+            .is_none_or(Value::is_null),
         "a quarantine verdict marks quarantined, not hook_deferred: {marked_q}"
     );
 

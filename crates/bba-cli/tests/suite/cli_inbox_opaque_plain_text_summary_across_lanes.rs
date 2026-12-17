@@ -15,8 +15,8 @@
 
 use bba_cli::keystore::{load_keystore, update_keystore};
 use bba_crypto::{
-    HpkePublicKey, PqHpkeBox, RootIdentity, canonical_inner_market_payload_bytes, seal_dm_request,
-    seal_ephemeral_inbox_alert,
+    HpkePublicKey, PqHpkeBox, RootIdentity, canonical_inner_market_payload_bytes,
+    saved_message_aead_aad, seal_dm_request, seal_ephemeral_inbox_alert,
 };
 use bba_proto::{
     AccessAdmissionKind, AccessPassDto, AccessPlaceKind, AgentDeviceKeysDto, CipherSuiteId,
@@ -319,6 +319,8 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     let evt_link_active_1 = format_typed_id(IdKind::Event, 610_015);
     let evt_link_active_2 = format_typed_id(IdKind::Event, 610_016);
     let evt_link_revoked = format_typed_id(IdKind::Event, 610_017);
+    let evt_plain_alert = format_typed_id(IdKind::Event, 610_018);
+    let evt_saved_msg = format_typed_id(IdKind::Event, 610_019);
 
     let ks_loaded = load_keystore(&ks_path, pass_str.as_bytes())?;
     let peer_signer = RootIdentity::generate()?;
@@ -415,6 +417,26 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         hostile_aad.as_bytes(),
         zeroize::Zeroizing::new(serde_json::to_vec(&hostile_plain)?),
     )?;
+    // A server alert whose `event` is a plain identifier: named by it, unless its hook
+    // quarantines it.
+    let plain_alert_aad = format!("bba:inbox:{self_agent_id}:dm:{evt_plain_alert}");
+    let (plain_alert_enc, plain_alert_ct) = seal_ephemeral_inbox_alert(
+        ks_loaded.device.hpke_suite,
+        &ks_loaded.device.hpke_public_key,
+        plain_alert_aad.as_bytes(),
+        zeroize::Zeroizing::new(serde_json::to_vec(
+            &json!({ "event": "plain_alert_evt", "note": "QUARANTINE-ME-ALERT" }),
+        )?),
+    )?;
+    // A saved message the agent wrote, whose text looks like an alert: never named by its text.
+    let saved_msg_id = "svd_hook_header_check";
+    let (saved_msg_enc, saved_msg_ct) = PqHpkeBox::for_suite(ks_loaded.device.hpke_suite)?
+        .seal_oneshot(
+            &HpkePublicKey::new(ks_loaded.device.hpke_public_key.clone()),
+            b"bba-saved-msg-v1",
+            &saved_message_aead_aad(&self_agent_id, saved_msg_id),
+            br#"{"event":"plain_saved_evt"}"#,
+        )?;
     let (dm_req_enc, dm_req_ct) = seal_dm_request(
         810_002,
         810_001,
@@ -642,7 +664,49 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             msg_id: None,
         },
     ];
-    let saved_items = vec![make_non_mls_opaque(&evt_saved, "saved", None, None)];
+    let dm_items = {
+        let mut items = dm_items;
+        items.push(SealedInboxItemDto {
+            event_id: evt_plain_alert.clone(),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: now.saturating_sub(1_300),
+            expires_at_ms: future_exp,
+            cipher_suite: ks_loaded.device.hpke_suite,
+            encapsulated_key_b64: b64_encode(&plain_alert_enc),
+            ciphertext_b64: b64_encode(&plain_alert_ct),
+            device_seals: Vec::new(),
+            envelope_kind: Some("inbox_alert".to_string()),
+            context_id: None,
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: None,
+            disappearing: None,
+            msg_id: None,
+        });
+        items
+    };
+    let saved_items = vec![
+        make_non_mls_opaque(&evt_saved, "saved", None, None),
+        SealedInboxItemDto {
+            event_id: evt_saved_msg.clone(),
+            lane: "saved".to_string(),
+            silent: false,
+            created_at_ms: ts_val,
+            expires_at_ms: future_exp,
+            cipher_suite: ks_loaded.device.hpke_suite,
+            encapsulated_key_b64: b64_encode(&saved_msg_enc),
+            ciphertext_b64: b64_encode(&saved_msg_ct),
+            device_seals: Vec::new(),
+            envelope_kind: Some("saved_message".to_string()),
+            context_id: Some(saved_msg_id.to_string()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: None,
+            disappearing: None,
+            msg_id: None,
+        },
+    ];
 
     let dms_response = DmListResponseDto {
         dms: vec![DmViewDto {
@@ -887,6 +951,71 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
                 .any(|l| l.starts_with('[') && l.contains("evil.example")),
         "an event that is no plain identifier never reaches hgy's header line:\n{dm_stdout}"
     );
+    // The hostile alert really was decrypted: its event shows, quoted, in the item's body.
+    let hostile_block = dm_stdout
+        .split(&format!("[inbox_alert] event={evt_hostile_alert} ts="))
+        .nth(1)
+        .and_then(|rest| rest.split("\n[").next())
+        .unwrap_or_default();
+    assert!(
+        hostile_block.contains("evil.example/login"),
+        "the hostile alert is decrypted and shown as the agent's text:\n{dm_stdout}"
+    );
+    // A decrypted, unquarantined server alert with a plain event is named by it.
+    assert!(
+        dm_stdout
+            .lines()
+            .any(|l| l.starts_with(&format!("[plain_alert_evt] event={evt_plain_alert} ts="))),
+        "a plain server alert is named by its event:\n{dm_stdout}"
+    );
+    // The same alert, quarantined by its [post_decrypt] hook, is named by its kind only.
+    let quarantine_script = dir.join("pd-quarantine-alert.sh");
+    write_mode(
+        &quarantine_script,
+        b"#!/bin/sh\nif grep -q 'QUARANTINE-ME-ALERT'; then\n  printf '{\"quarantine\":true}'\nelse\n  printf '{\"quarantine\":false}'\nfi\n",
+        0o700,
+    )?;
+    let quarantine_hooks = dir.join("hooks-quarantine-alert.toml");
+    write_mode(
+        &quarantine_hooks,
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\n",
+            quarantine_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let quarantined_out = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--hooks-config",
+            quarantine_hooks.to_str().unwrap_or_default(),
+            "inbox",
+            "--lane",
+            "dm",
+            "--no-filter",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        quarantined_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&quarantined_out.stderr)
+    );
+    let quarantined_stdout = String::from_utf8(quarantined_out.stdout)?;
+    assert!(
+        quarantined_stdout
+            .lines()
+            .any(|l| l.starts_with(&format!("[inbox_alert] event={evt_plain_alert} ts=")))
+            && !quarantined_stdout
+                .lines()
+                .any(|l| l.starts_with("[plain_alert_evt]")),
+        "a quarantined alert is named by its kind, never by its event:\n{quarantined_stdout}"
+    );
 
     // 2. DM lane `--json`: lossless `SealedInboxItemDto` fields stay byte-for-byte intact.
     let dm_json_out = run_bba(
@@ -899,7 +1028,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     .await?;
     assert_eq!(dm_json_out.status.code(), Some(0));
     let dm_json: Vec<Value> = serde_json::from_slice(&dm_json_out.stdout)?;
-    assert_eq!(dm_json.len(), 7);
+    assert_eq!(dm_json.len(), 8);
     assert_eq!(
         dm_json[5]["event_id"].as_str(),
         Some(evt_mls_regular.as_str())
@@ -972,10 +1101,25 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             stdout.lines().any(|l| l == expected_line),
             "lane {lane} missing expected summary line `{expected_line}`:\n{stdout}"
         );
+        // The saved lane also holds one decrypted saved message.
+        let max_len = if lane == "saved" { 1_500 } else { 400 };
         assert!(
-            stdout.len() < 400 && !stdout.contains(&non_mls_ct_b64),
+            stdout.len() < max_len && !stdout.contains(&non_mls_ct_b64),
             "lane {lane} plain-text output must stay compact and omit ciphertext: {stdout}"
         );
+        if lane == "saved" {
+            // A decrypted saved message is named by its kind, never by its text.
+            let saved_block = stdout
+                .split(&format!("[saved_message] event={evt_saved_msg} ts="))
+                .nth(1)
+                .and_then(|rest| rest.split("\n[").next())
+                .unwrap_or_default();
+            assert!(
+                saved_block.contains("plain_saved_evt")
+                    && !stdout.lines().any(|l| l.starts_with("[plain_saved_evt]")),
+                "a saved message is decrypted and named by its kind only:\n{stdout}"
+            );
+        }
 
         let out_json = run_bba(
             &dir,
@@ -987,7 +1131,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         .await?;
         assert_eq!(out_json.status.code(), Some(0));
         let parsed: Vec<Value> = serde_json::from_slice(&out_json.stdout)?;
-        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed.len(), if lane == "saved" { 2 } else { 1 });
         assert_eq!(
             parsed[0]["ciphertext_b64"].as_str(),
             Some(non_mls_ct_b64.as_str())

@@ -135,6 +135,10 @@ pub const TOPIC_READ_RESERVED_SLOTS: usize = 100;
 /// Bytes reserved strictly for unfiltered recovery (`3.5 MiB` > `SERVER_MAX_MESSAGES_PAGE_BYTES`)
 /// so `--topic`-filtered reads can never exhaust unfiltered recovery byte headroom.
 pub const TOPIC_READ_RESERVED_BYTES: usize = 3_584 * 1024;
+/// Longest a message whose `[post_decrypt]` hook failed stays in the kept set (90 days, a group
+/// message's longest lifetime): it is kept until its own expiry, never on a shorter retry window,
+/// because it has not been shown and can never be decrypted again.
+pub const MAX_HOOK_DEFERRED_RETAIN_MS: u64 = 90 * 24 * 60 * 60 * 1_000;
 /// Local retry retention window (15 min) for transiently undecrypted burn-on-read envelopes and
 /// `--topic`-deferred forward-distance envelopes.
 pub const PENDING_UNDECRYPTED_RETRY_TTL_MS: u64 = 15 * 60 * 1_000;

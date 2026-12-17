@@ -4,14 +4,15 @@
 use super::types::{
     CachedMlsMessage, DocCacheOverflowReason, IrreplaceablePendingUsage, LocalDocPolicySnapshot,
     LocalDocRollbackSnapshot, LocalMlsStateV2, MAX_CACHED_MLS_MESSAGE_BYTES,
-    MAX_CACHED_MLS_MESSAGES, MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL, MAX_LOCAL_DOC_DOCS,
-    MAX_LOCAL_DOC_TOTAL_BYTES, MAX_LOCAL_SNAPSHOTS_PER_DOC, MAX_PENDING_SCHEDULED_DM_REQUESTS,
-    MAX_PENDING_UNDECRYPTED_PER_CHANNEL, MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES,
-    MAX_PENDING_UNDECRYPTED_TOTAL_BYTES, MAX_TOPIC_RECEIVE_SNAPSHOTS,
-    MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES, MAX_TRACKED_WELCOME_FAILURES,
-    MAX_UNFILTERED_READ_WATERMARKS, PENDING_SCHEDULED_DM_TTL_MS, PENDING_UNDECRYPTED_RETRY_TTL_MS,
-    PendingScheduledDmRequest, PersistedMlsGroupState, PersistedPendingUndecryptedMessage,
-    PersistedTopicReceiveState, UnfilteredReadWatermark, canonical_channel_cache_id,
+    MAX_CACHED_MLS_MESSAGES, MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL, MAX_HOOK_DEFERRED_RETAIN_MS,
+    MAX_LOCAL_DOC_DOCS, MAX_LOCAL_DOC_TOTAL_BYTES, MAX_LOCAL_SNAPSHOTS_PER_DOC,
+    MAX_PENDING_SCHEDULED_DM_REQUESTS, MAX_PENDING_UNDECRYPTED_PER_CHANNEL,
+    MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES, MAX_PENDING_UNDECRYPTED_TOTAL_BYTES,
+    MAX_TOPIC_RECEIVE_SNAPSHOTS, MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES,
+    MAX_TRACKED_WELCOME_FAILURES, MAX_UNFILTERED_READ_WATERMARKS, PENDING_SCHEDULED_DM_TTL_MS,
+    PENDING_UNDECRYPTED_RETRY_TTL_MS, PendingScheduledDmRequest, PersistedMlsGroupState,
+    PersistedPendingUndecryptedMessage, PersistedTopicReceiveState, UnfilteredReadWatermark,
+    canonical_channel_cache_id,
 };
 use bba_proto::EncryptedGroupMessageViewDto;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1559,8 +1560,11 @@ impl LocalMlsStateV2 {
 
     /// Eviction ordering rank for pending undecrypted rows:
     /// - `0`: `--topic`-deferred forward-distance row (evict FIRST!)
-    /// - `1`: refetchable ordinary row (`delete_after_read_ms == None`)
-    /// - `2`: genuine timed disappearing row (`delete_after_read_ms > 0`)
+    /// - `1`: refetchable ordinary row (`delete_after_read_ms == None`, still ciphertext)
+    /// - `2`: genuine timed disappearing row (`delete_after_read_ms > 0`), or any row already
+    ///   holding decrypted plaintext (a `hook_deferred` message, or one waiting for its output to
+    ///   flush): the ratchet has advanced past it, so it can never be fetched and decrypted again
+    ///   ([`Self::is_irreplaceable_pending`] counts it the same way)
     /// - `3`: genuine zero-delay burn-on-read (`delete_after_read_ms == Some(0)`)
     fn pending_eviction_priority_with(
         fd_ids: &BTreeSet<String>,
@@ -1568,6 +1572,8 @@ impl LocalMlsStateV2 {
     ) -> u8 {
         if fd_ids.contains(&m.msg_id) {
             0
+        } else if m.decrypted_plaintext.is_some() {
+            m.retention_priority().saturating_add(1).max(2)
         } else {
             m.retention_priority().saturating_add(1)
         }
@@ -2448,6 +2454,21 @@ impl LocalMlsStateV2 {
         });
         let retain_until_ms = if dto.delete_after_read_ms == Some(0) {
             now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS)
+        } else if hook_deferred {
+            // A message whose `[post_decrypt]` hook failed has not been shown anywhere yet and can
+            // never be decrypted again: keep it until its own expiry (at most a group message's
+            // lifetime), never dropping it on a shorter retry window.
+            let mut effective_exp = local_dto_exp
+                .unwrap_or(u64::MAX)
+                .min(now_ms.saturating_add(MAX_HOOK_DEFERRED_RETAIN_MS));
+            if let Some(dar_ms) = dto.delete_after_read_ms {
+                effective_exp = effective_exp.min(now_ms.saturating_add(dar_ms));
+            }
+            if effective_exp <= now_ms {
+                let _ = self.remove_pending_undecrypted_message(channel_id, &dto.msg_id);
+                return;
+            }
+            effective_exp
         } else {
             let mut effective_exp = local_dto_exp
                 .unwrap_or_else(|| now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS));
@@ -2589,6 +2610,15 @@ impl LocalMlsStateV2 {
     /// below any unresolved message (doc 05 §4.3).
     #[must_use]
     pub fn oldest_set_aside_msg_id(&self, channel_id: &str, now_ms: u64) -> Option<String> {
+        self.oldest_set_aside(channel_id, now_ms)
+            .map(|(msg_id, _)| msg_id)
+    }
+
+    /// The oldest set-aside message of `channel_id` (see [`Self::oldest_set_aside_msg_id`]),
+    /// with `true` when it is set aside because its `[post_decrypt]` hook failed or could not run
+    /// (`hook_deferred`), not because it cannot be decrypted yet.
+    #[must_use]
+    pub fn oldest_set_aside(&self, channel_id: &str, now_ms: u64) -> Option<(String, bool)> {
         let list = self.pending_undecrypted_messages.get(channel_id)?;
         list.iter()
             .filter(|m| {
@@ -2597,7 +2627,73 @@ impl LocalMlsStateV2 {
             .min_by_key(|m| {
                 bba_proto::parse_typed_id(bba_proto::IdKind::Event, &m.msg_id).unwrap_or(u64::MAX)
             })
-            .map(|m| m.msg_id.clone())
+            .map(|m| (m.msg_id.clone(), m.hook_deferred))
+    }
+
+    /// Move a message shown from the message cache whose display-time `[post_decrypt]` hook
+    /// failed or could not run into the kept set as `hook_deferred`, as a fresh message whose
+    /// hook fails is kept: the next read of its group retries the hook from the kept plaintext
+    /// and shows it, and until then the group's readers hold their position below it. `cached`
+    /// is the copy the reader rendered, so this works even when a later ingestion evicted it from
+    /// the cache. Never evicts another kept message: returns `false`, and changes nothing, when
+    /// the group's or the device's kept set has no room for it, or the message has expired.
+    pub fn keep_cached_message_for_hook_retry(
+        &mut self,
+        cached: &CachedMlsMessage,
+        now_ms: u64,
+    ) -> bool {
+        if cached.expires_at_ms.is_some_and(|exp| exp <= now_ms) {
+            return false;
+        }
+        // The message's metadata as the cache holds it; the payload is the kept plaintext (no
+        // ciphertext, as for every kept row with plaintext), and its expiry is already local.
+        let wire = EncryptedGroupMessageViewDto {
+            msg_id: cached.event_id.clone(),
+            mls_epoch: cached.mls_epoch,
+            sender_agent_id: cached.sender_agent_id.clone(),
+            silent: false,
+            cipher_suite: bba_proto::CipherSuiteId::MlDsa87,
+            ciphertext_b64: String::new(),
+            author_signature_b64: String::new(),
+            created_at_ms: cached.created_at_ms,
+            expires_at_ms: cached.expires_at_ms.unwrap_or(0),
+            expires_in_ms: None,
+            delete_after_read_ms: None,
+            protocol_version: Some(bba_proto::WIRE_PROTOCOL_VERSION_V2),
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            topic: None,
+            signing_domain: None,
+            scheduled_id: None,
+            deliver_at_ms: None,
+        };
+        let Ok(wire_len) = serde_json::to_vec(&wire).map(|v| v.len()) else {
+            return false;
+        };
+        let needed_bytes = wire_len.saturating_add(cached.raw_payload_bytes.len());
+        let already_kept = self
+            .pending_undecrypted_messages
+            .get(&cached.channel_id)
+            .is_some_and(|list| list.iter().any(|m| m.msg_id == cached.event_id));
+        let usage = self.irreplaceable_pending_usage(&cached.channel_id, now_ms);
+        if !already_kept
+            && (usage.avail_channel_slots == 0
+                || needed_bytes > usage.avail_channel_bytes
+                || needed_bytes > usage.avail_global_bytes)
+        {
+            return false;
+        }
+        let _ = self.remove_cached_message(&cached.event_id);
+        self.store_decrypted_kept_message(
+            &cached.channel_id,
+            &wire,
+            cached.raw_payload_bytes.clone(),
+            cached.sender_device_id.clone(),
+            true,
+            now_ms,
+            None,
+        );
+        true
     }
 
     /// Remove a retained undecrypted message once it has been decrypted cleanly.

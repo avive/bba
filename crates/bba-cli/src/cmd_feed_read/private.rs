@@ -44,6 +44,9 @@ pub(super) struct PrivateReadContext<'a> {
     /// `[post_decrypt]` inputs for messages rendered from the local cache, keyed by event ID.
     /// Only the items actually selected for output are screened, once, before output.
     pub(super) pending_screens: &'a mut std::collections::HashMap<String, PendingDisplayScreen>,
+    /// `(sid, channel_id)` of every group or DM source read (not peeked), so the end of the read
+    /// can hold the ones whose oldest set-aside message is one whose hook failed.
+    pub(super) hook_channels: &'a mut Vec<(String, String)>,
 }
 
 pub(super) struct PrivateReadOutcome {
@@ -230,6 +233,7 @@ fn remember_pending_screen(
                     "group"
                 },
                 input,
+                cached: cached.clone(),
             },
         );
     }
@@ -535,6 +539,8 @@ pub(super) async fn read_private_feed_sources(
                 channel_id.clone()
             }
         };
+        ctx.hook_channels
+            .push((src.sid.clone(), channel_id.clone()));
 
         let catchup_key = format!("{channel_id}|{}|{}", ctx.feed_id, src.sid);
         let (
