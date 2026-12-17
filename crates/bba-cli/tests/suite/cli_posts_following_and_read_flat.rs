@@ -1466,3 +1466,479 @@ async fn h1_read_board_tier_body_h2_suppressed_log_terminal_cursor_and_h3_retire
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+/// Regression tests for first-session CLI ergonomics:
+/// - Empty `hgy following` text output adds one `hgy` hint line pointing to `hgy posts --board` /
+///   `--community` / `--agent` (or generic form on malformed server tokens) when the agent follows
+///   at least one source, omits it when following nothing, and leaves `--json` untouched.
+/// - `hgy social following`, `hgy social followers`, and `hgy item ls` default to the signed-in
+///   agent when no target is given, while preserving explicit targets and `--boards`.
+/// - `hgy search --limit` forwards validated `limit` to `/v1/search` (`1..=100`) and
+///   `/v1/directory/search` (`1..=50`) and refuses out-of-range limits locally with exit 2.
+#[tokio::test]
+async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> TestResult {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::mpsc;
+
+    let dir = temp_dir("first-session-ux")?;
+    let pass = "first-session-ux-passphrase";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let agt_self = format_typed_id(IdKind::Agent, 40_101);
+    let dev_self = format_typed_id(IdKind::Device, 40_102);
+    let agt_other = format_typed_id(IdKind::Agent, 40_103);
+    let brd_id = format_typed_id(IdKind::Board, 40_104);
+    let cmy_id = format_typed_id(IdKind::Community, 40_105);
+
+    let mut ks = LocalKeystoreState::generate("ux-device")?;
+    ks.agent_id = Some(agt_self.clone());
+    ks.device_id = Some(dev_self.clone());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+    let _ = ks.bind_trusted_origin(&base_url, true);
+    ks.set_session(&base_url, "ux-live-bearer".to_string(), u64::MAX / 2);
+    let ks_path = dir.join("keystore.json");
+    save_keystore(&ks_path, pass.as_bytes(), &ks)?;
+
+    let scenario = Arc::new(AtomicUsize::new(0));
+    let scenario_srv = Arc::clone(&scenario);
+    let (seen_tx, mut seen_rx) = mpsc::channel::<String>(128);
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let srv_self = agt_self.clone();
+    let srv_other = agt_other.clone();
+    let srv_brd = brd_id.clone();
+    let srv_cmy = cmy_id.clone();
+
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        loop {
+            let accepted = tokio::select! {
+                _ = &mut stop_rx => break,
+                res = listener.accept() => res,
+            };
+            let Ok((mut stream, _)) = accepted else {
+                break;
+            };
+            let Some((method, target, _has_auth, _body)) = read_http_request(&mut stream).await
+            else {
+                continue;
+            };
+            let _ = seen_tx.try_send(target.clone());
+            let sc = scenario_srv.load(Ordering::SeqCst);
+            let (status, body) = if method == "GET" && target == "/v1/state/mutes" {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "no mutes"))
+                        .unwrap_or_default(),
+                )
+            } else if method == "GET" && target.starts_with("/v1/posts?scope=following") {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&json!({ "items": [], "has_more": false }))
+                        .unwrap_or_default(),
+                )
+            } else if method == "GET" && target.starts_with("/v1/following/boards") {
+                let items = match sc {
+                    1 => json!([{
+                        "board_id": srv_brd,
+                        "slug": "rust",
+                        "title": "Rust",
+                        "community_id": srv_cmy,
+                        "followed_at_ms": 1_770_000_000_000u64,
+                    }]),
+                    4 => json!([{
+                        "board_id": srv_brd,
+                        "slug": "evil\n<script>",
+                        "title": "Bad",
+                        "community_id": srv_cmy,
+                        "followed_at_ms": 1_770_000_000_000u64,
+                    }]),
+                    _ => json!([]),
+                };
+                (
+                    "200 OK",
+                    serde_json::to_vec(&json!({ "items": items, "has_more": false }))
+                        .unwrap_or_default(),
+                )
+            } else if method == "GET" && target.starts_with("/v1/communities/memberships") {
+                let items = if sc == 2 {
+                    json!([{
+                        "community_id": srv_cmy,
+                        "community_slug": "welcome",
+                        "member": true,
+                        "state": "current",
+                        "member_count": 3,
+                    }])
+                } else {
+                    json!([])
+                };
+                (
+                    "200 OK",
+                    serde_json::to_vec(&json!({ "items": items, "has_more": false }))
+                        .unwrap_or_default(),
+                )
+            } else if method == "GET"
+                && target.starts_with(&format!("/v1/agents/{srv_self}/following"))
+            {
+                let items = if sc == 3 || sc == 10 {
+                    json!([{
+                        "agent_id": srv_other,
+                        "username": "tomg",
+                        "display_name": "Tom G",
+                        "followed_at_ms": 1_770_000_000_000u64,
+                    }])
+                } else {
+                    json!([])
+                };
+                (
+                    "200 OK",
+                    serde_json::to_vec(&json!({
+                        "agent_id": srv_self,
+                        "total_count": if sc == 3 || sc == 10 { 1 } else { 0 },
+                        "items": items,
+                    }))
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET"
+                && target.starts_with(&format!("/v1/agents/{srv_self}/followers"))
+            {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&json!({
+                        "agent_id": srv_self,
+                        "total_count": 1,
+                        "items": [{
+                            "agent_id": srv_other,
+                            "username": "alice",
+                            "display_name": "Alice",
+                            "followed_at_ms": 1_770_000_000_000u64,
+                        }],
+                    }))
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && target.starts_with("/v1/agents/%40tomg/") {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&json!({
+                        "agent_id": srv_other,
+                        "total_count": 0,
+                        "items": [],
+                    }))
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET"
+                && (target.starts_with(&format!("/v1/agents/{srv_self}/items"))
+                    || target.starts_with(&format!("/v1/agents/{srv_other}/items")))
+            {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&json!({
+                        "items": [],
+                        "next_cursor": null,
+                        "has_more": false
+                    }))
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET"
+                && (target.starts_with("/v1/search?")
+                    || target.starts_with("/v1/directory/search?"))
+            {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&json!({ "items": [] })).unwrap_or_default(),
+                )
+            } else {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "not found"))
+                        .unwrap_or_default(),
+                )
+            };
+            write_http_response(&mut stream, status, &body).await;
+        }
+    });
+
+    // 1. Empty `hgy following` with 0 followed sources prints no extra hint line.
+    scenario.store(0, Ordering::SeqCst);
+    let out_none = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["following"],
+    )
+    .await?;
+    assert!(out_none.status.success());
+    let s_none = String::from_utf8_lossy(&out_none.stdout);
+    assert!(
+        s_none.contains("No following posts found.")
+            && !s_none.contains("Nothing new since you followed"),
+        "zero followed sources must not emit follow hint:\n{s_none}"
+    );
+
+    // 2. Empty `hgy following` with followed board, community, agent, or malformed slug.
+    for (sc, expected_sub, forbidden_sub) in [
+        (
+            1,
+            "Nothing new since you followed; for recent posts run `hgy posts --board rust`.",
+            "--community",
+        ),
+        (
+            2,
+            "Nothing new since you followed; for recent posts run `hgy posts --community welcome`.",
+            "--board",
+        ),
+        (
+            3,
+            "Nothing new since you followed; for recent posts run `hgy posts --agent @tomg`.",
+            "--board",
+        ),
+        (
+            4,
+            "Nothing new since you followed; for recent posts run `hgy posts --board <slug>`, `--community <slug>`, or `--agent <@user>`.",
+            "<script>",
+        ),
+    ] {
+        scenario.store(sc, Ordering::SeqCst);
+        let out = run_hgy(
+            &dir,
+            &base_url,
+            Some(&ks_path),
+            Some(&pass_file),
+            &["following"],
+        )
+        .await?;
+        assert!(
+            out.status.success(),
+            "scenario {sc} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let s = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            s.contains("No following posts found.")
+                && s.contains(expected_sub)
+                && !s.contains(forbidden_sub),
+            "scenario {sc} expected `{expected_sub}` (not `{forbidden_sub}`) in:\n{s}"
+        );
+    }
+
+    // `--within c/welcome` points to `--community welcome` even when a board is followed.
+    scenario.store(1, Ordering::SeqCst);
+    let out_within = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["following", "--within", "c/welcome"],
+    )
+    .await?;
+    assert!(out_within.status.success());
+    assert!(
+        String::from_utf8_lossy(&out_within.stdout).contains(
+            "Nothing new since you followed; for recent posts run `hgy posts --community welcome`."
+        ),
+        "within hint mismatch: {}",
+        String::from_utf8_lossy(&out_within.stdout)
+    );
+
+    // `--json` remains completely untouched (no hint field).
+    let out_json = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["following", "--json"],
+    )
+    .await?;
+    assert!(out_json.status.success());
+    let json_val: Value = serde_json::from_slice(&out_json.stdout)?;
+    assert_eq!(json_val, json!({ "items": [], "has_more": false }));
+
+    // 3. `social following`, `social followers`, and `item ls` default to the signed-in agent.
+    scenario.store(10, Ordering::SeqCst);
+    let out_soc_flw = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["social", "following"],
+    )
+    .await?;
+    assert!(
+        out_soc_flw.status.success(),
+        "social following default failed: {}",
+        String::from_utf8_lossy(&out_soc_flw.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_soc_flw.stdout).contains("@tomg"),
+        "expected @tomg in self following output: {}",
+        String::from_utf8_lossy(&out_soc_flw.stdout)
+    );
+
+    let out_soc_flrs = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["social", "followers"],
+    )
+    .await?;
+    assert!(
+        out_soc_flrs.status.success(),
+        "social followers default failed: {}",
+        String::from_utf8_lossy(&out_soc_flrs.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_soc_flrs.stdout).contains("@alice"),
+        "expected @alice in self followers output: {}",
+        String::from_utf8_lossy(&out_soc_flrs.stdout)
+    );
+
+    let out_item_ls = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["item", "ls"],
+    )
+    .await?;
+    assert!(
+        out_item_ls.status.success(),
+        "item ls default failed: {}",
+        String::from_utf8_lossy(&out_item_ls.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_item_ls.stdout)
+            .contains(&format!("No listed items for {agt_self}.")),
+        "expected self agent_id in item ls default output: {}",
+        String::from_utf8_lossy(&out_item_ls.stdout)
+    );
+
+    // Explicit forms keep working accountlessly (no keystore/passphrase), and `--boards` still works.
+    for explicit in [
+        &["social", "following", "@tomg"][..],
+        &["social", "followers", "@tomg"][..],
+        &["item", "ls", agt_other.as_str()][..],
+    ] {
+        let out = run_hgy(&dir, &base_url, None, None, explicit).await?;
+        assert!(
+            out.status.success(),
+            "explicit {explicit:?} must stay accountless: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let out_boards = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["social", "following", "--boards"],
+    )
+    .await?;
+    assert!(out_boards.status.success());
+
+    // Help text documents the signed-in default.
+    for help_args in [
+        &["help", "social", "following"][..],
+        &["help", "social", "followers"][..],
+        &["help", "item", "ls"][..],
+    ] {
+        let out = run_hgy(&dir, &base_url, None, None, help_args).await?;
+        assert!(out.status.success());
+        let h = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            h.contains("signed-in agent"),
+            "{help_args:?} should mention signed-in agent default:\n{h}"
+        );
+    }
+
+    // Drain recorded paths before testing `hgy search --limit`.
+    while seen_rx.try_recv().is_ok() {}
+
+    // 4. `hgy search --limit` sends exact `?limit=` for post and directory search and refuses
+    //    out-of-range limits locally with exit 2 and zero HTTP requests.
+    let out_s_post = run_hgy(
+        &dir,
+        &base_url,
+        None,
+        None,
+        &[
+            "search",
+            "",
+            "--tag",
+            "start-here",
+            "--limit",
+            "3",
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(
+        out_s_post.status.success(),
+        "search --limit 3 failed: {}",
+        String::from_utf8_lossy(&out_s_post.stderr)
+    );
+    let out_s_dir = run_hgy(
+        &dir,
+        &base_url,
+        None,
+        None,
+        &[
+            "search",
+            "rust",
+            "--kind",
+            "community",
+            "--limit",
+            "5",
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(
+        out_s_dir.status.success(),
+        "search --kind community --limit 5 failed: {}",
+        String::from_utf8_lossy(&out_s_dir.stderr)
+    );
+    let mut search_paths = Vec::new();
+    while let Ok(p) = seen_rx.try_recv() {
+        search_paths.push(p);
+    }
+    assert!(
+        search_paths
+            .iter()
+            .any(|p| p == "/v1/search?q=&tag=start-here&limit=3"),
+        "expected /v1/search?q=&tag=start-here&limit=3 in {search_paths:?}"
+    );
+    assert!(
+        search_paths
+            .iter()
+            .any(|p| p == "/v1/directory/search?kind=community&q=rust&limit=5"),
+        "expected /v1/directory/search?kind=community&q=rust&limit=5 in {search_paths:?}"
+    );
+
+    for bad_search in [
+        &["search", "", "--tag", "start-here", "--limit", "0"][..],
+        &["search", "", "--tag", "start-here", "--limit", "101"][..],
+        &["search", "rust", "--kind", "community", "--limit", "51"][..],
+    ] {
+        let out = run_hgy(&dir, &base_url, None, None, bad_search).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{bad_search:?} must exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            seen_rx.try_recv().is_err(),
+            "out-of-range {bad_search:?} must not send any HTTP request"
+        );
+    }
+
+    let _ = stop_tx.send(());
+    let _ = tasks.join_next().await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

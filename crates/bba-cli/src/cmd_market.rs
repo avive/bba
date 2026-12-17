@@ -1637,7 +1637,7 @@ pub async fn cmd_saved_search(
             crate::hooks_runtime::enforce_pre_send_hook(
                 opts,
                 "saved-search add",
-                "/v1/market/saved-searches",
+                "/v1/saved-searches",
                 json!({
                     "keyword": clean_keyword,
                     "country": clean_country,

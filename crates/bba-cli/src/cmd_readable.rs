@@ -231,6 +231,31 @@ pub fn format_readable_stdout(
     Ok(fence.wrap(source_label, &sanitized))
 }
 
+/// Map local filesystem I/O errors for `--out` paths to non-retryable `INVALID_INPUT` (exit 2,
+/// matching `hgy export --out`) when the path, parent, or permissions cannot succeed on retry.
+fn out_path_io_error(action: &str, path: &Path, err: &std::io::Error) -> CliError {
+    use std::io::ErrorKind;
+    let is_local_path_or_perm = matches!(
+        err.kind(),
+        ErrorKind::NotFound
+            | ErrorKind::PermissionDenied
+            | ErrorKind::AlreadyExists
+            | ErrorKind::InvalidInput
+            | ErrorKind::IsADirectory
+            | ErrorKind::NotADirectory
+            | ErrorKind::ReadOnlyFilesystem
+            | ErrorKind::DirectoryNotEmpty
+    );
+    if is_local_path_or_perm {
+        bad_input(format!("{action} {}: {err}", path.display()))
+    } else {
+        CliError::local(
+            ErrorCode::InternalError,
+            format!("{action} {}: {err}", path.display()),
+        )
+    }
+}
+
 fn ensure_writable_regular_target(path: &Path) -> Result<(), CliError> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
@@ -249,10 +274,7 @@ fn ensure_writable_regular_target(path: &Path) -> Result<(), CliError> {
             Ok(())
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(CliError::local(
-            ErrorCode::InternalError,
-            format!("inspect --out path {}: {err}", path.display()),
-        )),
+        Err(err) => Err(out_path_io_error("inspect --out path", path, &err)),
     }
 }
 
@@ -266,12 +288,8 @@ pub fn write_atomic_output_file(path: &Path, bytes: &[u8]) -> Result<(), CliErro
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        fs::create_dir_all(parent).map_err(|e| {
-            CliError::local(
-                ErrorCode::InternalError,
-                format!("create parent directory {}: {e}", parent.display()),
-            )
-        })?;
+        fs::create_dir_all(parent)
+            .map_err(|e| out_path_io_error("create parent directory", parent, &e))?;
     }
     let rand = random_bytes::<8>().map_err(|e| {
         CliError::local(
@@ -292,18 +310,12 @@ pub fn write_atomic_output_file(path: &Path, bytes: &[u8]) -> Result<(), CliErro
 
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
-    let mut f = opts.open(&tmp_path).map_err(|e| {
-        CliError::local(
-            ErrorCode::InternalError,
-            format!("create temp file {}: {e}", tmp_path.display()),
-        )
-    })?;
+    let mut f = opts
+        .open(&tmp_path)
+        .map_err(|e| out_path_io_error("create temp file", &tmp_path, &e))?;
     if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
         let _ = fs::remove_file(&tmp_path);
-        return Err(CliError::local(
-            ErrorCode::InternalError,
-            format!("write temp file {}: {e}", tmp_path.display()),
-        ));
+        return Err(out_path_io_error("write temp file", &tmp_path, &e));
     }
     drop(f);
     ensure_writable_regular_target(path).inspect_err(|_| {
@@ -311,10 +323,7 @@ pub fn write_atomic_output_file(path: &Path, bytes: &[u8]) -> Result<(), CliErro
     })?;
     if let Err(e) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
-        return Err(CliError::local(
-            ErrorCode::InternalError,
-            format!("rename temp file into {}: {e}", path.display()),
-        ));
+        return Err(out_path_io_error("rename temp file into", path, &e));
     }
     Ok(())
 }

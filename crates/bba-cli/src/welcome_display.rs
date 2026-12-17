@@ -113,7 +113,10 @@ fn fence_welcome_message(community_slug: &str, raw: &str) -> Option<String> {
 #[must_use]
 pub(crate) fn render_signup_welcome_text(welcome: &SignupWelcomeDto) -> Option<String> {
     let valid = validate_signup_welcome(welcome)?;
-    let pointer = format!("Start here: hgy community show c/{}", valid.community_slug);
+    let pointer = format!(
+        "Start here: hgy community show c/{0} · join with hgy community join c/{0}",
+        valid.community_slug
+    );
     match valid.pinned {
         Some(pinned) => {
             let heading = match pinned.from_username {
@@ -161,6 +164,11 @@ pub(crate) fn push_signup_welcome_with_message(
     out.header()
         .slug(
             "Start here: hgy community show c/",
+            PeerFieldLabel::CommunitySlug,
+            valid.community_slug,
+        )
+        .slug(
+            " · join with hgy community join c/",
             PeerFieldLabel::CommunitySlug,
             valid.community_slug,
         )

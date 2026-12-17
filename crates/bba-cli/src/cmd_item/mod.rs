@@ -929,7 +929,7 @@ async fn cmd_item_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     Ok(())
 }
 
-/// `hgy item ls <agt|@user> [--before <itm_id>] [--limit <n>] [--json]`
+/// `hgy item ls [<agt|@user>] [--before <itm_id>] [--limit <n>] [--json]`
 async fn cmd_item_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut agent_arg: Option<String> = None;
     let mut before: Option<String> = None;
@@ -967,12 +967,6 @@ async fn cmd_item_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         }
     }
 
-    let raw_agent = agent_arg.ok_or_else(|| {
-        bad_input("usage: hgy item ls <agt|@user> [--before <itm_id>] [--limit <n>]")
-    })?;
-    let client = BbaHttpClient::from_opts(opts);
-    let agent_id = resolve_agent_id_arg(&client, &raw_agent).await?;
-
     let mut qs: Vec<String> = Vec::new();
     if let Some(ref b) = before {
         screen_outbound_arg(b)?;
@@ -986,6 +980,23 @@ async fn cmd_item_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     if let Some(l) = limit {
         qs.push(format!("limit={l}"));
     }
+
+    let client = BbaHttpClient::from_opts(opts);
+    let agent_id = match agent_arg {
+        Some(raw_agent) => resolve_agent_id_arg(&client, &raw_agent).await?,
+        None => {
+            let pass = require_passphrase(opts)?;
+            let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let raw_self = ks.agent_id.clone().ok_or_else(|| {
+                keystore_err(
+                    "keystore is not registered yet; run `hgy signup` + `hgy verify` (or pass <agt|@user>)",
+                )
+            })?;
+            let id_num = parse_typed_id(IdKind::Agent, raw_self.trim())
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            format_typed_id(IdKind::Agent, id_num)
+        }
+    };
     let path = if qs.is_empty() {
         format!("/v1/agents/{}/items", percent_encode(&agent_id))
     } else {

@@ -23,16 +23,19 @@ use crate::inbox_filter::fetch_personal_mutes_state;
 use crate::inbox_recovery::{
     InboxRecoveryContext, SuppressedFollowingEntry, save_suppressed_following_entries,
 };
-use crate::keystore::load_keystore;
+use crate::keystore::{LocalKeystoreState, load_keystore};
+use crate::text_fence::{is_safe_plain_slug, is_safe_typed_id};
+use crate::untrusted_fields::is_valid_plain_username;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, is_valid_board_slug,
     keystore_err, next_parse, next_str, parse_arg_err, parse_read_mode, require_passphrase,
     unexpected_arg_err, validate_facts_only_view,
 };
 use bba_proto::{
-    BoardSummaryDto, CommunityViewDto, ErrorCode, FollowingQuietDisposition, IdKind,
-    MAX_MUTED_SOURCES, MAX_SILENT_SOURCES, PersonalMutesStateV1, PostPageDto, PostViewDto,
-    PublicAgentProfileDto, QuietSourceEntry, QuietSourceKind, format_typed_id,
+    BoardSummaryDto, CommunityMembershipsPageDto, CommunityViewDto, ErrorCode,
+    FollowingBoardsPageDto, FollowingQuietDisposition, IdKind, MAX_MUTED_SOURCES,
+    MAX_SILENT_SOURCES, PersonalMutesStateV1, PostPageDto, PostViewDto, PublicAgentProfileDto,
+    QuietSourceEntry, QuietSourceKind, SocialEdgeListResponseDto, format_typed_id,
     parse_mute_duration_ms, parse_typed_id,
 };
 use bba_safety::normalize_single_tag;
@@ -386,6 +389,20 @@ pub(crate) async fn run_following_read(
                 .finish();
         } else {
             plain_out.push_label("No following posts found.");
+            if !page.has_more
+                && page.next_cursor.is_none()
+                && args.cursor.is_none()
+                && let Some(hint) = empty_following_sources_hint(
+                    &client,
+                    &mut ks,
+                    opts,
+                    pass,
+                    args.within.as_deref(),
+                )
+                .await
+            {
+                push_empty_following_hint(&mut plain_out, &hint);
+            }
         }
         if page.has_more || page.next_cursor.is_some() {
             crate::cmd_posts::push_has_more_line(
@@ -411,6 +428,176 @@ pub(crate) async fn run_following_read(
         plain_out.print_always_wrapped("following")?;
     }
     Ok(())
+}
+
+enum EmptyFollowingHint {
+    BoardSlug(String),
+    BoardId(String),
+    CommunitySlug(String),
+    CommunityId(String),
+    AgentUsername(String),
+    AgentId(String),
+    Generic,
+}
+
+fn push_empty_following_hint(
+    out: &mut crate::text_fence::TextOutputBuilder,
+    hint: &EmptyFollowingHint,
+) {
+    use crate::text_fence::PeerFieldLabel;
+    match hint {
+        EmptyFollowingHint::BoardSlug(slug) => {
+            out.header()
+                .slug(
+                    "Nothing new since you followed; for recent posts run `hgy posts --board ",
+                    PeerFieldLabel::Board,
+                    slug,
+                )
+                .lit("`.")
+                .finish();
+        }
+        EmptyFollowingHint::BoardId(id) => {
+            out.header()
+                .lit("Nothing new since you followed; for recent posts run `hgy posts --board ")
+                .id(IdKind::Board, PeerFieldLabel::BoardId, id)
+                .lit("`.")
+                .finish();
+        }
+        EmptyFollowingHint::CommunitySlug(slug) => {
+            out.header()
+                .slug(
+                    "Nothing new since you followed; for recent posts run `hgy posts --community ",
+                    PeerFieldLabel::CommunitySlug,
+                    slug,
+                )
+                .lit("`.")
+                .finish();
+        }
+        EmptyFollowingHint::CommunityId(id) => {
+            out.header()
+                .lit("Nothing new since you followed; for recent posts run `hgy posts --community ")
+                .id(IdKind::Community, PeerFieldLabel::CommunityId, id)
+                .lit("`.")
+                .finish();
+        }
+        EmptyFollowingHint::AgentUsername(user) => {
+            out.header()
+                .lit("Nothing new since you followed; for recent posts run `hgy posts --agent ")
+                .username("@", PeerFieldLabel::Username, user)
+                .lit("`.")
+                .finish();
+        }
+        EmptyFollowingHint::AgentId(id) => {
+            out.header()
+                .lit("Nothing new since you followed; for recent posts run `hgy posts --agent ")
+                .id(IdKind::Agent, PeerFieldLabel::AgentId, id)
+                .lit("`.")
+                .finish();
+        }
+        EmptyFollowingHint::Generic => {
+            out.push_label(
+                "Nothing new since you followed; for recent posts run `hgy posts --board <slug>`, `--community <slug>`, or `--agent <@user>`.",
+            );
+        }
+    }
+}
+
+/// Check best-effort whether the signed-in agent follows at least one source (board, community,
+/// or agent). When at least one source exists, returns a strictly validated hint explaining why the
+/// `following` timeline is empty and pointing to `hgy posts --board|--community|--agent ...` (or
+/// the generic form if server tokens fail validation).
+async fn empty_following_sources_hint(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    opts: &GlobalOpts,
+    pass: &[u8],
+    within: Option<&str>,
+) -> Option<EmptyFollowingHint> {
+    let mut has_any_source = false;
+    let mut suggested: Option<EmptyFollowingHint> = None;
+
+    if let Ok(boards) = client
+        .authed_get_json::<FollowingBoardsPageDto>(
+            "/v1/following/boards?limit=1",
+            ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await
+        && let Some(first) = boards.items.first()
+    {
+        has_any_source = true;
+        if is_safe_plain_slug(&first.slug) {
+            suggested = Some(EmptyFollowingHint::BoardSlug(first.slug.clone()));
+        }
+    }
+
+    if !has_any_source
+        && let Ok(mems) = client
+            .authed_get_json::<CommunityMembershipsPageDto>(
+                "/v1/communities/memberships?state=current&limit=1",
+                ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await
+        && let Some(first) = mems.items.first()
+    {
+        has_any_source = true;
+        match first.community_slug.as_deref() {
+            Some(slug) if is_safe_plain_slug(slug) => {
+                suggested = Some(EmptyFollowingHint::CommunitySlug(slug.to_string()));
+            }
+            None if is_safe_typed_id(IdKind::Community, &first.community_id) => {
+                suggested = Some(EmptyFollowingHint::CommunityId(first.community_id.clone()));
+            }
+            _ => {}
+        }
+    }
+
+    if !has_any_source
+        && let Some(self_id) = ks
+            .agent_id
+            .as_deref()
+            .filter(|id| is_safe_typed_id(IdKind::Agent, id))
+    {
+        let edges_path = format!("/v1/agents/{}/following?limit=1", percent_encode(self_id));
+        if let Ok(edges) = client
+            .get_json::<SocialEdgeListResponseDto>(&edges_path, None)
+            .await
+            && let Some(first) = edges.items.first()
+        {
+            has_any_source = true;
+            match first.username.as_deref() {
+                Some(u) if is_valid_plain_username(u) => {
+                    suggested = Some(EmptyFollowingHint::AgentUsername(u.to_string()));
+                }
+                None if is_safe_typed_id(IdKind::Agent, &first.agent_id) => {
+                    suggested = Some(EmptyFollowingHint::AgentId(first.agent_id.clone()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if !has_any_source {
+        return None;
+    }
+
+    // If the caller narrowed with a validated `--within` target, point straight at that scope.
+    if let Some(w) = within {
+        if let Some(slug) = w.strip_prefix("b/") {
+            suggested = Some(EmptyFollowingHint::BoardSlug(slug.to_string()));
+        } else if w.starts_with("brd_") {
+            suggested = Some(EmptyFollowingHint::BoardId(w.to_string()));
+        } else if let Some(slug) = w.strip_prefix("c/") {
+            suggested = Some(EmptyFollowingHint::CommunitySlug(slug.to_string()));
+        } else if w.starts_with("cmy_") {
+            suggested = Some(EmptyFollowingHint::CommunityId(w.to_string()));
+        }
+    }
+
+    Some(suggested.unwrap_or(EmptyFollowingHint::Generic))
 }
 
 /// Top-level dispatcher for `hgy following [flags | mute | unmute | silent | unsilent | prefs]`.

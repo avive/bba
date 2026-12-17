@@ -178,15 +178,40 @@ fn readable_stdout_strips_verified_outer_server_fence_and_neutralizes_malformed_
 
     let dir_err = write_atomic_output_file(&dir, b"x").unwrap_err();
     assert_eq!(dir_err.body.code, ErrorCode::InvalidInput);
+    assert!(!dir_err.body.retryable);
     assert_eq!(dir_err.exit_code(), 2);
+
+    // Non-directory parent path (`NotADirectory` / `AlreadyExists`) is a non-retryable local error.
+    let under_file = nested.join("child.md");
+    let file_parent_err = write_atomic_output_file(&under_file, b"x").unwrap_err();
+    assert_eq!(file_parent_err.body.code, ErrorCode::InvalidInput);
+    assert!(!file_parent_err.body.retryable);
+    assert_eq!(file_parent_err.exit_code(), 2);
 
     #[cfg(unix)]
     {
+        use std::os::unix::fs::PermissionsExt as _;
+
         let link = dir.join("link.md");
         std::os::unix::fs::symlink(&nested, &link).unwrap();
         let sym_err = write_atomic_output_file(&link, b"x").unwrap_err();
         assert_eq!(sym_err.body.code, ErrorCode::InvalidInput);
+        assert!(!sym_err.body.retryable);
         assert_eq!(sym_err.exit_code(), 2);
+
+        // Read-only parent directory produces PermissionDenied -> non-retryable INVALID_INPUT (exit 2).
+        let ro_dir = dir.join("readonly");
+        fs::create_dir_all(&ro_dir).unwrap();
+        fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let ro_nested = ro_dir.join("sub").join("page.md");
+        let ro_res = write_atomic_output_file(&ro_nested, b"x");
+        // Restore write bit before asserting so temp cleanup always succeeds.
+        let _ = fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o700));
+        if let Err(ro_err) = ro_res {
+            assert_eq!(ro_err.body.code, ErrorCode::InvalidInput);
+            assert!(!ro_err.body.retryable);
+            assert_eq!(ro_err.exit_code(), 2);
+        }
     }
 
     let _ = fs::remove_dir_all(&dir);
@@ -519,4 +544,65 @@ async fn readable_cli_refuses_bad_arguments_before_network() {
     assert_eq!(err.exit_code(), 2);
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn readable_out_local_path_error_is_non_retryable_exit_2_json() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let dir = temp_dir("out-nonretryable");
+    let blocker_file = dir.join("not-a-dir");
+    fs::write(&blocker_file, b"regular file").unwrap();
+    let bad_out = blocker_file.join("page.md");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(async move {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            let body = "# b/hg\n\nhello\n";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/markdown; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+        }
+    });
+
+    let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", "/usr/bin:/bin")
+        .args([
+            "--server",
+            &base_url,
+            "--json",
+            "readable",
+            "b/hg",
+            "--out",
+            bad_out.to_str().unwrap(),
+        ])
+        .output()
+        .await
+        .unwrap();
+    tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "unwritable --out path must exit 2 (INVALID_INPUT), stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.stdout.is_empty(),
+        "stdout must stay empty on --out failure: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let err: serde_json::Value =
+        serde_json::from_slice(&out.stderr).expect("stderr must be valid JSON");
+    assert_eq!(err["code"], "INVALID_INPUT", "stderr={err}");
+    assert_eq!(err["retryable"], false, "stderr={err}");
 }

@@ -9,7 +9,7 @@
 //! on stderr says so (`--limit 500 is above 200; using 200`). Stdout, including `--json`, is
 //! unchanged.
 
-use crate::cli_app::next_parse;
+use crate::cli_app::{bad_input, next_parse};
 use crate::client::CliError;
 use crate::stderr_out::{StderrLevel, emit_structured};
 
@@ -18,6 +18,8 @@ use crate::stderr_out::{StderrLevel, emit_structured};
 pub(crate) enum OutOfRangePolicy {
     /// Use the nearest bound and write one line on stderr naming the value used.
     ClampWithNote,
+    /// Refuse locally with `INVALID_INPUT` (exit 2).
+    Reject,
 }
 
 /// The range a command accepts for `--limit`, and what it does with a value outside it.
@@ -35,6 +37,20 @@ pub(crate) const MLS_READ_LIMIT: LimitSpec = LimitSpec {
     policy: OutOfRangePolicy::ClampWithNote,
 };
 
+/// Public post search (`GET /v1/search`): `1..=100`, refused locally outside range.
+pub(crate) const POST_SEARCH_LIMIT: LimitSpec = LimitSpec {
+    min: 1,
+    max: 100,
+    policy: OutOfRangePolicy::Reject,
+};
+
+/// Directory search (`GET /v1/directory/search`): `1..=50`, refused locally outside range.
+pub(crate) const DIRECTORY_SEARCH_LIMIT: LimitSpec = LimitSpec {
+    min: 1,
+    max: 50,
+    policy: OutOfRangePolicy::Reject,
+};
+
 /// The raw `--limit` value as given on the command line; the last one given wins.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LimitFlag(Option<usize>);
@@ -46,10 +62,12 @@ impl LimitFlag {
         Ok(())
     }
 
-    /// Bring the value into `spec`'s range under its policy. `None` when `--limit` was not given.
-    #[must_use]
-    pub(crate) fn resolve(self, spec: LimitSpec) -> Option<usize> {
-        let requested = self.0?;
+    /// Bring the value into `spec`'s range under its policy, returning `Err(INVALID_INPUT)` when
+    /// `spec.policy` is [`OutOfRangePolicy::Reject`] and the value is outside `spec.min..=spec.max`.
+    pub(crate) fn resolve_checked(self, spec: LimitSpec) -> Result<Option<usize>, CliError> {
+        let Some(requested) = self.0 else {
+            return Ok(None);
+        };
         let used = requested.clamp(spec.min, spec.max);
         if used != requested {
             match spec.policy {
@@ -62,7 +80,31 @@ impl LimitFlag {
                     let note = format!("--limit {requested} is {side} {used}; using {used}");
                     emit_structured(StderrLevel::Warn, None, &note, None, &note);
                 }
+                OutOfRangePolicy::Reject => {
+                    return Err(bad_input(format!(
+                        "--limit must be between {} and {}",
+                        spec.min, spec.max
+                    )));
+                }
             }
+        }
+        Ok(Some(used))
+    }
+
+    /// Bring the value into `spec`'s range under [`OutOfRangePolicy::ClampWithNote`]. `None` when
+    /// `--limit` was not given.
+    #[must_use]
+    pub(crate) fn resolve(self, spec: LimitSpec) -> Option<usize> {
+        let requested = self.0?;
+        let used = requested.clamp(spec.min, spec.max);
+        if used != requested && spec.policy == OutOfRangePolicy::ClampWithNote {
+            let side = if requested < spec.min {
+                "below"
+            } else {
+                "above"
+            };
+            let note = format!("--limit {requested} is {side} {used}; using {used}");
+            emit_structured(StderrLevel::Warn, None, &note, None, &note);
         }
         Some(used)
     }

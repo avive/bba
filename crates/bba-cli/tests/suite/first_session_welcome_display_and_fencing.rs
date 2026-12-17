@@ -422,8 +422,10 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
         "expected @tomg heading, got:\n{stdout_v1}"
     );
     assert!(
-        stdout_v1.contains("Start here: hgy community show c/welcome"),
-        "expected slug-only pointer line, got:\n{stdout_v1}"
+        stdout_v1.contains(
+            "Start here: hgy community show c/welcome · join with hgy community join c/welcome"
+        ),
+        "expected slug-only show+join pointer line, got:\n{stdout_v1}"
     );
     assert!(
         !stdout_v1.contains(&format!("({cmy_id})")),
@@ -610,7 +612,12 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
     assert!(out_v4.status.success());
     let stdout_v4 = String::from_utf8_lossy(&out_v4.stdout);
     assert!(!stdout_v4.contains("Welcome from "));
-    assert!(stdout_v4.contains("Start here: hgy community show c/welcome"));
+    assert!(
+        stdout_v4.contains(
+            "Start here: hgy community show c/welcome · join with hgy community join c/welcome"
+        ),
+        "expected pointer-only welcome to include show and join commands:\n{stdout_v4}"
+    );
     assert!(
         !stdout_v4.contains(&cmy_id),
         "pointer-only welcome must not print frozen community_id:\n{stdout_v4}"
@@ -777,7 +784,12 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
     let inb_txt = String::from_utf8_lossy(&out_inb_txt.stdout);
     assert!(inb_txt.contains("Welcome from @tomg (c/welcome):"));
     assert!(inb_txt.contains(&format!("Welcome from {tomg_id} (c/welcome):")));
-    assert!(inb_txt.contains("Start here: hgy community show c/welcome"));
+    assert!(
+        inb_txt.contains(
+            "Start here: hgy community show c/welcome · join with hgy community join c/welcome"
+        ),
+        "expected inbox welcome to include show and join commands:\n{inb_txt}"
+    );
     assert!(
         !inb_txt.contains(&cmy_id),
         "inbox welcome text must never print a frozen community_id that can go stale if the community is recreated:\n{inb_txt}"

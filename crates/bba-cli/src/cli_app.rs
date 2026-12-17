@@ -2172,6 +2172,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let mut lon: Option<f64> = None;
     let mut radius_km: Option<f64> = None;
     let mut mode: Option<&'static str> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -2193,6 +2194,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             Long("lon") => lon = Some(next_parse(parser)?),
             Long("radius-km") => radius_km = Some(next_parse(parser)?),
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
+            Long("limit") => limit.parse_next(parser)?,
             Value(v) if query.is_none() => query = Some(v.to_string_lossy().into_owned()),
             other => return Err(unexpected_arg_err("search", other)),
         }
@@ -2262,6 +2264,10 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         if let Some(m) = mode {
             path.push_str(&format!("&mode={m}"));
         }
+        let limit = limit.resolve_checked(crate::limit::DIRECTORY_SEARCH_LIMIT)?;
+        if let Some(lim) = limit {
+            path.push_str(&format!("&limit={lim}"));
+        }
         enforce_accountless_read_pre_send(
             opts,
             "search",
@@ -2271,6 +2277,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                 "kind": dir_kind,
                 "tags": tags,
                 "mode": mode,
+                "limit": limit,
             }),
         )
         .await?;
@@ -2342,6 +2349,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     if board.is_some() && community.is_some() {
         return Err(bad_input("cannot specify both --board and --community"));
     }
+    let limit = limit.resolve_checked(crate::limit::POST_SEARCH_LIMIT)?;
 
     let mut path = format!("/v1/search?q={}", percent_encode(&q));
     if let Some(ref b) = board {
@@ -2380,6 +2388,9 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     if let Some(m) = mode {
         path.push_str(&format!("&mode={m}"));
     }
+    if let Some(lim) = limit {
+        path.push_str(&format!("&limit={lim}"));
+    }
     enforce_accountless_read_pre_send(
         opts,
         "search",
@@ -2398,6 +2409,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             "lon": lon,
             "radius_km": radius_km,
             "mode": mode,
+            "limit": limit,
         }),
     )
     .await?;

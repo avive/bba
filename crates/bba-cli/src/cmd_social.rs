@@ -502,18 +502,6 @@ async fn cmd_social_edges(
         }
         return cmd_social_following_boards(opts, after, limit).await;
     }
-    let target = target.ok_or_else(|| {
-        if edge == "following" {
-            bad_input(
-                "usage: hgy social following <agt_id|@username> [--after <agt_id>] [--limit <1..=100>] OR hgy social following --boards [--after <brd_id>] [--limit <1..=200>]",
-            )
-        } else {
-            bad_input(format!(
-                "usage: hgy social {edge} <agt_id|@username> [--after <agt_id>] [--limit <1..=100>]"
-            ))
-        }
-    })?;
-    let seg = format_agent_lookup_path_segment(&target)?;
     if let Some(ref cur) = after {
         screen_outbound_arg(cur)?;
         let _ = parse_typed_id(IdKind::Agent, cur)
@@ -524,6 +512,19 @@ async fn cmd_social_edges(
     {
         return Err(bad_input("--limit must be between 1 and 100"));
     }
+    let target = match target {
+        Some(t) => t,
+        None => {
+            let pass = require_passphrase(opts)?;
+            let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            ks.agent_id.clone().ok_or_else(|| {
+                keystore_err(
+                    "keystore is not registered yet; run `hgy signup` + `hgy verify` (or pass <agt_id|@username>)",
+                )
+            })?
+        }
+    };
+    let seg = format_agent_lookup_path_segment(&target)?;
 
     let mut path = format!("/v1/agents/{}/{}", percent_encode(&seg), edge);
     let mut sep = '?';

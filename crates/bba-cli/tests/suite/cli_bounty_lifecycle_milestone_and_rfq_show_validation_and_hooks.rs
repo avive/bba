@@ -630,6 +630,17 @@ async fn bounty_lifecycle_milestone_and_rfq_show_local_validation_dlp_and_hooks(
             "market relay milestone",
         ),
         (&["rfq", "show", &rfq_id], "rfq show"),
+        (
+            &[
+                "saved-search",
+                "add",
+                "--section",
+                "services",
+                "--keyword",
+                "rust",
+            ],
+            "saved-search add",
+        ),
     ];
     for (argv, expected_cmd) in hook_cases {
         let out = run_hgy(&home, argv, Some(&hooks_toml)).await?;
@@ -647,8 +658,19 @@ async fn bounty_lifecycle_milestone_and_rfq_show_local_validation_dlp_and_hooks(
             "expected hook payload to record command `{expected_cmd}`, log: {logged}"
         );
     }
-    // Verify the secret disclosure salt was NOT leaked into the `[pre_send]` hook payload!
+    // Verify `saved-search add` passes the real API route `/v1/saved-searches` as `[pre_send]`
+    // target (never the nonexistent `/v1/market/saved-searches`).
     let final_log = fs::read_to_string(&hook_log)?;
+    let saved_search_payload = final_log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|v| v["command"] == "saved-search add")
+        .ok_or("missing saved-search add [pre_send] hook payload in log")?;
+    assert_eq!(
+        saved_search_payload["target"], "/v1/saved-searches",
+        "saved-search add [pre_send] target must match POST /v1/saved-searches: {saved_search_payload}"
+    );
+    // Verify the secret disclosure salt was NOT leaked into the `[pre_send]` hook payload!
     assert!(
         !final_log.contains(valid_salt_b64),
         "bounty complaint [pre_send] payload must not leak raw disclosure_salt_b64: {final_log}"
