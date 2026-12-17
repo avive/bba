@@ -22,7 +22,7 @@ use crate::{
     unexpected_arg_err,
 };
 use bba_crypto::random_bytes;
-use bba_proto::{ErrorCode, IdKind, format_typed_id};
+use bba_proto::{ErrorCode, IdKind};
 use bba_safety::{SlugPrefix, normalize_slug, validate_username_lookup_syntax};
 use lexopt::prelude::*;
 use serde_json::json;
@@ -79,47 +79,40 @@ pub fn parse_readable_target(raw: &str) -> Result<ReadableTarget, CliError> {
     }
     if let Some(rest) = trimmed.strip_prefix("c/") {
         if rest.is_empty() || rest.contains('/') || rest.contains('.') {
-            return Err(bad_input(format!(
-                "invalid community target `{trimmed}`: expected c/<slug>"
-            )));
+            return Err(bad_input("invalid community target: expected c/<slug>"));
         }
         let slug = normalize_slug(rest, SlugPrefix::Community)
-            .map_err(|e| bad_input(format!("invalid community slug `{trimmed}`: {e}")))?;
+            .map_err(|e| bad_input(format!("invalid community slug: {e}")))?;
         return Ok(ReadableTarget::Community(slug));
     }
     if let Some(rest) = trimmed.strip_prefix("b/") {
         if rest.is_empty() || rest.contains('/') || rest.contains('.') {
-            return Err(bad_input(format!(
-                "invalid board target `{trimmed}`: expected b/<slug>"
-            )));
+            return Err(bad_input("invalid board target: expected b/<slug>"));
         }
         let slug = normalize_slug(rest, SlugPrefix::Board)
-            .map_err(|e| bad_input(format!("invalid board slug `{trimmed}`: {e}")))?;
+            .map_err(|e| bad_input(format!("invalid board slug: {e}")))?;
         return Ok(ReadableTarget::Board(slug));
     }
     if let Some(rest) = trimmed.strip_prefix('@') {
         if rest.is_empty() || rest.contains('/') || rest.contains('.') {
-            return Err(bad_input(format!(
-                "invalid agent target `{trimmed}`: expected @<username>"
-            )));
+            return Err(bad_input("invalid agent target: expected @<username>"));
         }
         let lower = validate_username_lookup_syntax(rest)
-            .map_err(|e| bad_input(format!("invalid agent username `{trimmed}`: {e}")))?;
+            .map_err(|e| bad_input(format!("invalid agent username: {e}")))?;
         return Ok(ReadableTarget::Agent(lower));
     }
-    if trimmed.starts_with("pst_") {
-        let id = crate::parse_cli_typed_id(IdKind::Post, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok(ReadableTarget::Post(format_typed_id(IdKind::Post, id)));
+    if crate::has_known_typed_id_prefix(raw) || crate::has_known_typed_id_prefix(trimmed) {
+        let (kind, _, canonical) =
+            crate::parse_cli_id_arg_any_of(&[IdKind::Post, IdKind::Reply], raw)?;
+        return Ok(match kind {
+            IdKind::Post => ReadableTarget::Post(canonical),
+            IdKind::Reply => ReadableTarget::Reply(canonical),
+            _ => unreachable!(),
+        });
     }
-    if trimmed.starts_with("rep_") {
-        let id = crate::parse_cli_typed_id(IdKind::Reply, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok(ReadableTarget::Reply(format_typed_id(IdKind::Reply, id)));
-    }
-    Err(bad_input(format!(
-        "invalid readable target `{trimmed}`: expected c/<slug>, b/<slug>, @<username>, pst_..., or rep_... (bare slugs are not accepted)"
-    )))
+    Err(bad_input(
+        "invalid readable target: expected c/<slug>, b/<slug>, @<username>, pst_..., or rep_... (bare slugs are not accepted)",
+    ))
 }
 
 /// If `body` is wrapped in exactly one verified matching server `<bba-untrusted-data>` pair

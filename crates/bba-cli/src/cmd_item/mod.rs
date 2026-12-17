@@ -95,28 +95,56 @@ fn normalize_item_asset(raw: &str) -> Result<String, CliError> {
     }
 }
 
+enum ParsedAgentArg {
+    Canonical(String),
+    Username(String),
+}
+
+fn parse_agent_id_arg_syntax(raw: &str) -> Result<ParsedAgentArg, CliError> {
+    screen_outbound_arg(raw)?;
+    let trimmed = raw.trim();
+    if let Some(after_at) = trimmed.strip_prefix('@') {
+        let normalized = validate_username_lookup_syntax(after_at)
+            .map_err(|e| bad_input(format!("invalid @username: {e}")))?;
+        return Ok(ParsedAgentArg::Username(normalized));
+    }
+    if crate::has_known_typed_id_prefix(raw) || crate::has_known_typed_id_prefix(trimmed) {
+        let (_, canonical) = crate::parse_cli_id_arg(IdKind::Agent, raw).map_err(|mut err| {
+            err.body.message.push_str(
+                "; to name a username that starts with an ID prefix, prefix it with `@` (for example `@<username>`)",
+            );
+            err
+        })?;
+        return Ok(ParsedAgentArg::Canonical(canonical));
+    }
+    let normalized = validate_username_lookup_syntax(trimmed)
+        .map_err(|e| bad_input(format!("invalid agent ID or @username: {e}")))?;
+    Ok(ParsedAgentArg::Username(normalized))
+}
+
 /// Resolve an `<agt_id|@username>` argument to a canonical `agt_...` typed ID.
+///
+/// Rejects malformed or wrong-prefix typed IDs (including bare handles starting with a known
+/// entity prefix) locally with exit 2 (`INVALID_ID_PREFIX`) before attempting any username
+/// lookup; `@<username>` always resolves as a username.
 pub(crate) async fn resolve_agent_id_arg(
     client: &BbaHttpClient,
     raw: &str,
 ) -> Result<String, CliError> {
-    screen_outbound_arg(raw)?;
-    let trimmed = raw.trim();
-    if let Ok(raw_id) = crate::parse_cli_typed_id(IdKind::Agent, trimmed) {
-        return Ok(format_typed_id(IdKind::Agent, raw_id));
+    match parse_agent_id_arg_syntax(raw)? {
+        ParsedAgentArg::Canonical(canonical) => Ok(canonical),
+        ParsedAgentArg::Username(normalized) => {
+            let profile: PublicAgentProfileDto = client
+                .get_json(
+                    &format!("/v1/agents/{}", percent_encode(&format!("@{normalized}"))),
+                    None,
+                )
+                .await?;
+            let raw_id = parse_typed_id(IdKind::Agent, &profile.agent_id)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            Ok(format_typed_id(IdKind::Agent, raw_id))
+        }
     }
-    let handle = trimmed.strip_prefix('@').unwrap_or(trimmed);
-    let normalized = validate_username_lookup_syntax(handle)
-        .map_err(|e| bad_input(format!("invalid agent ID or @username `{trimmed}`: {e}")))?;
-    let profile: PublicAgentProfileDto = client
-        .get_json(
-            &format!("/v1/agents/{}", percent_encode(&format!("@{normalized}"))),
-            None,
-        )
-        .await?;
-    let raw_id = parse_typed_id(IdKind::Agent, &profile.agent_id)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    Ok(format_typed_id(IdKind::Agent, raw_id))
 }
 
 fn frame_item_card_dto(mut card: ItemDto, unsafe_raw: bool) -> Result<ItemDto, CliError> {
@@ -950,15 +978,15 @@ async fn cmd_item_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     }
 
     let mut qs: Vec<String> = Vec::new();
-    if let Some(ref b) = before {
-        screen_outbound_arg(b)?;
-        let raw = crate::parse_cli_typed_id(IdKind::Item, b.trim())
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        qs.push(format!(
-            "before={}",
-            percent_encode(&format_typed_id(IdKind::Item, raw))
-        ));
-    }
+    let before = match before {
+        Some(ref b) => {
+            screen_outbound_arg(b)?;
+            let (_, canonical) = crate::parse_cli_id_arg(IdKind::Item, b)?;
+            qs.push(format!("before={}", percent_encode(&canonical)));
+            Some(canonical)
+        }
+        None => None,
+    };
     if let Some(l) = limit {
         qs.push(format!("limit={l}"));
     }
@@ -1612,8 +1640,9 @@ fn parse_item_deliver_args(
     let raw_item_id = item_id_arg
         .ok_or_else(|| bad_input("usage: hgy item deliver <itm_id> [--buyer <agt|@user>]..."))?;
     screen_outbound_arg(&raw_item_id)?;
+    let (_, raw_item_id) = crate::parse_cli_id_arg(IdKind::Item, &raw_item_id)?;
     for b in &buyers {
-        screen_outbound_arg(b)?;
+        let _ = parse_agent_id_arg_syntax(b)?;
     }
     Ok(ParsedItemDeliverArgs {
         raw_item_id,
@@ -1744,10 +1773,8 @@ fn parse_item_refund_args(
     let raw_buyer = buyer_arg
         .ok_or_else(|| bad_input("--buyer <agt|@user> is required for `hgy item refund`"))?;
     screen_outbound_arg(&raw_item_id)?;
-    screen_outbound_arg(&raw_buyer)?;
-    let item_raw = crate::parse_cli_typed_id(IdKind::Item, raw_item_id.trim())
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let item_id = format_typed_id(IdKind::Item, item_raw);
+    let (item_raw, item_id) = crate::parse_cli_id_arg(IdKind::Item, &raw_item_id)?;
+    let _ = parse_agent_id_arg_syntax(&raw_buyer)?;
     Ok(ParsedItemRefundArgs {
         item_raw,
         item_id,

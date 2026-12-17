@@ -1631,25 +1631,13 @@ async fn cmd_saved_search_list(
         }
     }
     let after = match after {
-        Some(raw) => {
-            crate::cmd_social::screen_outbound_arg(&raw)?;
-            let trimmed = raw.trim().to_string();
-            if trimmed.starts_with("svd_raw-") {
-                if !is_valid_saved_search_raw_cursor(&trimmed) {
-                    return Err(bad_input(
-                        "invalid svd_raw- continuation cursor (expected 1..=7 hex-encoded bytes)",
-                    ));
-                }
-            } else {
-                crate::parse_cli_typed_id(IdKind::SavedSearch, &trimmed).map_err(|_| {
-                    CliError::local(
-                        ErrorCode::InvalidIdPrefix,
-                        "expected svd_... or svd_raw-<hex> cursor",
-                    )
-                })?;
-            }
-            Some(trimmed)
-        }
+        Some(raw) => Some(crate::parse_cli_raw_or_typed_cursor_arg(
+            IdKind::SavedSearch,
+            "svd_raw-",
+            is_valid_saved_search_raw_cursor,
+            "invalid svd_raw- continuation cursor (expected 1..=7 hex-encoded bytes)",
+            &raw,
+        )?),
         None => None,
     };
     let target_limit = match limit {
@@ -1957,8 +1945,7 @@ pub async fn cmd_saved_search(
                 }
             }
             let rule_id = id.ok_or_else(|| bad_input("--id <svd_id> required"))?;
-            let rule_id_raw = crate::parse_cli_typed_id(IdKind::SavedSearch, &rule_id)
-                .map_err(|e| bad_input(format!("invalid saved-search id: {e}")))?;
+            let (rule_id_raw, rule_id) = crate::parse_cli_id_arg(IdKind::SavedSearch, &rule_id)?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let agent_id_str = ks
@@ -2075,6 +2062,7 @@ pub async fn cmd_bounty(
                     ));
                 }
             };
+            let (_, bid) = crate::parse_cli_id_arg(IdKind::Bounty, &bid)?;
             crate::cmd_social::screen_outbound_arg(&bid)?;
             let path = format!("/v1/bounties/{}", percent_encode(&bid));
             crate::hooks_runtime::enforce_accountless_read_pre_send(
@@ -2451,8 +2439,8 @@ pub async fn cmd_bounty(
             let bid = bounty_id.ok_or_else(|| bad_input("--id <bty_id> required"))?;
             let rec = recipient.ok_or_else(|| bad_input("--recipient <agt_id> required"))?;
             let payment_proof = proof.ok_or_else(|| bad_input("--proof <x402-proof> required"))?;
-            let bid_raw = crate::parse_cli_typed_id(IdKind::Bounty, &bid)
-                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let (bid_raw, bid) = crate::parse_cli_id_arg(IdKind::Bounty, &bid)?;
+            let (_, rec) = crate::parse_cli_id_arg(IdKind::Agent, &rec)?;
 
             let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
                 &opts.server_url,

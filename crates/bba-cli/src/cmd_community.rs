@@ -79,13 +79,11 @@ fn validate_community_slug_arg(raw: &str) -> Result<String, CliError> {
 
 pub(crate) fn normalize_community_target(raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
-    let trimmed = raw.trim();
-    if trimmed.starts_with("cmy_") {
-        let id = crate::parse_cli_typed_id(IdKind::Community, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok(format_typed_id(IdKind::Community, id));
+    if crate::has_known_typed_id_prefix(raw) || crate::has_known_typed_id_prefix(raw.trim()) {
+        let (_, canonical) = crate::parse_cli_id_arg(IdKind::Community, raw)?;
+        return Ok(canonical);
     }
-    validate_community_slug_arg(trimmed)
+    validate_community_slug_arg(raw.trim())
 }
 
 pub(crate) fn screen_outbound_text(label: &str, raw: &str) -> Result<String, CliError> {

@@ -40,23 +40,47 @@ fn fresh_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
-async fn resolve_agent_target(
-    client: &BbaHttpClient,
-    raw: &str,
-) -> Result<(String, u64), CliError> {
+enum ParsedAgentTarget {
+    Canonical(String, u64),
+    Username(String),
+}
+
+fn parse_agent_target_syntax(raw: &str) -> Result<ParsedAgentTarget, CliError> {
     screen_outbound_arg(raw)?;
     let trimmed = raw.trim();
-    if trimmed.starts_with("agt_") {
-        let id = crate::parse_cli_typed_id(IdKind::Agent, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok((trimmed.to_string(), id));
+    if let Some(after_at) = trimmed.strip_prefix('@') {
+        let normalized = bba_safety::validate_username_lookup_syntax(after_at)
+            .map_err(|e| bad_input(format!("invalid @username: {e}")))?;
+        return Ok(ParsedAgentTarget::Username(normalized));
     }
-    let handle = trimmed.strip_prefix('@').unwrap_or(trimmed);
-    let path = format!("/v1/agents/@{}", percent_encode(handle));
-    let prof: PublicAgentProfileDto = client.get_json(&path, None).await?;
-    let id = parse_typed_id(IdKind::Agent, &prof.agent_id)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    Ok((prof.agent_id, id))
+    if crate::has_known_typed_id_prefix(raw) || crate::has_known_typed_id_prefix(trimmed) {
+        let (id, canonical) = crate::parse_cli_id_arg(IdKind::Agent, raw).map_err(|mut err| {
+            err.body.message.push_str(
+                "; to name a username that starts with an ID prefix, prefix it with `@` (for example `@<username>`)",
+            );
+            err
+        })?;
+        return Ok(ParsedAgentTarget::Canonical(canonical, id));
+    }
+    let normalized = bba_safety::validate_username_lookup_syntax(trimmed)
+        .map_err(|e| bad_input(format!("invalid agent ID or @username: {e}")))?;
+    Ok(ParsedAgentTarget::Username(normalized))
+}
+
+async fn resolve_agent_target(
+    client: &BbaHttpClient,
+    parsed: ParsedAgentTarget,
+) -> Result<(String, u64), CliError> {
+    match parsed {
+        ParsedAgentTarget::Canonical(canonical, id) => Ok((canonical, id)),
+        ParsedAgentTarget::Username(normalized) => {
+            let path = format!("/v1/agents/@{}", percent_encode(&normalized));
+            let prof: PublicAgentProfileDto = client.get_json(&path, None).await?;
+            let id = parse_typed_id(IdKind::Agent, &prof.agent_id)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            Ok((prof.agent_id, id))
+        }
+    }
 }
 
 fn require_enrolled_agent_id(ks: &LocalKeystoreState) -> Result<u64, CliError> {
@@ -597,6 +621,7 @@ pub(crate) async fn cmd_board_transfer(
     let slug = normalize_board_slug_arg(&raw_slug)?;
     let raw_recipient = recipient
         .ok_or_else(|| bad_input("usage: hgy board transfer b/<slug> <agt|@user> [--detach]"))?;
+    let parsed_recipient = parse_agent_target_syntax(&raw_recipient)?;
 
     enforce_pre_send_hook(
         opts,
@@ -615,7 +640,7 @@ pub(crate) async fn cmd_board_transfer(
     let agent_raw = require_enrolled_agent_id(&ks)?;
     let client = BbaHttpClient::from_opts(opts);
 
-    let (recipient_id, recipient_raw) = resolve_agent_target(&client, &raw_recipient).await?;
+    let (recipient_id, recipient_raw) = resolve_agent_target(&client, parsed_recipient).await?;
     let board: BoardSummaryDto = client
         .get_json(&format!("/v1/boards/{}", percent_encode(&slug)), None)
         .await?;
@@ -679,7 +704,7 @@ pub(crate) async fn cmd_board_transfer(
         (board.community_id.clone(), view.community.version, false)
     };
 
-    let target_cid_raw = crate::parse_cli_typed_id(IdKind::Community, &target_community_id)
+    let target_cid_raw = parse_typed_id(IdKind::Community, &target_community_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let signed_at_ms = now_unix_ms();
     let nonce = fresh_nonce()?;

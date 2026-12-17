@@ -525,9 +525,7 @@ pub(crate) async fn cmd_group_announce(
             "usage: hgy group announce <grp_id> --body <text> | hgy group announce --notify-only <evt_id> <grp_id>",
         )
     })?;
-    let group_raw = parse_typed_id(IdKind::Channel, &group_id)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let group_id = format_typed_id(IdKind::Channel, group_raw);
+    let (_, group_id) = crate::parse_cli_id_arg(IdKind::Channel, &group_id)?;
 
     if let Some(raw_evt) = notify_only {
         if body.is_some() || expires_in_ms.is_some() {
@@ -535,9 +533,7 @@ pub(crate) async fn cmd_group_announce(
                 "--notify-only sends no message: drop --body and --expires-in-ms",
             ));
         }
-        let msg_raw = parse_typed_id(IdKind::Event, &raw_evt)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let msg_id = format_typed_id(IdKind::Event, msg_raw);
+        let (_, msg_id) = crate::parse_cli_id_arg(IdKind::Event, &raw_evt)?;
         // Only an announcement this device recorded in this group: the server can't see the body,
         // so the alert is sent only for a message this device knows to be one.
         let payload = recorded_announcement(opts, &group_id, &msg_id)?;

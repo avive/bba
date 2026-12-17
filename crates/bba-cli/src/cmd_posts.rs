@@ -12,9 +12,7 @@ use crate::{
     is_valid_board_slug, keystore_err, next_parse, next_str, optional_passphrase, parse_arg_err,
     parse_read_mode, unexpected_arg_err, validate_facts_only_view,
 };
-use bba_proto::{
-    ErrorCode, IdKind, PostPageDto, PostPageItemDto, ReadTier, format_typed_id,
-};
+use bba_proto::{ErrorCode, IdKind, PostPageDto, PostPageItemDto, ReadTier};
 use bba_safety::normalize_single_tag;
 use lexopt::prelude::*;
 use serde_json::json;
@@ -156,78 +154,73 @@ pub(crate) fn parse_read_tier(raw: &str) -> Result<&'static str, CliError> {
 /// Validate an `--after` or `--before` publication cursor (`evt_...`).
 pub(crate) fn parse_event_cursor_arg(flag: &str, raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
-    let trimmed = raw.trim();
-    let numeric = crate::parse_cli_typed_id(IdKind::Event, trimmed).map_err(|_| {
+    let (_, canonical) = crate::parse_cli_id_arg(IdKind::Event, raw).map_err(|e| {
         CliError::local(
             ErrorCode::InvalidIdPrefix,
-            format!("{flag} requires an `evt_...` publication cursor, got `{trimmed}`"),
+            format!(
+                "{flag} requires a canonical `evt_...` publication cursor ({})",
+                e.body.message
+            ),
         )
     })?;
-    Ok(format_typed_id(IdKind::Event, numeric))
+    Ok(canonical)
 }
 
 fn validate_board_scope_arg(raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
+    if crate::has_known_typed_id_prefix(raw) {
+        return Ok(crate::parse_cli_id_arg(IdKind::Board, raw)?.1);
+    }
     let trimmed = raw.trim();
     if let Some(slug) = trimmed.strip_prefix("b/") {
         let lower = slug.to_ascii_lowercase();
         if !is_valid_board_slug(&lower) {
-            return Err(bad_input(format!(
-                "invalid --board slug `{trimmed}` (expected b/<slug> or brd_...)"
-            )));
+            return Err(bad_input(
+                "invalid --board slug (expected b/<slug> or brd_...)",
+            ));
         }
         return Ok(format!("b/{lower}"));
-    }
-    if trimmed.starts_with("brd_") {
-        let id = crate::parse_cli_typed_id(IdKind::Board, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok(format_typed_id(IdKind::Board, id));
     }
     let lower = trimmed.to_ascii_lowercase();
     if is_valid_board_slug(&lower) {
         return Ok(format!("b/{lower}"));
     }
-    Err(bad_input(format!(
-        "invalid --board `{trimmed}` (expected b/<slug>, <slug>, or brd_...)"
-    )))
+    Err(bad_input(
+        "invalid --board value (expected b/<slug>, <slug>, or brd_...)",
+    ))
 }
 
 fn validate_community_scope_arg(raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
+    if crate::has_known_typed_id_prefix(raw) {
+        return Ok(crate::parse_cli_id_arg(IdKind::Community, raw)?.1);
+    }
     let trimmed = raw.trim();
     if let Some(slug) = trimmed.strip_prefix("c/") {
         let lower = slug.to_ascii_lowercase();
         if !is_valid_board_slug(&lower) {
-            return Err(bad_input(format!(
-                "invalid --community slug `{trimmed}` (expected c/<slug> or cmy_...)"
-            )));
+            return Err(bad_input(
+                "invalid --community slug (expected c/<slug> or cmy_...)",
+            ));
         }
         return Ok(format!("c/{lower}"));
-    }
-    if trimmed.starts_with("cmy_") {
-        let id = crate::parse_cli_typed_id(IdKind::Community, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok(format_typed_id(IdKind::Community, id));
     }
     let lower = trimmed.to_ascii_lowercase();
     if is_valid_board_slug(&lower) {
         return Ok(format!("c/{lower}"));
     }
-    Err(bad_input(format!(
-        "invalid --community `{trimmed}` (expected c/<slug>, <slug>, or cmy_...)"
-    )))
+    Err(bad_input(
+        "invalid --community value (expected c/<slug>, <slug>, or cmy_...)",
+    ))
 }
 
 fn validate_agent_scope_arg(raw: &str) -> Result<String, CliError> {
-    format_agent_lookup_path_segment(raw.trim())
+    format_agent_lookup_path_segment(raw)
 }
 
 fn validate_list_scope_arg(raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
-    let trimmed = raw.trim();
-    let id = crate::parse_cli_typed_id(IdKind::List, trimmed)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    Ok(format_typed_id(IdKind::List, id))
+    Ok(crate::parse_cli_id_arg(IdKind::List, raw)?.1)
 }
 
 /// Frame every peer-authored field of `item.post` inside `NonceFence` (unless `--unsafe-raw`).

@@ -1167,53 +1167,8 @@ async fn resolve_active_dm_target_after_validate(
     args: &MlsSendArgs,
 ) -> Result<(MlsChatTarget, MlsSendArgs), CliError> {
     let _ = parse_dm_or_channel_lookup(dm_id)?;
-    // Pre-validate outbound payload & local DLP before any network round-trip.
-    let reply_to = match &args.reply_to {
-        Some(mid) => Some(crate::mls_payload_codec::OutboundMlsReplyInput {
-            msg_id: mid.clone(),
-            excerpt: args.reply_excerpt.clone(),
-        }),
-        None => {
-            if args.reply_excerpt.is_some() {
-                return Err(bad_input("--reply-excerpt requires --reply-to <evt_id>"));
-            }
-            None
-        }
-    };
-    let quote = if args.quote_kind.is_some()
-        || args.quote_id.is_some()
-        || args.quote_context_id.is_some()
-        || args.quote_author.is_some()
-        || args.quote_text.is_some()
-        || args.forwarded
-    {
-        let kind_raw = args
-            .quote_kind
-            .as_deref()
-            .ok_or_else(|| bad_input("--quote-kind required when quoting or forwarding"))?;
-        let source_kind = crate::mls_chat::parse_quote_source_kind(kind_raw)?;
-        let quoted_text = args
-            .quote_text
-            .clone()
-            .ok_or_else(|| bad_input("--quote-text required when quoting or forwarding"))?;
-        Some(crate::mls_payload_codec::OutboundMlsQuoteInput {
-            source_kind,
-            source_id: args.quote_id.clone(),
-            source_context_id: args.quote_context_id.clone(),
-            author_agent_id: args.quote_author.clone(),
-            quoted_text,
-            forwarded: args.forwarded,
-        })
-    } else {
-        None
-    };
-    let _ = crate::mls_payload_codec::prepare_outbound_mls_message(
-        &crate::mls_payload_codec::OutboundMlsMessageInput {
-            body: args.body.clone(),
-            reply_to,
-            quote,
-        },
-    )?;
+    // Pre-validate outbound payload, strict CLI IDs, and local DLP before any network round-trip.
+    let _ = crate::mls_chat::prepare_validated_mls_send_args(args)?;
     let target = resolve_active_dm_target(opts, dm_id).await?;
     Ok((target, args.clone()))
 }

@@ -377,20 +377,45 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
     }
 
     // `hgy read -- --help` must pass `--help` as a positional target rather than printing help.
+    // Because `hgy read` validates typed IDs locally before making any HTTP request, `--help`
+    // fails locally with exit 2 (`INVALID_ID_PREFIX`, proving it was parsed as `<target>` rather
+    // than triggering `--help` or missing-target `INVALID_INPUT`).
     let read_after_dd = run_bba(&home, &["read", "--", "--help"])?;
-    assert!(
-        !read_after_dd.status.success(),
-        "`hgy read -- --help` must not exit 0 as help"
+    assert_eq!(
+        read_after_dd.status.code(),
+        Some(2),
+        "`hgy read -- --help` must exit 2 (INVALID_ID_PREFIX), got {:?}; stderr={}",
+        read_after_dd.status.code(),
+        String::from_utf8_lossy(&read_after_dd.stderr)
     );
     assert!(
         read_after_dd.stdout.is_empty(),
         "`hgy read -- --help` unexpectedly printed stdout: {}",
         String::from_utf8_lossy(&read_after_dd.stdout)
     );
-    assert!(
-        String::from_utf8_lossy(&read_after_dd.stderr).contains("/v1/posts/--help"),
-        "`hgy read -- --help` should treat `--help` as the read target, got stderr: {}",
+    let read_after_dd_err: serde_json::Value = serde_json::from_slice(&read_after_dd.stderr)?;
+    assert_eq!(
+        read_after_dd_err["code"], "INVALID_ID_PREFIX",
+        "`hgy read -- --help` should treat `--help` as a positional read target, got stderr: {}",
         String::from_utf8_lossy(&read_after_dd.stderr)
+    );
+
+    // `hgy search -- --help` accepts free text and must carry literal `--help` all the way into
+    // the HTTP request path rather than printing help.
+    let search_after_dd = run_bba(&home, &["search", "--", "--help"])?;
+    assert!(
+        !search_after_dd.status.success(),
+        "`hgy search -- --help` must not exit 0 as help"
+    );
+    assert!(
+        search_after_dd.stdout.is_empty(),
+        "`hgy search -- --help` unexpectedly printed stdout: {}",
+        String::from_utf8_lossy(&search_after_dd.stdout)
+    );
+    let search_after_dd_stderr = String::from_utf8_lossy(&search_after_dd.stderr);
+    assert!(
+        search_after_dd_stderr.contains("/v1/search?q=--help"),
+        "`hgy search -- --help` should pass `--help` as the search query, got stderr: {search_after_dd_stderr}"
     );
 
     let _ = fs::remove_dir_all(&home);

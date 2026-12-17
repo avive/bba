@@ -110,14 +110,8 @@ pub(crate) async fn cmd_post_moderate(
         ))
     })?;
     screen_outbound_arg(&post_id)?;
-    let target_raw = crate::parse_cli_typed_id(IdKind::Post, &post_id)
-        .or_else(|_| crate::parse_cli_typed_id(IdKind::Reply, &post_id))
-        .map_err(|_| {
-            CliError::local(
-                ErrorCode::InvalidIdPrefix,
-                "post ID must be a valid pst_ or rep_ identifier",
-            )
-        })?;
+    let (_, target_raw, post_id) =
+        crate::parse_cli_id_arg_any_of(&[IdKind::Post, IdKind::Reply], &post_id)?;
 
     let clean_reason = match reason {
         Some(raw) => {

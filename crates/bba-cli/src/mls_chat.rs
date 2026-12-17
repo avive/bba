@@ -201,6 +201,39 @@ fn build_outbound_quote(args: &MlsSendArgs) -> Result<Option<OutboundMlsQuoteInp
     }))
 }
 
+/// Strictly validate all outbound CLI MLS send arguments (`--reply-to`, quote IDs/author,
+/// `--notify`, body/excerpt/quoted-text Stage-0 + DLP) and build the encoded outbound payload
+/// strictly BEFORE any keystore load, `[pre_send]` hook, or network round-trip.
+pub(crate) fn prepare_validated_mls_send_args(
+    args: &MlsSendArgs,
+) -> Result<(MlsAppPayloadV2, Vec<u8>), CliError> {
+    for n in &args.notify_agent_ids {
+        let _ = crate::parse_cli_id_arg(IdKind::Agent, n)?;
+    }
+    let reply_to = match &args.reply_to {
+        Some(mid) => {
+            let (_, canonical) = crate::parse_cli_id_arg(IdKind::Event, mid)?;
+            Some(OutboundMlsReplyInput {
+                msg_id: canonical,
+                excerpt: args.reply_excerpt.clone(),
+            })
+        }
+        None => {
+            if args.reply_excerpt.is_some() {
+                return Err(bad_input("--reply-excerpt requires --reply-to <evt_id>"));
+            }
+            None
+        }
+    };
+    let quote = build_outbound_quote(args)?;
+    let input = OutboundMlsMessageInput {
+        body: args.body.clone(),
+        reply_to,
+        quote,
+    };
+    Ok(prepare_outbound_mls_message(&input)?)
+}
+
 /// Send an encrypted `bba.mls.payload.v2` message (`message` or `reaction`) over a DM or group,
 /// automatically syncing MLS state and retrying up to 3 times on `409 Conflict` epoch races.
 /// What `[post_decrypt]` reads for one decrypted MLS message: every Stage-0-sanitized readable
@@ -589,9 +622,8 @@ pub(crate) async fn execute_mls_payload_send(
 
     let mut notify_clean = Vec::with_capacity(notify_agent_ids.len());
     for n in notify_agent_ids {
-        crate::parse_cli_typed_id(IdKind::Agent, n)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        notify_clean.push(n.clone());
+        let (_, canonical) = crate::parse_cli_id_arg(IdKind::Agent, n)?;
+        notify_clean.push(canonical);
     }
 
     for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
@@ -939,25 +971,7 @@ pub(crate) async fn run_mls_send(
     target: &MlsChatTarget,
     args: &MlsSendArgs,
 ) -> Result<(), CliError> {
-    let reply_to = match &args.reply_to {
-        Some(mid) => Some(OutboundMlsReplyInput {
-            msg_id: mid.clone(),
-            excerpt: args.reply_excerpt.clone(),
-        }),
-        None => {
-            if args.reply_excerpt.is_some() {
-                return Err(bad_input("--reply-excerpt requires --reply-to <evt_id>"));
-            }
-            None
-        }
-    };
-    let quote = build_outbound_quote(args)?;
-    let input = OutboundMlsMessageInput {
-        body: args.body.clone(),
-        reply_to,
-        quote,
-    };
-    let (payload, payload_bytes) = prepare_outbound_mls_message(&input)?;
+    let (payload, payload_bytes) = prepare_validated_mls_send_args(args)?;
     execute_mls_payload_send(
         opts,
         target,

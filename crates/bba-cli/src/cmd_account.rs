@@ -1251,9 +1251,7 @@ async fn cmd_account_delete_cancel(
 
     let resp: CancelAccountDeletionResponseDto = if let Some(raw_agent) = agent_id_flag {
         // Accountless Root-signed cancel (`POST /v1/agents/{id}/delete/cancel`).
-        let agent_raw = crate::parse_cli_typed_id(IdKind::Agent, raw_agent.trim())
-            .map_err(|_| bad_input(format!("invalid --agent `{raw_agent}` (expected agt_…)")))?;
-        let canonical_agent_id = format_typed_id(IdKind::Agent, agent_raw);
+        let (agent_raw, canonical_agent_id) = crate::parse_cli_id_arg(IdKind::Agent, raw_agent)?;
         let raw_gen = generation_flag.ok_or_else(|| {
             bad_input(
                 "accountless `--cancel --agent <agt_…>` requires `--generation <decimal_u64>` and `--root-seed-file <0600-path>`",

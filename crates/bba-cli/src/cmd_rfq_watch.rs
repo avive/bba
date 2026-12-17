@@ -274,24 +274,16 @@ async fn cmd_rfq_watch_list(
         }
     }
 
-    if let Some(ref cur) = after {
-        screen_outbound_arg(cur)?;
-        let trimmed = cur.trim();
-        if trimmed.starts_with("srq_raw-") {
-            if !is_valid_rfq_watch_raw_cursor(trimmed) {
-                return Err(bad_input(
-                    "invalid srq_raw- continuation cursor (expected 1..=7 hex-encoded bytes)",
-                ));
-            }
-        } else {
-            crate::parse_cli_typed_id(IdKind::SellerRfqWatch, trimmed).map_err(|_| {
-                CliError::local(
-                    ErrorCode::InvalidIdPrefix,
-                    "expected srq_... or srq_raw-<hex> cursor",
-                )
-            })?;
-        }
-    }
+    let after = match after {
+        Some(cur) => Some(crate::parse_cli_raw_or_typed_cursor_arg(
+            IdKind::SellerRfqWatch,
+            "srq_raw-",
+            is_valid_rfq_watch_raw_cursor,
+            "invalid srq_raw- continuation cursor (expected 1..=7 hex-encoded bytes)",
+            &cur,
+        )?),
+        None => None,
+    };
     if let Some(lim) = limit
         && !(1..=100).contains(&lim)
     {

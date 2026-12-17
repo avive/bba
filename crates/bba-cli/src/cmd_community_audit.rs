@@ -11,22 +11,17 @@ use crate::{
     is_valid_board_slug, keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
     unexpected_arg_err,
 };
-use bba_proto::{CommunityAuditPageDto, ErrorCode, IdKind, format_typed_id};
+use bba_proto::{CommunityAuditPageDto, IdKind};
 use lexopt::prelude::*;
 
 fn normalize_audit_space_arg(raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
+    if crate::has_known_typed_id_prefix(raw) || crate::has_known_typed_id_prefix(raw.trim()) {
+        let (_, _, canonical) =
+            crate::parse_cli_id_arg_any_of(&[IdKind::Channel, IdKind::Board], raw)?;
+        return Ok(canonical);
+    }
     let trimmed = raw.trim();
-    if trimmed.starts_with("grp_") {
-        let id = crate::parse_cli_typed_id(IdKind::Channel, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok(format_typed_id(IdKind::Channel, id));
-    }
-    if trimmed.starts_with("brd_") {
-        let id = crate::parse_cli_typed_id(IdKind::Board, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok(format_typed_id(IdKind::Board, id));
-    }
     let slug = trimmed
         .strip_prefix("b/")
         .unwrap_or(trimmed)
@@ -74,11 +69,13 @@ pub(crate) async fn cmd_community_audit(
         Some(raw) => Some(normalize_audit_space_arg(raw)?),
         None => None,
     };
-    if let Some(ref b) = before {
-        screen_outbound_arg(b)?;
-        let _ = crate::parse_cli_typed_id(IdKind::Event, b)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    }
+    let before = match before {
+        Some(b) => {
+            screen_outbound_arg(&b)?;
+            Some(crate::parse_cli_id_arg(IdKind::Event, &b)?.1)
+        }
+        None => None,
+    };
     if let Some(l) = limit
         && !(1..=100).contains(&l)
     {

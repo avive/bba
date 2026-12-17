@@ -1072,6 +1072,11 @@ async fn cmd_watch_inner(
         }
     }
 
+    let since_override = match since_override {
+        Some(cur) => Some(crate::parse_cli_cursor_or_opaque_arg(IdKind::Event, &cur)?),
+        None => None,
+    };
+
     let hooks_cfg_opt = load_hooks_config_for_opts(opts)?;
 
     // Always load the selected keystore BEFORE replaying any DLQ or connecting to SSE so DLQ
@@ -1160,8 +1165,8 @@ async fn cmd_watch_inner(
         build_sse_stream_path_with_hints(&canonical_lanes, &canonical_hints, exclude_silent);
 
     let mut stream_cursor: Option<String> = match since_override {
-        Some(c) if !c.trim().is_empty() => Some(c.trim().to_string()),
-        _ => load_watch_cursor(
+        Some(c) => Some(c),
+        None => load_watch_cursor(
             &watch_cfg.cursor_path,
             &opts.server_url,
             &agent_id,

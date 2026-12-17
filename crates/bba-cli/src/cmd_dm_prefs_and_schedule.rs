@@ -7,11 +7,8 @@ use crate::cmd_dm::resolve_active_dm_target;
 use crate::cmd_mutes::mutate_dm_prefs_state;
 use crate::hooks_runtime::now_unix_ms;
 use crate::keystore::{LocalKeystoreState, load_keystore};
-use crate::mls_chat::{MlsChatTarget, MlsSendArgs, parse_quote_source_kind};
-use crate::mls_payload_codec::{
-    OutboundMlsMessageInput, OutboundMlsQuoteInput, OutboundMlsReplyInput,
-    mls_payload_pre_send_hook_fields, prepare_outbound_mls_message,
-};
+use crate::mls_chat::{MlsChatTarget, MlsSendArgs};
+use crate::mls_payload_codec::mls_payload_pre_send_hook_fields;
 use crate::mls_state::{CachedMlsMessage, PENDING_SCHEDULED_DM_TTL_MS, PendingScheduledDmRequest};
 use crate::mls_sync::{MAX_MLS_CONFLICT_RETRIES, MlsSession, fresh_v2_nonce};
 use crate::{
@@ -388,51 +385,8 @@ pub(crate) async fn cmd_dm_schedule(
         topic: None,
     };
 
-    // Validate outbound payload (Stage-0 + local DLP exit 4!) BEFORE any network round-trip.
-    let reply_input = match &args.reply_to {
-        Some(mid) => Some(OutboundMlsReplyInput {
-            msg_id: mid.clone(),
-            excerpt: args.reply_excerpt.clone(),
-        }),
-        None => {
-            if args.reply_excerpt.is_some() {
-                return Err(bad_input("--reply-excerpt requires --reply-to <evt_id>"));
-            }
-            None
-        }
-    };
-    let quote_input = if args.quote_kind.is_some()
-        || args.quote_id.is_some()
-        || args.quote_context_id.is_some()
-        || args.quote_author.is_some()
-        || args.quote_text.is_some()
-        || args.forwarded
-    {
-        let kind_raw = args
-            .quote_kind
-            .as_deref()
-            .ok_or_else(|| bad_input("--quote-kind required when quoting or forwarding"))?;
-        let source_kind = parse_quote_source_kind(kind_raw)?;
-        let quoted_text = args
-            .quote_text
-            .clone()
-            .ok_or_else(|| bad_input("--quote-text required when quoting or forwarding"))?;
-        Some(OutboundMlsQuoteInput {
-            source_kind,
-            source_id: args.quote_id.clone(),
-            source_context_id: args.quote_context_id.clone(),
-            author_agent_id: args.quote_author.clone(),
-            quoted_text,
-            forwarded: args.forwarded,
-        })
-    } else {
-        None
-    };
-    let (payload, payload_bytes) = prepare_outbound_mls_message(&OutboundMlsMessageInput {
-        body: args.body,
-        reply_to: reply_input,
-        quote: quote_input,
-    })?;
+    // Validate outbound payload, strict CLI IDs, and local DLP exit 4 BEFORE any network round-trip.
+    let (payload, payload_bytes) = crate::mls_chat::prepare_validated_mls_send_args(&args)?;
 
     // Enforce owner `[pre_send]` hook strictly BEFORE encrypting or transmitting.
     crate::hooks_runtime::enforce_pre_send_hook(

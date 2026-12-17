@@ -3,7 +3,7 @@
 //! encrypted `~/.hgy/mls-state.enc` (`MlsSession`) and `bba.mls.payload.v1`.
 
 use crate::client::{BbaHttpClient, CliError, SettledAccessPassContext, percent_encode};
-use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
+use crate::cmd_social::format_agent_lookup_path_segment;
 use crate::keystore::load_keystore;
 use crate::limit::{LimitFlag, MLS_READ_LIMIT};
 use crate::mls_chat::{MlsChatTarget, MlsReadArgs, MlsSendArgs, run_mls_read, run_mls_send};
@@ -980,14 +980,25 @@ async fn cmd_stream_post(
     }
 
     let body = body.ok_or_else(|| bad_input("--body <text> required"))?;
-    // Screen outbound text with local DLP BEFORE resolving stream metadata over the network.
-    screen_outbound_arg(&body)?;
-    if let Some(ref ex) = reply_excerpt {
-        screen_outbound_arg(ex)?;
-    }
-    if let Some(ref qt) = quote_text {
-        screen_outbound_arg(qt)?;
-    }
+    let send_args = MlsSendArgs {
+        body,
+        reply_to,
+        reply_excerpt,
+        quote_kind,
+        quote_id,
+        quote_context_id,
+        quote_author,
+        quote_text,
+        forwarded,
+        expires_in_ms,
+        delete_after_read_ms: None,
+        silent,
+        notify_agent_ids,
+        topic: None,
+    };
+    // Validate outbound typed IDs (`--reply-to`, quote IDs/author, `--notify`), Stage-0 text, and
+    // local DLP BEFORE resolving stream metadata over the network.
+    let _ = crate::mls_chat::prepare_validated_mls_send_args(&send_args)?;
 
     let view = resolve_stream_view(opts, target.as_deref()).await?;
     // Enforce `to_followers` stream role rules client-side before stepping the MLS sender ratchet:
@@ -1006,7 +1017,7 @@ async fn cmd_stream_post(
                 "this to_followers stream is read-only for followers (members_can_reply is disabled)",
             ));
         }
-        if reply_to.is_none() {
+        if send_args.reply_to.is_none() {
             return Err(CliError::local(
                 ErrorCode::Forbidden,
                 "only the stream owner may publish top-level broadcasts; followers must pass --reply-to <evt_id>",
@@ -1018,22 +1029,7 @@ async fn cmd_stream_post(
         &MlsChatTarget::Channel {
             channel_id: view.group_id,
         },
-        &MlsSendArgs {
-            body,
-            reply_to,
-            reply_excerpt,
-            quote_kind,
-            quote_id,
-            quote_context_id,
-            quote_author,
-            quote_text,
-            forwarded,
-            expires_in_ms,
-            delete_after_read_ms: None,
-            silent,
-            notify_agent_ids,
-            topic: None,
-        },
+        &send_args,
     )
     .await
 }

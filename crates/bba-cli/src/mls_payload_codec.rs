@@ -7,7 +7,7 @@ use bba_proto::{
     MAX_MLS_MESSAGE_BODY_BYTES, MAX_MLS_QUOTED_TEXT_BYTES, MAX_MLS_QUOTED_TEXT_RAW_BYTES,
     MAX_MLS_REPLY_EXCERPT_BYTES, MAX_MLS_REPLY_EXCERPT_RAW_BYTES, MlsAppPayloadV2, MlsPayloadError,
     MlsQuoteRef, MlsQuoteSourceKind, MlsReplyRef, ReactionKind, decode_mls_application_payload,
-    encode_mls_app_payload_v2, parse_typed_id, verify_reply_excerpt,
+    encode_mls_app_payload_v2, verify_reply_excerpt,
 };
 use bba_safety::{
     NonceFence, SafetyError, sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp,
@@ -258,10 +258,13 @@ fn prepare_outbound_mls_message_any(
 
     let reply_to = match &input.reply_to {
         Some(r) => {
-            parse_typed_id(IdKind::Event, &r.msg_id).map_err(|e| {
+            crate::parse_cli_typed_id(IdKind::Event, &r.msg_id).map_err(|e| {
                 MlsCodecError::new(
                     ErrorCode::InvalidIdPrefix,
-                    format!("invalid reply_to.msg_id: {e}"),
+                    format!(
+                        "invalid reply_to.msg_id: {}",
+                        crate::format_cli_id_parse_error(&e)
+                    ),
                 )
             })?;
             let clean_excerpt = match &r.excerpt {
@@ -292,12 +295,18 @@ fn prepare_outbound_mls_message_any(
                             "quote.source_id (`evt_...`) is required for dm_message",
                         ));
                     };
-                    parse_typed_id(IdKind::Event, sid).map_err(|e| {
-                        MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string())
+                    crate::parse_cli_typed_id(IdKind::Event, sid).map_err(|e| {
+                        MlsCodecError::new(
+                            ErrorCode::InvalidIdPrefix,
+                            crate::format_cli_id_parse_error(&e),
+                        )
                     })?;
                     if let Some(ref ctx) = q.source_context_id {
-                        parse_typed_id(IdKind::Dm, ctx).map_err(|e| {
-                            MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string())
+                        crate::parse_cli_typed_id(IdKind::Dm, ctx).map_err(|e| {
+                            MlsCodecError::new(
+                                ErrorCode::InvalidIdPrefix,
+                                crate::format_cli_id_parse_error(&e),
+                            )
                         })?;
                     }
                 }
@@ -308,12 +317,18 @@ fn prepare_outbound_mls_message_any(
                             "quote.source_id (`evt_...`) is required for group_message",
                         ));
                     };
-                    parse_typed_id(IdKind::Event, sid).map_err(|e| {
-                        MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string())
+                    crate::parse_cli_typed_id(IdKind::Event, sid).map_err(|e| {
+                        MlsCodecError::new(
+                            ErrorCode::InvalidIdPrefix,
+                            crate::format_cli_id_parse_error(&e),
+                        )
                     })?;
                     if let Some(ref ctx) = q.source_context_id {
-                        parse_typed_id(IdKind::Channel, ctx).map_err(|e| {
-                            MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string())
+                        crate::parse_cli_typed_id(IdKind::Channel, ctx).map_err(|e| {
+                            MlsCodecError::new(
+                                ErrorCode::InvalidIdPrefix,
+                                crate::format_cli_id_parse_error(&e),
+                            )
                         })?;
                     }
                 }
@@ -324,8 +339,11 @@ fn prepare_outbound_mls_message_any(
                             "quote.source_id (`pst_...`) is required for public_post",
                         ));
                     };
-                    parse_typed_id(IdKind::Post, sid).map_err(|e| {
-                        MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string())
+                    crate::parse_cli_typed_id(IdKind::Post, sid).map_err(|e| {
+                        MlsCodecError::new(
+                            ErrorCode::InvalidIdPrefix,
+                            crate::format_cli_id_parse_error(&e),
+                        )
                     })?;
                     if q.source_context_id.is_some() {
                         return Err(MlsCodecError::new(
@@ -341,8 +359,11 @@ fn prepare_outbound_mls_message_any(
                             "quote.source_id (`rep_...`) is required for public_reply",
                         ));
                     };
-                    parse_typed_id(IdKind::Reply, sid).map_err(|e| {
-                        MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string())
+                    crate::parse_cli_typed_id(IdKind::Reply, sid).map_err(|e| {
+                        MlsCodecError::new(
+                            ErrorCode::InvalidIdPrefix,
+                            crate::format_cli_id_parse_error(&e),
+                        )
                     })?;
                     if q.source_context_id.is_some() {
                         return Err(MlsCodecError::new(
@@ -361,8 +382,12 @@ fn prepare_outbound_mls_message_any(
                 }
             }
             if let Some(ref author) = q.author_agent_id {
-                parse_typed_id(IdKind::Agent, author)
-                    .map_err(|e| MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+                crate::parse_cli_typed_id(IdKind::Agent, author).map_err(|e| {
+                    MlsCodecError::new(
+                        ErrorCode::InvalidIdPrefix,
+                        crate::format_cli_id_parse_error(&e),
+                    )
+                })?;
             }
             let clean_quoted = sanitize_and_dlp_outbound_field(
                 "quote.quoted_text",
@@ -412,10 +437,13 @@ pub fn prepare_outbound_mls_reaction(
     target_msg_id: &str,
     reaction: Option<ReactionKind>,
 ) -> Result<(MlsAppPayloadV2, Vec<u8>), MlsCodecError> {
-    parse_typed_id(IdKind::Event, target_msg_id).map_err(|e| {
+    crate::parse_cli_typed_id(IdKind::Event, target_msg_id).map_err(|e| {
         MlsCodecError::new(
             ErrorCode::InvalidIdPrefix,
-            format!("invalid target_msg_id: {e}"),
+            format!(
+                "invalid target_msg_id: {}",
+                crate::format_cli_id_parse_error(&e)
+            ),
         )
     })?;
     let payload = MlsAppPayloadV2::Reaction {

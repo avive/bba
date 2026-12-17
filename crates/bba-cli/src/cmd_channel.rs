@@ -84,11 +84,8 @@ pub(crate) fn set_channel_arg(slot: &mut Option<String>, val: String) -> Result<
             "group ID specified more than once; pass either <grp_id> or --group <grp_id>, not both",
         ));
     }
-    let normalized = match crate::parse_cli_typed_id(IdKind::Channel, &val) {
-        Ok(raw) => format_typed_id(IdKind::Channel, raw),
-        Err(_) => val,
-    };
-    *slot = Some(normalized);
+    let (_, canonical) = crate::parse_cli_id_arg(IdKind::Channel, &val)?;
+    *slot = Some(canonical);
     Ok(())
 }
 
@@ -383,14 +380,7 @@ async fn cmd_channel_list(
         }
     }
     let after = match after {
-        Some(raw) => {
-            crate::cmd_social::screen_outbound_arg(&raw)?;
-            let trimmed = raw.trim().to_string();
-            if trimmed.is_empty() {
-                return Err(bad_input("--after must not be empty"));
-            }
-            Some(trimmed)
-        }
+        Some(raw) => Some(crate::parse_cli_cursor_or_opaque_arg(IdKind::Channel, &raw)?),
         None => None,
     };
     let target_limit = match limit {
@@ -1562,8 +1552,15 @@ async fn cmd_channel_audit(
         }
     }
     let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
-    let _ = crate::parse_cli_typed_id(IdKind::Channel, &channel)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let (_, channel) = crate::parse_cli_id_arg(IdKind::Channel, &channel)?;
+    let since = match since {
+        Some(raw) => Some(crate::parse_cli_id_arg(IdKind::Event, &raw)?.1),
+        None => None,
+    };
+    let before = match before {
+        Some(raw) => Some(crate::parse_cli_id_arg(IdKind::Event, &raw)?.1),
+        None => None,
+    };
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

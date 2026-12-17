@@ -19,7 +19,7 @@ use bba_crypto::{
 };
 use bba_proto::{
     BoardSummaryDto, CipherSuiteId, CommunityDto, CommunitySpaceRequestDto, CommunityViewDto,
-    ErrorCode, IdKind, WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id, parse_typed_id,
+    ErrorCode, IdKind, WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -65,23 +65,16 @@ enum ParsedSpaceArg {
 
 fn parse_space_arg(raw: &str) -> Result<ParsedSpaceArg, CliError> {
     screen_outbound_arg(raw)?;
+    if crate::has_known_typed_id_prefix(raw) || crate::has_known_typed_id_prefix(raw.trim()) {
+        let (kind, raw_id, canonical) =
+            crate::parse_cli_id_arg_any_of(&[IdKind::Channel, IdKind::Board], raw)?;
+        return Ok(match kind {
+            IdKind::Channel => ParsedSpaceArg::Group { raw_id, canonical },
+            IdKind::Board => ParsedSpaceArg::BoardId { raw_id, canonical },
+            _ => unreachable!(),
+        });
+    }
     let trimmed = raw.trim();
-    if trimmed.starts_with("grp_") {
-        let id = crate::parse_cli_typed_id(IdKind::Channel, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok(ParsedSpaceArg::Group {
-            raw_id: id,
-            canonical: format_typed_id(IdKind::Channel, id),
-        });
-    }
-    if trimmed.starts_with("brd_") {
-        let id = crate::parse_cli_typed_id(IdKind::Board, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok(ParsedSpaceArg::BoardId {
-            raw_id: id,
-            canonical: format_typed_id(IdKind::Board, id),
-        });
-    }
     let slug = trimmed
         .strip_prefix("b/")
         .unwrap_or(trimmed)

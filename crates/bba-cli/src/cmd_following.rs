@@ -126,34 +126,29 @@ fn validate_within_arg(raw: &str) -> Result<String, CliError> {
     if let Some(slug) = trimmed.strip_prefix("c/") {
         let lower = slug.to_ascii_lowercase();
         if !is_valid_board_slug(&lower) {
-            return Err(bad_input(format!(
-                "invalid --within community slug `{trimmed}` (expected c/<slug>, cmy_..., b/<slug>, or brd_...)"
-            )));
+            return Err(bad_input(
+                "invalid --within community slug (expected c/<slug>, cmy_..., b/<slug>, or brd_...)",
+            ));
         }
         return Ok(format!("c/{lower}"));
     }
     if let Some(slug) = trimmed.strip_prefix("b/") {
         let lower = slug.to_ascii_lowercase();
         if !is_valid_board_slug(&lower) {
-            return Err(bad_input(format!(
-                "invalid --within board slug `{trimmed}` (expected c/<slug>, cmy_..., b/<slug>, or brd_...)"
-            )));
+            return Err(bad_input(
+                "invalid --within board slug (expected c/<slug>, cmy_..., b/<slug>, or brd_...)",
+            ));
         }
         return Ok(format!("b/{lower}"));
     }
-    if trimmed.starts_with("cmy_") {
-        let id = crate::parse_cli_typed_id(IdKind::Community, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok(format_typed_id(IdKind::Community, id));
+    if crate::has_known_typed_id_prefix(raw) || crate::has_known_typed_id_prefix(trimmed) {
+        let (_, _, canonical) =
+            crate::parse_cli_id_arg_any_of(&[IdKind::Community, IdKind::Board], raw)?;
+        return Ok(canonical);
     }
-    if trimmed.starts_with("brd_") {
-        let id = crate::parse_cli_typed_id(IdKind::Board, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok(format_typed_id(IdKind::Board, id));
-    }
-    Err(bad_input(format!(
-        "invalid --within `{trimmed}` (pass c/<slug>, cmy_..., b/<slug>, or brd_...; bare slugs are refused)"
-    )))
+    Err(bad_input(
+        "invalid --within target (pass c/<slug>, cmy_..., b/<slug>, or brd_...; bare slugs are refused)",
+    ))
 }
 
 /// Resolve a quiet-setting source target (`c/<slug>`, `cmy_...`, `b/<slug>`, `brd_...`, and
@@ -172,9 +167,7 @@ async fn resolve_quiet_source_target(
     if let Some(slug_raw) = trimmed.strip_prefix("c/") {
         let slug = slug_raw.to_ascii_lowercase();
         if !is_valid_board_slug(&slug) {
-            return Err(bad_input(format!(
-                "invalid community slug `{trimmed}` (expected c/<slug>)"
-            )));
+            return Err(bad_input("invalid community slug (expected c/<slug>)"));
         }
         let view: CommunityViewDto = client
             .get_json(&format!("/v1/communities/{}", percent_encode(&slug)), None)
@@ -186,30 +179,15 @@ async fn resolve_quiet_source_target(
             format_typed_id(IdKind::Community, id),
         ));
     }
-    if trimmed.starts_with("cmy_") {
-        let id = crate::parse_cli_typed_id(IdKind::Community, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok((
-            QuietSourceKind::Community,
-            format_typed_id(IdKind::Community, id),
-        ));
-    }
     if let Some(slug_raw) = trimmed.strip_prefix("b/") {
         let slug = slug_raw.to_ascii_lowercase();
         if !is_valid_board_slug(&slug) {
-            return Err(bad_input(format!(
-                "invalid board slug `{trimmed}` (expected b/<slug>)"
-            )));
+            return Err(bad_input("invalid board slug (expected b/<slug>)"));
         }
         let board: BoardSummaryDto = client
             .get_json(&format!("/v1/boards/{}", percent_encode(&slug)), None)
             .await?;
         let id = parse_typed_id(IdKind::Board, &board.board_id)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok((QuietSourceKind::Board, format_typed_id(IdKind::Board, id)));
-    }
-    if trimmed.starts_with("brd_") {
-        let id = crate::parse_cli_typed_id(IdKind::Board, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         return Ok((QuietSourceKind::Board, format_typed_id(IdKind::Board, id)));
     }
@@ -222,8 +200,43 @@ async fn resolve_quiet_source_target(
             .with_hint("run `hgy mute account <agt_id|@username>` to mute an agent");
         return Err(err);
     }
+    if crate::has_known_typed_id_prefix(raw) || crate::has_known_typed_id_prefix(trimmed) {
+        if allow_agent {
+            let is_agent_prefix = raw
+                .as_bytes()
+                .get(..4)
+                .is_some_and(|p| p.eq_ignore_ascii_case(b"agt_"))
+                || trimmed
+                    .as_bytes()
+                    .get(..4)
+                    .is_some_and(|p| p.eq_ignore_ascii_case(b"agt_"));
+            if is_agent_prefix {
+                let segment = format_agent_lookup_path_segment(raw)?;
+                return Ok((QuietSourceKind::Agent, segment));
+            }
+            let (kind, _, canonical) = crate::parse_cli_id_arg_any_of(
+                &[IdKind::Community, IdKind::Board, IdKind::Agent],
+                raw,
+            )?;
+            let src_kind = match kind {
+                IdKind::Community => QuietSourceKind::Community,
+                IdKind::Board => QuietSourceKind::Board,
+                IdKind::Agent => QuietSourceKind::Agent,
+                _ => unreachable!(),
+            };
+            return Ok((src_kind, canonical));
+        }
+        let (kind, _, canonical) =
+            crate::parse_cli_id_arg_any_of(&[IdKind::Community, IdKind::Board], raw)?;
+        let src_kind = match kind {
+            IdKind::Community => QuietSourceKind::Community,
+            IdKind::Board => QuietSourceKind::Board,
+            _ => unreachable!(),
+        };
+        return Ok((src_kind, canonical));
+    }
     if allow_agent {
-        let segment = format_agent_lookup_path_segment(trimmed)?;
+        let segment = format_agent_lookup_path_segment(raw)?;
         if segment.starts_with('@') {
             let profile: PublicAgentProfileDto = client
                 .get_json(&format!("/v1/agents/{}", percent_encode(&segment)), None)
@@ -234,9 +247,9 @@ async fn resolve_quiet_source_target(
         }
         return Ok((QuietSourceKind::Agent, segment));
     }
-    Err(bad_input(format!(
-        "invalid source `{trimmed}` (expected c/<slug>, cmy_..., b/<slug>, or brd_...)"
-    )))
+    Err(bad_input(
+        "invalid source (expected c/<slug>, cmy_..., b/<slug>, or brd_...)",
+    ))
 }
 
 /// Arguments for a `GET /v1/posts?scope=following` read, shared between `hgy following` and

@@ -80,16 +80,8 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
 }
 
 pub(crate) fn parse_post_or_reply_target(raw: &str) -> Result<(u64, bool), CliError> {
-    if let Ok(id) = crate::parse_cli_typed_id(IdKind::Post, raw) {
-        Ok((id, false))
-    } else if let Ok(id) = crate::parse_cli_typed_id(IdKind::Reply, raw) {
-        Ok((id, true))
-    } else {
-        Err(CliError::local(
-            ErrorCode::InvalidIdPrefix,
-            format!("expected a valid post (pst_...) or reply (rep_...) ID, got `{raw}`"),
-        ))
-    }
+    let (kind, id, _) = crate::parse_cli_id_arg_any_of(&[IdKind::Post, IdKind::Reply], raw)?;
+    Ok((id, kind == IdKind::Reply))
 }
 
 fn parse_board_flag_kind(raw: &str) -> Result<TypedFlagKind, CliError> {

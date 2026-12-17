@@ -106,6 +106,11 @@ mod welcome_display;
 pub(crate) use stderr_out::cli_eprintln;
 
 pub(crate) use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
+pub(crate) use canonical_id::{
+    cli_id_error, format_cli_id_parse_error, has_known_typed_id_prefix,
+    parse_cli_cursor_or_opaque_arg, parse_cli_id_arg, parse_cli_id_arg_any_of,
+    parse_cli_raw_or_typed_cursor_arg,
+};
 pub use canonical_id::{
     is_canonical_crockford_u64, is_canonical_typed_id, parse_cli_any_typed_id, parse_cli_typed_id,
     parse_cli_typed_id_any_of,

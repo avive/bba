@@ -891,11 +891,11 @@ async fn cmd_market_relay_read(
         }
     }
     let listing_filter = match listing_arg.into_option() {
-        Some(raw) => {
-            let raw_id = crate::parse_cli_typed_id(IdKind::Market, &raw)
-                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-            Some(format_typed_id(IdKind::Market, raw_id))
-        }
+        Some(raw) => Some(crate::parse_cli_id_arg(IdKind::Market, &raw)?.1),
+        None => None,
+    };
+    let since = match since {
+        Some(raw) => Some(crate::parse_cli_cursor_or_opaque_arg(IdKind::Event, &raw)?),
         None => None,
     };
 

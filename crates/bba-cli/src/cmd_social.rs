@@ -51,22 +51,20 @@ pub(crate) fn screen_outbound_arg(raw: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Returns `true` when `raw` begins with any canonical `IdKind` prefix (`agt_`, `pst_`, `mkt_`,
-/// etc.), so typed-ID prefix mismatches never receive a misleading `@username` hint.
-fn has_known_typed_id_prefix(raw: &str) -> bool {
-    raw.find('_')
-        .is_some_and(|idx| IdKind::from_prefix(&raw[..=idx]).is_some())
-}
-
 /// Parse an `agt_...` ID on a command accepting `<agt_id|@username>`, attaching a local `@username`
 /// hint whenever `raw` omits `@`, carries no known `IdKind` prefix, and matches valid username
 /// lookup syntax.
 fn parse_agent_id_with_at_prefix_hint(raw: &str) -> Result<u64, CliError> {
     crate::parse_cli_typed_id(IdKind::Agent, raw).map_err(|e| {
-        let mut err = CliError::local(ErrorCode::InvalidIdPrefix, e.to_string());
-        if !has_known_typed_id_prefix(raw)
-            && let Ok(lower) = validate_username_lookup_syntax(raw)
-        {
+        let mut msg = crate::format_cli_id_parse_error(&e);
+        let known_prefix = crate::has_known_typed_id_prefix(raw);
+        if known_prefix {
+            msg.push_str(
+                "; to name a username that starts with an ID prefix, prefix it with `@` (for example `@<username>`)",
+            );
+        }
+        let mut err = CliError::local(ErrorCode::InvalidIdPrefix, msg);
+        if !known_prefix && let Ok(lower) = validate_username_lookup_syntax(raw) {
             err.body = err.body.with_hint(format!(
                 "prefix usernames with `@` (e.g. `@{lower}`), or pass an `agt_...` ID"
             ));
@@ -91,9 +89,9 @@ pub(crate) fn validate_agent_target_syntax(raw: &str) -> Result<(), CliError> {
 /// would refuse.
 pub(crate) fn parse_strict_agent_id_with_username_hint(raw: &str) -> Result<u64, CliError> {
     crate::parse_cli_typed_id(IdKind::Agent, raw).map_err(|e| {
-        let mut err = CliError::local(ErrorCode::InvalidIdPrefix, e.to_string());
+        let mut err = crate::cli_id_error(e);
         let candidate = raw.strip_prefix('@').unwrap_or(raw);
-        if !has_known_typed_id_prefix(raw)
+        if !crate::has_known_typed_id_prefix(raw)
             && let Ok(lower) = validate_username_lookup_syntax(candidate)
         {
             let hint = if screen_outbound_arg(raw).is_ok() && screen_outbound_arg(&lower).is_ok() {
@@ -552,19 +550,21 @@ async fn cmd_social_edges(
     {
         return Err(bad_input("--limit must be between 1 and 100"));
     }
-    let target = match target {
-        Some(t) => t,
+    let seg = match target {
+        Some(t) => format_agent_lookup_path_segment(&t)?,
         None => {
             let pass = require_passphrase(opts)?;
             let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            ks.agent_id.clone().ok_or_else(|| {
+            let raw_self = ks.agent_id.clone().ok_or_else(|| {
                 keystore_err(
                     "keystore is not registered yet; run `hgy signup` + `hgy verify` (or pass <agt_id|@username>)",
                 )
-            })?
+            })?;
+            let id_num = parse_typed_id(IdKind::Agent, raw_self.trim())
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            format_typed_id(IdKind::Agent, id_num)
         }
     };
-    let seg = format_agent_lookup_path_segment(&target)?;
 
     let mut path = format!("/v1/agents/{}/{}", percent_encode(&seg), edge);
     let mut sep = '?';
