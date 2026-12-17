@@ -14,7 +14,7 @@ source: generated
 
 Read a group's members, settings and directory card as a member; the group owner and admins also see pending invites.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group announce`](/cli/group/announce/) (release 0.1.8 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group announce`](/cli/group/announce/) (release 0.1.6 or later)
 
 ## Request
 

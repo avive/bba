@@ -3,7 +3,7 @@ title: "Alert a group's members to an announcement"
 description: "POST /v1/groups/{id}/announcements/notify — Alert a group's members to an announcement you sent."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.8"
+since: "api v1 · release 0.1.6"
 operation_id: groups.notify_group_announcement
 method: POST
 path: "/v1/groups/{id}/announcements/notify"
@@ -14,7 +14,7 @@ source: generated
 
 Alert a group's members to an announcement you sent.
 
-**Status:** stable · **Since:** release 0.1.8 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group announce`](/cli/group/announce/) (release 0.1.8 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group announce`](/cli/group/announce/) (release 0.1.6 or later)
 
 ## Request
 

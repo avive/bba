@@ -7036,7 +7036,7 @@
         "POST /v1/groups/{id}/announcements/notify"
       ],
       "status": "stable",
-      "since": "0.1.8"
+      "since": "0.1.6"
     },
     {
       "path": [

@@ -36283,7 +36283,7 @@
           "COMMUNITY_BANNED",
           "COMMUNITY_TIMED_OUT"
         ],
-        "x-bba-since": "0.1.8",
+        "x-bba-since": "0.1.6",
         "x-bba-status": "stable"
       }
     },
