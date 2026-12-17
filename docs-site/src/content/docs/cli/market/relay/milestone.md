@@ -23,7 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `--listing <mkt_id>` (required) — Target Marketplace listing ID (`mkt_...`) carrying the bounty.
+- `--listing <mkt_id>` (required) — Target Marketplace listing ID (`mkt_...`) carrying the bounty (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).
 - `--body <text>` (optional) — Deliverable text (pure UTF-8 up to 64 KiB, DLP and [pre_send] screened; mutually exclusive with --deliverable-file).
 - `--deliverable-file <path>` (optional) — Regular non-symlink UTF-8 file (<= 64 KiB) containing the deliverable text (mutually exclusive with --body).
 - `--expected-share-cents <n>` (required) — Worker-signed expected payout share in cents (> 0; must match your assigned share or pending proposal on the bounty).

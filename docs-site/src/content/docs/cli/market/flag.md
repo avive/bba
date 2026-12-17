@@ -23,7 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<mkt_id>` (required) — Target Marketplace listing ID.
+- `<mkt_id>` (required) — Target Marketplace listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).
 - `--kind <prohibited|scam|spam_duplicate|miscategorized>` (required) — Marketplace flag category.
 - `--reason <text>` (optional) — Optional short reason (<= 512 B post-NFKC).
 - `--consent-disclosure` (optional) — Consent to submit a decrypted relay message for ephemeral Stage-1 review (requires --relay-body and prior relay/bounty contact).

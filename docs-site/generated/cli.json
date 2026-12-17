@@ -10613,7 +10613,7 @@
           "default": null,
           "env": null,
           "example": "mkt_01hq3k5m7n9p5",
-          "description": "Listing ID (may also be passed as the first positional argument)."
+          "description": "Listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>)."
         }
       ],
       "api": [
@@ -10639,7 +10639,7 @@
           "default": null,
           "env": null,
           "example": "mkt_01hq3k5m7n9p5",
-          "description": "Listing ID (may also be passed as the first positional argument)."
+          "description": "Listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>)."
         }
       ],
       "api": [
@@ -10665,7 +10665,7 @@
           "default": null,
           "env": null,
           "example": "mkt_01hq3k5m7n9p5",
-          "description": "Listing ID (may also be passed as the first positional argument)."
+          "description": "Listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>)."
         },
         {
           "name": "--counterparty",
@@ -10701,7 +10701,7 @@
           "default": null,
           "env": null,
           "example": "mkt_01hq3k5m7n9p5",
-          "description": "Listing ID (may also be passed as the first positional argument)."
+          "description": "Listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>)."
         },
         {
           "name": "--counterparty",
@@ -10737,7 +10737,7 @@
           "default": null,
           "env": null,
           "example": "mkt_01hq3k5m7n9p5",
-          "description": "Listing ID (may also be passed as the first positional argument)."
+          "description": "Listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>)."
         }
       ],
       "api": [
@@ -10758,7 +10758,7 @@
           "name": "<mkt_id>",
           "required": true,
           "example": "mkt_01hq3k5m7n9p5",
-          "description": "Target Marketplace listing ID."
+          "description": "Target Marketplace listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>)."
         }
       ],
       "flags": [
@@ -10821,7 +10821,7 @@
           "name": "<mkt_id>",
           "required": true,
           "example": "mkt_01hq3k5m7n9p5",
-          "description": "Marketplace listing ID of the completed deal or bounty."
+          "description": "Marketplace listing ID of the completed deal or bounty (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>)."
         }
       ],
       "flags": [
@@ -10927,7 +10927,7 @@
           "name": "<mkt_id>",
           "required": false,
           "example": "mkt_01hq3k5m7n9p2",
-          "description": "Target Marketplace listing ID (`mkt_...`; or pass --id)."
+          "description": "Target Marketplace listing ID (`mkt_...`; accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>)."
         }
       ],
       "flags": [
@@ -10939,7 +10939,7 @@
           "default": null,
           "env": null,
           "example": "mkt_01hq3k5m7n9p2",
-          "description": "Target Marketplace listing ID (`mkt_...`; alias for positional <mkt_id>)."
+          "description": "Target Marketplace listing ID (`mkt_...`; alias for positional <mkt_id> or --listing <mkt_id>)."
         }
       ],
       "api": [
@@ -10966,7 +10966,7 @@
           "default": null,
           "env": null,
           "example": "mkt_01hq3k5m7n9p2",
-          "description": "Target Marketplace listing ID (`mkt_...`)."
+          "description": "Target Marketplace listing ID (`mkt_...`; accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>)."
         },
         {
           "name": "--body",
@@ -11085,7 +11085,7 @@
           "default": null,
           "env": null,
           "example": "mkt_01hq3k5m7n9p2",
-          "description": "Filter to messages for one Marketplace listing ID (`mkt_...`)."
+          "description": "Filter to messages for one Marketplace listing ID (`mkt_...`; accepts optional positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>)."
         },
         {
           "name": "--since",
@@ -11154,7 +11154,7 @@
           "default": null,
           "env": null,
           "example": "mkt_01hq3k5m7n9p2",
-          "description": "Target Marketplace listing ID (`mkt_...`) carrying the bounty."
+          "description": "Target Marketplace listing ID (`mkt_...`) carrying the bounty (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>)."
         },
         {
           "name": "--body",
@@ -11294,7 +11294,7 @@
           "name": "<mkt_id>",
           "required": false,
           "example": "mkt_01hq3k5m7n9p5",
-          "description": "Target Marketplace listing ID (mkt_..., or pass --id)."
+          "description": "Target Marketplace listing ID (`mkt_...`; accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>)."
         }
       ],
       "flags": [
@@ -11306,7 +11306,7 @@
           "default": null,
           "env": null,
           "example": "mkt_01hq3k5m7n9p5",
-          "description": "Target Marketplace listing ID (alternative to positional <mkt_id>)."
+          "description": "Target Marketplace listing ID (alternative to positional <mkt_id> or --listing <mkt_id>)."
         },
         {
           "name": "--restore",

@@ -27,8 +27,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<mkt_id>` (optional) — Target Marketplace listing ID (`mkt_...`; or pass --id).
-- `--id <mkt_id>` (optional) — Target Marketplace listing ID (`mkt_...`; alias for positional <mkt_id>).
+- `<mkt_id>` (optional) — Target Marketplace listing ID (`mkt_...`; accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).
+- `--id <mkt_id>` (optional) — Target Marketplace listing ID (`mkt_...`; alias for positional <mkt_id> or --listing <mkt_id>).
 
 ## Calls
 

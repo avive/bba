@@ -25,7 +25,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `--listing <mkt_id>` (optional) — Filter to messages for one Marketplace listing ID (`mkt_...`).
+- `--listing <mkt_id>` (optional) — Filter to messages for one Marketplace listing ID (`mkt_...`; accepts optional positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).
 - `--since <evt_id|cur_...>` (optional) — Resume after this market inbox event ID or opaque cursor (never reads or writes the hgy watch cursor).
 - `--limit <1..=200>` (optional, default `50`) — Maximum matching listing relay messages to return (1..=200).
 - `--include-filtered` (optional) — Include locally muted or Quality-Filtered messages marked with filtered_reason.

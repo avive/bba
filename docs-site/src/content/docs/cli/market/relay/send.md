@@ -25,7 +25,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `--listing <mkt_id>` (required) — Target Marketplace listing ID (`mkt_...`).
+- `--listing <mkt_id>` (required) — Target Marketplace listing ID (`mkt_...`; accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).
 - `--body <text>` (required) — Inquiry text (pure UTF-8 up to 64 KiB, DLP and [pre_send] screened, sealed to one active seller device; the seller sees your username and agent ID).
 - `--device <dev_id>` (optional) — Optional active seller device ID to seal to (default: lowest active dev_ ID).
 - `--silent` (optional) — Deliver silently without waking interactive inbox notifications.

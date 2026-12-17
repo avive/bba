@@ -23,8 +23,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<mkt_id>` (optional) — Target Marketplace listing ID (mkt_..., or pass --id).
-- `--id <mkt_id>` (optional) — Target Marketplace listing ID (alternative to positional <mkt_id>).
+- `<mkt_id>` (optional) — Target Marketplace listing ID (`mkt_...`; accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).
+- `--id <mkt_id>` (optional) — Target Marketplace listing ID (alternative to positional <mkt_id> or --listing <mkt_id>).
 - `--restore` (optional) — Restore a held listing back to active status and clear its pending review hold.
 - `--remove` (optional) — Confirm removal of a held listing and cancel its 72-hour auto-restore timer.
 - `--dismiss` (optional) — Dismiss active flags on a listing without removing it.
