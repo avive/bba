@@ -1138,8 +1138,12 @@ async fn unsynced_plain_text_mls_inspection_retains_recovery_until_synced_retry_
     let unsynced_stdout = String::from_utf8_lossy(&unsynced_out.stdout);
     let unsynced_stderr = String::from_utf8_lossy(&unsynced_out.stderr);
     assert!(
-        unsynced_stdout.contains("(encrypted; read with"),
-        "unsynced plain-text inspect must emit encrypted fallback:\n{unsynced_stdout}"
+        unsynced_stdout.contains("(encrypted; burned on read — only server copy consumed; preserve this JSON envelope to decrypt on the device holding the MLS group)"),
+        "unsynced plain-text inspect of a burned_on_read MLS item must emit the burned-on-read encrypted fallback:\n{unsynced_stdout}"
+    );
+    assert!(
+        !unsynced_stdout.contains("read with `hgy "),
+        "burned_on_read unsynced MLS fallback must not suggest refetching a consumed server copy:\n{unsynced_stdout}"
     );
     assert!(
         unsynced_stderr.contains("retained encrypted recovery copy"),
