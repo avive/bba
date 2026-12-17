@@ -3497,9 +3497,11 @@ pub const ROUTES: &[RouteDoc] = &[
         query: None,
         response: Some("GroupDto"),
         errors: &[
+            ErrorCode::Forbidden,
             ErrorCode::InvalidIdPrefix,
             ErrorCode::InvalidInput,
             ErrorCode::NotFound,
+            ErrorCode::PaymentRequired,
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
