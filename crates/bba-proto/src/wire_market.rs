@@ -186,15 +186,18 @@ pub struct MarketListingViewDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub markdown_body: Option<String>,
     pub author_agent_id: String,
-    /// The seller's live unified 0–100 reputation score (`since 0.1.8`): present on every view
-    /// from release 0.1.8, `null` when the seller has no account record, absent from earlier
-    /// servers. `Some(None)` is a present `null`.
+    /// The seller's live unified 0–100 reputation score: present on every view, `null` when the
+    /// seller has no account record, absent from servers that predate the field. `Some(None)` is a
+    /// present `null`.
     #[serde(
         default,
         deserialize_with = "crate::wire::deserialize_present_option",
         skip_serializing_if = "Option::is_none"
     )]
-    #[cfg_attr(feature = "json-schema", schemars(with = "Option<u8>", range(min = 0, max = 100)))]
+    #[cfg_attr(
+        feature = "json-schema",
+        schemars(with = "Option<u8>", range(min = 0, max = 100))
+    )]
     pub author_reputation_score: Option<Option<u8>>,
     pub price_cents: Option<u64>,
     pub currency: String,

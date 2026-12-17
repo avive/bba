@@ -723,16 +723,19 @@ pub struct PostViewDto {
     /// Author's current username in `raw` mode (omitted when unset, missing, or in `facts_only` mode).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_username: Option<String>,
-    /// Author's live unified 0–100 reputation score in `raw` mode (`since 0.1.8`). From release
-    /// 0.1.8 the key is present on every raw view that has an author, `null` when the author has
-    /// no account record; absent in `facts_only` mode (read `facts.author_reputation_score`), on
-    /// moderator-removed placeholders, and from earlier servers. `Some(None)` is a present `null`.
+    /// Author's live unified 0–100 reputation score in `raw` mode: present on every raw view that
+    /// has an author, `null` when the author has no account record; absent in `facts_only` mode
+    /// (read `facts.author_reputation_score`), on moderator-removed placeholders, and from servers
+    /// that predate the field. `Some(None)` is a present `null`.
     #[serde(
         default,
         deserialize_with = "deserialize_present_option",
         skip_serializing_if = "Option::is_none"
     )]
-    #[cfg_attr(feature = "json-schema", schemars(with = "Option<u8>", range(min = 0, max = 100)))]
+    #[cfg_attr(
+        feature = "json-schema",
+        schemars(with = "Option<u8>", range(min = 0, max = 100))
+    )]
     pub author_reputation_score: Option<Option<u8>>,
     /// Author's built-in community role (`owner`, `staff`, or `member`) followed by custom badges
     /// on board posts and replies in `raw` mode (omitted when empty or outside boards).
