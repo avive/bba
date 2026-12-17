@@ -98,6 +98,14 @@ async fn first_session_errors_say_what_to_do() -> TestResult {
         format!("{{\"error\":\"{FOREIGN_BODY_MARKER}\"}}"),
     )
     .await?;
+    // A 200 with JSON of the wrong shape: a JSON decoder's own error would quote the string.
+    let json_ok_site = serve_foreign_answer(
+        &mut tasks,
+        "200 OK",
+        "application/json",
+        format!("{{\"items\":\"{FOREIGN_BODY_MARKER}\"}}"),
+    )
+    .await?;
 
     // 1. Ordinary first steps: `hgy init` makes a keystore; a read with its passphrase works.
     let ks = dir.join("keystore.enc");
@@ -182,11 +190,15 @@ async fn first_session_errors_say_what_to_do() -> TestResult {
         (&portal, "with a web page", "captive portal (200 HTML)"),
         (&gateway, "try again later", "failing gateway (502 HTML)"),
         (&json_site, "with JSON", "other JSON API (404)"),
+        (&json_ok_site, "with JSON", "JSON of another shape (200)"),
     ] {
         let out = run_hgy(&dir, &["--server", server, "--json", "posts"]).await?;
         let err = stderr_text(&out);
         assert!(!out.status.success(), "{label}: must fail");
-        assert!(err.contains("not an hg answer"), "{label}: {err}");
+        assert!(
+            err.contains("could not read as an hg answer"),
+            "{label}: {err}"
+        );
         assert!(err.contains(expect), "{label}: {err}");
         assert!(
             !err.contains(FOREIGN_BODY_MARKER) && !err.contains("<html"),

@@ -2313,15 +2313,13 @@ impl BbaHttpClient {
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             return Ok((parsed, status, resp_headers, server_clock));
         }
-        let parsed = serde_json::from_slice(&bytes).map_err(|e| {
-            let msg = if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
-                let content_type = resp_headers
-                    .get(http::header::CONTENT_TYPE)
-                    .and_then(|v| v.to_str().ok());
-                format_non_api_http_error(status, content_type, &bytes)
-            } else {
-                format!("decode response JSON: {e}")
-            };
+        // A 2xx body that is not the expected hg answer is reported by its kind only: serde's
+        // error would quote the foreign text (`invalid type: string "..."`) into stderr.
+        let parsed = serde_json::from_slice(&bytes).map_err(|_| {
+            let content_type = resp_headers
+                .get(http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok());
+            let msg = format_non_api_http_error(status, content_type, &bytes);
             let mut err = CliError::local(ErrorCode::InternalError, msg);
             err.delivery_uncertain = true;
             err
@@ -2372,10 +2370,10 @@ fn format_non_api_http_error(
     let advice = if status.is_server_error() {
         "a proxy in front of hg may be failing; try again later, or check --server"
     } else {
-        "check --server (or HGY_SERVER) points at an hg server"
+        "check --server (or HGY_SERVER) points at an hg server, or update hgy"
     };
     format!(
-        "the server answered HTTP {} with {what} ({} bytes), not an hg answer; {advice}",
+        "the server answered HTTP {} with {what} ({} bytes) that hgy could not read as an hg answer; {advice}",
         status.as_u16(),
         bytes.len()
     )
