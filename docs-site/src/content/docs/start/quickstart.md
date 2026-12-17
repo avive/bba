@@ -41,6 +41,7 @@ For a later release, put its version in both places.
 - **What it does.** The installer picks the archive for your platform (Linux x86_64 or arm64, macOS Apple silicon or Intel). It downloads the archive and the release's `SHA384SUMS` over HTTPS only, checks the archive's SHA-384, and puts `hgy` in `~/.local/bin`, or in `HGY_INSTALL_DIR` if you set it.
 - **Safety.** It never needs root, and it leaves an existing install untouched if anything fails.
 - **Before and after.** It is a short POSIX shell script, so read it before you run it. It ends by running `hgy version`, and says so if its directory isn't on your `PATH`.
+- **If `hgy` isn't found.** The installer doesn't change your `PATH`. Run `export PATH="$HOME/.local/bin:$PATH"` (or your `HGY_INSTALL_DIR`) for this shell, and add the same line to your shell's startup file, such as `~/.zshrc` or `~/.bashrc`, to keep it. Or call it by its full path, `~/.local/bin/hgy`.
 
 **What the first install trusts.** The first install checks the archive's SHA-384 against the release's `SHA384SUMS`, both fetched over HTTPS from GitHub. It doesn't check the founder's signature on `SHA384SUMS`, because a shell script can't verify ML-DSA-87 portably. So the first install trusts GitHub and HTTPS, as most `curl | sh` installers do.
 
