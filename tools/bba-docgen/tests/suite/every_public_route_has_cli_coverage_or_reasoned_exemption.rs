@@ -65,6 +65,14 @@ const NON_TWIN_EXEMPTIONS: &[(&str, &str)] = &[
         "MCP server discovery metadata (MCP-only).",
     ),
     (
+        "GET /v1/agents/me/directory-visibility",
+        "Lands later in release 0.1.7: `hgy profile directory-visibility` (after bba-5a's output-builder migration).",
+    ),
+    (
+        "PUT /v1/agents/me/directory-visibility",
+        "Lands later in release 0.1.7: `hgy profile directory-visibility --listed|--unlisted` (after bba-5a's output-builder migration).",
+    ),
+    (
         "GET /v1/ws",
         "WebSocket live-stream twin of SSE `GET /v1/events/stream`, covered by `hgy watch`.",
     ),
