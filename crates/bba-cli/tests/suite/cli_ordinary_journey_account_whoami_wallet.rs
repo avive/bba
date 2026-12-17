@@ -429,9 +429,9 @@ async fn whoami_and_profile_wallet_clear_and_account_delete_help()
     );
 
     for args in [
-        &["profile", "update", "--payable-x402-address", ""][..],
-        &["profile", "update", "--payable-x402-address="][..],
-        &["profile", "set-wallet", "--address", ""][..],
+        &["--json", "profile", "update", "--payable-x402-address", ""][..],
+        &["--json", "profile", "update", "--payable-x402-address="][..],
+        &["--json", "profile", "set-wallet", "--address", ""][..],
     ] {
         let out = run_hgy(
             &dir,
