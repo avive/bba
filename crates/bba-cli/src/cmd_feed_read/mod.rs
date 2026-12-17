@@ -37,7 +37,6 @@ use crate::hooks_runtime::{enforce_pre_send_hook, now_unix_ms};
 use crate::inbox_filter::fetch_personal_mutes_state;
 use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::mls_chat::DeferredMlsReadCommit;
-use crate::mls_state::CachedMlsMessage;
 use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
@@ -148,18 +147,28 @@ pub(super) struct PendingDisplayScreen {
     pub(super) channel_id: String,
     pub(super) lane: &'static str,
     pub(super) input: crate::mls_chat::DisplayScreenInput,
-    /// The cached message as rendered, so a failed screen can keep it for a retry even when a
-    /// later ingestion in this read evicted it from the cache.
-    pub(super) cached: CachedMlsMessage,
 }
 
 /// A selected item from the local cache whose `[post_decrypt]` hook failed or could not run.
-/// It printed as a quarantine notice, so its source's saved position must stay below it, and it
-/// moves into the kept set for the next read to retry ([`settle_hook_failures`]).
+/// It printed as a quarantine notice, so its source's saved position stays below it, and it
+/// stays pinned in the message cache for the next read to screen again.
 pub(super) struct FailedCachedScreen {
     pub(super) source_sid: String,
     pub(super) event_id_raw: u64,
-    pub(super) cached: CachedMlsMessage,
+    pub(super) event_id: String,
+}
+
+/// One feed source's pins in the message cache this read (design doc 07 §4): every cached
+/// message it selected was pinned under the MLS state lock before it was selected, so no
+/// ingestion on the device can evict it before it is shown.
+pub(super) struct FeedSourcePins {
+    pub(super) sid: String,
+    /// `"{channel_id}|{feed_id}|{sid}"`.
+    pub(super) source_key: String,
+    /// Every message the source has pinned after this read's pinning, earlier reads' included.
+    pub(super) all: std::collections::BTreeSet<String>,
+    /// The pinned messages this read selected for output.
+    pub(super) selected: std::collections::BTreeSet<String>,
 }
 
 /// Run `[post_decrypt]` once on every selected private item rendered from the local cache, as
@@ -211,7 +220,7 @@ async fn screen_selected_cached_items(
             failed.push(FailedCachedScreen {
                 source_sid: item.source_sid.clone(),
                 event_id_raw: item.event_id_raw,
-                cached: pending.cached,
+                event_id: item.event_id.clone(),
             });
         }
         if let Some(notice) = notice
@@ -238,17 +247,11 @@ fn earliest_failed_screens(failed: &[FailedCachedScreen]) -> HashMap<String, u64
     earliest
 }
 
-/// Settle this read's `[post_decrypt]` failures (doc 05 §4.3, design doc 07 §4) and return,
-/// per source, the earliest message a failed hook holds it below:
-/// - each selected cached message whose hook failed moves into the kept set as `hook_deferred`,
-///   exactly as a fresh message whose hook fails is kept, so it survives the cache's eviction
-///   and the next read of its group retries the hook and shows it;
-/// - a source whose group's oldest set-aside message is one whose hook failed (fresh or cached,
-///   from this read or an earlier one) is held below it.
-///
-/// A message the kept set has no room for, or that could not be saved, still holds its source in
-/// this read, and hgy says so on stderr: it shows again only while the message cache holds it.
-fn settle_hook_failures(
+/// Per source, the earliest message a failed `[post_decrypt]` hook holds it below (doc 05 §4.3,
+/// design doc 07 §4): a cached message whose screen failed this read (it stays pinned in the
+/// message cache and is screened again next read), and a group whose oldest set-aside message is
+/// a fresh one whose hook failed (kept in the kept set as `hook_deferred`).
+fn hook_failure_holds(
     opts: &GlobalOpts,
     ks: &LocalKeystoreState,
     pass: &[u8],
@@ -257,34 +260,12 @@ fn settle_hook_failures(
     now_ms: u64,
 ) -> HashMap<String, u64> {
     let mut earliest = earliest_failed_screens(failed);
-    if failed.is_empty() && hook_channels.is_empty() {
+    if hook_channels.is_empty() {
         return earliest;
     }
-    let mut session = match crate::mls_sync::MlsSession::open_if_exists(opts, ks, pass) {
-        Ok(Some(session)) => session,
-        Ok(None) | Err(_) => {
-            for f in failed {
-                note_hook_retry_not_kept(f, "hgy could not open this device's group state");
-            }
-            return earliest;
-        }
+    let Ok(Some(session)) = crate::mls_sync::MlsSession::open_if_exists(opts, ks, pass) else {
+        return earliest;
     };
-    let mut kept: Vec<&FailedCachedScreen> = Vec::new();
-    for f in failed {
-        if session
-            .state
-            .keep_cached_message_for_hook_retry(&f.cached, now_ms)
-        {
-            kept.push(f);
-        } else {
-            note_hook_retry_not_kept(f, "this device's kept messages have no room for it");
-        }
-    }
-    if !kept.is_empty() && session.save_core_only(pass).is_err() {
-        for f in kept {
-            note_hook_retry_not_kept(f, "hgy could not save this device's group state");
-        }
-    }
     for (sid, channel_id) in hook_channels {
         if let Some((msg_id, true)) = session.state.oldest_set_aside(channel_id, now_ms)
             && let Ok(raw) = parse_typed_id(IdKind::Event, &msg_id)
@@ -298,13 +279,108 @@ fn settle_hook_failures(
     earliest
 }
 
-/// Say on stderr that a message whose hook failed could not be kept for the next read's retry.
-fn note_hook_retry_not_kept(f: &FailedCachedScreen, reason: &str) {
-    crate::cli_eprintln!(
-        "note: the [post_decrypt] hook failed on {} in {}, and {reason}; this feed source stays below it, and it shows again only while this device's message cache still holds it",
-        f.cached.event_id,
-        f.cached.channel_id
-    );
+/// Hold each source's saved position below the earliest message it still has pinned once this
+/// read is shown: a pin it selected and showed with a passing screen is released after the flush,
+/// every other pin (a failed screen, or one an earlier read left unshown) stays. A source held
+/// this way that would report `read` reports `behind`.
+fn hold_positions_below_pins(
+    feed_pins: &[FeedSourcePins],
+    failed: &[FailedCachedScreen],
+    position_updates: &mut [(String, u64, u64)],
+    source_reports: &mut [(usize, FeedSourceReport)],
+) {
+    let failed_ids: std::collections::HashSet<&str> =
+        failed.iter().map(|f| f.event_id.as_str()).collect();
+    for pins in feed_pins {
+        let Some(earliest) = pins
+            .all
+            .iter()
+            .filter(|id| !pins.selected.contains(*id) || failed_ids.contains(id.as_str()))
+            .filter_map(|id| parse_typed_id(IdKind::Event, id).ok())
+            .min()
+        else {
+            continue;
+        };
+        let Some((_, new_pos, _)) = position_updates
+            .iter_mut()
+            .find(|(sid, _, _)| *sid == pins.sid)
+        else {
+            continue;
+        };
+        let report = source_reports
+            .iter_mut()
+            .map(|(_, rep)| rep)
+            .find(|rep| rep.sid == pins.sid);
+        let pos_before = report
+            .as_ref()
+            .and_then(|rep| rep.pos_before.parse::<u64>().ok())
+            .unwrap_or(0);
+        if earliest <= pos_before || earliest.saturating_sub(1) >= *new_pos {
+            continue;
+        }
+        *new_pos = earliest.saturating_sub(1);
+        if let Some(rep) = report {
+            if rep.status == "read" {
+                rep.status = "behind";
+            }
+            rep.pos_after = new_pos.to_string();
+        }
+    }
+}
+
+/// After the output flushed, release the pins of cached messages each source showed with a
+/// passing screen. Failed screens keep theirs. A failure to save leaves the pins in place: the
+/// messages then show again next read (at least once, never zero times).
+fn release_shown_feed_pins(
+    opts: &GlobalOpts,
+    ks: &LocalKeystoreState,
+    pass: &[u8],
+    feed_pins: &[FeedSourcePins],
+    failed: &[FailedCachedScreen],
+    emitted_event_ids: &HashSet<u64>,
+) {
+    let failed_ids: HashSet<&str> = failed.iter().map(|f| f.event_id.as_str()).collect();
+    let shown: Vec<(&str, Vec<String>)> = feed_pins
+        .iter()
+        .map(|pins| {
+            let ids = pins
+                .selected
+                .iter()
+                .filter(|id| !failed_ids.contains(id.as_str()))
+                .filter(|id| {
+                    parse_typed_id(IdKind::Event, id)
+                        .is_ok_and(|raw| emitted_event_ids.contains(&raw))
+                })
+                .cloned()
+                .collect();
+            (pins.source_key.as_str(), ids)
+        })
+        .filter(|(_, ids): &(&str, Vec<String>)| !ids.is_empty())
+        .collect();
+    if shown.is_empty() {
+        return;
+    }
+    let mut session = match crate::mls_sync::MlsSession::open_if_exists(opts, ks, pass) {
+        Ok(Some(session)) => session,
+        Ok(None) => return,
+        Err(err) => {
+            crate::cli_eprintln!(
+                "warning: could not release this read's feed pins ({}); those messages show again next read",
+                err.body.message
+            );
+            return;
+        }
+    };
+    let mut changed = false;
+    for (source_key, ids) in &shown {
+        changed |= session.state.release_feed_pins(source_key, ids);
+    }
+    if changed && let Err(err) = session.save_feed_pins() {
+        crate::cli_eprintln!(
+            "warning: could not release this read's feed pins ({}); those messages show again next read",
+            err.body.message
+        );
+    }
 }
 
 /// Hold each source's saved position below the earliest message a failed hook holds it at
@@ -335,12 +411,9 @@ fn hold_positions_below_hook_failures(
         if raw <= pos_before {
             continue;
         }
-        let held = raw.saturating_sub(1);
-        if held > *new_pos {
-            // The source hasn't reached the message yet.
-            continue;
-        }
-        *new_pos = held;
+        // Held below the message whatever the event-ID gap from `pos`: the source never passes
+        // it, and is reported `held` even when it stopped further down.
+        *new_pos = (*new_pos).min(raw.saturating_sub(1));
         if let Some(rep) = report
             && matches!(rep.status, "read" | "behind" | "held")
         {
@@ -348,7 +421,7 @@ fn hold_positions_below_hook_failures(
             // waits at this position until the owner's hook works.
             rep.status = "held";
             rep.hint = Some("hook_failed".to_string());
-            rep.pos_after = held.to_string();
+            rep.pos_after = new_pos.to_string();
         }
     }
     for (catchup_key, _, settled_pos) in catchup_printed_updates.iter_mut() {
@@ -707,6 +780,7 @@ pub(crate) async fn cmd_feed_read(
     // `(sid, channel_id)` of every private source read this time, to find the ones a failed
     // hook holds (`settle_hook_failures`).
     let mut hook_channels: Vec<(String, String)> = Vec::new();
+    let mut feed_pins: Vec<FeedSourcePins> = Vec::new();
 
     // Step 2a: Private sources (groups & DMs) run FIRST (Doc 07 §1.5.3).
     let private_out = read_private_feed_sources(
@@ -727,6 +801,7 @@ pub(crate) async fn cmd_feed_read(
             catchup_printed_updates: &mut catchup_printed_updates,
             pending_screens: &mut pending_screens,
             hook_channels: &mut hook_channels,
+            feed_pins: &mut feed_pins,
         },
         private_sources,
     )
@@ -1067,8 +1142,14 @@ pub(crate) async fn cmd_feed_read(
     let hook_holds = if peek {
         earliest_failed_screens(&failed_screens)
     } else {
-        settle_hook_failures(opts, &ks, pass, &failed_screens, &hook_channels, now_ms)
+        hook_failure_holds(opts, &ks, pass, &failed_screens, &hook_channels, now_ms)
     };
+    hold_positions_below_pins(
+        &feed_pins,
+        &failed_screens,
+        &mut position_updates,
+        &mut source_reports,
+    );
     hold_positions_below_hook_failures(
         &hook_holds,
         &mut position_updates,
@@ -1140,6 +1221,19 @@ pub(crate) async fn cmd_feed_read(
         if changed {
             let _ = session.save(pass);
         }
+    }
+
+    // Release the pins of cached messages shown with a passing screen, now the output is out. A
+    // crash before this point only shows them again next read.
+    if !peek && !feed_pins.is_empty() {
+        release_shown_feed_pins(
+            opts,
+            &ks,
+            pass,
+            &feed_pins,
+            &failed_screens,
+            &emitted_event_ids,
+        );
     }
 
     // Step 5: Unless `--peek`, write all updated positions in one batched CAS commit (Doc 07 §1.6).

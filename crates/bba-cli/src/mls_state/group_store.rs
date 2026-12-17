@@ -17,12 +17,13 @@ use super::io::{
 use super::types::{
     ChannelGroupIndexEntry, ChannelGroupIndexFileV1, ChannelGroupStateFileV1,
     ChannelMessageSecretsFileV1, ChannelMlsResetFileV1, ChannelPendingCommitFileV1,
-    CoreStateTxFileV1, CoreTxGroupTarget, EXTERNAL_GROUP_STORE_SCHEMA_VERSION,
-    GroupAnnouncementVerdictsFileV1, HKDF_SALT_CORE_TX_V1, HKDF_SALT_GROUP_ANNOUNCE_V1,
-    HKDF_SALT_GROUP_INDEX_V1, HKDF_SALT_GROUP_PENDING_COMMIT_V1, HKDF_SALT_GROUP_RESET_V1,
-    HKDF_SALT_GROUP_SECRETS_V1, HKDF_SALT_GROUP_STATE_V1, LocalMlsStateV2, MAGIC_CORE_TX_V1,
-    MAGIC_GROUP_ANNOUNCE_V1, MAGIC_GROUP_INDEX_V1, MAGIC_GROUP_PENDING_COMMIT_V1,
-    MAGIC_GROUP_RESET_V1, MAGIC_GROUP_SECRETS_V1, MAGIC_GROUP_STATE_V1, MAX_CORE_TX_FILE_BYTES,
+    CoreStateTxFileV1, CoreTxGroupTarget, EXTERNAL_GROUP_STORE_SCHEMA_VERSION, FeedCachePinsFileV1,
+    GroupAnnouncementVerdictsFileV1, HKDF_SALT_CORE_TX_V1, HKDF_SALT_FEED_PINS_V1,
+    HKDF_SALT_GROUP_ANNOUNCE_V1, HKDF_SALT_GROUP_INDEX_V1, HKDF_SALT_GROUP_PENDING_COMMIT_V1,
+    HKDF_SALT_GROUP_RESET_V1, HKDF_SALT_GROUP_SECRETS_V1, HKDF_SALT_GROUP_STATE_V1,
+    LocalMlsStateV2, MAGIC_CORE_TX_V1, MAGIC_FEED_PINS_V1, MAGIC_GROUP_ANNOUNCE_V1,
+    MAGIC_GROUP_INDEX_V1, MAGIC_GROUP_PENDING_COMMIT_V1, MAGIC_GROUP_RESET_V1,
+    MAGIC_GROUP_SECRETS_V1, MAGIC_GROUP_STATE_V1, MAX_CORE_TX_FILE_BYTES, MAX_FEED_PINS_FILE_BYTES,
     MAX_GROUP_ANNOUNCE_FILE_BYTES, MAX_GROUP_INDEX_FILE_BYTES, MAX_GROUP_PENDING_COMMIT_FILE_BYTES,
     MAX_GROUP_RESET_FILE_BYTES, MAX_GROUP_SECRETS_FILE_BYTES, MAX_GROUP_STATE_FILE_BYTES,
     MLS_STATE_SCHEMA_VERSION, MlsStateError, PendingCommitReplayPayload, PendingLocalMlsCommit,
@@ -63,6 +64,9 @@ const AAD_PREFIX_GROUP_PENDING_COMMIT: &[u8] = b"bba-mls-pending-commit-v1:";
 const AAD_PREFIX_GROUP_RESET: &[u8] = b"bba-mls-reset-v1:";
 const AAD_PREFIX_CORE_TX: &[u8] = b"bba-mls-core-tx-v1:";
 const AAD_PREFIX_GROUP_ANNOUNCE: &[u8] = b"bba-mls-announce-v1:";
+const AAD_PREFIX_FEED_PINS: &[u8] = b"bba-mls-feed-pins-v1:";
+/// The device's feed-pins file (never matches the orphan-temp sweep, never `.foreign-`).
+const FEED_PINS_FILE_NAME: &str = "feed-pins.enc";
 
 /// Injective sibling root directory `<mls-state-filename>.groups/` for per-group MLS state files.
 ///
@@ -113,6 +117,7 @@ fn is_known_group_store_magic(prefix: &[u8]) -> bool {
                 | b"BBARST01"
                 | b"BBACOR01"
                 | b"BBAANN01"
+                | b"BBAFPN01"
         )
 }
 
@@ -124,7 +129,8 @@ fn is_group_store_orphan_tmp_name(name: &str) -> bool {
             || name.starts_with(".bba-pcm-")
             || name.starts_with(".bba-rst-")
             || name.starts_with(".bba-cor-")
-            || name.starts_with(".bba-ann-"))
+            || name.starts_with(".bba-ann-")
+            || name.starts_with(".bba-fpn-"))
 }
 
 /// Parse a bare `<canonical_group_id>.enc` filename (excluding `.secrets.enc`, `.pending.enc`,
@@ -785,6 +791,139 @@ impl MlsGroupStore {
             &sealed,
             "mls group announcements",
         )
+    }
+
+    fn feed_pins_hkdf_info(&self) -> Vec<u8> {
+        format!(
+            "{}\0{}\0{}\0feed-pins",
+            self.agent_id, self.device_id, self.trusted_origin
+        )
+        .into_bytes()
+    }
+
+    /// The feed-pins file's AAD scope: this device and its normalized origin, so a file can't be
+    /// moved between devices or servers.
+    fn feed_pins_aad(&self) -> Vec<u8> {
+        let scope = format!(
+            "{}|{}",
+            self.device_id,
+            crate::hooks_state::normalize_origin_key(&self.trusted_origin)
+        );
+        build_scoped_aad(AAD_PREFIX_FEED_PINS, &scope, &self.key_fp)
+    }
+
+    fn open_feed_pins_raw(
+        &self,
+        raw: &[u8],
+        path: &Path,
+    ) -> Result<Option<FeedCachePinsFileV1>, MlsStateError> {
+        let subkey = self.derive_subkey(HKDF_SALT_FEED_PINS_V1, &self.feed_pins_hkdf_info())?;
+        let aad = self.feed_pins_aad();
+        match open_binary_container::<FeedCachePinsFileV1>(
+            raw,
+            MAGIC_FEED_PINS_V1,
+            &self.key_fp,
+            &subkey,
+            &aad,
+            path,
+            "mls feed pins",
+        )? {
+            ContainerOpenOutcome::Ok(file)
+                if file.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
+                    && file.agent_id == self.agent_id
+                    && file.device_id == self.device_id
+                    && crate::hooks_state::normalize_origin_key(&file.trusted_origin)
+                        == crate::hooks_state::normalize_origin_key(&self.trusted_origin) =>
+            {
+                Ok(Some(file))
+            }
+            ContainerOpenOutcome::Ok(_) | ContainerOpenOutcome::WrongKeyFingerprint => Ok(None),
+        }
+    }
+
+    /// `None` when the device has no feed-pins file; `Some(None)` when it has one that isn't this
+    /// device's or can't be opened.
+    fn try_read_feed_pins(
+        &self,
+        path: &Path,
+    ) -> Result<Option<Option<FeedCachePinsFileV1>>, MlsStateError> {
+        if !self.verify_existing_device_dir()? {
+            return Ok(None);
+        }
+        let Some(raw) = read_bounded_secret_file(path, MAX_FEED_PINS_FILE_BYTES, "mls feed pins")?
+        else {
+            return Ok(None);
+        };
+        self.open_feed_pins_raw(&raw, path).map(Some)
+    }
+
+    /// Read the cached messages `hgy feed read` pinned on this device. A missing file is no pins;
+    /// a corrupt, foreign or wrong-key file is no pins too, with a warning: the messages are then
+    /// only evictable again, and the read goes on.
+    pub fn read_feed_pins(&self) -> BTreeMap<String, BTreeSet<String>> {
+        let path = self.device_dir.join(FEED_PINS_FILE_NAME);
+        match self.try_read_feed_pins(&path) {
+            Ok(None) => BTreeMap::new(),
+            Ok(Some(Some(file))) => file.pins,
+            Ok(Some(None)) => {
+                crate::cli_eprintln!(
+                    "warning: ignoring feed pins file {} (not this device's, or sealed under another key): cached messages it protected can be evicted again",
+                    path.display()
+                );
+                BTreeMap::new()
+            }
+            Err(err) => {
+                crate::cli_eprintln!(
+                    "warning: ignoring unreadable feed pins file {}: {}",
+                    path.display(),
+                    err.message
+                );
+                BTreeMap::new()
+            }
+        }
+    }
+
+    /// Atomically write this device's feed pins (removing the file when there are none).
+    pub fn write_feed_pins(
+        &self,
+        pins: &BTreeMap<String, BTreeSet<String>>,
+    ) -> Result<(), MlsStateError> {
+        let target = self.device_dir.join(FEED_PINS_FILE_NAME);
+        if pins.values().all(BTreeSet::is_empty) {
+            return match std::fs::remove_file(&target) {
+                Ok(()) => sync_parent_dir(&self.device_dir),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(MlsStateError::new(
+                    ErrorCode::InternalError,
+                    format!("remove mls feed pins {}: {e}", target.display()),
+                )),
+            };
+        }
+        self.ensure_device_dirs()?;
+        let subkey = self.derive_subkey(HKDF_SALT_FEED_PINS_V1, &self.feed_pins_hkdf_info())?;
+        let aad = self.feed_pins_aad();
+        let file = FeedCachePinsFileV1 {
+            schema_version: EXTERNAL_GROUP_STORE_SCHEMA_VERSION,
+            agent_id: self.agent_id.clone(),
+            device_id: self.device_id.clone(),
+            trusted_origin: self.trusted_origin.clone(),
+            pins: pins
+                .iter()
+                .filter(|(_, ids)| !ids.is_empty())
+                .map(|(k, ids)| (k.clone(), ids.clone()))
+                .collect(),
+        };
+        let sealed = seal_binary_container(
+            MAGIC_FEED_PINS_V1,
+            &self.key_fp,
+            &subkey,
+            &aad,
+            MAX_FEED_PINS_FILE_BYTES,
+            &file,
+            "mls feed pins",
+            "",
+        )?;
+        atomic_write_secret_file(&self.device_dir, &target, "fpn", &sealed, "mls feed pins")
     }
 
     /// Return `<mls-state-filename>.groups/<canonical_device_id>/<canonical_group_id>.pending.enc`.
@@ -2616,6 +2755,7 @@ enum RecognizedGroupStoreFile {
     GroupPendingCommit(String),
     GroupReset(String),
     GroupAnnounce(String),
+    FeedPins,
 }
 
 /// Classify strictly recognized encrypted group-store filenames under `<dev_id>/`.
@@ -2627,6 +2767,9 @@ fn classify_recognized_group_store_file(file_name: &str) -> Option<RecognizedGro
     }
     if file_name == "core-tx.enc" {
         return Some(RecognizedGroupStoreFile::CoreTx);
+    }
+    if file_name == FEED_PINS_FILE_NAME {
+        return Some(RecognizedGroupStoreFile::FeedPins);
     }
     if let Some(stem) = file_name.strip_suffix(".secrets.enc") {
         if !stem.contains('.') && canonical_group_id(stem).ok().as_deref() == Some(stem) {
@@ -2727,6 +2870,14 @@ impl MlsGroupStore {
                             && crate::hooks_state::normalize_origin_key(&idx.trusted_origin)
                                 == expected_origin_norm
                 )
+            }
+            RecognizedGroupStoreFile::FeedPins => {
+                let Ok(Some(raw)) =
+                    read_bounded_secret_file(path, MAX_FEED_PINS_FILE_BYTES, "mls feed pins")
+                else {
+                    return false;
+                };
+                matches!(self.open_feed_pins_raw(&raw, path), Ok(Some(_)))
             }
             RecognizedGroupStoreFile::CoreTx => {
                 let Ok(Some(raw)) =

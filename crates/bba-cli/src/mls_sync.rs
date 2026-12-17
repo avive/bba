@@ -710,6 +710,14 @@ impl MlsSession {
         Ok(())
     }
 
+    /// Persist this device's feed pins (`feed-pins.enc`) under the lock this session holds: the
+    /// cached messages `hgy feed read` selected and hasn't shown yet, which no ingestion evicts.
+    pub fn save_feed_pins(&self) -> Result<(), CliError> {
+        self.group_store
+            .write_feed_pins(&self.state.feed_cache_pins)?;
+        Ok(())
+    }
+
     /// Synchronize dirty per-group files (`<grp>.secrets.enc` fast path or full `<grp>.enc`),
     /// `index.enc`, and `mls-state.enc` in strict crash-safe order while holding
     /// `.bba-mls-state.lock`. Untouched groups are never opened or rewritten.

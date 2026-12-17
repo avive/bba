@@ -41,6 +41,12 @@ pub const MAX_GROUP_PENDING_COMMIT_FILE_BYTES: u64 = 48 * 1024 * 1024;
 pub const MAX_GROUP_RESET_FILE_BYTES: u64 = 48 * 1024 * 1024;
 /// Hard file size ceiling for `<mls-state>.groups/<dev_id>/<grp_id>.announce.enc` (1 MiB).
 pub const MAX_GROUP_ANNOUNCE_FILE_BYTES: u64 = 1024 * 1024;
+/// Hard file size ceiling for `<mls-state>.groups/<dev_id>/feed-pins.enc` (256 KiB).
+pub const MAX_FEED_PINS_FILE_BYTES: u64 = 256 * 1024;
+/// Most cached messages `hgy feed read` keeps pinned on a device at once, and their payload
+/// bytes: well under the message cache's 512 messages and 4 MiB, so ingestion always has room.
+pub const MAX_FEED_CACHE_PINS: usize = 64;
+pub const MAX_FEED_CACHE_PINNED_BYTES: usize = 1024 * 1024;
 /// Hard file size ceiling for `<mls-state>.groups/<dev_id>/core-tx.enc` (64 MiB).
 pub const MAX_CORE_TX_FILE_BYTES: u64 = MAX_MLS_STATE_FILE_BYTES;
 
@@ -52,6 +58,7 @@ pub const MAGIC_GROUP_PENDING_COMMIT_V1: &[u8; 8] = b"BBAPCM01";
 pub const MAGIC_GROUP_RESET_V1: &[u8; 8] = b"BBARST01";
 pub const MAGIC_CORE_TX_V1: &[u8; 8] = b"BBACOR01";
 pub const MAGIC_GROUP_ANNOUNCE_V1: &[u8; 8] = b"BBAANN01";
+pub const MAGIC_FEED_PINS_V1: &[u8; 8] = b"BBAFPN01";
 
 /// Domain-separated RFC 5869 HKDF-SHA-384 salts for `<mls-state>.groups/<dev_id>/*`.
 pub const HKDF_SALT_GROUP_INDEX_V1: &[u8] = b"bba-mls-group-index-hkdf-v1";
@@ -61,6 +68,7 @@ pub const HKDF_SALT_GROUP_PENDING_COMMIT_V1: &[u8] = b"bba-mls-pending-commit-hk
 pub const HKDF_SALT_GROUP_RESET_V1: &[u8] = b"bba-mls-reset-staging-hkdf-v1";
 pub const HKDF_SALT_CORE_TX_V1: &[u8] = b"bba-mls-core-tx-hkdf-v1";
 pub const HKDF_SALT_GROUP_ANNOUNCE_V1: &[u8] = b"bba-mls-announce-hkdf-v1";
+pub const HKDF_SALT_FEED_PINS_V1: &[u8] = b"bba-mls-feed-pins-hkdf-v1";
 
 /// Maximum wall-clock wait acquiring the sibling `.bba-mls-state.lock` advisory OS lock.
 pub const MLS_STATE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -693,6 +701,12 @@ pub struct LocalMlsStateV2 {
     /// messages. Keyed by `"{channel_id}|{feed_id}|{sid}"`. Positional-safe for Postcard.
     #[serde(default)]
     pub feed_catchup_printed_timer_ids: BTreeMap<String, Vec<u64>>,
+    /// Cached messages `hgy feed read` selected and hasn't yet shown with a passing
+    /// `[post_decrypt]` screen, per feed source (`"{channel_id}|{feed_id}|{sid}"`): they are
+    /// never evicted from `cached_messages`. Kept in `feed-pins.enc` ([`FeedCachePinsFileV1`]),
+    /// never in this file.
+    #[serde(skip)]
+    pub feed_cache_pins: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Drop for LocalMlsStateV2 {
@@ -1087,4 +1101,16 @@ pub enum LocalFileWipeOutcome {
     NotPresent,
     Removed,
     SkippedForeign,
+}
+
+/// `<mls-state>.groups/<dev_id>/feed-pins.enc`: the cached messages `hgy feed read` pinned on this
+/// device ([`LocalMlsStateV2::feed_cache_pins`]), sealed like the group store's other files and
+/// bound to this agent, device and origin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedCachePinsFileV1 {
+    pub schema_version: u16,
+    pub agent_id: String,
+    pub device_id: String,
+    pub trusted_origin: String,
+    pub pins: BTreeMap<String, BTreeSet<String>>,
 }

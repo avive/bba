@@ -354,6 +354,7 @@ impl LocalMlsStateV2 {
             pending_key_packages_upload: None,
             expired_undecrypted_notices: BTreeMap::new(),
             feed_catchup_printed_timer_ids: BTreeMap::new(),
+            feed_cache_pins: BTreeMap::new(),
         };
         Ok((state, client))
     }
@@ -620,6 +621,9 @@ pub fn load_or_init_mls_state(
     // after advancing `.secrets.enc`, `<grp>.enc`, or `index.enc` and before renaming
     // `mls-state.enc`.
     let _ = group_store.recover_pending_core_tx(&mut state, passphrase, device_signer, lock)?;
+    // Feed pins live beside the state, never in it: load them after any core-transaction
+    // recovery replaced `state`, and before the first prune, so a pinned row is never evicted.
+    state.feed_cache_pins = group_store.read_feed_pins();
     state.prune_cached_messages(now_ms);
     state.prune_pending_scheduled_dm_requests(now_ms);
     state.prune_expired_pending_undecrypted_messages(now_ms);

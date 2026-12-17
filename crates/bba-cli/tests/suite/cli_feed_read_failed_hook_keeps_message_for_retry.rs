@@ -1,10 +1,10 @@
 //! `hgy feed read` never loses a group message whose `[post_decrypt]` hook failed (design doc 07
-//! §4, doc 05 §4.3). A message shown from the local cache whose hook fails moves into the kept
-//! set as `hook_deferred`, as a fresh message whose hook fails is kept, so a later ingestion that
-//! evicts it from a full 512-message cache can't lose it; the source is reported `held`
-//! (`hook_failed`) and the next read with a working hook shows it. When the kept set has no room
-//! for it, the source still stays below it, hgy says so on stderr, and the cached copy is read
-//! again next time.
+//! §4, doc 05 §4.3). A cached message the feed selects is pinned in the message cache, under the
+//! MLS state lock, before anything can evict it: a full 512-message cache then evicts other
+//! messages, a failed screen keeps the pin, and the next read with a working hook shows it. When
+//! the device's pins are full, the feed doesn't show a cached message it can't protect, and its
+//! source stays below it. A fresh message whose hook fails is set aside as `hook_deferred` and its
+//! source is reported `held`. The mock server answers `since` cursors as the server does.
 
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::mls_state::{CachedMlsMessage, acquire_mls_state_lock, load_or_init_mls_state};
@@ -15,10 +15,10 @@ use bba_proto::{
     FeedSourceKind, FeedSourceV1, IdKind, MlsAppPayloadV2, NamedFeedV1, NamedFeedsDocV1,
     PersonalMutesStateV1, PersonalStateViewDto, PublicDeviceKeyDto, PutEncryptedPersonalStateDto,
     PutPersonalStateResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, encode_mls_app_payload_v2,
-    format_typed_id,
+    format_typed_id, parse_typed_id,
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -26,7 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::Command;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -149,9 +149,9 @@ struct Seed {
     /// Cache 511 messages of another group, all newer than the held message, so the cache is
     /// full (512) and the held message is the oldest entry: the next ingestion evicts it.
     fill_cache: bool,
-    /// Fill the group's kept set (256 set-aside messages far above the held one), so it has no
-    /// room for the held message.
-    fill_kept: bool,
+    /// Cache 64 messages of another group and pin them for another feed source, so the
+    /// device's feed pins are full and the held message can't be pinned.
+    fill_pins: bool,
     /// Alice's message 502, waiting on the server.
     serve_fresh: bool,
 }
@@ -172,6 +172,18 @@ struct Fixture {
     passing_hooks: PathBuf,
     stop: Option<oneshot::Sender<()>>,
     tasks: JoinSet<()>,
+    /// Every `/messages` request the server answered, in order.
+    cursors: mpsc::UnboundedReceiver<String>,
+}
+
+/// The held message (501) in bob's local state after a read.
+#[derive(Debug, PartialEq, Eq)]
+struct HeldState {
+    cached: bool,
+    kept_hook_deferred: bool,
+    pinned: bool,
+    /// The device's frontier in the group: the newest message it ingested.
+    frontier: u64,
 }
 
 impl Fixture {
@@ -332,38 +344,18 @@ impl Fixture {
                         .record_cached_message(cached(&other_grp, 20_000 + i, now, "filler")?, now);
                 }
             }
-            if seed.fill_kept {
-                for i in 0..256u64 {
-                    let dto = EncryptedGroupMessageViewDto {
-                        protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
-                        msg_id: format_typed_id(IdKind::Event, 10_001 + i),
-                        sender_agent_id: alice_aid_s.clone(),
-                        mls_epoch: 1,
-                        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
-                        ciphertext_b64: String::new(),
-                        author_signature_b64: String::new(),
-                        silent: false,
-                        created_at_ms: now,
-                        expires_at_ms: now + 3_600_000,
-                        expires_in_ms: None,
-                        delete_after_read_ms: None,
-                        signing_domain: None,
-                        scheduled_id: None,
-                        deliver_at_ms: None,
-                        signed_at_ms: None,
-                        client_nonce_b64: None,
-                        topic: None,
-                    };
-                    loaded.state.store_decrypted_kept_message(
-                        &grp,
-                        &dto,
-                        message_body("kept filler")?,
-                        Some(alice_did_s.clone()),
-                        true,
-                        now,
-                        None,
-                    );
+            if seed.fill_pins {
+                let mut ids = BTreeSet::new();
+                for i in 0..64u64 {
+                    let raw = 30_000 + i;
+                    loaded
+                        .state
+                        .record_cached_message(cached(&other_grp, raw, now, "pinned filler")?, now);
+                    let _ = ids.insert(format_typed_id(IdKind::Event, raw));
                 }
+                let mut pins = BTreeMap::new();
+                let _ = pins.insert(format!("{other_grp}|other-feed|d00000000000000f"), ids);
+                loaded.group_store.write_feed_pins(&pins)?;
             }
             loaded.persist_groups_with_client_locked(
                 &bob_mls,
@@ -429,6 +421,7 @@ impl Fixture {
             &alice_signer,
         )?;
 
+        let (cursors_tx, cursors) = mpsc::unbounded_channel::<String>();
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
         let mut tasks = JoinSet::new();
         let (srv_bob, srv_alice, srv_grp) = (bob_aid_s.clone(), alice_aid_s.clone(), grp.clone());
@@ -487,8 +480,20 @@ impl Fixture {
                         .find_map(|kv| kv.strip_prefix("limit="))
                         .and_then(|v| v.parse::<usize>().ok())
                         .unwrap_or(50);
-                    let n = limit.min(queue.len());
-                    let batch: Vec<EncryptedGroupMessageViewDto> = queue.drain(..n).collect();
+                    let since = target
+                        .split(['?', '&'])
+                        .find_map(|kv| kv.strip_prefix("since="))
+                        .and_then(|v| parse_typed_id(IdKind::Event, v).ok())
+                        .unwrap_or(0);
+                    let _ = cursors_tx.send(target.clone());
+                    let batch: Vec<EncryptedGroupMessageViewDto> = queue
+                        .iter()
+                        .filter(|m| {
+                            parse_typed_id(IdKind::Event, &m.msg_id).is_ok_and(|raw| raw > since)
+                        })
+                        .take(limit)
+                        .cloned()
+                        .collect();
                     ok(serde_json::to_vec(&batch).unwrap_or_default())
                 } else {
                     (
@@ -540,6 +545,7 @@ impl Fixture {
             passing_hooks,
             stop: Some(stop_tx),
             tasks,
+            cursors,
         })
     }
 
@@ -573,8 +579,8 @@ impl Fixture {
         Ok((out, val))
     }
 
-    /// `(in the message cache, in the kept set as hook_deferred)` for the held message.
-    fn held_message_state(&self) -> Result<(bool, bool), Box<dyn std::error::Error>> {
+    /// Where the held message is in bob's local state now.
+    fn held_state(&self) -> Result<HeldState, Box<dyn std::error::Error>> {
         let lock = acquire_mls_state_lock(&self.bob_mls_path)?;
         let signer = self.bob_ks.device_signer()?;
         let loaded = load_or_init_mls_state(
@@ -588,13 +594,39 @@ impl Fixture {
             &lock,
         )?;
         let held_id = format_typed_id(IdKind::Event, HELD_RAW);
-        let cached = loaded.state.cached_messages.contains_key(&held_id);
-        let kept = loaded
-            .state
-            .pending_undecrypted_messages
-            .get(&self.grp)
-            .is_some_and(|list| list.iter().any(|m| m.msg_id == held_id && m.hook_deferred));
-        Ok((cached, kept))
+        Ok(HeldState {
+            cached: loaded.state.cached_messages.contains_key(&held_id),
+            kept_hook_deferred: loaded
+                .state
+                .pending_undecrypted_messages
+                .get(&self.grp)
+                .is_some_and(|list| list.iter().any(|m| m.msg_id == held_id && m.hook_deferred)),
+            pinned: loaded
+                .state
+                .feed_cache_pins
+                .values()
+                .any(|ids| ids.contains(&held_id)),
+            frontier: loaded
+                .state
+                .unfiltered_read_watermarks
+                .get(&self.grp)
+                .map_or(0, |w| w.max_event_id),
+        })
+    }
+
+    /// The `since` cursors of the `/messages` requests answered since the last call.
+    fn requested_since(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        while let Ok(target) = self.cursors.try_recv() {
+            out.push(
+                target
+                    .split(['?', '&'])
+                    .find_map(|kv| kv.strip_prefix("since="))
+                    .unwrap_or("")
+                    .to_string(),
+            );
+        }
+        out
     }
 
     async fn stop(mut self) {
@@ -616,19 +648,20 @@ fn item_message(val: &Value, raw: u64) -> Option<Value> {
         .map(|i| i["message"].clone())
 }
 
-/// Codex's case on 6d7c0898: `pos` 500, cached 501 the oldest entry of a full cache, the server
-/// holding 502. The feed shows 501 from the cache, ingests 502 (evicting 501 from the cache) and
-/// then 501's hook fails. 501 is kept for a retry, the source is held at 500, and the next read
-/// with a working hook shows 501, then 502.
+/// Codex's case on 6d7c0898 and 85f89d4f: `pos` 500, cached 501 the oldest entry of a full cache,
+/// the server holding 502. The feed pins 501, ingests 502 from 501's cursor (the full cache evicts
+/// another message, never the pinned one) and 501's hook fails. 501 stays cached and pinned, the
+/// source is held at 500, and the next read with a working hook shows 501, then 502, and releases
+/// the pin.
 #[tokio::test]
-async fn feed_read_keeps_a_cached_message_whose_hook_failed_after_a_full_cache_evicts_it()
+async fn feed_read_pins_a_cached_message_whose_hook_failed_so_a_full_cache_never_evicts_it()
 -> TestResult {
-    let fx = Fixture::start(
+    let mut fx = Fixture::start(
         "full-cache",
         Seed {
             cache_held: true,
             fill_cache: true,
-            fill_kept: false,
+            fill_pins: false,
             serve_fresh: true,
         },
     )
@@ -647,10 +680,20 @@ async fn feed_read_keeps_a_cached_message_whose_hook_failed_after_a_full_cache_e
     assert_eq!(source["status"], json!("held"), "{failing}");
     assert_eq!(source["hint"], json!("hook_failed"), "{failing}");
     assert_eq!(source["pos_after"], json!("500"), "{failing}");
+    assert!(
+        fx.requested_since()
+            .contains(&format_typed_id(IdKind::Event, HELD_RAW)),
+        "the feed fetched from the device's frontier, 501"
+    );
     assert_eq!(
-        fx.held_message_state()?,
-        (false, true),
-        "502's ingestion evicted 501 from the cache; it is kept for the hook's retry"
+        fx.held_state()?,
+        HeldState {
+            cached: true,
+            kept_hook_deferred: false,
+            pinned: true,
+            frontier: FRESH_RAW,
+        },
+        "502 was ingested, and the full cache kept the pinned 501"
     );
 
     let (passing_out, passing) = fx.read(&fx.passing_hooks.clone(), "4").await?;
@@ -668,59 +711,44 @@ async fn feed_read_keeps_a_cached_message_whose_hook_failed_after_a_full_cache_e
     assert_eq!(source["status"], json!("read"), "{passing}");
     assert_eq!(source["pos_after"], json!("502"), "{passing}");
     assert!(
-        !fx.held_message_state()?.1,
-        "the kept copy is gone once shown"
+        !fx.held_state()?.pinned,
+        "the pin is released once 501 is shown"
     );
 
     fx.stop().await;
     Ok(())
 }
 
-/// mc's condition: when the kept set has no room for the message whose hook failed, the feed
-/// never moves past it. The source stays at 500, hgy says so on stderr, and the cached copy
-/// shows again at the next read.
+/// When the device's feed pins are full, the feed doesn't show a cached message it can't
+/// protect: 501 stays in the cache, unshown, and the source stays at 500, `behind`.
 #[tokio::test]
-async fn feed_read_holds_the_source_when_the_kept_set_has_no_room_for_a_failed_hook() -> TestResult
-{
+async fn feed_read_shows_no_cached_message_it_cannot_pin() -> TestResult {
     let fx = Fixture::start(
-        "kept-full",
+        "pins-full",
         Seed {
             cache_held: true,
             fill_cache: false,
-            fill_kept: true,
+            fill_pins: true,
             serve_fresh: false,
         },
     )
     .await?;
 
-    for attempt in 0..2 {
-        let (out, val) = fx.read(&fx.failing_hooks.clone(), "4").await?;
-        let held = item_message(&val, HELD_RAW).ok_or("501 is shown from the cache")?;
-        assert_eq!(
-            held["hook_deferred"],
-            json!(true),
-            "attempt {attempt}: {val}"
-        );
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.contains(&format!(
-                "note: the [post_decrypt] hook failed on {} in {}",
-                format_typed_id(IdKind::Event, HELD_RAW),
-                fx.grp
-            )) && stderr.contains("have no room for it"),
-            "attempt {attempt}: hgy says the message could not be kept: {stderr}"
-        );
-        assert_eq!(
-            val["sources"][0]["pos_after"],
-            json!("500"),
-            "attempt {attempt}: the source never moves past the message: {val}"
-        );
-        assert_eq!(
-            fx.held_message_state()?,
-            (true, false),
-            "attempt {attempt}: the cached copy stays for the next read"
-        );
-    }
+    let (out, val) = fx.read(&fx.failing_hooks.clone(), "4").await?;
+    assert!(
+        item_message(&val, HELD_RAW).is_none(),
+        "a cached message that can't be pinned isn't shown: {val}"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("feed pins are full"),
+        "hgy says why it waits: {stderr}"
+    );
+    let source = &val["sources"][0];
+    assert_eq!(source["status"], json!("behind"), "{val}");
+    assert_eq!(source["pos_after"], json!("500"), "{val}");
+    let state = fx.held_state()?;
+    assert!(state.cached && !state.pinned, "{state:?}");
 
     fx.stop().await;
     Ok(())
@@ -738,7 +766,7 @@ async fn feed_read_reports_held_when_a_fresh_messages_hook_fails() -> TestResult
             Seed {
                 cache_held: false,
                 fill_cache: false,
-                fill_kept: false,
+                fill_pins: false,
                 serve_fresh: true,
             },
         )

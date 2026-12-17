@@ -974,11 +974,36 @@ pub struct MlsReadCommitHandle {
     step1_failed: bool,
 }
 
+/// What pinning cached messages for a feed source gave: the pinned IDs, the first candidate the pin
+/// caps refused, and every pin the source now has.
+pub(crate) type FeedPinOutcome = (
+    std::collections::BTreeSet<String>,
+    Option<String>,
+    std::collections::BTreeSet<String>,
+);
+
 impl MlsReadCommitHandle {
     /// Borrow the already-loaded local MLS state held by this commit handle before releasing its
     /// exclusive lock via [`Self::into_deferred_commit`].
     pub(crate) fn state(&self) -> &crate::mls_state::LocalMlsStateV2 {
         &self.session.state
+    }
+
+    /// Pin, for a feed source, cached messages it is about to show, under the lock this handle
+    /// still holds (`hgy feed read`, design doc 07 §4), and persist the pins. Returns the pinned
+    /// IDs, the first candidate the pin caps refused, and every pin of that source.
+    pub(crate) fn pin_cached_for_feed(
+        &mut self,
+        source_key: &str,
+        candidates: &[String],
+    ) -> Result<FeedPinOutcome, CliError> {
+        let (pinned, refused) = self
+            .session
+            .state
+            .pin_cached_for_feed(source_key, candidates);
+        self.session.save_feed_pins()?;
+        let all = self.session.state.feed_pins_for(source_key);
+        Ok((pinned, refused, all))
     }
 
     /// Return the list of disappearing/timer message IDs that must remain in the kept set until

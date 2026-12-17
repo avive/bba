@@ -354,6 +354,13 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
         loaded
             .group_store
             .write_group_announcement_verdicts(&verdicts)?;
+        // And this device's feed pins (`feed-pins.enc`).
+        let mut pins = std::collections::BTreeMap::new();
+        let _ = pins.insert(
+            format!("{chn_b}|feed|sid"),
+            std::collections::BTreeSet::from(["evt_0000000000001".to_string()]),
+        );
+        loaded.group_store.write_feed_pins(&pins)?;
     }
 
     let foreign_index_path = dev_dir.join("index.enc.foreign-20000");
@@ -388,7 +395,8 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
     assert!(!dev_dir.join(format!("{canon_b}.secrets.enc")).exists());
     assert!(!dev_dir.join(format!("{canon_b}.pending.enc")).exists());
     assert!(!dev_dir.join(format!("{canon_b}.announce.enc")).exists());
-    assert_eq!(report.removed_group_files.len(), 5);
+    assert!(!dev_dir.join("feed-pins.enc").exists());
+    assert_eq!(report.removed_group_files.len(), 6);
 
     assert!(dev_dir.exists(), "non-empty device dir must be preserved");
     assert_eq!(fs::read(&foreign_index_path)?, foreign_index_bytes);

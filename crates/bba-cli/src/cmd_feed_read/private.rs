@@ -1,8 +1,8 @@
 //! Private (`group` and `dm`) source ingestion for `hgy feed read` (Design Doc 07 §1.5.3).
 
 use super::{
-    FeedSourceReport, MAX_PAGES_PER_SOURCE, MAX_PRIVATE_SOURCE_PAGES, PendingDisplayScreen,
-    START_SET_LIMIT, SelectedFeedItem, SelectedItemPayload, error_code_str,
+    FeedSourcePins, FeedSourceReport, MAX_PAGES_PER_SOURCE, MAX_PRIVATE_SOURCE_PAGES,
+    PendingDisplayScreen, START_SET_LIMIT, SelectedFeedItem, SelectedItemPayload, error_code_str,
 };
 use crate::GlobalOpts;
 use crate::client::{BbaHttpClient, CliError, percent_encode};
@@ -47,6 +47,8 @@ pub(super) struct PrivateReadContext<'a> {
     /// `(sid, channel_id)` of every group or DM source read (not peeked), so the end of the read
     /// can hold the ones whose oldest set-aside message is one whose hook failed.
     pub(super) hook_channels: &'a mut Vec<(String, String)>,
+    /// Each source's pins in the message cache (design doc 07 §4), for the end of the read.
+    pub(super) feed_pins: &'a mut Vec<FeedSourcePins>,
 }
 
 pub(super) struct PrivateReadOutcome {
@@ -233,9 +235,89 @@ fn remember_pending_screen(
                     "group"
                 },
                 input,
-                cached: cached.clone(),
             },
         );
+    }
+}
+
+/// Pin, under one hold of the MLS state lock, the cached messages a feed source is about to show
+/// (`candidates`, in the order it shows them), so no ingestion on the device, this read's or
+/// another `hgy` process's, can evict them before they are shown (design doc 07 §4). Returns the
+/// pinned IDs and the first candidate the pin caps refused, if any; a candidate that already left
+/// the cache is neither. When the pins can't be written, nothing is pinned and the first
+/// candidate counts as refused: the feed never shows a cached message it can't protect.
+fn pin_cached_candidates(
+    ctx: &mut PrivateReadContext<'_>,
+    sid: &str,
+    source_key: &str,
+    candidates: &[String],
+) -> (BTreeSet<String>, Option<String>) {
+    let Some(first) = candidates.first() else {
+        return (BTreeSet::new(), None);
+    };
+    let session = match MlsSession::open_if_exists(ctx.opts, ctx.ks, ctx.pass) {
+        Ok(Some(session)) => Some(session),
+        Ok(None) => None,
+        Err(err) => {
+            crate::cli_eprintln!(
+                "warning: could not pin cached messages for feed source {sid} ({}); they show at a later read",
+                err.body.message
+            );
+            None
+        }
+    };
+    let Some(mut session) = session else {
+        return (BTreeSet::new(), Some(first.clone()));
+    };
+    let (pinned, refused) = session.state.pin_cached_for_feed(source_key, candidates);
+    if let Err(err) = session.save_feed_pins() {
+        crate::cli_eprintln!(
+            "warning: could not pin cached messages for feed source {sid} ({}); they show at a later read",
+            err.body.message
+        );
+        return (BTreeSet::new(), Some(first.clone()));
+    }
+    let all = session.state.feed_pins_for(source_key);
+    drop(session);
+    if let Some(id) = &refused {
+        note_feed_pins_full(sid, id);
+    }
+    record_source_pins(ctx, sid, source_key, all, &pinned);
+    (pinned, refused)
+}
+
+/// Say on stderr that a source's cached messages wait because the device's feed pins are full.
+fn note_feed_pins_full(sid: &str, id: &str) {
+    crate::cli_eprintln!(
+        "note: feed source {sid} shows {id} and the cached messages after it at a later read: this device's feed pins are full ({} cached messages wait for their feeds to show them)",
+        crate::mls_state::MAX_FEED_CACHE_PINS
+    );
+}
+
+/// Remember a source's pins for the end of the read: every pin it has now, and the ones this
+/// read pinned to show.
+fn record_source_pins(
+    ctx: &mut PrivateReadContext<'_>,
+    sid: &str,
+    source_key: &str,
+    all: BTreeSet<String>,
+    pinned: &BTreeSet<String>,
+) {
+    match ctx
+        .feed_pins
+        .iter_mut()
+        .find(|p| p.source_key == source_key)
+    {
+        Some(p) => {
+            p.all = all;
+            p.selected.extend(pinned.iter().cloned());
+        }
+        None => ctx.feed_pins.push(FeedSourcePins {
+            sid: sid.to_string(),
+            source_key: source_key.to_string(),
+            all,
+            selected: pinned.clone(),
+        }),
     }
 }
 
@@ -763,6 +845,35 @@ pub(super) async fn read_private_feed_sources(
             // timer ahead of an unprinted cached normal message never skips the cached message.
             if deferred_hint.is_none() && skipped_err.is_none() {
                 let mut first_unprinted_cached_raw: Option<u64> = None;
+                // Pin what this source is about to show from the cache, under one hold of the
+                // lock, before anything else can evict it (design doc 07 §4).
+                let mut candidates: Vec<String> = Vec::new();
+                let mut planned = items_selected;
+                for (evt_raw, cached) in &cached_before_fetch {
+                    if prior_catchup_printed.contains(evt_raw)
+                        || seen_event_ids.contains(&cached.event_id)
+                        || candidates.contains(&cached.event_id)
+                    {
+                        continue;
+                    }
+                    if planned >= ctx.private_item_budget {
+                        break;
+                    }
+                    if render_cached_mls_message(
+                        cached,
+                        &cached_bodies_before,
+                        ctx.mutes_state,
+                        ctx.opts.unsafe_raw,
+                        ctx.now_ms,
+                    )
+                    .is_some()
+                    {
+                        candidates.push(cached.event_id.clone());
+                        planned += 1;
+                    }
+                }
+                let (pinned, refused) =
+                    pin_cached_candidates(ctx, &src.sid, &catchup_key, &candidates);
                 for (evt_raw, cached) in &cached_before_fetch {
                     if prior_catchup_printed.contains(evt_raw)
                         || seen_event_ids.contains(&cached.event_id)
@@ -778,13 +889,24 @@ pub(super) async fn read_private_feed_sources(
                         had_cached_remaining = true;
                         break;
                     }
-                    if let Some((val, screen_input)) = render_cached_mls_message(
+                    let rendered = render_cached_mls_message(
                         cached,
                         &cached_bodies_before,
                         ctx.mutes_state,
                         ctx.opts.unsafe_raw,
                         ctx.now_ms,
-                    ) && seen_event_ids.insert(cached.event_id.clone())
+                    );
+                    if rendered.is_some() && !pinned.contains(&cached.event_id) {
+                        if refused.as_deref() == Some(cached.event_id.as_str()) {
+                            first_unprinted_cached_raw.get_or_insert(*evt_raw);
+                            had_cached_remaining = true;
+                            break;
+                        }
+                        // It left the cache before it could be pinned: not shown from here.
+                        continue;
+                    }
+                    if let Some((val, screen_input)) = rendered
+                        && seen_event_ids.insert(cached.event_id.clone())
                     {
                         remember_pending_screen(
                             ctx.pending_screens,
@@ -855,7 +977,7 @@ pub(super) async fn read_private_feed_sources(
                         break;
                     }
                     Ok(MlsIngestOutcome::Page(page)) => {
-                        let page = *page;
+                        let mut page = *page;
                         pages_fetched_this_source += 1;
                         let sync_or_fatal_err = page
                             .sync_error
@@ -923,6 +1045,52 @@ pub(super) async fn read_private_feed_sources(
                             } else {
                                 (Vec::new(), BTreeMap::new())
                             };
+                        // Pin the unblocked cached messages this source may show, under the lock
+                        // this page still holds (design doc 07 §4).
+                        let unblocked_candidates: Vec<String> = unblocked_cached
+                            .iter()
+                            .filter(|(evt_raw, cached)| {
+                                *evt_raw > pos_before
+                                    && !prior_catchup_printed.contains(evt_raw)
+                                    && !seen_event_ids.contains(&cached.event_id)
+                                    && oldest_set_aside_raw.is_none_or(|sa| *evt_raw < sa)
+                                    && render_cached_mls_message(
+                                        cached,
+                                        &unblocked_bodies,
+                                        ctx.mutes_state,
+                                        ctx.opts.unsafe_raw,
+                                        ctx.now_ms,
+                                    )
+                                    .is_some()
+                            })
+                            .map(|(_, cached)| cached.event_id.clone())
+                            .collect();
+                        let (unblocked_pinned, unblocked_refused) = if unblocked_candidates
+                            .is_empty()
+                        {
+                            (BTreeSet::new(), None)
+                        } else {
+                            match page
+                                .commit_handle
+                                .pin_cached_for_feed(&catchup_key, &unblocked_candidates)
+                            {
+                                Ok((pinned, refused, all)) => {
+                                    if let Some(id) = &refused {
+                                        note_feed_pins_full(&src.sid, id);
+                                    }
+                                    record_source_pins(ctx, &src.sid, &catchup_key, all, &pinned);
+                                    (pinned, refused)
+                                }
+                                Err(err) => {
+                                    crate::cli_eprintln!(
+                                        "warning: could not pin cached messages for feed source {} ({}); they show at a later read",
+                                        src.sid,
+                                        err.body.message
+                                    );
+                                    (BTreeSet::new(), unblocked_candidates.first().cloned())
+                                }
+                            }
+                        };
                         prev_set_aside_raw = oldest_set_aside_raw;
                         ctx.deferred_commits
                             .push(page.commit_handle.into_deferred_commit());
@@ -1011,13 +1179,26 @@ pub(super) async fn read_private_feed_sources(
                                         had_cached_remaining = true;
                                         continue;
                                     }
-                                    if let Some((val, screen_input)) = render_cached_mls_message(
+                                    let rendered = render_cached_mls_message(
                                         &cached,
                                         &unblocked_bodies,
                                         ctx.mutes_state,
                                         ctx.opts.unsafe_raw,
                                         ctx.now_ms,
-                                    ) && seen_event_ids.insert(cached.event_id.clone())
+                                    );
+                                    if rendered.is_some()
+                                        && !unblocked_pinned.contains(&cached.event_id)
+                                    {
+                                        if unblocked_refused.as_deref()
+                                            == Some(cached.event_id.as_str())
+                                        {
+                                            first_unprinted_raw.get_or_insert(evt_raw);
+                                            had_cached_remaining = true;
+                                        }
+                                        continue;
+                                    }
+                                    if let Some((val, screen_input)) = rendered
+                                        && seen_event_ids.insert(cached.event_id.clone())
                                     {
                                         remember_pending_screen(
                                             ctx.pending_screens,
@@ -1456,6 +1637,16 @@ pub(super) async fn read_private_feed_sources(
                 }
             }
             let mut start_behind = false;
+            // Pin the start set's cached messages this source shows, under one hold of the lock
+            // (design doc 07 §4).
+            let start_candidates: Vec<String> = start_set
+                .iter()
+                .filter(|(_, mid, _, _, is_timer)| !*is_timer && !seen_event_ids.contains(mid))
+                .take(ctx.private_item_budget.saturating_sub(items_selected))
+                .map(|(_, mid, _, _, _)| mid.clone())
+                .collect();
+            let (start_pinned, start_refused) =
+                pin_cached_candidates(ctx, &src.sid, &catchup_key, &start_candidates);
             if let Some((oldest_evt, _, _, _, _)) = start_set.first() {
                 new_pos = oldest_evt.saturating_sub(1);
                 for (evt_raw, mid, exp_ms, val, is_timer) in start_set {
@@ -1478,6 +1669,13 @@ pub(super) async fn read_private_feed_sources(
                             new_pos = new_pos.max(evt_raw);
                         }
                     } else if items_selected < ctx.private_item_budget {
+                        if !start_pinned.contains(&mid) && !seen_event_ids.contains(&mid) {
+                            if start_refused.as_deref() == Some(mid.as_str()) {
+                                start_behind = true;
+                            }
+                            // Refused by the pin caps, or it left the cache: not shown now.
+                            continue;
+                        }
                         if seen_event_ids.insert(mid.clone()) {
                             ctx.selected_items.push(SelectedFeedItem {
                                 event_id_raw: evt_raw,

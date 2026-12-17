@@ -4,15 +4,15 @@
 use super::types::{
     CachedMlsMessage, DocCacheOverflowReason, IrreplaceablePendingUsage, LocalDocPolicySnapshot,
     LocalDocRollbackSnapshot, LocalMlsStateV2, MAX_CACHED_MLS_MESSAGE_BYTES,
-    MAX_CACHED_MLS_MESSAGES, MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL, MAX_HOOK_DEFERRED_RETAIN_MS,
-    MAX_LOCAL_DOC_DOCS, MAX_LOCAL_DOC_TOTAL_BYTES, MAX_LOCAL_SNAPSHOTS_PER_DOC,
-    MAX_PENDING_SCHEDULED_DM_REQUESTS, MAX_PENDING_UNDECRYPTED_PER_CHANNEL,
-    MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES, MAX_PENDING_UNDECRYPTED_TOTAL_BYTES,
-    MAX_TOPIC_RECEIVE_SNAPSHOTS, MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES,
-    MAX_TRACKED_WELCOME_FAILURES, MAX_UNFILTERED_READ_WATERMARKS, PENDING_SCHEDULED_DM_TTL_MS,
-    PENDING_UNDECRYPTED_RETRY_TTL_MS, PendingScheduledDmRequest, PersistedMlsGroupState,
-    PersistedPendingUndecryptedMessage, PersistedTopicReceiveState, UnfilteredReadWatermark,
-    canonical_channel_cache_id,
+    MAX_CACHED_MLS_MESSAGES, MAX_FEED_CACHE_PINNED_BYTES, MAX_FEED_CACHE_PINS,
+    MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL, MAX_HOOK_DEFERRED_RETAIN_MS, MAX_LOCAL_DOC_DOCS,
+    MAX_LOCAL_DOC_TOTAL_BYTES, MAX_LOCAL_SNAPSHOTS_PER_DOC, MAX_PENDING_SCHEDULED_DM_REQUESTS,
+    MAX_PENDING_UNDECRYPTED_PER_CHANNEL, MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES,
+    MAX_PENDING_UNDECRYPTED_TOTAL_BYTES, MAX_TOPIC_RECEIVE_SNAPSHOTS,
+    MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES, MAX_TRACKED_WELCOME_FAILURES,
+    MAX_UNFILTERED_READ_WATERMARKS, PENDING_SCHEDULED_DM_TTL_MS, PENDING_UNDECRYPTED_RETRY_TTL_MS,
+    PendingScheduledDmRequest, PersistedMlsGroupState, PersistedPendingUndecryptedMessage,
+    PersistedTopicReceiveState, UnfilteredReadWatermark, canonical_channel_cache_id,
 };
 use bba_proto::EncryptedGroupMessageViewDto;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1292,10 +1292,18 @@ impl LocalMlsStateV2 {
     }
 
     /// Prune expired cached decrypted messages (`expires_at_ms <= now_ms`) and enforce
-    /// bounded count (`<= 512`) and total payload bytes (`<= 4 MiB`).
+    /// bounded count (`<= 512`) and total payload bytes (`<= 4 MiB`). A message `hgy feed read`
+    /// pinned ([`Self::feed_cache_pins`]) is never evicted for room: pins are capped well under
+    /// both bounds ([`MAX_FEED_CACHE_PINS`] < 512, [`MAX_FEED_CACHE_PINNED_BYTES`] < 4 MiB).
     pub fn prune_cached_messages(&mut self, now_ms: u64) {
         self.cached_messages
             .retain(|_, m| m.expires_at_ms.is_none_or(|exp| exp > now_ms));
+        let pinned: BTreeSet<&str> = self
+            .feed_cache_pins
+            .values()
+            .flatten()
+            .map(String::as_str)
+            .collect();
         while self.cached_messages.len() > MAX_CACHED_MLS_MESSAGES
             || self
                 .cached_messages
@@ -1307,6 +1315,7 @@ impl LocalMlsStateV2 {
             let victim = self
                 .cached_messages
                 .iter()
+                .filter(|(k, _)| !pinned.contains(k.as_str()))
                 .min_by_key(|(_, m)| (m.created_at_ms, m.event_id.clone()))
                 .map(|(k, _)| k.clone());
             match victim {
@@ -1316,6 +1325,90 @@ impl LocalMlsStateV2 {
                 None => break,
             }
         }
+    }
+
+    /// Pin, for the feed source `source_key`, the cached messages it is about to show
+    /// (`candidates`, in the order it shows them), so no ingestion on this device evicts them
+    /// before they are shown with a passing `[post_decrypt]` screen. Drops pins whose message has
+    /// left the cache first. Returns the candidates pinned (still cached), and the first candidate
+    /// the pin caps refused, if any: the caller shows only what is pinned, and nothing from that
+    /// candidate on. A candidate no longer cached is neither pinned nor refused.
+    pub fn pin_cached_for_feed(
+        &mut self,
+        source_key: &str,
+        candidates: &[String],
+    ) -> (BTreeSet<String>, Option<String>) {
+        self.drop_stale_feed_pins();
+        let mut pinned = BTreeSet::new();
+        let mut total: usize = self.feed_cache_pins.values().map(BTreeSet::len).sum();
+        let mut bytes: usize = self
+            .feed_cache_pins
+            .values()
+            .flatten()
+            .filter_map(|id| self.cached_messages.get(id))
+            .map(|m| m.raw_payload_bytes.len())
+            .sum();
+        for id in candidates {
+            let Some(len) = self
+                .cached_messages
+                .get(id)
+                .map(|m| m.raw_payload_bytes.len())
+            else {
+                continue;
+            };
+            let already = self
+                .feed_cache_pins
+                .get(source_key)
+                .is_some_and(|ids| ids.contains(id));
+            if !already {
+                if total >= MAX_FEED_CACHE_PINS
+                    || bytes.saturating_add(len) > MAX_FEED_CACHE_PINNED_BYTES
+                {
+                    return (pinned, Some(id.clone()));
+                }
+                total += 1;
+                bytes = bytes.saturating_add(len);
+                let _ = self
+                    .feed_cache_pins
+                    .entry(source_key.to_string())
+                    .or_default()
+                    .insert(id.clone());
+            }
+            let _ = pinned.insert(id.clone());
+        }
+        (pinned, None)
+    }
+
+    /// Release the pins of messages the feed source `source_key` showed with a passing
+    /// `[post_decrypt]` screen, after its output was flushed. Returns whether anything changed.
+    pub fn release_feed_pins(&mut self, source_key: &str, shown: &[String]) -> bool {
+        let before: usize = self.feed_cache_pins.values().map(BTreeSet::len).sum();
+        if let Some(ids) = self.feed_cache_pins.get_mut(source_key) {
+            for id in shown {
+                let _ = ids.remove(id);
+            }
+        }
+        self.drop_stale_feed_pins();
+        let after: usize = self.feed_cache_pins.values().map(BTreeSet::len).sum();
+        before != after
+    }
+
+    /// The event IDs the feed source `source_key` has pinned.
+    #[must_use]
+    pub fn feed_pins_for(&self, source_key: &str) -> BTreeSet<String> {
+        self.feed_cache_pins
+            .get(source_key)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Drop pins whose message is no longer cached (expired), and sources left with none.
+    fn drop_stale_feed_pins(&mut self) {
+        let cached = &self.cached_messages;
+        for ids in self.feed_cache_pins.values_mut() {
+            ids.retain(|id| cached.contains_key(id));
+        }
+        self.feed_cache_pins.retain(|_, ids| !ids.is_empty());
     }
 
     /// Cache a decrypted MLS application message (never calling this for burn-on-read
@@ -2628,72 +2721,6 @@ impl LocalMlsStateV2 {
                 bba_proto::parse_typed_id(bba_proto::IdKind::Event, &m.msg_id).unwrap_or(u64::MAX)
             })
             .map(|m| (m.msg_id.clone(), m.hook_deferred))
-    }
-
-    /// Move a message shown from the message cache whose display-time `[post_decrypt]` hook
-    /// failed or could not run into the kept set as `hook_deferred`, as a fresh message whose
-    /// hook fails is kept: the next read of its group retries the hook from the kept plaintext
-    /// and shows it, and until then the group's readers hold their position below it. `cached`
-    /// is the copy the reader rendered, so this works even when a later ingestion evicted it from
-    /// the cache. Never evicts another kept message: returns `false`, and changes nothing, when
-    /// the group's or the device's kept set has no room for it, or the message has expired.
-    pub fn keep_cached_message_for_hook_retry(
-        &mut self,
-        cached: &CachedMlsMessage,
-        now_ms: u64,
-    ) -> bool {
-        if cached.expires_at_ms.is_some_and(|exp| exp <= now_ms) {
-            return false;
-        }
-        // The message's metadata as the cache holds it; the payload is the kept plaintext (no
-        // ciphertext, as for every kept row with plaintext), and its expiry is already local.
-        let wire = EncryptedGroupMessageViewDto {
-            msg_id: cached.event_id.clone(),
-            mls_epoch: cached.mls_epoch,
-            sender_agent_id: cached.sender_agent_id.clone(),
-            silent: false,
-            cipher_suite: bba_proto::CipherSuiteId::MlDsa87,
-            ciphertext_b64: String::new(),
-            author_signature_b64: String::new(),
-            created_at_ms: cached.created_at_ms,
-            expires_at_ms: cached.expires_at_ms.unwrap_or(0),
-            expires_in_ms: None,
-            delete_after_read_ms: None,
-            protocol_version: Some(bba_proto::WIRE_PROTOCOL_VERSION_V2),
-            signed_at_ms: None,
-            client_nonce_b64: None,
-            topic: None,
-            signing_domain: None,
-            scheduled_id: None,
-            deliver_at_ms: None,
-        };
-        let Ok(wire_len) = serde_json::to_vec(&wire).map(|v| v.len()) else {
-            return false;
-        };
-        let needed_bytes = wire_len.saturating_add(cached.raw_payload_bytes.len());
-        let already_kept = self
-            .pending_undecrypted_messages
-            .get(&cached.channel_id)
-            .is_some_and(|list| list.iter().any(|m| m.msg_id == cached.event_id));
-        let usage = self.irreplaceable_pending_usage(&cached.channel_id, now_ms);
-        if !already_kept
-            && (usage.avail_channel_slots == 0
-                || needed_bytes > usage.avail_channel_bytes
-                || needed_bytes > usage.avail_global_bytes)
-        {
-            return false;
-        }
-        let _ = self.remove_cached_message(&cached.event_id);
-        self.store_decrypted_kept_message(
-            &cached.channel_id,
-            &wire,
-            cached.raw_payload_bytes.clone(),
-            cached.sender_device_id.clone(),
-            true,
-            now_ms,
-            None,
-        );
-        true
     }
 
     /// Remove a retained undecrypted message once it has been decrypted cleanly.
