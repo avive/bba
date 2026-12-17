@@ -160,6 +160,7 @@ fn copy_for(row: &WatchDlqEntry) -> DlqMlsCopy {
         text_parts: vec!["the vault code is 4711".to_string()],
         payload: serde_json::json!({"fenced_body": "the vault code is 4711"}),
         deadlines: DlqCopyDeadlines::of(row),
+        screening_pending: false,
     }
 }
 

@@ -47,6 +47,10 @@ pub struct DlqMlsCopy {
     /// The row's retention deadlines when the copy was sealed. Required: a copy without them
     /// doesn't open, so its row is kept and never sent.
     pub deadlines: DlqCopyDeadlines,
+    /// Live `[post_decrypt]` failed to run (timed out, crashed): `payload` holds the text as it
+    /// would be sent, unscreened, and replay runs the hook on `text_parts` before sending it.
+    #[serde(default)]
+    pub screening_pending: bool,
 }
 
 /// The retention deadlines a dead-letter row had when its copy was sealed.

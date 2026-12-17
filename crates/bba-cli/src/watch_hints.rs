@@ -1614,6 +1614,7 @@ async fn process_one_group_attempt(
                                     retain_until_ms,
                                     server_retain_until_ms,
                                 },
+                                screening_pending: false,
                             };
                             let sealed = match copy.seal(&cfg.pass, Some(&mut st.dlq_copy_cache)) {
                                 Ok(blob) => blob,

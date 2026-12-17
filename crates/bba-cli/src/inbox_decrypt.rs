@@ -1633,6 +1633,24 @@ impl MlsInboxDecrypted {
             &pi_warnings,
         )
         .await?;
+        // A hook that failed to run decided nothing: keep the text fenced as it would be sent,
+        // so a dead-letter row can screen it again on replay.
+        let unscreened_fenced_body = if outcome.hook_failed {
+            Some(
+                apply_post_decrypt_hook(
+                    None,
+                    event_id,
+                    lane,
+                    fence_source,
+                    &combined,
+                    &pi_warnings,
+                )
+                .await?
+                .fenced_body,
+            )
+        } else {
+            None
+        };
         Ok(MlsInboxPlaintext {
             sender_agent_id: self.sender_agent_id.take(),
             sanitized_text: Zeroizing::new(combined),
@@ -1640,6 +1658,7 @@ impl MlsInboxDecrypted {
             pi_warnings,
             quarantined_by_hook: outcome.quarantined || outcome.hook_failed,
             hook_failed: outcome.hook_failed,
+            unscreened_fenced_body,
         })
     }
 }
@@ -1663,6 +1682,9 @@ pub struct MlsInboxPlaintext {
     /// The `[post_decrypt]` hook failed to run (timed out, crashed): no verdict, though the text
     /// shown is the quarantine notice.
     pub hook_failed: bool,
+    /// When the hook failed to run: the text fenced as it would be sent, for a dead-letter row's
+    /// sealed copy that is screened again on replay. Never shown.
+    pub unscreened_fenced_body: Option<String>,
 }
 
 impl MlsInboxPlaintext {

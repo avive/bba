@@ -820,7 +820,45 @@ async fn replay_mls_row(
                     return RowReplay::Drop(RowDropReason::Muted);
                 }
             }
-            RowReplay::Send(copy.payload)
+            // Live `[post_decrypt]` failed to run: screen now, as live watch would have.
+            if copy.screening_pending {
+                let hook = match post_decrypt {
+                    Ok(hook) => hook.as_ref(),
+                    Err(err) => {
+                        return RowReplay::Keep(format!(
+                            "could not load [post_decrypt]: {}",
+                            err.body.message
+                        ));
+                    }
+                };
+                let combined = copy.text_parts.join("\n---\n");
+                let warnings: Vec<&str> = copy.payload["prompt_injection_warnings"]
+                    .as_array()
+                    .map(|w| w.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                let outcome = match crate::hooks_runtime::apply_post_decrypt_hook(
+                    hook,
+                    &entry.event_id,
+                    &entry.lane,
+                    &format!("{}:{}", entry.lane, entry.event_id),
+                    &combined,
+                    &warnings,
+                )
+                .await
+                {
+                    Ok(outcome) => outcome,
+                    Err(err) => return RowReplay::Keep(err.body.message),
+                };
+                if outcome.hook_failed {
+                    return RowReplay::Keep("[post_decrypt] failed to run".to_string());
+                }
+                let mut payload = copy.payload.clone();
+                if outcome.quarantined {
+                    payload["fenced_body"] = json!(outcome.fenced_body);
+                }
+                return RowReplay::Send(payload);
+            }
+            RowReplay::Send(copy.payload.clone())
         }
         Some(DlqMlsReplay::SealedItem) => {
             let Some(sealed) = crate::inbox_decrypt::sealed_mls_item_for_replay(
@@ -2177,6 +2215,9 @@ async fn cmd_watch_inner(
                 // Set once this MLS item's text is shown: a failed callback's row then keeps a
                 // sealed copy of what was sent, not the envelope.
                 let mut shown_mls_text_parts: Option<Vec<String>> = None;
+                // Live `[post_decrypt]` failed to run on a decrypted MLS message: the text as it
+                // would be sent. Nothing is sent; the row keeps it sealed for a screened replay.
+                let mut live_hook_unscreened: Option<String> = None;
                 if matches!(filter_decision, FilterDecision::Pass { .. })
                     && !(dec.silent && watch_cfg.suppress_silent)
                     && item.envelope_kind.as_deref() == Some("mls_group")
@@ -2259,7 +2300,11 @@ async fn cmd_watch_inner(
                                     )
                                     .await
                                 {
-                                    Ok(plain) => {
+                                    Ok(mut plain) => {
+                                        if plain.hook_failed {
+                                            live_hook_unscreened =
+                                                plain.unscreened_fenced_body.take();
+                                        }
                                         plain.apply_to_watch_item(&mut dec);
                                         shown_mls_text_parts = Some(parts);
                                     }
@@ -2577,8 +2622,17 @@ async fn cmd_watch_inner(
                                 msg_id: claimed_group_msg.as_ref().map(|(_, m)| m.clone()),
                                 sender_agent_id: dec.sender_agent_id.clone(),
                                 text_parts: parts,
-                                payload: payload.clone(),
+                                // A failed live hook: the text unscreened, screened on replay.
+                                payload: match live_hook_unscreened.as_deref() {
+                                    Some(unscreened) => {
+                                        let mut unscreened_payload = payload.clone();
+                                        unscreened_payload["fenced_body"] = json!(unscreened);
+                                        unscreened_payload
+                                    }
+                                    None => payload.clone(),
+                                },
                                 deadlines: crate::watch_dlq_copy::DlqCopyDeadlines::of(&template),
+                                screening_pending: live_hook_unscreened.is_some(),
                             };
                             let pass_z = Zeroizing::new(pass.clone());
                             let mut cache = std::mem::take(&mut dlq_copy_cache);
@@ -2615,9 +2669,14 @@ async fn cmd_watch_inner(
                             // Always register/dispatch the configured callback FIRST so a broken
                             // `--stdout` mirror pipe can never prevent a healthy route callback from
                             // receiving an already-consumed burn-on-read event.
-                            let mut emitted_stdout_fallback = false;
+                            // A live hook that failed to run decided nothing: the callback gets
+                            // nothing (nor the mirror), and the row keeps the message to screen
+                            // again on replay.
+                            let mut emitted_stdout_fallback = live_hook_unscreened.is_some();
                             let (overflow_reason, acquired_debounce) =
-                                if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
+                                if live_hook_unscreened.is_some() {
+                                    (Some(("[post_decrypt] failed to run", "hook-failed")), None)
+                                } else if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
                                     (
                                         Some(("watch pending callback queue full", "overflow")),
                                         None,
