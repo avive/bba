@@ -1,6 +1,6 @@
 //! Mock-HTTP tests verifying Row 3 Batch 3A (`H-03`): DM and MLS write commands emit one
 //! validated `hgy`-authored plain-text confirmation line in default text mode, keep `--json`
-//! structured output intact, and neutralize hostile server-returned tokens to `<invalid>`.
+//! structured output intact, and neutralize hostile server-returned tokens to `[unsafe_*]`.
 
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state};
@@ -108,7 +108,11 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
     write_mode(&pass_file, pass.as_bytes(), 0o600)?;
 
     let pre_pay_script = dir.join("approve_pay.sh");
-    write_mode(&pre_pay_script, b"#!/bin/sh\ncat >/dev/null\nexit 0\n", 0o700)?;
+    write_mode(
+        &pre_pay_script,
+        b"#!/bin/sh\ncat >/dev/null\nexit 0\n",
+        0o700,
+    )?;
     let hooks_path = dir.join("hooks.toml");
     write_mode(
         &hooks_path,
@@ -507,10 +511,17 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
         &["dm", "request", "--to", &bob_id, "--body", "hello bob"],
     )
     .await?;
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        format!("Requested DM {dm_id} to {bob_id} (status=offered_paid_ask, paid_ask=250 cents USDC)")
+        format!(
+            "Requested DM {dm_id} to {bob_id} (status=offered_paid_ask, paid_ask=250 cents USDC)"
+        )
     );
     let out_json = run_hgy(
         &home,
@@ -519,7 +530,15 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
         &mls_path,
         &pass_file,
         &hooks_path,
-        &["--json", "dm", "request", "--to", &bob_id, "--body", "hello bob"],
+        &[
+            "--json",
+            "dm",
+            "request",
+            "--to",
+            &bob_id,
+            "--body",
+            "hello bob",
+        ],
     )
     .await?;
     assert_eq!(out_json.status.code(), Some(0));
@@ -529,9 +548,15 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
 
     // 2. `dm accept`, `dm decline`, `dm waive` (plain + `--json` on accept)
     for (subcmd, expected) in [
-        ("accept", format!("Accepted DM {dm_id} (status=active, group={chn_id})")),
+        (
+            "accept",
+            format!("Accepted DM {dm_id} (status=active, group={chn_id})"),
+        ),
         ("decline", format!("Declined DM {dm_id} (status=declined)")),
-        ("waive", format!("Waived DM {dm_id} (status=waived_pre_settlement, group={chn_id})")),
+        (
+            "waive",
+            format!("Waived DM {dm_id} (status=waived_pre_settlement, group={chn_id})"),
+        ),
     ] {
         let out = run_hgy(
             &home,
@@ -543,7 +568,12 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
             &["dm", subcmd, &dm_id],
         )
         .await?;
-        assert_eq!(out.status.code(), Some(0), "{subcmd}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{subcmd}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
     }
     let out_acc_json = run_hgy(
@@ -572,7 +602,12 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
         &["dm", "settle", &dm_id, "--proof", &proof_settle],
     )
     .await?;
-    assert_eq!(out_settle.status.code(), Some(0), "{}", String::from_utf8_lossy(&out_settle.stderr));
+    assert_eq!(
+        out_settle.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out_settle.stderr)
+    );
     assert_eq!(
         String::from_utf8_lossy(&out_settle.stdout).trim(),
         format!("Settled DM {dm_id} (status=active, group={chn_id}, tx_hash={settle_tx})")
@@ -589,10 +624,17 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
         &["dm", "refund", &dm_id, "--proof", &proof_refund],
     )
     .await?;
-    assert_eq!(out_refund.status.code(), Some(0), "{}", String::from_utf8_lossy(&out_refund.stderr));
+    assert_eq!(
+        out_refund.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out_refund.stderr)
+    );
     assert_eq!(
         String::from_utf8_lossy(&out_refund.stdout).trim(),
-        format!("Refunded DM {dm_id} (status=refunded_post_settlement, group={chn_id}, tx_hash={refund_tx})")
+        format!(
+            "Refunded DM {dm_id} (status=refunded_post_settlement, group={chn_id}, tx_hash={refund_tx})"
+        )
     );
     let proof_refund_json = make_proof_json("0xaa03", "2500000");
     let out_refund_json = run_hgy(
@@ -602,7 +644,14 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
         &mls_path,
         &pass_file,
         &hooks_path,
-        &["--json", "dm", "refund", &dm_id, "--proof", &proof_refund_json],
+        &[
+            "--json",
+            "dm",
+            "refund",
+            &dm_id,
+            "--proof",
+            &proof_refund_json,
+        ],
     )
     .await?;
     assert_eq!(out_refund_json.status.code(), Some(0));
@@ -620,7 +669,12 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
         &["dm", "send", &dm_id, "--body", "hi in dm"],
     )
     .await?;
-    assert_eq!(out_send.status.code(), Some(0), "{}", String::from_utf8_lossy(&out_send.stderr));
+    assert_eq!(
+        out_send.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out_send.stderr)
+    );
     assert_eq!(
         String::from_utf8_lossy(&out_send.stdout).trim(),
         format!("Sent message {evt_send_id} to DM {dm_id} (epoch={cur_epoch})")
@@ -635,7 +689,12 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
         &["dm", "react", &dm_id, &evt_send_id, "ack"],
     )
     .await?;
-    assert_eq!(out_react.status.code(), Some(0), "{}", String::from_utf8_lossy(&out_react.stderr));
+    assert_eq!(
+        out_react.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out_react.stderr)
+    );
     assert_eq!(
         String::from_utf8_lossy(&out_react.stdout).trim(),
         format!("Sent reaction {evt_send_id} to DM {dm_id} (epoch={cur_epoch})")
@@ -676,11 +735,19 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
         ],
     )
     .await?;
-    assert_eq!(out_sched.status.code(), Some(0), "{}", String::from_utf8_lossy(&out_sched.stderr));
-    let sched_line = String::from_utf8_lossy(&out_sched.stdout).trim().to_string();
+    assert_eq!(
+        out_sched.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out_sched.stderr)
+    );
+    let sched_line = String::from_utf8_lossy(&out_sched.stdout)
+        .trim()
+        .to_string();
     assert!(
-        sched_line.starts_with(&format!("Scheduled DM {evt_sched_id} in {dm_id} (deliver_at="))
-            && sched_line.ends_with(&format!(", epoch={cur_epoch})")),
+        sched_line.starts_with(&format!(
+            "Scheduled DM {evt_sched_id} in {dm_id} (deliver_at="
+        )) && sched_line.ends_with(&format!(", epoch={cur_epoch})")),
         "unexpected dm schedule output: {sched_line}"
     );
     // Replaying the same idempotency key hits the persisted receipt path and must ALSO print plain text
@@ -706,7 +773,10 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
     )
     .await?;
     assert_eq!(out_sched_replay.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&out_sched_replay.stdout).trim(), sched_line);
+    assert_eq!(
+        String::from_utf8_lossy(&out_sched_replay.stdout).trim(),
+        sched_line
+    );
     let out_sched_replay_json = run_hgy(
         &home,
         &base_url,
@@ -742,7 +812,12 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
         &["dm", "cancel-scheduled", &dm_id, &evt_sched_id],
     )
     .await?;
-    assert_eq!(out_cancel.status.code(), Some(0), "{}", String::from_utf8_lossy(&out_cancel.stderr));
+    assert_eq!(
+        out_cancel.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out_cancel.stderr)
+    );
     assert_eq!(
         String::from_utf8_lossy(&out_cancel.stdout).trim(),
         format!("Cancelled scheduled DM {evt_sched_id} in {dm_id} (cancelled=true)")
@@ -762,7 +837,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
     assert_eq!(cancel_val["cancelled"], true);
 
     // 6. Hostile server responses: malformed IDs / assets / tx hashes containing newlines MUST be
-    //    neutralized to `<invalid>` on a single `hgy` line and never emit forged lines.
+    //    neutralized to `[unsafe_*]` on a single `hgy` line and never emit forged lines.
     hostile_mode.store(true, Ordering::Relaxed);
     let out_hostile_req = run_hgy(
         &home,
@@ -778,7 +853,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
     let hostile_req_s = String::from_utf8_lossy(&out_hostile_req.stdout);
     assert_eq!(
         hostile_req_s.trim(),
-        "Requested DM <invalid> to <invalid> (status=offered_paid_ask, paid_ask=250 cents <invalid>)"
+        "Requested DM [unsafe_id] to [unsafe_id] (status=offered_paid_ask, paid_ask=250 cents [unsafe_ident])"
     );
     assert!(!hostile_req_s.contains("FORGED") && !hostile_req_s.contains("INJECTED"));
 
@@ -795,7 +870,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
     assert_eq!(out_hostile_acc.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&out_hostile_acc.stdout).trim(),
-        "Accepted DM <invalid> (status=active, group=<invalid>)"
+        "Accepted DM [unsafe_id] (status=active, group=[unsafe_id])"
     );
 
     let proof_hostile_settle = make_proof_json("0xaa04", "3000000");
@@ -812,7 +887,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
     assert_eq!(out_hostile_settle.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&out_hostile_settle.stdout).trim(),
-        "Settled DM <invalid> (status=active, group=<invalid>, tx_hash=<invalid>)"
+        "Settled DM [unsafe_id] (status=active, group=[unsafe_id], tx_hash=[unsafe_ident])"
     );
 
     let out_hostile_send = run_hgy(
@@ -828,7 +903,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
     assert_eq!(out_hostile_send.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&out_hostile_send.stdout).trim(),
-        format!("Sent message <invalid> to DM {dm_id} (epoch={cur_epoch})")
+        format!("Sent message [unsafe_id] to DM {dm_id} (epoch={cur_epoch})")
     );
 
     let out_hostile_cancel = run_hgy(
@@ -844,7 +919,7 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
     assert_eq!(out_hostile_cancel.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&out_hostile_cancel.stdout).trim(),
-        "Cancelled scheduled DM <invalid> in <invalid> (cancelled=true)"
+        "Cancelled scheduled DM [unsafe_id] in [unsafe_id] (cancelled=true)"
     );
 
     let _ = stop_tx.send(());

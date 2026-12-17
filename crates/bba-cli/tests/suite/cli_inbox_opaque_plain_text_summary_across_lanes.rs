@@ -1804,7 +1804,7 @@ async fn h28_unsynced_mls_burned_hostile_ids_and_group_update_validation()
     assert_eq!(dm_lane_more["command"], json!("hgy inbox --lane dm"));
 
     let hostile_header = format!(
-        "[mls_group] context=<invalid> event=<invalid-event-id> ts={ts_iso} (encrypted; read with `hgy inbox --lane dm --json`)"
+        "[mls_group] context=[unsafe_id] event=[unsafe_id] ts={ts_iso} (encrypted; read with `hgy inbox --lane dm --json`)"
     );
     assert!(
         inbox_stdout.lines().any(|l| l == hostile_header),
@@ -1839,9 +1839,9 @@ async fn h28_unsynced_mls_burned_hostile_ids_and_group_update_validation()
     let bad_tok_stdout = String::from_utf8(bad_tok_out.stdout)?;
     assert_eq!(bad_tok_stdout.trim().lines().count(), 1, "{bad_tok_stdout}");
     assert!(
-        bad_tok_stdout.contains("invite_token=<invalid>")
+        bad_tok_stdout.contains("invite_token=[unsafe_ident]")
             && !bad_tok_stdout.contains("Forged confirmation line"),
-        "malformed newline-injected invite_token must be replaced with <invalid>:\n{bad_tok_stdout}"
+        "malformed newline-injected invite_token must be replaced with [unsafe_ident]:\n{bad_tok_stdout}"
     );
     assert!(
         bad_tok_stdout.contains(&format!("invite_link_ids={evt_link_server_live}"))

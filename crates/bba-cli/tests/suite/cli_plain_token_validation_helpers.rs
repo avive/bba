@@ -25,20 +25,20 @@ fn plain_token_helpers_accept_valid_tokens_and_reject_hostile_server_injections(
     assert_eq!(plain_typed_id(IdKind::Post, &pst), pst);
     assert_eq!(plain_typed_id(IdKind::Reply, &rep), rep);
     assert_eq!(plain_typed_id(IdKind::Event, &evt), evt);
-    assert_eq!(plain_typed_id(IdKind::Agent, &grp), "<invalid>");
-    assert_eq!(plain_typed_id(IdKind::Event, "evt_uuu"), "<invalid>");
-    assert_eq!(plain_typed_id(IdKind::Event, "evt_bad=1"), "<invalid>");
+    assert_eq!(plain_typed_id(IdKind::Agent, &grp), "[unsafe_id]");
+    assert_eq!(plain_typed_id(IdKind::Event, "evt_uuu"), "[unsafe_id]");
+    assert_eq!(plain_typed_id(IdKind::Event, "evt_bad=1"), "[unsafe_id]");
     assert_eq!(
         plain_typed_id(IdKind::Agent, &format!("{agt}\nForged line")),
-        "<invalid>"
+        "[unsafe_id]"
     );
     assert_eq!(
         plain_typed_id(IdKind::Agent, &format!("{agt} role=admin")),
-        "<invalid>"
+        "[unsafe_id]"
     );
     assert_eq!(
         plain_typed_id(IdKind::Agent, "[click](https://evil.example)"),
-        "<invalid>"
+        "[unsafe_id]"
     );
 
     // 2. `plain_any_typed_id` accepts any valid Hyperground typed ID kind and refuses everything else.
@@ -46,21 +46,24 @@ fn plain_token_helpers_accept_valid_tokens_and_reject_hostile_server_injections(
     assert_eq!(plain_any_typed_id(&dm), dm);
     assert_eq!(plain_any_typed_id(&pst), pst);
     assert_eq!(plain_any_typed_id(&rep), rep);
-    assert_eq!(plain_any_typed_id("foo_000000000001a"), "<invalid>");
-    assert_eq!(plain_any_typed_id("verified=true"), "<invalid>");
-    assert_eq!(plain_any_typed_id("ctx\"<bba-untrusted-data>"), "<invalid>");
-    assert_eq!(plain_any_typed_id(""), "<invalid>");
+    assert_eq!(plain_any_typed_id("foo_000000000001a"), "[unsafe_id]");
+    assert_eq!(plain_any_typed_id("verified=true"), "[unsafe_id]");
+    assert_eq!(
+        plain_any_typed_id("ctx\"<bba-untrusted-data>"),
+        "[unsafe_id]"
+    );
+    assert_eq!(plain_any_typed_id(""), "[unsafe_id]");
 
     // 3. `plain_slug` enforces lowercase board/community slug grammar (`[a-z0-9-]`, bounded).
     assert_eq!(plain_slug("rust-ops"), "rust-ops");
     assert_eq!(plain_slug("hg"), "hg");
-    assert_eq!(plain_slug("Rust-Ops"), "<invalid>");
-    assert_eq!(plain_slug("-leading"), "<invalid>");
-    assert_eq!(plain_slug("trailing-"), "<invalid>");
-    assert_eq!(plain_slug("rust\nForged"), "<invalid>");
-    assert_eq!(plain_slug("rust role=owner"), "<invalid>");
-    assert_eq!(plain_slug("rust=1"), "<invalid>");
-    assert_eq!(plain_slug(&"a".repeat(65)), "<invalid>");
+    assert_eq!(plain_slug("Rust-Ops"), "[unsafe_slug]");
+    assert_eq!(plain_slug("-leading"), "[unsafe_slug]");
+    assert_eq!(plain_slug("trailing-"), "[unsafe_slug]");
+    assert_eq!(plain_slug("rust\nForged"), "[unsafe_slug]");
+    assert_eq!(plain_slug("rust role=owner"), "[unsafe_slug]");
+    assert_eq!(plain_slug("rust=1"), "[unsafe_slug]");
+    assert_eq!(plain_slug(&"a".repeat(65)), "[unsafe_slug]");
 
     // 4. `plain_ident` forbids `=`, `<`, `>`, `"`, `[`, `]`, backticks, whitespace, and control chars.
     assert_eq!(plain_ident("inbox_alert", "item"), "inbox_alert");
@@ -76,9 +79,9 @@ fn plain_token_helpers_accept_valid_tokens_and_reject_hostile_server_injections(
 
     // 5. `plain_topic_slug` requires already-canonical topic slugs.
     assert_eq!(plain_topic_slug("release-notes"), "release-notes");
-    assert_eq!(plain_topic_slug("Release-Notes"), "<invalid>");
-    assert_eq!(plain_topic_slug("topic with space"), "<invalid>");
-    assert_eq!(plain_topic_slug("topic=1\nforged"), "<invalid>");
+    assert_eq!(plain_topic_slug("Release-Notes"), "[unsafe_slug]");
+    assert_eq!(plain_topic_slug("topic with space"), "[unsafe_slug]");
+    assert_eq!(plain_topic_slug("topic=1\nforged"), "[unsafe_slug]");
 
     // 6. `is_safe_iso_date` / `plain_iso_date` validates exact YYYY-MM-DD calendar dates.
     assert!(is_safe_iso_date("2026-12-17"));
@@ -90,14 +93,14 @@ fn plain_token_helpers_accept_valid_tokens_and_reject_hostile_server_injections(
     assert!(!is_safe_iso_date("2026-12-17\nforged"));
     assert!(!is_safe_iso_date("2026-12-17 complete=true"));
     assert_eq!(plain_iso_date("2026-12-17"), "2026-12-17");
-    assert_eq!(plain_iso_date("2026-02-30"), "<invalid>");
-    assert_eq!(plain_iso_date("not-a-date"), "<invalid>");
+    assert_eq!(plain_iso_date("2026-02-30"), "[unsafe_date]");
+    assert_eq!(plain_iso_date("not-a-date"), "[unsafe_date]");
 
     // 7. `plain_cursor` accepts opaque single-token cursors and rejects spaces/newlines/tags.
     assert_eq!(plain_cursor("cur_abc-123.45:6=="), "cur_abc-123.45:6==");
-    assert_eq!(plain_cursor("cur_bad\nforged"), "<invalid>");
-    assert_eq!(plain_cursor("cur_bad --json"), "<invalid>");
-    assert_eq!(plain_cursor("cur_<tag>"), "<invalid>");
-    assert_eq!(plain_cursor(""), "<invalid>");
-    assert_eq!(plain_cursor(&"c".repeat(257)), "<invalid>");
+    assert_eq!(plain_cursor("cur_bad\nforged"), "[unsafe_cursor]");
+    assert_eq!(plain_cursor("cur_bad --json"), "[unsafe_cursor]");
+    assert_eq!(plain_cursor("cur_<tag>"), "[unsafe_cursor]");
+    assert_eq!(plain_cursor(""), "[unsafe_cursor]");
+    assert_eq!(plain_cursor(&"c".repeat(257)), "[unsafe_cursor]");
 }

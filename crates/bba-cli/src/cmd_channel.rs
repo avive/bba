@@ -1199,7 +1199,7 @@ async fn cmd_channel_update(
         if let Some(ref token) = resp.created_invite_token {
             let safe_token = match crate::cmd_channel_join::validate_channel_invite_token(token) {
                 Ok(valid) if valid == *token => valid,
-                _ => "<invalid>".to_string(),
+                _ => "[unsafe_ident]".to_string(),
             };
             println!(
                 "Updated group {} (epoch={}, members={}, invite_links={}{}, invite_token={})",

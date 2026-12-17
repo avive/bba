@@ -962,7 +962,7 @@ impl InboxDecryptContext {
         let event_id = if crate::text_fence::is_safe_typed_id(IdKind::Event, &item.event_id) {
             item.event_id.as_str()
         } else {
-            "<invalid-event-id>"
+            "[unsafe_id]"
         };
         let ts = crate::http_date::format_iso8601_utc_ms(item.created_at_ms);
         let lane_safe = if crate::text_fence::is_safe_plain_ident(&item.lane) {
@@ -992,7 +992,7 @@ impl InboxDecryptContext {
                 format!("hgy inbox --lane {lane_safe} --json"),
             ),
             Some(_) => (
-                "context=<invalid>".to_string(),
+                "context=[unsafe_id]".to_string(),
                 format!("hgy inbox --lane {lane_safe} --json"),
             ),
             None => (

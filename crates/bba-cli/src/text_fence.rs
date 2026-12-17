@@ -171,37 +171,37 @@ pub fn is_safe_iso_date(raw: &str) -> bool {
     (1..=max_day).contains(&day)
 }
 
-/// Returns `raw` when it is a safe typed ID of `kind` ([`is_safe_typed_id`]), or `"<invalid>"`
-/// so a hostile server can never inject newlines, spaces, or forged `key=value` tokens onto an
-/// `hgy`-authored plain-text line.
+/// Returns `raw` when it is a safe typed ID of `kind` ([`is_safe_typed_id`]), or `"[unsafe_id]"`
+/// so a hostile server can never inject newlines, spaces, HTML-shaped tags, or forged `key=value`
+/// tokens onto an `hgy`-authored plain-text line.
 #[must_use]
 pub fn plain_typed_id(kind: IdKind, raw: &str) -> &str {
     if is_safe_typed_id(kind, raw) {
         raw
     } else {
-        "<invalid>"
+        "[unsafe_id]"
     }
 }
 
 /// Returns `raw` when it is a safe typed ID of any Hyperground kind ([`is_safe_any_typed_id`]),
-/// or `"<invalid>"`.
+/// or `"[unsafe_id]"`.
 #[must_use]
 pub fn plain_any_typed_id(raw: &str) -> &str {
     if is_safe_any_typed_id(raw) {
         raw
     } else {
-        "<invalid>"
+        "[unsafe_id]"
     }
 }
 
 /// Returns `raw` when it is a safe lowercase board/community slug ([`is_safe_plain_slug`]), or
-/// `"<invalid>"`.
+/// `"[unsafe_slug]"`.
 #[must_use]
 pub fn plain_slug(raw: &str) -> &str {
     if is_safe_plain_slug(raw) {
         raw
     } else {
-        "<invalid>"
+        "[unsafe_slug]"
     }
 }
 
@@ -217,35 +217,35 @@ pub fn plain_ident<'a>(raw: &'a str, fallback: &'a str) -> &'a str {
 }
 
 /// Returns `raw` when it is an already-canonical group topic slug
-/// (`normalize_channel_topic_slug(raw).is_ok_and(|norm| norm == raw)`), or `"<invalid>"`.
+/// (`normalize_channel_topic_slug(raw).is_ok_and(|norm| norm == raw)`), or `"[unsafe_slug]"`.
 #[must_use]
 pub fn plain_topic_slug(raw: &str) -> &str {
     if normalize_channel_topic_slug(raw).is_ok_and(|norm| norm == raw) {
         raw
     } else {
-        "<invalid>"
+        "[unsafe_slug]"
     }
 }
 
 /// Returns `raw` when it is a valid `YYYY-MM-DD` calendar date ([`is_safe_iso_date`]), or
-/// `"<invalid>"`.
+/// `"[unsafe_date]"`.
 #[must_use]
 pub fn plain_iso_date(raw: &str) -> &str {
     if is_safe_iso_date(raw) {
         raw
     } else {
-        "<invalid>"
+        "[unsafe_date]"
     }
 }
 
 /// Returns `raw` when it is a safe opaque pagination cursor ([`is_safe_plain_cursor`]), or
-/// `"<invalid>"`.
+/// `"[unsafe_cursor]"`.
 #[must_use]
 pub fn plain_cursor(raw: &str) -> &str {
     if is_safe_plain_cursor(raw) {
         raw
     } else {
-        "<invalid>"
+        "[unsafe_cursor]"
     }
 }
 

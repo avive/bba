@@ -350,10 +350,9 @@ async fn cmd_dm_request(
             details.push(format!("group={safe_group}"));
         }
         if let Some(cents) = resp.paid_ask_cents {
-            let asset = resp
-                .paid_ask_asset
-                .as_deref()
-                .map_or("USDC", |a| crate::text_fence::plain_ident(a, "<invalid>"));
+            let asset = resp.paid_ask_asset.as_deref().map_or("USDC", |a| {
+                crate::text_fence::plain_ident(a, "[unsafe_ident]")
+            });
             details.push(format!("paid_ask={cents} cents {asset}"));
         }
         println!(
@@ -950,7 +949,7 @@ async fn cmd_dm_payment(
         };
         if resp.receipt_only {
             let tx_display = tx_raw.map_or("confirmed", |tx| {
-                crate::text_fence::plain_ident(tx, "<invalid>")
+                crate::text_fence::plain_ident(tx, "[unsafe_ident]")
             });
             let reason_label = resp
                 .terminal_receipt_reason
@@ -967,7 +966,7 @@ async fn cmd_dm_payment(
                 details.push(format!("group={safe_group}"));
             }
             if let Some(tx_hash) = tx_raw {
-                let safe_tx = crate::text_fence::plain_ident(tx_hash, "<invalid>");
+                let safe_tx = crate::text_fence::plain_ident(tx_hash, "[unsafe_ident]");
                 details.push(format!("tx_hash={safe_tx}"));
             }
             println!("{verb} DM {dm_id} ({})", details.join(", "));

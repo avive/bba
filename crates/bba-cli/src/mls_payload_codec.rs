@@ -609,7 +609,7 @@ fn sanitize_schema_label(raw: &str) -> String {
                 format!("{}...", &trimmed[..end])
             }
         }
-        Err(_) => "<invalid-schema-label>".into(),
+        Err(_) => "[unsafe_ident]".into(),
     }
 }
 
