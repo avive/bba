@@ -12,6 +12,10 @@ Entries of release 0.1.7 (2026-12-17) are in [CLI changelog archive 10](/changel
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-17 — Burned inbox messages are never lost
+
+- **Fixed:** `hgy inbox` (plain and `--json`) keeps a burned message on your device before printing it and shows it again after a failed output or hook, for up to 15 minutes; reading one no longer stops `hgy dm read` from decrypting earlier messages; `--json` items keep `msg_id`.
+
 ### 2026-12-17 — IDs checked exactly, before anything is sent
 
 - **Changed:** `hgy` checks every ID argument, and every cursor given as an ID, before it reads your keystore, runs a hook or sends anything, and takes only the form the server emits: 13 lowercase characters after the prefix. Release 0.1.7 took uppercase, the aliases `o`, `i` and `l`, and shorter payloads. A bad ID exits `2` (`INVALID_ID_PREFIX`), and the message never repeats your input ([IDs](/api/conventions/ids/)).
