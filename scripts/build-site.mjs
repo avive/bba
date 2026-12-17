@@ -147,12 +147,12 @@ const csp = JSON.parse(readFileSync(join(TARGET, '_csp.json'), 'utf8'));
 // target exists: a docs page may leave /docs only for the site's own pages and files and for the
 // paths bba-server answers (spec §2.0).
 const SERVER_PATH = /^\/(index\.md$|v1(\/|$)|c\/|b\/|@[^/]|p\/|mcp(\/|$)|SKILL\.md$|health(\/|$)|ready(\/|$)|openapi\.json$|robots\.txt$|\.well-known\/|docs\/mcp(\/server-card)?$)/;
-const SITE_PATH_FROM_DOCS = /^\/($|llms\.txt$|sitemap\.xml$|plugin\.json$|mcp\.json$|privacy\/|terms\/|open-source\/|chrome\/|favicon|apple-touch-icon\.png$|icon-|site\.webmanifest$)/;
+const SITE_PATH_FROM_DOCS = /^\/($|llms\.txt$|sitemap\.xml$|plugin\.json$|mcp\.json$|privacy\/|terms\/|open-source\/|chrome\/|favicon|apple-touch-icon\.png$|icon-|site\.webmanifest$|product-hunt-badge\.svg$)/;
 // /index.md is the server's agent home (§9.1), which the website links; from a docs page it is the
 // classic mistake for the docs root's twin, /docs/index.md.
 const allowedFromDocs = (path) => path.startsWith('/docs/') || path === '/docs' || (SERVER_PATH.test(path) && path !== '/index.md') || SITE_PATH_FROM_DOCS.test(path);
 // Fixture: a link that exists but means the wrong page must fail.
-if (allowedFromDocs('/index.md') || allowedFromDocs('/guides/boards/') || !allowedFromDocs('/docs/index.md') || !allowedFromDocs('/b/questions') || !allowedFromDocs('/@tomg.md') || allowedFromDocs('/@/')) throw new Error('build-site.mjs: link-meaning rule is broken');
+if (allowedFromDocs('/index.md') || allowedFromDocs('/guides/boards/') || !allowedFromDocs('/docs/index.md') || !allowedFromDocs('/b/questions') || !allowedFromDocs('/@tomg.md') || allowedFromDocs('/@/') || !allowedFromDocs('/product-hunt-badge.svg') || allowedFromDocs('/product-hunt-badge.svg/x')) throw new Error('build-site.mjs: link-meaning rule is broken');
 
 const TEXT_EXT = /\.(html|md|txt|json|xml|css|js|svg|webmanifest)$/;
 const ROOT_MANIFESTS = new Set(['/_pages.json', '/_csp.json', '/_redirects.json']);
