@@ -109,3 +109,5 @@ mod signup_origin_binding_defer_and_rebind_guard;
 mod skill_playbook_commands_and_flags_exist_in_help_table;
 mod unauthed_crypto_dlp_property_and_exemption;
 mod watch_hints_following_groups_and_lane_aliases;
+mod watch_replay_decrypts_only_mls_rows;
+mod watch_dead_letter_rows_and_pins;

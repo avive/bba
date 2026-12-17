@@ -116,6 +116,7 @@ pub use cli_app::{run_watch_with_clock_and_shutdown, run_with_args_and_floor_pat
 pub(crate) use client::CliError;
 #[cfg(feature = "test-doubles")]
 pub use cmd_market_trust::run_market_get_with_keychain_for_test;
+pub use inbox_decrypt::sealed_mls_item_for_replay;
 pub use hooks_runtime::{
     PostDecryptOutcome, ResolvedPaymentDetails, apply_post_decrypt_hook, dispatch_watch_route,
     resolve_authoritative_payment_details, resolve_watch_route_name,

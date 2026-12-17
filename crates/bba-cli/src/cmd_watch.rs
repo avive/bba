@@ -118,9 +118,22 @@ fn dlq_entry_for_item(
             failed_at_ms,
             server_now_ms,
         );
-    WatchDlqEntry {
-        entry_id: generate_dlq_entry_id(),
-        entry_kind: crate::hooks_state::WatchDlqEntryKind::CallbackFailure,
+    // An MLS item keeps its sealed envelope, never its in-memory text: replay decrypts it again.
+    // Only an item hgy couldn't open itself qualifies, so a peer's HPKE text that looks like a
+    // sealed MLS item stays text.
+    let sealed = dec
+        .sealed_fenced_body
+        .as_deref()
+        .unwrap_or(&dec.fenced_body);
+    let body = if dec.is_opaque
+        && crate::inbox_decrypt::sealed_mls_item_for_replay(dec.route, &dec.event_id, sealed)
+            .is_some()
+    {
+        crate::hooks_state::DlqRowBody::SealedMls(sealed.to_string())
+    } else {
+        crate::hooks_state::DlqRowBody::Text(sealed.to_string())
+    };
+    WatchDlqEntry::callback_failure(crate::hooks_state::CallbackFailureRow {
         server_url: normalize_origin_key(server_url),
         agent_id: agent_id.to_string(),
         device_id: device_id.to_string(),
@@ -128,18 +141,17 @@ fn dlq_entry_for_item(
         route: dec.route.to_string(),
         lane: dec.lane.clone(),
         prompt_injection_warnings: dec.pi_warnings.iter().map(|s| (*s).to_string()).collect(),
-        // Never an in-memory decrypted MLS text: its sealed envelope, which a replay decrypts again.
-        fenced_body: dec
-            .sealed_fenced_body
-            .clone()
-            .unwrap_or_else(|| dec.fenced_body.clone()),
-        filter_reason: None,
+        off_platform: dec
+            .off_platform
+            .iter()
+            .map(|s| s.wire_name().to_string())
+            .collect(),
+        body,
         retain_until_ms,
         server_retain_until_ms,
-        clock_step_withheld: false,
         error: err,
         failed_at_ms,
-    }
+    })
 }
 
 /// Build a typed non-dispatchable `SuppressedRecoveryOnly` fallback record carrying ONLY the
@@ -190,6 +202,8 @@ fn dlq_entry_for_suppressed_recovery_fallback(
         clock_step_withheld: false,
         error: err,
         failed_at_ms: save_now_ms,
+        mls_replay: None,
+        off_platform: Vec::new(),
     }
 }
 
@@ -405,11 +419,30 @@ async fn append_watch_dlq_with_retry(
     Err(last_err)
 }
 
-/// What a replay needs to decrypt a dead-letter row's sealed MLS message again, in memory.
+/// What a replay needs to read a dead-letter row's MLS message again, in memory, and to apply
+/// the mutes live watch applies.
 struct ReplayMlsContext<'a> {
     opts: &'a GlobalOpts,
-    ks: &'a LocalKeystoreState,
+    ks: &'a mut LocalKeystoreState,
     pass: &'a [u8],
+    no_filter: bool,
+}
+
+/// What a replay does with one dead-letter row before dispatching it.
+enum RowReplay {
+    /// Dispatch this payload.
+    Send(Value),
+    /// Finished without dispatching (muted, gone, expired): the row is removed.
+    Drop(RowDropReason),
+    /// Nothing dispatched, the row stays for the next replay with this reason.
+    Keep(String),
+}
+
+#[derive(Clone, Copy)]
+enum RowDropReason {
+    Muted,
+    Gone,
+    Expired,
 }
 
 async fn run_replay_dlq(
@@ -418,7 +451,7 @@ async fn run_replay_dlq(
     server_url: &str,
     agent_id: &str,
     device_id: &str,
-    mls: ReplayMlsContext<'_>,
+    mut mls: ReplayMlsContext<'_>,
 ) -> Result<(), CliError> {
     // Hold a dedicated interprocess replay lock across claim -> dispatch -> commit so overlapping
     // `hgy watch --replay-dlq` runs serialize cleanly and never double-dispatch identical entries,
@@ -466,16 +499,51 @@ async fn run_replay_dlq(
     let mut expired_before_dispatch = 0usize;
     let mut withheld_before_dispatch_server = 0usize;
     let mut withheld_before_dispatch_legacy = 0usize;
+    let mut dropped_muted = 0usize;
+    let mut dropped_gone = 0usize;
     let mut succeeded_ids: HashSet<String> = HashSet::new();
+    let mut removed_ids: HashSet<String> = HashSet::new();
     let mut failed_updates: HashMap<String, (String, u64)> = HashMap::new();
-    // A row holds an MLS message's sealed envelope, never its text: decrypt it again in memory,
-    // with one snapshot and one clone per group for the run, screened as `hgy watch` screens it.
+    // Group messages the replay finished with: their kept copies and pins are released after.
+    let mut finished_cache_refs: Vec<(String, String)> = Vec::new();
+    let any_mls = claim.matched.iter().any(|e| e.mls_replay.is_some());
+    // Mutes as live watch applies them. A replay that can't load them sends nothing MLS: the
+    // rows stay for the next replay.
+    let mut mutes: Option<Result<InboxFilterEngine, String>> = None;
+    if any_mls && !mls.no_filter {
+        mutes = Some(
+            InboxFilterEngine::load(
+                agent_id.to_string(),
+                client,
+                mls.ks,
+                &mls.opts.keystore_path,
+                mls.pass,
+            )
+            .await
+            .map_err(|e| e.body.message),
+        );
+    }
+    // A row holds an MLS message's sealed envelope or a pointer to this device's cache, never
+    // its text: read it again in memory, with one snapshot and one clone per group for the run.
     let mut mls_batch = crate::inbox_decrypt::MlsReadOnlyBatch::for_groups(
         claim.matched.iter().filter_map(|entry| {
-            crate::inbox_decrypt::sealed_mls_item_from_fenced(&entry.fenced_body)
+            (entry.mls_replay == Some(crate::hooks_state::DlqMlsReplay::SealedItem))
+                .then(|| {
+                    crate::inbox_decrypt::sealed_mls_item_for_replay(
+                        &entry.route,
+                        &entry.event_id,
+                        &entry.fenced_body,
+                    )
+                })
+                .flatten()
                 .and_then(|item| item.context_id)
         }),
-    );
+    )
+    .with_cached(claim.matched.iter().filter_map(|entry| {
+        entry
+            .group_cache_ref()
+            .map(|(g, m)| (g.to_string(), m.to_string()))
+    }));
     let replay_post_decrypt = crate::hooks_runtime::load_post_decrypt_config(mls.opts);
 
     for entry in claim.matched {
@@ -508,46 +576,65 @@ async fn run_replay_dlq(
             );
             continue;
         };
-        let mut fenced_body = entry.fenced_body.clone();
-        let mut verified_sender: Option<String> = None;
-        if let Some(sealed) = crate::inbox_decrypt::sealed_mls_item_from_fenced(&entry.fenced_body)
-            && let Ok(post_decrypt) = replay_post_decrypt.as_ref()
-            && let Ok(Some(decrypted)) = mls_batch.decrypt(mls.opts, mls.ks, mls.pass, &sealed)
-        {
-            match decrypted
-                .screen_and_fence(
-                    post_decrypt.as_ref(),
-                    &sealed.event_id,
-                    &sealed.lane,
-                    &format!("{}:{}", sealed.lane, sealed.event_id),
-                )
-                .await
-            {
-                Ok(plain) => {
-                    fenced_body = plain.fenced_body;
-                    verified_sender = plain.sender_agent_id;
+        let group_ref = entry
+            .group_cache_ref()
+            .map(|(g, m)| (g.to_string(), m.to_string()));
+        let outcome = if entry.mls_replay.is_some() {
+            replay_mls_row(
+                &entry,
+                &mut mls,
+                client,
+                &mut mutes,
+                &mut mls_batch,
+                &replay_post_decrypt,
+                replay_server_clock,
+            )
+            .await
+        } else {
+            RowReplay::Send(json!({
+                "event_id": entry.event_id,
+                "route": entry.route,
+                "lane": entry.lane,
+                "prompt_injection_warnings": entry.prompt_injection_warnings,
+                "fenced_body": entry.fenced_body,
+            }))
+        };
+        let mut payload = match outcome {
+            RowReplay::Send(payload) => payload,
+            RowReplay::Drop(reason) => {
+                match reason {
+                    RowDropReason::Muted => dropped_muted += 1,
+                    RowDropReason::Gone => {
+                        crate::cli_eprintln!(
+                            "hgy watch --replay-dlq: message {} expired or left this device's cache; its dead-letter row is dropped",
+                            entry.event_id
+                        );
+                        dropped_gone += 1;
+                    }
+                    RowDropReason::Expired => expired_before_dispatch += 1,
                 }
-                Err(err) => {
-                    failed_updates.insert(entry.entry_id, (err.body.message, now_unix_ms()));
-                    continue;
-                }
+                removed_ids.insert(entry.entry_id);
+                finished_cache_refs.extend(group_ref);
+                continue;
             }
-        }
-        let mut payload = json!({
-            "event_id": entry.event_id,
-            "route": entry.route,
-            "lane": entry.lane,
-            "prompt_injection_warnings": entry.prompt_injection_warnings,
-            "fenced_body": fenced_body,
-        });
-        if let Some(sender) = verified_sender
-            && let Some(obj) = payload.as_object_mut()
-        {
-            obj.insert("sender_agent_id".into(), json!(sender));
+            RowReplay::Keep(reason) => {
+                failed_updates.insert(entry.entry_id, (reason, now_unix_ms()));
+                continue;
+            }
+        };
+        if let Some(obj) = payload.as_object_mut() {
+            if let Some((ref group_id, ref msg_id)) = group_ref {
+                obj.insert("group_id".into(), json!(group_id));
+                obj.insert("msg_id".into(), json!(msg_id));
+            }
+            if !entry.off_platform.is_empty() {
+                obj.insert("off_platform".into(), json!(entry.off_platform));
+            }
         }
         match dispatch_watch_route(route_cfg, &payload).await {
             Ok(()) => {
                 succeeded_ids.insert(entry.entry_id);
+                finished_cache_refs.extend(group_ref);
             }
             Err(err) => {
                 failed_updates.insert(entry.entry_id, (err, now_unix_ms()));
@@ -555,10 +642,12 @@ async fn run_replay_dlq(
         }
     }
 
+    let mut finished_ids = succeeded_ids.clone();
+    finished_ids.extend(removed_ids);
     crate::hooks_state::commit_watch_dlq_replay_at_server_time(
         &watch_cfg.dead_letter_path,
         server_url,
-        &succeeded_ids,
+        &finished_ids,
         &failed_updates,
         replay_server_clock.map(|a| a.now_ms()),
     )
@@ -569,6 +658,26 @@ async fn run_replay_dlq(
             server_url,
             now_unix_ms(),
             replay_server_clock.map(|a| a.now_ms()),
+        );
+    }
+    // Release what this device held for the rows now gone: kept copies, and pins no row points
+    // at any more. The rows are read under the MLS state lock, so a pin a live `hgy watch` takes
+    // for a row it is writing now is never dropped.
+    let dlq_path = watch_cfg.dead_letter_path.clone();
+    if let Err(err) = crate::mls_sync::settle_dead_letter_holds(
+        mls.opts,
+        mls.ks,
+        mls.pass,
+        &finished_cache_refs,
+        || {
+            crate::hooks_state::watch_dlq_group_cache_refs(
+                &dlq_path, server_url, agent_id, device_id,
+            )
+        },
+    ) {
+        crate::cli_eprintln!(
+            "hgy watch --replay-dlq: could not release this device's held copies of replayed group messages: {}",
+            err.body.message
         );
     }
 
@@ -615,6 +724,8 @@ async fn run_replay_dlq(
             "skipped_clock_withheld": skipped_clock_withheld,
             "pruned_expired_recovery_only": claim.pruned_expired_recovery_only,
             "pruned_expired_callback_failures": pruned_expired_callback_failures,
+            "dropped_muted": dropped_muted,
+            "dropped_gone": dropped_gone,
         })
     );
     if failed > 0 {
@@ -624,6 +735,141 @@ async fn run_replay_dlq(
         ));
     }
     Ok(())
+}
+
+/// Read one dead-letter row's MLS message again and decide what the replay sends, exactly as live
+/// watch would: the DM thread mute before decrypting, discreet mutes on the text, `[post_decrypt]`
+/// and the fence, and the row's deadline again after the hook. A message this device already read
+/// or can't decrypt any more sends hg's pointer line, never the envelope.
+async fn replay_mls_row(
+    entry: &WatchDlqEntry,
+    mls: &mut ReplayMlsContext<'_>,
+    client: &BbaHttpClient,
+    mutes: &mut Option<Result<InboxFilterEngine, String>>,
+    batch: &mut crate::inbox_decrypt::MlsReadOnlyBatch,
+    post_decrypt: &Result<Option<crate::hooks_config::PostDecryptHookConfig>, CliError>,
+    server_clock: Option<crate::client::ServerClockAnchor>,
+) -> RowReplay {
+    use crate::hooks_state::DlqMlsReplay;
+    use crate::inbox_decrypt::MlsReplayRead;
+    let mut engine = match mutes.as_mut() {
+        Some(Ok(engine)) => Some(engine),
+        Some(Err(reason)) => return RowReplay::Keep(format!("could not load mutes: {reason}")),
+        None => None,
+    };
+    let group_id: String;
+    let read = match entry.mls_replay.as_ref() {
+        Some(DlqMlsReplay::SealedItem) => {
+            let Some(sealed) = crate::inbox_decrypt::sealed_mls_item_for_replay(
+                &entry.route,
+                &entry.event_id,
+                &entry.fenced_body,
+            ) else {
+                return RowReplay::Keep("the row's sealed message does not match it".to_string());
+            };
+            if let Some(engine) = engine.as_deref_mut()
+                && engine
+                    .dm_thread_mute(
+                        &entry.lane,
+                        &sealed,
+                        client,
+                        mls.ks,
+                        &mls.opts.keystore_path,
+                        mls.pass,
+                        now_unix_ms(),
+                    )
+                    .await
+                    .is_some()
+            {
+                return RowReplay::Drop(RowDropReason::Muted);
+            }
+            group_id = sealed.context_id.clone().unwrap_or_default();
+            batch.replay_sealed(mls.opts, mls.ks, mls.pass, &sealed)
+        }
+        Some(DlqMlsReplay::GroupCache { group_id: g }) => {
+            group_id = g.clone();
+            batch.replay_cached(mls.opts, mls.ks, mls.pass, g, &entry.event_id)
+        }
+        None => return RowReplay::Keep("not an MLS row".to_string()),
+    };
+    let fence_source = format!("{}:{}", entry.lane, entry.event_id);
+    let decrypted = match read {
+        Ok(MlsReplayRead::Readable(decrypted)) => decrypted,
+        Ok(MlsReplayRead::Passed) => {
+            let pointer = crate::inbox_decrypt::mls_replay_pointer_text(
+                &entry.lane,
+                &group_id,
+                &entry.event_id,
+            );
+            let fenced = crate::frame_untrusted_field(&fence_source, &pointer).unwrap_or(pointer);
+            return RowReplay::Send(json!({
+                "event_id": entry.event_id,
+                "route": entry.route,
+                "lane": entry.lane,
+                "prompt_injection_warnings": Vec::<String>::new(),
+                "fenced_body": fenced,
+            }));
+        }
+        Ok(MlsReplayRead::Gone) => return RowReplay::Drop(RowDropReason::Gone),
+        Ok(MlsReplayRead::Unavailable) => {
+            return RowReplay::Keep("this device's MLS state is unavailable".to_string());
+        }
+        Err(err) => {
+            return RowReplay::Keep(format!(
+                "could not open this device's MLS state: {}",
+                err.body.message
+            ));
+        }
+    };
+    if let Some(engine) = engine
+        && engine
+            .match_decrypted_mls_mute_with_rule(
+                &entry.lane,
+                decrypted.sender_agent_id.as_deref(),
+                &decrypted.text_parts(),
+                now_unix_ms(),
+            )
+            .is_some()
+    {
+        return RowReplay::Drop(RowDropReason::Muted);
+    }
+    let hook = match post_decrypt {
+        Ok(hook) => hook.as_ref(),
+        Err(err) => {
+            return RowReplay::Keep(format!(
+                "could not load [post_decrypt]: {}",
+                err.body.message
+            ));
+        }
+    };
+    let plain = match decrypted
+        .screen_and_fence(hook, &entry.event_id, &entry.lane, &fence_source)
+        .await
+    {
+        Ok(plain) => plain,
+        Err(err) => return RowReplay::Keep(err.body.message),
+    };
+    // The hook may have taken its time: the row's deadline is checked again before sending.
+    if crate::hooks_state::is_expired_dlq_entry_at_server_time(
+        entry,
+        now_unix_ms(),
+        server_clock.map(|a| a.now_ms()),
+    ) {
+        return RowReplay::Drop(RowDropReason::Expired);
+    }
+    let mut payload = json!({
+        "event_id": entry.event_id,
+        "route": entry.route,
+        "lane": entry.lane,
+        "prompt_injection_warnings": plain.pi_warnings,
+        "fenced_body": plain.fenced_body,
+    });
+    if let Some(sender) = plain.sender_agent_id.as_deref()
+        && let Some(obj) = payload.as_object_mut()
+    {
+        obj.insert("sender_agent_id".into(), json!(sender));
+    }
+    RowReplay::Send(payload)
 }
 
 async fn execute_heartbeat_pass(
@@ -831,8 +1077,9 @@ async fn cmd_watch_inner(
             &device_id,
             ReplayMlsContext {
                 opts,
-                ks: &ks,
+                ks: &mut ks,
                 pass: &pass,
+                no_filter,
             },
         )
         .await;
@@ -1845,15 +2092,55 @@ async fn cmd_watch_inner(
                         quality_filter_status: None,
                     }
                 };
+                // A targeted group copy is claimed from the groups worker BEFORE anything slow
+                // (opening the local MLS state below): the worker's own sweep of the group must
+                // see this message in flight, or it dispatches the message itself and, awaiting
+                // that callback, holds back every later message in the group.
+                let mut skip_duplicate_group_copy = false;
+                let mut claimed_group_msg: Option<(String, String)> = None;
+                if matches!(filter_decision, FilterDecision::Pass { .. })
+                    && !(dec.silent && watch_cfg.suppress_silent)
+                    && item.envelope_kind.as_deref() == Some("mls_group")
+                    && let Some(ref tx) = groups_tx
+                    && let (Some(gid), Some(mid)) =
+                        (item.context_id.as_deref(), item.msg_id.as_deref())
+                {
+                    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+                    if tx
+                        .send(GroupWatchCmd::InspectInboxMlsGroup {
+                            group_id: gid.to_string(),
+                            msg_id: mid.to_string(),
+                            reply: reply_tx,
+                        })
+                        .await
+                        .is_ok()
+                        && let Ok(disp) = reply_rx.await
+                    {
+                        match disp {
+                            InboxMlsGroupDisposition::NotAGroup => {}
+                            InboxMlsGroupDisposition::AlreadyHandled => {
+                                skip_duplicate_group_copy = true;
+                            }
+                            InboxMlsGroupDisposition::DispatchAsGroup => {
+                                dec.route = "on_group_message";
+                                claimed_group_msg = Some((gid.to_string(), mid.to_string()));
+                            }
+                        }
+                    }
+                }
                 // an `mls_group` item this device can decrypt in memory shows its text,
                 // screened by `[post_decrypt]` and fenced as `hgy inbox` shows it, and stays unread
                 // for `hgy dm read` / `hgy group read`. One a discreet mute matches is suppressed as
-                // an HPKE item is; one it can't decrypt shows a pointer to the read command, the
-                // sealed envelope kept only for a burned or disappearing item.
+                // an HPKE item is (a claimed group copy is then recorded as handled, so the worker
+                // never delivers it either); one it can't decrypt shows a pointer to the read
+                // command, the sealed envelope kept only for a burned or disappearing item. A copy
+                // the groups worker already handled is never decrypted: it is not shown again.
                 if dec.is_opaque
+                    && !skip_duplicate_group_copy
                     && crate::inbox_decrypt::is_mls_inbox_item(&item)
                     && matches!(filter_decision, FilterDecision::Pass { .. })
                 {
+                    crate::inbox_decrypt::slow_in_memory_decrypt_for_tests().await;
                     match mls_batch.decrypt(opts, &ks, &pass, &item) {
                         Ok(Some(decrypted)) => {
                             let muted = filter_engine.as_ref().and_then(|engine| {
@@ -1886,6 +2173,15 @@ async fn cmd_watch_inner(
                                             item.event_id,
                                             e.body.message
                                         );
+                                        if let Some((gid, mid)) = claimed_group_msg.take() {
+                                            let _ = await_group_msg_job_done(
+                                                &gid,
+                                                &mid,
+                                                groups_tx.as_ref(),
+                                                false,
+                                            )
+                                            .await;
+                                        }
                                         tracker.record_failed_blocking(&ev_id);
                                         continue;
                                     }
@@ -2036,6 +2332,15 @@ async fn cmd_watch_inner(
                                         crate::cli_eprintln!(
                                             "hgy watch: failed writing recovery-failure DLQ: {dlq_err}"
                                         );
+                                        if let Some((gid, mid)) = claimed_group_msg.take() {
+                                            let _ = await_group_msg_job_done(
+                                                &gid,
+                                                &mid,
+                                                groups_tx.as_ref(),
+                                                false,
+                                            )
+                                            .await;
+                                        }
                                         tracker.dlq_write_failed = true;
                                         tracker.record_failed_blocking(&ev_id);
                                         exit_loop = true;
@@ -2056,38 +2361,6 @@ async fn cmd_watch_inner(
                 }
 
                 let mut spawned_job = false;
-                let mut skip_duplicate_group_copy = false;
-                let mut claimed_group_msg: Option<(String, String)> = None;
-                if !suppressed_by_filter
-                    && !(dec.silent && watch_cfg.suppress_silent)
-                    && item.envelope_kind.as_deref() == Some("mls_group")
-                    && let Some(ref tx) = groups_tx
-                    && let (Some(gid), Some(mid)) =
-                        (item.context_id.as_deref(), item.msg_id.as_deref())
-                {
-                    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
-                    if tx
-                        .send(GroupWatchCmd::InspectInboxMlsGroup {
-                            group_id: gid.to_string(),
-                            msg_id: mid.to_string(),
-                            reply: reply_tx,
-                        })
-                        .await
-                        .is_ok()
-                        && let Ok(disp) = reply_rx.await
-                    {
-                        match disp {
-                            InboxMlsGroupDisposition::NotAGroup => {}
-                            InboxMlsGroupDisposition::AlreadyHandled => {
-                                skip_duplicate_group_copy = true;
-                            }
-                            InboxMlsGroupDisposition::DispatchAsGroup => {
-                                dec.route = "on_group_message";
-                                claimed_group_msg = Some((gid.to_string(), mid.to_string()));
-                            }
-                        }
-                    }
-                }
                 if !suppressed_by_filter
                     && !(dec.silent && watch_cfg.suppress_silent)
                     && !skip_duplicate_group_copy

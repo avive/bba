@@ -400,6 +400,8 @@ fn burned_on_read_retention_upgrade_and_dlq_self_eviction() -> Result<(), Box<dy
             clock_step_withheld: false,
             error: "callback exit 1".to_string(),
             failed_at_ms: base_now,
+            mls_replay: None,
+            off_platform: Vec::new(),
         };
         lines.push_str(&serde_json::to_string(&cb)?);
         lines.push('\n');
@@ -423,6 +425,8 @@ fn burned_on_read_retention_upgrade_and_dlq_self_eviction() -> Result<(), Box<dy
         clock_step_withheld: false,
         error: "suppressed disappearing item recovery save failed: disk full".to_string(),
         failed_at_ms: now_unix_ms(),
+        mls_replay: None,
+        off_platform: Vec::new(),
     };
     let append_res = append_watch_dlq_entry(&dlq_path, &rec_only);
     assert!(

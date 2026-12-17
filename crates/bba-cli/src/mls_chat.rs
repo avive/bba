@@ -1049,6 +1049,7 @@ impl MlsReadCommitHandle {
             mls_server_clock: self.mls_server_clock,
             now_ms: self.now_ms,
             step1_failed: self.step1_failed,
+            dead_letter_ids: BTreeSet::new(),
         }
     }
 
@@ -1176,9 +1177,30 @@ pub(crate) struct DeferredMlsReadCommit {
     mls_server_clock: Option<crate::client::ServerClockAnchor>,
     now_ms: u64,
     step1_failed: bool,
+    /// Messages a dead-letter row of `hgy watch` points at: kept out of Step 4, and pinned in
+    /// the cache, so a replay can read them back.
+    dead_letter_ids: BTreeSet<String>,
 }
 
 impl DeferredMlsReadCommit {
+    /// `true` when Step 4 would drop kept messages from the kept set.
+    pub(crate) fn has_kept_cleanup(&self) -> bool {
+        !self.printed_timer_msg_ids.is_empty()
+    }
+
+    /// The kept messages Step 4 would drop.
+    pub(crate) fn kept_cleanup_ids(&self) -> &[String] {
+        &self.printed_timer_msg_ids
+    }
+
+    /// Keep the messages `held` (dead-letter rows point at them) where a replay reads them: a
+    /// kept one stays out of Step 4 until its own deadline, and a cached one is pinned when
+    /// this commit finishes, so neither cache eviction nor trimming drops it.
+    pub(crate) fn hold_for_dead_letter(&mut self, held: &BTreeSet<String>) {
+        self.printed_timer_msg_ids.retain(|id| !held.contains(id));
+        self.dead_letter_ids.extend(held.iter().cloned());
+    }
+
     /// Keep for Step 4 only the retried messages (earlier `[post_decrypt]` failures) this reader
     /// actually emitted: `hgy feed read` may leave part of a page unshown, and an unshown retry
     /// must stay kept for the next read. Timer messages keep Step 4 as it was.
@@ -1209,7 +1231,10 @@ impl DeferredMlsReadCommit {
         drain_recovered_ids: &[String],
         should_drain_recovered: bool,
     ) {
-        if let Ok(session) = MlsSession::open(opts, &self.ks, pass) {
+        if let Ok(mut session) = MlsSession::open(opts, &self.ks, pass) {
+            if !self.dead_letter_ids.is_empty() {
+                pin_dead_letter_messages(&mut session, &self.channel_id, &self.dead_letter_ids);
+            }
             let handle = MlsReadCommitHandle {
                 session,
                 client: self.client,
@@ -1245,6 +1270,33 @@ impl DeferredMlsReadCommit {
             let snap = build_device_usage_snapshot(&Default::default(), &Default::default(), 0, 0);
             let _ = settle_group_read_budget(&self.state_path, handle, &snap, settle_now);
         }
+    }
+}
+
+/// Pin, for the dead-letter rows of `channel_id`, the cached messages among `ids`, and save the
+/// pins. A message no longer cached is skipped (a kept one is held out of Step 4 instead); one
+/// the pin caps refuse is reported: it may leave the cache before a replay reads it.
+fn pin_dead_letter_messages(session: &mut MlsSession, channel_id: &str, ids: &BTreeSet<String>) {
+    let key = crate::mls_state::dead_letter_pin_key(channel_id);
+    let before = session.state.feed_pins_for(&key);
+    let candidates: Vec<String> = ids
+        .iter()
+        .filter(|id| session.state.cached_messages.contains_key(id.as_str()))
+        .cloned()
+        .collect();
+    let (_, refused) = session.state.pin_cached_for_feed(&key, &candidates);
+    if let Some(id) = refused {
+        crate::cli_eprintln!(
+            "hgy watch: no room to pin message {id} for its dead-letter row; it may leave this device's cache before a replay"
+        );
+    }
+    if session.state.feed_pins_for(&key) != before
+        && let Err(err) = session.save_feed_pins()
+    {
+        crate::cli_eprintln!(
+            "hgy watch: failed saving dead-letter pins for {channel_id}: {}",
+            err.body.message
+        );
     }
 }
 

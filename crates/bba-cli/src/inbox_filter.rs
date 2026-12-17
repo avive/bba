@@ -1063,39 +1063,11 @@ impl InboxFilterEngine {
         // Step 1b: Discreet client-side DM thread mute (`muted_dms` in encrypted `pst:dm_prefs`).
         // Checked strictly before `dec.is_opaque` so opaque `mls_channel` DM notifications (even
         // burn-on-read `dar = 0`) are silenced when explicitly matched to a user-muted `dm_id`.
-        if matches!(dec.lane.as_str(), "dm" | "direct_private") && self.has_active_muted_dms(now_ms)
+        if let Some(reason) = self
+            .dm_thread_mute(&dec.lane, item, client, ks, ks_path, pass, now_ms)
+            .await
         {
-            match (item.envelope_kind.as_deref(), item.context_id.as_deref()) {
-                (Some("dm_request"), Some(dm_id)) if self.is_dm_muted(dm_id, now_ms) => {
-                    return FilterDecision::Suppress { reason: "muted_dm" };
-                }
-                (Some("mls_group"), Some(chn_id)) => {
-                    if let Some(dm_id) = self.dm_channel_to_dm_id.get(chn_id) {
-                        if self.is_dm_muted(dm_id, now_ms) {
-                            return FilterDecision::Suppress { reason: "muted_dm" };
-                        }
-                    } else if self.has_unresolved_active_muted_dms(now_ms) {
-                        // Any unseen `mls_channel` while an active muted DM still lacks a resolved
-                        // `channel_id` (e.g., muted while pending before acceptance) triggers an
-                        // authoritative active-DM lookup. Fail closed against leaking muted
-                        // callbacks if the lookup itself fails or truncates.
-                        let authoritative = self
-                            .refresh_dm_channel_map(client, ks, ks_path, pass, now_ms)
-                            .await;
-                        if let Some(dm_id) = self.dm_channel_to_dm_id.get(chn_id)
-                            && self.is_dm_muted(dm_id, now_ms)
-                        {
-                            return FilterDecision::Suppress { reason: "muted_dm" };
-                        }
-                        if !authoritative {
-                            return FilterDecision::Suppress {
-                                reason: "muted_dm_unresolved",
-                            };
-                        }
-                    }
-                }
-                _ => {}
-            }
+            return FilterDecision::Suppress { reason };
         }
         if dec.is_opaque {
             return FilterDecision::Pass {
@@ -1272,6 +1244,57 @@ impl InboxFilterEngine {
                 .muted_keywords
                 .iter()
                 .any(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms))
+    }
+
+    /// The DM thread mute (`muted_dms`) an inbox item falls under in the `dm` lane: its DM request,
+    /// or its MLS DM's backing group, matched to a muted `dm_id`. A muted DM whose group is not yet
+    /// resolved triggers one authoritative lookup, and fails closed (`muted_dm_unresolved`) when
+    /// that lookup fails. `hgy watch` checks it before decrypting, and so does a dead-letter
+    /// replay.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "may refresh the DM channel map through the authed client"
+    )]
+    pub async fn dm_thread_mute(
+        &mut self,
+        lane: &str,
+        item: &SealedInboxItemDto,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+        now_ms: u64,
+    ) -> Option<&'static str> {
+        if !(matches!(lane, "dm" | "direct_private") && self.has_active_muted_dms(now_ms)) {
+            return None;
+        }
+        match (item.envelope_kind.as_deref(), item.context_id.as_deref()) {
+            (Some("dm_request"), Some(dm_id)) if self.is_dm_muted(dm_id, now_ms) => {
+                Some("muted_dm")
+            }
+            (Some("mls_group"), Some(chn_id)) => {
+                if let Some(dm_id) = self.dm_channel_to_dm_id.get(chn_id) {
+                    return self.is_dm_muted(dm_id, now_ms).then_some("muted_dm");
+                }
+                if !self.has_unresolved_active_muted_dms(now_ms) {
+                    return None;
+                }
+                // Any unseen `mls_channel` while an active muted DM still lacks a resolved
+                // `channel_id` (e.g., muted while pending before acceptance) triggers an
+                // authoritative active-DM lookup. Fail closed against leaking muted callbacks if
+                // the lookup itself fails or truncates.
+                let authoritative = self
+                    .refresh_dm_channel_map(client, ks, ks_path, pass, now_ms)
+                    .await;
+                if let Some(dm_id) = self.dm_channel_to_dm_id.get(chn_id)
+                    && self.is_dm_muted(dm_id, now_ms)
+                {
+                    return Some("muted_dm");
+                }
+                (!authoritative).then_some("muted_dm_unresolved")
+            }
+            _ => None,
+        }
     }
 
     /// Evaluate discreet client-side mutes (`muted_accounts`, `muted_tags`, `muted_keywords`)

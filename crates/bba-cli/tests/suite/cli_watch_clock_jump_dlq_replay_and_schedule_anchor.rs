@@ -649,6 +649,8 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
         clock_step_withheld: false,
         error: "transient failure".to_string(),
         failed_at_ms: old_local,
+        mls_replay: None,
+        off_platform: Vec::new(),
     };
     let row_live = WatchDlqEntry {
         entry_id: "dlq_ntp_live_control".to_string(),
@@ -1289,6 +1291,8 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
             clock_step_withheld: false,
             error: "prior fail".to_string(),
             failed_at_ms: now_f.saturating_sub(1_000),
+            mls_replay: None,
+            off_platform: Vec::new(),
         };
         let row_f_untimed = WatchDlqEntry {
             entry_id: "dlq_pre_send_untimed".to_string(),
@@ -1385,6 +1389,8 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
             clock_step_withheld: false,
             error: "prior fail".to_string(),
             failed_at_ms: now_g + 10 * 60_000,
+            mls_replay: None,
+            off_platform: Vec::new(),
         };
         write_mode(
             &dlq_path,

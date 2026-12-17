@@ -32,10 +32,9 @@ use crate::cmd_posts::{
 };
 use crate::hooks_config::WatchDaemonConfig;
 use crate::hooks_runtime::{
-    WatchDlqEntry, append_watch_dlq_entry, dispatch_watch_route, generate_dlq_entry_id,
-    normalize_origin_key, now_unix_ms,
+    WatchDlqEntry, append_watch_dlq_entry, dispatch_watch_route, normalize_origin_key, now_unix_ms,
 };
-use crate::hooks_state::WatchDlqEntryKind;
+use crate::hooks_state::{CallbackFailureRow, DlqRowBody};
 use crate::inbox_filter::fetch_personal_mutes_state;
 use crate::inbox_recovery::{
     InboxRecoveryContext, SuppressedFollowingEntry, save_suppressed_following_entries,
@@ -54,7 +53,7 @@ use bba_proto::{
 };
 use bba_safety::scan_local_prompt_injection;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
@@ -724,9 +723,7 @@ async fn run_following_pass(
                     break;
                 };
                 if let Err(err) = dispatch_watch_route(&route, &payload).await {
-                    let dlq = WatchDlqEntry {
-                        entry_id: generate_dlq_entry_id(),
-                        entry_kind: WatchDlqEntryKind::CallbackFailure,
+                    let dlq = WatchDlqEntry::callback_failure(CallbackFailureRow {
                         server_url: origin_key.clone(),
                         agent_id: cfg.agent_id.clone(),
                         device_id: cfg.device_id.clone(),
@@ -734,14 +731,13 @@ async fn run_following_pass(
                         route: "on_following_post".to_string(),
                         lane: "following".to_string(),
                         prompt_injection_warnings: pi_warnings,
-                        fenced_body,
-                        filter_reason: None,
+                        off_platform: Vec::new(),
+                        body: DlqRowBody::Text(fenced_body),
                         retain_until_ms: None,
                         server_retain_until_ms: None,
-                        clock_step_withheld: false,
                         error: err,
                         failed_at_ms: now_unix_ms(),
-                    };
+                    });
                     if let Err(dlq_err) =
                         append_dlq_with_retry(&cfg.watch_cfg.dead_letter_path, &dlq).await
                     {
@@ -1361,7 +1357,7 @@ async fn process_one_group_attempt(
             .or(page.step1_failed_write_err)
             .or(page.save_error)
             .or(page.recovery_save_err);
-        let deferred_commit = page.commit_handle.into_deferred_commit();
+        let mut deferred_commit = page.commit_handle.into_deferred_commit();
         if let Some(err) = sync_or_fatal_err {
             deferred_commit
                 .finish(&cfg.opts, &cfg.pass, false, &[], false)
@@ -1385,6 +1381,7 @@ async fn process_one_group_attempt(
         let mut cursor_dirty = false;
         let mut stopped_early = false;
         let mut highest_seen_on_page: Option<String> = None;
+        let mut dead_lettered: Vec<String> = Vec::new();
 
         for (deadline_opt, val) in page.output_items {
             if *stop_rx.borrow() {
@@ -1569,24 +1566,26 @@ async fn process_one_group_attempt(
                                 "hgy watch: group callback failed for {mid} past disappearing deadline; omitted from DLQ"
                             );
                         } else {
-                            let dlq = WatchDlqEntry {
-                                entry_id: generate_dlq_entry_id(),
-                                entry_kind: WatchDlqEntryKind::CallbackFailure,
+                            // The read consumed the message's ratchet: the row points at this
+                            // device's cache or kept set, which hold it for the replay, and never
+                            // holds the text.
+                            let dlq = WatchDlqEntry::callback_failure(CallbackFailureRow {
                                 server_url: origin_key.clone(),
                                 agent_id: cfg.agent_id.clone(),
                                 device_id: cfg.device_id.clone(),
                                 event_id: mid.clone(),
                                 route: "on_group_message".to_string(),
                                 lane: "group".to_string(),
-                                prompt_injection_warnings: pi_warnings,
-                                fenced_body,
-                                filter_reason: None,
+                                prompt_injection_warnings: Vec::new(),
+                                off_platform: Vec::new(),
+                                body: DlqRowBody::GroupCache {
+                                    group_id: group_id.to_string(),
+                                },
                                 retain_until_ms,
                                 server_retain_until_ms,
-                                clock_step_withheld: false,
                                 error: err,
                                 failed_at_ms: fail_now,
-                            };
+                            });
                             if let Err(dlq_err) =
                                 append_dlq_with_retry(&cfg.watch_cfg.dead_letter_path, &dlq).await
                             {
@@ -1596,6 +1595,7 @@ async fn process_one_group_attempt(
                                 stopped_early = true;
                                 break;
                             }
+                            dead_lettered.push(mid.clone());
                         }
                     }
                     if cfg.force_stdout {
@@ -1668,6 +1668,32 @@ async fn process_one_group_attempt(
             crate::cli_eprintln!("hgy watch: failed saving groups cursor: {e}");
         }
 
+        // A message a dead-letter row points at stays where replay reads it: a kept one out of
+        // Step 4 (as `hgy feed read` keeps an unshown retry), a cached one pinned. The rows of
+        // earlier rounds count too: a later read merges the kept message again.
+        if !dead_lettered.is_empty() || deferred_commit.has_kept_cleanup() {
+            let mut held: BTreeSet<String> = match crate::hooks_state::watch_dlq_group_cache_refs(
+                &cfg.watch_cfg.dead_letter_path,
+                &cfg.opts.server_url,
+                &cfg.agent_id,
+                &cfg.device_id,
+            ) {
+                Ok(refs) => refs
+                    .into_iter()
+                    .filter(|(g, _)| g == group_id)
+                    .map(|(_, m)| m)
+                    .collect(),
+                Err(e) => {
+                    // Without the rows, keep every kept message: Step 4 waits for a later round.
+                    crate::cli_eprintln!(
+                        "hgy watch: could not read the dead-letter file for {group_id}: {e}"
+                    );
+                    deferred_commit.kept_cleanup_ids().iter().cloned().collect()
+                }
+            };
+            held.extend(dead_lettered.iter().cloned());
+            deferred_commit.hold_for_dead_letter(&held);
+        }
         // Complete Step 4 (drop flushed timer messages from kept set) and Step 5 (settle `.budget`).
         deferred_commit
             .finish(&cfg.opts, &cfg.pass, !stopped_early, &[], false)

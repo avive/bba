@@ -35,6 +35,7 @@ use bba_proto::{
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use zeroize::Zeroizing;
 
 /// Maximum response body accepted for `GET /v1/groups/{id}/mls/group-info` (accommodating
 /// up to 2,000-leaf CNSA 2.0 Level-5 out-of-band ratchet trees).
@@ -437,6 +438,56 @@ pub(crate) struct ReadOnlyMlsSnapshot {
     /// retained in `pending_undecrypted_messages` (for example after a `hook_deferred` or
     /// `UnsupportedVersion` burned-on-read inbox delivery already advanced the disk ratchet).
     kept_decrypted: BTreeMap<(String, String), (Option<String>, Vec<u8>)>,
+    /// Cached decrypted payloads `(channel_id, msg_id) -> (sender_agent_id, raw_payload_bytes)`
+    /// from `cached_messages`, loaded only for the messages a caller asked for (the dead-letter
+    /// rows a replay reads back).
+    cached_decrypted: ReadBackPayloads,
+}
+
+/// Decrypted payloads by `(channel_id, msg_id)`: the sender and the raw payload bytes, scrubbed
+/// on drop.
+type ReadBackPayloads = BTreeMap<(String, String), (Option<String>, Zeroizing<Vec<u8>>)>;
+
+/// After a dead-letter replay: drop the kept copy of every group message the replay finished with
+/// (`finished`: delivered, muted, gone or expired), as Step 4 drops one a reader showed, unless
+/// another row still points at it; and keep only the dead-letter pins a row still points at
+/// (`referenced`).
+///
+/// # Errors
+/// Opening or saving the local MLS state failed.
+pub(crate) fn settle_dead_letter_holds(
+    opts: &GlobalOpts,
+    ks: &LocalKeystoreState,
+    pass: &[u8],
+    finished: &[(String, String)],
+    read_referenced: impl FnOnce() -> Result<std::collections::BTreeSet<(String, String)>, String>,
+) -> Result<(), CliError> {
+    let Some(mut session) = MlsSession::open_if_exists(opts, ks, pass)? else {
+        return Ok(());
+    };
+    // Read under the MLS state lock: a live `hgy watch` pins for a row only after writing it, and
+    // only under this lock, so no pin for a row written after this read is dropped here.
+    let referenced =
+        read_referenced().map_err(|e| CliError::local(bba_proto::ErrorCode::InternalError, e))?;
+    let referenced = &referenced;
+    let mut kept_changed = false;
+    for (group_id, msg_id) in finished {
+        if !referenced.contains(&(group_id.clone(), msg_id.clone()))
+            && session
+                .state
+                .remove_pending_undecrypted_message(group_id, msg_id)
+        {
+            kept_changed = true;
+        }
+    }
+    let pins_changed = session.state.retain_dead_letter_pins(referenced);
+    if kept_changed {
+        session.save_core_only(pass)?;
+    }
+    if pins_changed {
+        session.save_feed_pins()?;
+    }
+    Ok(())
 }
 
 impl ReadOnlyMlsSnapshot {
@@ -449,6 +500,25 @@ impl ReadOnlyMlsSnapshot {
         ks: &LocalKeystoreState,
         passphrase: &[u8],
         group_ids: &std::collections::BTreeSet<String>,
+    ) -> Result<Option<Self>, CliError> {
+        Self::open_if_exists_with_cached(
+            opts,
+            ks,
+            passphrase,
+            group_ids,
+            &std::collections::BTreeSet::new(),
+        )
+    }
+
+    /// [`Self::open_if_exists_for_groups`], also keeping the cached decrypted payloads of the
+    /// messages `cached_refs` names (`(channel_id, msg_id)`), read with
+    /// [`Self::read_back_payload`].
+    pub fn open_if_exists_with_cached(
+        opts: &GlobalOpts,
+        ks: &LocalKeystoreState,
+        passphrase: &[u8],
+        group_ids: &std::collections::BTreeSet<String>,
+        cached_refs: &std::collections::BTreeSet<(String, String)>,
     ) -> Result<Option<Self>, CliError> {
         let Some(mut session) = MlsSession::open_if_exists(opts, ks, passphrase)? else {
             return Ok(None);
@@ -482,6 +552,20 @@ impl ReadOnlyMlsSnapshot {
                 }
             }
         }
+        let mut cached_decrypted = BTreeMap::new();
+        for (chn_id, msg_id) in cached_refs {
+            if let Some(cached) = session.state.cached_messages.get(msg_id)
+                && cached.channel_id == *chn_id
+                && cached.expires_at_ms.is_none_or(|exp| exp > now)
+                && !cached.is_scheduled_placeholder
+            {
+                let sender = Some(cached.sender_agent_id.clone()).filter(|s| !s.is_empty());
+                cached_decrypted.insert(
+                    (chn_id.clone(), msg_id.clone()),
+                    (sender, Zeroizing::new(cached.raw_payload_bytes.clone())),
+                );
+            }
+        }
         let MlsSession {
             _lock,
             mls,
@@ -493,7 +577,23 @@ impl ReadOnlyMlsSnapshot {
             mls,
             channel_group_ids,
             kept_decrypted,
+            cached_decrypted,
         }))
+    }
+
+    /// The decrypted payload `(sender_agent_id, raw_payload_bytes)` this device still holds for
+    /// `(channel_id, msg_id)`: kept, or cached and asked for when the snapshot was opened.
+    #[must_use]
+    pub fn read_back_payload(
+        &self,
+        channel_id: &str,
+        msg_id: &str,
+    ) -> Option<(Option<&str>, &[u8])> {
+        self.kept_decrypted_payload(channel_id, msg_id).or_else(|| {
+            self.cached_decrypted
+                .get(&(channel_id.to_string(), msg_id.to_string()))
+                .map(|(sender, bytes)| (sender.as_deref(), bytes.as_slice()))
+        })
     }
 
     /// Look up a kept decrypted payload `(sender_agent_id, raw_payload_bytes)` already retained

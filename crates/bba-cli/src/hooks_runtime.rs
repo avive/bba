@@ -2085,12 +2085,33 @@ async fn dispatch_unix_socket(
         .unwrap_or("");
     let ok_2xx = status_line.starts_with("HTTP/1.1 2") || status_line.starts_with("HTTP/1.0 2");
     if !ok_2xx {
-        return Err(format!(
-            "unix socket callback {} returned non-2xx status line `{status_line}`",
-            path.display()
-        ));
+        // Only the numeric status: the reply's own text is the callback's, and the error
+        // is kept in the dead-letter file.
+        return Err(match unix_socket_reply_status(status_line) {
+            Some(code) => format!(
+                "unix socket callback {} returned HTTP {code}",
+                path.display()
+            ),
+            None => format!(
+                "unix socket callback {} returned no HTTP status",
+                path.display()
+            ),
+        });
     }
     Ok(())
+}
+
+/// The three-digit status of an `HTTP/1.x` status line, or `None`.
+#[cfg(unix)]
+fn unix_socket_reply_status(status_line: &str) -> Option<u16> {
+    let rest = status_line
+        .strip_prefix("HTTP/1.1 ")
+        .or_else(|| status_line.strip_prefix("HTTP/1.0 "))?;
+    let code = rest.get(..3)?;
+    if !code.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    code.parse().ok()
 }
 
 #[cfg(not(unix))]

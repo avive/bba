@@ -1534,6 +1534,13 @@ pub struct MlsInboxDecrypted {
 }
 
 impl MlsInboxDecrypted {
+    /// `Some` when it holds text to show: not a reaction, and not empty.
+    fn readable(self) -> Option<Self> {
+        let readable = !matches!(self.rendered.rendered, RenderedMlsPayload::Reaction { .. })
+            && !self.text_parts().is_empty();
+        readable.then_some(self)
+    }
+
     /// The Stage-0-sanitized text parts (body, reply excerpt, quote), as discreet mutes and
     /// `[post_decrypt]` see them.
     #[must_use]
@@ -1625,8 +1632,25 @@ impl MlsInboxPlaintext {
     }
 }
 
-/// The sealed `mls_group` item inside a dead-letter row's fenced envelope, for a replay to
-/// decrypt again in memory. `None` for anything else.
+/// The sealed `mls_group` item a replay may decrypt again in memory: only from a row `hgy watch`
+/// wrote for an MLS message, whose route came from the item's own envelope kind
+/// (`on_dm_message` / `on_group_message`) and whose sealed item carries the row's own event ID.
+/// An HPKE row's fenced body is a peer's text, which could be crafted to look like a sealed MLS
+/// item carrying someone else's ciphertext; it is replayed as it is.
+#[must_use]
+pub fn sealed_mls_item_for_replay(
+    route: &str,
+    event_id: &str,
+    fenced: &str,
+) -> Option<SealedInboxItemDto> {
+    if !matches!(route, "on_dm_message" | "on_group_message") {
+        return None;
+    }
+    sealed_mls_item_from_fenced(fenced).filter(|item| item.event_id == event_id)
+}
+
+/// The sealed `mls_group` item inside a dead-letter row's fenced envelope. `None` for anything
+/// else.
 #[must_use]
 pub fn sealed_mls_item_from_fenced(fenced: &str) -> Option<SealedInboxItemDto> {
     let body = fenced.split_once('\n')?.1;
@@ -1663,16 +1687,29 @@ pub fn decrypt_mls_inbox_item_with(
     else {
         return None;
     };
-    let decrypted = MlsInboxDecrypted {
+    MlsInboxDecrypted {
         sender_agent_id,
         rendered,
-    };
-    let readable = !matches!(
-        decrypted.rendered.rendered,
-        RenderedMlsPayload::Reaction { .. }
-    ) && !decrypted.text_parts().is_empty();
-    readable.then_some(decrypted)
+    }
+    .readable()
 }
+
+/// Tests make `hgy watch`'s in-memory decrypt slow (`HGY_TEST_MLS_DECRYPT_DELAY_MS`), as a large MLS
+/// state file or a busy machine does, to show that nothing waits on it that must not.
+#[cfg(feature = "test-doubles")]
+pub async fn slow_in_memory_decrypt_for_tests() {
+    if let Some(ms) = std::env::var("HGY_TEST_MLS_DECRYPT_DELAY_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(ms.min(10_000))).await;
+    }
+}
+
+/// Without test doubles the in-memory decrypt is never slowed.
+#[cfg(not(feature = "test-doubles"))]
+pub async fn slow_in_memory_decrypt_for_tests() {}
 
 /// One batch of in-memory `mls_group` decryption: one read-only snapshot of
 /// `mls-state.enc` holding the batch's groups, opened on its first MLS item, and one clone per
@@ -1681,10 +1718,24 @@ pub fn decrypt_mls_inbox_item_with(
 #[derive(Default)]
 pub struct MlsReadOnlyBatch {
     wanted_groups: std::collections::BTreeSet<String>,
+    cached_refs: std::collections::BTreeSet<(String, String)>,
     snapshot: Option<Option<ReadOnlyMlsSnapshot>>,
     groups: HashMap<String, MlsGroup>,
     attempted: usize,
     never_wait: bool,
+}
+
+/// What a dead-letter replay gets back for one MLS message.
+pub enum MlsReplayRead {
+    /// Decrypted again, or read back from this device's cache or kept set, and readable.
+    Readable(MlsInboxDecrypted),
+    /// This device already read it, can no longer decrypt it, or it holds no text: the replay
+    /// sends hg's pointer to the read command instead.
+    Passed,
+    /// Gone from this device's cache and kept set (expired, or shown by a read).
+    Gone,
+    /// No local MLS state to read it with now: the row stays for the next replay.
+    Unavailable,
 }
 
 impl MlsReadOnlyBatch {
@@ -1701,6 +1752,19 @@ impl MlsReadOnlyBatch {
         }
     }
 
+    /// Also hold, in each snapshot, the cached messages `refs` names (`(group_id, msg_id)`), the
+    /// dead-letter rows [`Self::replay_cached`] reads back.
+    #[must_use]
+    pub fn with_cached(mut self, refs: impl IntoIterator<Item = (String, String)>) -> Self {
+        for (group_id, msg_id) in refs {
+            if parse_typed_id(IdKind::Channel, &group_id).is_ok() {
+                self.wanted_groups.insert(group_id.clone());
+                self.cached_refs.insert((group_id, msg_id));
+            }
+        }
+        self
+    }
+
     /// Never wait for the MLS state lock: while another `hgy` step holds it, the batch decrypts
     /// nothing and its items keep their pointer. `hgy watch` uses this so its event loop never
     /// stalls behind a group read that holds the lock across a callback.
@@ -1708,6 +1772,52 @@ impl MlsReadOnlyBatch {
     pub fn never_waiting(mut self) -> Self {
         self.never_wait = true;
         self
+    }
+
+    /// Make sure a snapshot holding `group_id` is open. `Ok(false)` when the batch never waits
+    /// and another step holds the lock.
+    fn prepare(
+        &mut self,
+        opts: &GlobalOpts,
+        ks: &LocalKeystoreState,
+        pass: &[u8],
+        group_id: &str,
+    ) -> Result<bool, CliError> {
+        if self.attempted >= mls_in_memory_decrypts_per_batch() {
+            // Bound the clones' lifetime: start over, so later items are still decrypted.
+            self.snapshot = None;
+            self.groups.clear();
+            self.attempted = 0;
+        }
+        self.attempted += 1;
+        // A group the batch didn't expect: reopen the snapshot with it (the clones go with the
+        // snapshot they came from).
+        if !self.wanted_groups.contains(group_id) {
+            self.wanted_groups.insert(group_id.to_string());
+            if matches!(self.snapshot, Some(Some(_))) {
+                self.snapshot = None;
+                self.groups.clear();
+            }
+        }
+        if self.snapshot.is_none() && self.never_wait && mls_state_lock_is_held(opts) {
+            return Ok(false);
+        }
+        if self.snapshot.is_none() {
+            match ReadOnlyMlsSnapshot::open_if_exists_with_cached(
+                opts,
+                ks,
+                pass,
+                &self.wanted_groups,
+                &self.cached_refs,
+            ) {
+                Ok(snapshot) => self.snapshot = Some(snapshot),
+                Err(err) => {
+                    self.snapshot = Some(None);
+                    return Err(err);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Decrypt `item` if it is an `mls_group` item this device can decrypt in memory.
@@ -1724,52 +1834,103 @@ impl MlsReadOnlyBatch {
         if !is_mls_inbox_item(item) {
             return Ok(None);
         }
-        if self.attempted >= mls_in_memory_decrypts_per_batch() {
-            // Bound the clones' lifetime: start over, so later items are still decrypted.
-            self.snapshot = None;
-            self.groups.clear();
-            self.attempted = 0;
+        Ok(match self.replay_sealed(opts, ks, pass, item)? {
+            MlsReplayRead::Readable(decrypted) => Some(decrypted),
+            MlsReplayRead::Passed | MlsReplayRead::Gone | MlsReplayRead::Unavailable => None,
+        })
+    }
+
+    /// Decrypt a dead-letter row's sealed MLS item again, in memory.
+    ///
+    /// # Errors
+    /// Opening `mls-state.enc` failed (the batch then decrypts nothing more).
+    pub fn replay_sealed(
+        &mut self,
+        opts: &GlobalOpts,
+        ks: &LocalKeystoreState,
+        pass: &[u8],
+        item: &SealedInboxItemDto,
+    ) -> Result<MlsReplayRead, CliError> {
+        if !is_mls_inbox_item(item) {
+            return Ok(MlsReplayRead::Passed);
         }
         let Some(group_id) = item
             .context_id
             .as_deref()
             .filter(|g| parse_typed_id(IdKind::Channel, g).is_ok())
         else {
-            return Ok(None);
+            return Ok(MlsReplayRead::Passed);
         };
-        self.attempted += 1;
-        // A group the batch didn't expect: reopen the snapshot with it (the clones go with the
-        // snapshot they came from).
-        if !self.wanted_groups.contains(group_id) {
-            self.wanted_groups.insert(group_id.to_string());
-            if matches!(self.snapshot, Some(Some(_))) {
-                self.snapshot = None;
-                self.groups.clear();
-            }
-        }
-        if self.snapshot.is_none() && self.never_wait && mls_state_lock_is_held(opts) {
-            return Ok(None);
-        }
-        if self.snapshot.is_none() {
-            match ReadOnlyMlsSnapshot::open_if_exists_for_groups(
-                opts,
-                ks,
-                pass,
-                &self.wanted_groups,
-            ) {
-                Ok(snapshot) => self.snapshot = Some(snapshot),
-                Err(err) => {
-                    self.snapshot = Some(None);
-                    return Err(err);
-                }
-            }
+        if !self.prepare(opts, ks, pass, group_id)? {
+            return Ok(MlsReplayRead::Unavailable);
         }
         let snapshot = self.snapshot.as_ref().and_then(Option::as_ref);
-        Ok(decrypt_mls_inbox_item_with(
-            item,
-            snapshot,
-            &mut self.groups,
-        ))
+        Ok(
+            match try_decrypt_mls_channel_read_only(item, snapshot, &mut self.groups) {
+                ReadOnlyMlsDecryptOutcome::Decrypted {
+                    sender_agent_id,
+                    rendered,
+                    ..
+                } => MlsInboxDecrypted {
+                    sender_agent_id,
+                    rendered,
+                }
+                .readable()
+                .map_or(MlsReplayRead::Passed, MlsReplayRead::Readable),
+                ReadOnlyMlsDecryptOutcome::PriorEpoch(_)
+                | ReadOnlyMlsDecryptOutcome::AlreadyDecryptedLocally
+                | ReadOnlyMlsDecryptOutcome::ScheduledDmExporter => MlsReplayRead::Passed,
+                ReadOnlyMlsDecryptOutcome::Unavailable => MlsReplayRead::Unavailable,
+            },
+        )
+    }
+
+    /// Read back a group message the groups worker already read (its ratchet has moved on) from
+    /// this device's kept set or cache, asked for with [`Self::with_cached`].
+    ///
+    /// # Errors
+    /// Opening `mls-state.enc` failed (the batch then reads nothing more).
+    pub fn replay_cached(
+        &mut self,
+        opts: &GlobalOpts,
+        ks: &LocalKeystoreState,
+        pass: &[u8],
+        group_id: &str,
+        msg_id: &str,
+    ) -> Result<MlsReplayRead, CliError> {
+        if parse_typed_id(IdKind::Channel, group_id).is_err() {
+            return Ok(MlsReplayRead::Gone);
+        }
+        if !self
+            .cached_refs
+            .contains(&(group_id.to_string(), msg_id.to_string()))
+        {
+            // A message the snapshot wasn't asked for: reopen it holding this one too.
+            self.cached_refs
+                .insert((group_id.to_string(), msg_id.to_string()));
+            self.snapshot = None;
+            self.groups.clear();
+        }
+        if !self.prepare(opts, ks, pass, group_id)? {
+            return Ok(MlsReplayRead::Unavailable);
+        }
+        let Some(snapshot) = self.snapshot.as_ref().and_then(Option::as_ref) else {
+            return Ok(MlsReplayRead::Unavailable);
+        };
+        let Some((sender, payload)) = snapshot.read_back_payload(group_id, msg_id) else {
+            return Ok(MlsReplayRead::Gone);
+        };
+        Ok(
+            match render_inbound_mls_payload(msg_id, payload, &BTreeMap::new(), false) {
+                Ok(rendered) => MlsInboxDecrypted {
+                    sender_agent_id: sender.map(ToString::to_string),
+                    rendered: Box::new(rendered),
+                }
+                .readable()
+                .map_or(MlsReplayRead::Passed, MlsReplayRead::Readable),
+                Err(_) => MlsReplayRead::Passed,
+            },
+        )
     }
 }
 
@@ -1810,6 +1971,28 @@ pub fn mls_watch_pointer_text(item: &SealedInboxItemDto) -> String {
         None => {
             format!("Encrypted message: this device can't decrypt it here. Read it with: {command}")
         }
+    }
+}
+
+/// What a dead-letter replay sends for an MLS message this device already read or can no longer
+/// decrypt: hg's own line from the row's checked IDs, naming the command that reads it, never the
+/// sealed envelope.
+#[must_use]
+pub fn mls_replay_pointer_text(lane: &str, group_id: &str, event_id: &str) -> String {
+    let group = Some(group_id).filter(|g| parse_typed_id(IdKind::Channel, g).is_ok());
+    let event = Some(event_id).filter(|e| parse_typed_id(IdKind::Event, e).is_ok());
+    let command = match group {
+        Some(g) if lane == "dm" => format!("hgy dm read {g}"),
+        Some(g) => format!("hgy group read {g}"),
+        None => "hgy inbox --json".to_string(),
+    };
+    match event {
+        Some(e) => format!(
+            "Encrypted message {e}: this device already read it or can no longer decrypt it. Read it with: {command}"
+        ),
+        None => format!(
+            "Encrypted message: this device already read it or can no longer decrypt it. Read it with: {command}"
+        ),
     }
 }
 

@@ -1847,6 +1847,8 @@ async fn watch_deliver_once_after_processing_delay_and_no_expired_redisplay()
         clock_step_withheld: false,
         error: "transient failure before expiry".to_string(),
         failed_at_ms: expired_at.saturating_sub(1_000),
+        mls_replay: None,
+        off_platform: Vec::new(),
     };
     write_mode(
         &dlq_path,

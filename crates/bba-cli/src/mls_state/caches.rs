@@ -28,6 +28,33 @@ fn doc_cache_key_channel(key: &str) -> String {
         .unwrap_or_default()
 }
 
+/// How many decrypted messages the cache keeps. Tests lower it
+/// (`HGY_TEST_MAX_CACHED_MLS_MESSAGES`) to fill the cache with a few messages.
+#[cfg(feature = "test-doubles")]
+fn max_cached_mls_messages() -> usize {
+    std::env::var("HGY_TEST_MAX_CACHED_MLS_MESSAGES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(MAX_CACHED_MLS_MESSAGES)
+}
+
+#[cfg(not(feature = "test-doubles"))]
+const fn max_cached_mls_messages() -> usize {
+    MAX_CACHED_MLS_MESSAGES
+}
+
+/// The prefix of a dead-letter pin's source key in [`LocalMlsStateV2::feed_cache_pins`]; feed
+/// sources are keyed `"{channel_id}|{feed_id}|{sid}"`, so the two never collide.
+const DEAD_LETTER_PIN_PREFIX: &str = "dlq|";
+
+/// The pin source key for the dead-letter rows of `group_id`: the cached messages `hgy watch`
+/// failed to deliver there, held until a replay reads them back.
+#[must_use]
+pub fn dead_letter_pin_key(group_id: &str) -> String {
+    format!("{DEAD_LETTER_PIN_PREFIX}{group_id}")
+}
+
 impl LocalMlsStateV2 {
     /// Record a decrypted Shared Living Markdown Doc snapshot into the bounded rollback cache
     /// (`<= 64` docs/channel, `<= 10` versions/doc, `<= 12 MiB` aggregate UTF-8), bound to its
@@ -1304,7 +1331,7 @@ impl LocalMlsStateV2 {
             .flatten()
             .map(String::as_str)
             .collect();
-        while self.cached_messages.len() > MAX_CACHED_MLS_MESSAGES
+        while self.cached_messages.len() > max_cached_mls_messages()
             || self
                 .cached_messages
                 .values()
@@ -1400,6 +1427,20 @@ impl LocalMlsStateV2 {
             .get(source_key)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Keep only the dead-letter pins whose `(group_id, msg_id)` a row still points at
+    /// (`referenced`). Returns whether anything changed.
+    pub fn retain_dead_letter_pins(&mut self, referenced: &BTreeSet<(String, String)>) -> bool {
+        let before: usize = self.feed_cache_pins.values().map(BTreeSet::len).sum();
+        for (key, ids) in &mut self.feed_cache_pins {
+            if let Some(group_id) = key.strip_prefix(DEAD_LETTER_PIN_PREFIX) {
+                ids.retain(|id| referenced.contains(&(group_id.to_string(), id.clone())));
+            }
+        }
+        self.drop_stale_feed_pins();
+        let after: usize = self.feed_cache_pins.values().map(BTreeSet::len).sum();
+        before != after
     }
 
     /// Drop pins whose message is no longer cached (expired), and sources left with none.
@@ -1927,11 +1968,19 @@ impl LocalMlsStateV2 {
             return freed;
         }
 
-        // Stage 2: already-decrypted `cached_messages` (oldest first).
+        // Stage 2: already-decrypted `cached_messages` (oldest first), never a pinned one: a
+        // feed is about to show it, or a dead-letter row points at it.
         if !self.cached_messages.is_empty() {
+            let pinned: BTreeSet<&str> = self
+                .feed_cache_pins
+                .values()
+                .flatten()
+                .map(String::as_str)
+                .collect();
             let mut order: Vec<(u64, String)> = self
                 .cached_messages
                 .iter()
+                .filter(|(k, _)| !pinned.contains(k.as_str()))
                 .map(|(k, m)| (m.created_at_ms, k.clone()))
                 .collect();
             order.sort();
