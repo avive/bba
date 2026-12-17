@@ -1120,8 +1120,11 @@ async fn cmd_channel_update(
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
     };
-    let mut resp: UpdateGroupResponseDto = client
-        .authed_patch_json(
+    let (mut resp, patch_clock): (
+        UpdateGroupResponseDto,
+        Option<crate::client::ServerClockAnchor>,
+    ) = client
+        .authed_patch_json_with_clock(
             &format!("/v1/groups/{}", percent_encode(&channel)),
             &req,
             &mut ks,
@@ -1171,7 +1174,12 @@ async fn cmd_channel_update(
                     "server returned an invalid or mismatched group_id in group update response",
                 ));
             };
-        let now_ms = now_unix_ms();
+        // Evaluate invite-link expiry against the PATCH response's HTTP `Date` server-clock anchor
+        // when present (falling back to local wall clock only if no `Date` header arrived) so a
+        // slow client clock never advertises an already-expired invite link as usable.
+        let now_ms = patch_clock
+            .map(|anchor| anchor.now_ms())
+            .unwrap_or_else(now_unix_ms);
         let active_link_ids: Vec<&str> = resp
             .invite_links
             .iter()

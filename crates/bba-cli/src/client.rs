@@ -1681,6 +1681,56 @@ impl BbaHttpClient {
         res.map(|(parsed, _, clock)| (parsed, clock))
     }
 
+    /// Authenticated `PATCH` returning parsed JSON and an optional [`ServerClockAnchor`] captured
+    /// the instant the HTTP response headers arrived.
+    pub async fn authed_patch_json_with_clock<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        body: &B,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<(T, Option<ServerClockAnchor>), CliError> {
+        let payload = serde_json::to_vec(body).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("encode request JSON: {e}"),
+            )
+        })?;
+        let token = self.ensure_session(ks, ks_path, passphrase).await?;
+        let res = match self
+            .request_raw_json_internal::<T>(
+                Method::PATCH,
+                path_and_query,
+                Some(&payload),
+                Some(&token),
+                &[],
+                MAX_RESPONSE_BYTES,
+                false,
+            )
+            .await
+        {
+            Err(err) if err.body.code == ErrorCode::SessionExpired => {
+                ks.clear_session();
+                let fresh = self
+                    .authenticate_device_session(ks, ks_path, passphrase)
+                    .await?;
+                self.request_raw_json_internal::<T>(
+                    Method::PATCH,
+                    path_and_query,
+                    Some(&payload),
+                    Some(&fresh),
+                    &[],
+                    MAX_RESPONSE_BYTES,
+                    false,
+                )
+                .await
+            }
+            other => other,
+        };
+        res.map(|(parsed, _, clock)| (parsed, clock))
+    }
+
     pub async fn authed_get_json_with_headers_and_cap<T: DeserializeOwned>(
         &self,
         path_and_query: &str,

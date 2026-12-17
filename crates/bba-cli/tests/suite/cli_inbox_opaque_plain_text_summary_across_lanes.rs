@@ -1,10 +1,7 @@
 //! End-to-end CLI tests proving `hgy inbox` in default plain-text mode:
-//! - Preserves full `NonceFence`-framed `SealedInboxItemDto` JSON (including `ciphertext_b64`)
-//!   for every disappearing or burned-on-read MLS envelope (`disappearing == Some(true)` or
-//!   `burned_on_read == Some(true)`) regardless of `expires_at_ms`, so multi-member
-//!   `delete_after_read_ms == 0` ciphertexts (which still carry a long hard expiry until the final
-//!   member reads) and skewed-clock clients can never lose ciphertext, while collapsing retained
-//!   non-disappearing unsynced MLS items to a compact single-line pointer.
+//! - Preserves full `NonceFence`-framed `SealedInboxItemDto` JSON (including `ciphertext_b64` and
+//!   `msg_id`) for every unsynced MLS envelope, mirroring the JSON preservation warning without a
+//!   refetch command when `burned_on_read == Some(true)`.
 //! - Prints trusted `dm=` and `sender=` metadata headers for decrypted cold `dm_request` items.
 //! - Summarizes non-MLS opaque envelopes on one compact `< 250`-byte line across every lane (`dm`,
 //!   `social`, `admin`, `market`, `saved`), resolving backing DM `grp_...` IDs via `/v1/dms` on
@@ -67,6 +64,80 @@ fn iso8601_utc_ms(ms: u64) -> String {
     )
 }
 
+/// Format a Unix millisecond timestamp as an RFC 9110 §5.6.7 IMF-fixdate HTTP `Date` header value.
+fn imf_fixdate_utc_ms(ms: u64) -> String {
+    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let secs = ms / 1_000;
+    let days = i64::try_from(secs / 86_400).unwrap_or(0);
+    let rem = secs % 86_400;
+    let dow = DAYS[usize::try_from(days.rem_euclid(7)).unwrap_or(0)];
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let mon = MONTHS[usize::try_from(month - 1).unwrap_or(0)];
+    format!(
+        "{dow}, {day:02} {mon} {year:04} {:02}:{:02}:{:02} GMT",
+        rem / 3_600,
+        (rem % 3_600) / 60,
+        rem % 60
+    )
+}
+
+/// Assert `stdout` is enclosed in exactly one outer `<bba-untrusted-data nonce="...">` /
+/// `</bba-untrusted-data nonce="...">` fence pair with matching 128-bit hex nonces.
+fn assert_single_matching_outer_fence(stdout: &str) {
+    let trimmed = stdout.trim();
+    let first_line = trimmed.lines().next().unwrap_or("");
+    let last_line = trimmed.lines().last().unwrap_or("");
+    let open_prefix = "<bba-untrusted-data nonce=\"";
+    let Some(rest) = first_line.strip_prefix(open_prefix) else {
+        assert!(
+            first_line.starts_with(open_prefix),
+            "missing opening outer NonceFence tag:\n{stdout}"
+        );
+        return;
+    };
+    let Some((nonce, after_nonce)) = rest.split_once("\" source=\"") else {
+        assert!(
+            rest.contains("\" source=\""),
+            "malformed opening NonceFence tag `{first_line}`:\n{stdout}"
+        );
+        return;
+    };
+    assert!(
+        nonce.len() == 32 && nonce.bytes().all(|b| b.is_ascii_hexdigit()),
+        "expected 32-hex-char NonceFence nonce, got `{nonce}`:\n{stdout}"
+    );
+    assert!(
+        after_nonce.ends_with("\">"),
+        "malformed opening NonceFence source attribute `{first_line}`:\n{stdout}"
+    );
+    let expected_close = format!("</bba-untrusted-data nonce=\"{nonce}\">");
+    assert_eq!(
+        last_line, expected_close,
+        "closing outer NonceFence nonce must match opening nonce:\n{stdout}"
+    );
+    assert_eq!(
+        stdout.matches("<bba-untrusted-data ").count(),
+        1,
+        "expected exactly one opening NonceFence tag:\n{stdout}"
+    );
+    assert_eq!(
+        stdout.matches("</bba-untrusted-data ").count(),
+        1,
+        "expected exactly one closing NonceFence tag:\n{stdout}"
+    );
+}
+
 fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -111,6 +182,7 @@ async fn run_bba(
 struct MockInboxFixtures {
     device_id: String,
     dm_items: Vec<SealedInboxItemDto>,
+    dm_has_more: bool,
     social_items: Vec<SealedInboxItemDto>,
     admin_items: Vec<SealedInboxItemDto>,
     market_items: Vec<SealedInboxItemDto>,
@@ -122,6 +194,7 @@ struct MockInboxFixtures {
     pay_membership: GroupMembershipDto,
     payment_response_b64: String,
     update_group_response: UpdateGroupResponseDto,
+    patch_date_header: Option<String>,
 }
 
 async fn spawn_mock(
@@ -196,15 +269,23 @@ async fn spawn_mock(
                     StatusCode::OK,
                     serde_json::to_vec(&cfg.peer_keys).unwrap_or_default(),
                 ),
-                ("PATCH", p) if p == update_group_path => (
-                    StatusCode::OK,
-                    serde_json::to_vec(&cfg.update_group_response).unwrap_or_default(),
-                ),
+                ("PATCH", p) if p == update_group_path => {
+                    if let Some(ref date_val) = cfg.patch_date_header {
+                        extra_headers = format!("Date: {date_val}\r\n");
+                    }
+                    (
+                        StatusCode::OK,
+                        serde_json::to_vec(&cfg.update_group_response).unwrap_or_default(),
+                    )
+                }
                 ("GET", "/v1/inbox") => {
                     let lane = query
                         .split('&')
                         .find_map(|kv| kv.strip_prefix("lane="))
                         .unwrap_or("social");
+                    if lane == "dm" && cfg.dm_has_more {
+                        extra_headers.push_str("X-BBA-Has-More: true\r\n");
+                    }
                     let items = match lane {
                         "dm" => &cfg.dm_items,
                         "social" => &cfg.social_items,
@@ -479,28 +560,48 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             }
         };
 
+    let expected_disp_mls_dto = SealedInboxItemDto {
+        event_id: evt_mls_long_exp.clone(),
+        lane: "dm".to_string(),
+        silent: false,
+        created_at_ms: ts_val,
+        expires_at_ms: future_exp,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        encapsulated_key_b64: String::new(),
+        ciphertext_b64: mls_ct_b64.clone(),
+        device_seals: Vec::new(),
+        envelope_kind: Some("mls_group".to_string()),
+        context_id: Some(room_chn.clone()),
+        dm_initiator_agent_id: None,
+        dm_recipient_agent_id: None,
+        burned_on_read: None,
+        disappearing: Some(true),
+        msg_id: Some(format_typed_id(IdKind::Event, 610_901)),
+    };
+    let expected_regular_mls_dto = SealedInboxItemDto {
+        event_id: evt_mls_regular.clone(),
+        lane: "dm".to_string(),
+        silent: false,
+        created_at_ms: ts_val,
+        expires_at_ms: future_exp,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        encapsulated_key_b64: String::new(),
+        ciphertext_b64: regular_mls_ct_b64.clone(),
+        device_seals: Vec::new(),
+        envelope_kind: Some("mls_group".to_string()),
+        context_id: Some(room_chn.clone()),
+        dm_initiator_agent_id: None,
+        dm_recipient_agent_id: None,
+        burned_on_read: Some(false),
+        disappearing: None,
+        msg_id: Some(format_typed_id(IdKind::Event, 610_902)),
+    };
+
     let dm_items = vec![
         // Disappearing MLS envelope with a LONG hard expiry (matching an early reader in a
         // multi-member `delete_after_read_ms == 0` group): MUST preserve full `NonceFence`-framed
         // `SealedInboxItemDto` JSON in plain-text mode.
-        SealedInboxItemDto {
-            event_id: evt_mls_long_exp.clone(),
-            lane: "dm".to_string(),
-            silent: false,
-            created_at_ms: ts_val,
-            expires_at_ms: future_exp,
-            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
-            encapsulated_key_b64: String::new(),
-            ciphertext_b64: mls_ct_b64.clone(),
-            device_seals: Vec::new(),
-            envelope_kind: Some("mls_group".to_string()),
-            context_id: Some(room_chn.clone()),
-            dm_initiator_agent_id: None,
-            dm_recipient_agent_id: None,
-            burned_on_read: None,
-            disappearing: Some(true),
-            msg_id: None,
-        },
+        expected_disp_mls_dto.clone(),
         // Non-MLS opaque envelope targeting a DM backing channel -> 1-line summary resolving `dm_...`.
         make_non_mls_opaque(
             &evt_non_mls_dm,
@@ -555,24 +656,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         // Ordinary non-disappearing, non-burn-on-read unsynced MLS envelope -> MUST STILL preserve
         // full `NonceFence`-framed `SealedInboxItemDto` JSON below the pointer line so an expiring
         // message can never lose its last recoverable ciphertext copy before local MLS sync.
-        SealedInboxItemDto {
-            event_id: evt_mls_regular.clone(),
-            lane: "dm".to_string(),
-            silent: false,
-            created_at_ms: ts_val,
-            expires_at_ms: future_exp,
-            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
-            encapsulated_key_b64: String::new(),
-            ciphertext_b64: regular_mls_ct_b64.clone(),
-            device_seals: Vec::new(),
-            envelope_kind: Some("mls_group".to_string()),
-            context_id: Some(room_chn.clone()),
-            dm_initiator_agent_id: None,
-            dm_recipient_agent_id: None,
-            burned_on_read: Some(false),
-            disappearing: None,
-            msg_id: None,
-        },
+        expected_regular_mls_dto.clone(),
         // Cold PQ-HPKE `dm_request` -> decrypted with trusted `dm=` and `sender=` metadata header.
         SealedInboxItemDto {
             event_id: evt_dm_request.clone(),
@@ -853,6 +937,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     let (server_url, stop_tx, mut srv_tasks) = spawn_mock(MockInboxFixtures {
         device_id: device_id.clone(),
         dm_items,
+        dm_has_more: false,
         social_items,
         admin_items,
         market_items,
@@ -864,6 +949,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         pay_membership,
         payment_response_b64: payment_response_b64.clone(),
         update_group_response,
+        patch_date_header: None,
     })
     .await?;
 
@@ -908,14 +994,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     );
     let dm_stdout = String::from_utf8(dm_plain.stdout)?;
     let extract_fenced_json_after = |stdout: &str, header_line: &str| -> Value {
-        let trimmed = stdout.trim();
-        let first_line = trimmed.lines().next().unwrap_or("");
-        let last_line = trimmed.lines().last().unwrap_or("");
-        assert!(
-            first_line.starts_with("<bba-untrusted-data nonce=\"")
-                && last_line.starts_with("</bba-untrusted-data nonce=\""),
-            "plain-text inbox output must sit inside one outer NonceFence pair:\n{stdout}"
-        );
+        assert_single_matching_outer_fence(stdout);
         let after = stdout
             .split_once(header_line)
             .unwrap_or_else(|| panic!("missing header `{header_line}` in:\n{stdout}"))
@@ -936,9 +1015,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         "missing expected unsynced MLS pointer line `{expected_mls_ptr}` in:\n{dm_stdout}"
     );
     let disp_env = extract_fenced_json_after(&dm_stdout, &expected_mls_ptr);
-    assert_eq!(disp_env["event_id"], evt_mls_long_exp);
-    assert_eq!(disp_env["ciphertext_b64"], mls_ct_b64);
-    assert_eq!(disp_env["disappearing"], json!(true));
+    assert_eq!(disp_env, serde_json::to_value(&expected_disp_mls_dto)?);
 
     let expected_regular_mls_ptr = format!(
         "[mls_group] group={room_chn} event={evt_mls_regular} ts={ts_iso} (encrypted; read with `hgy group read {room_chn}`)"
@@ -948,9 +1025,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         "missing pointer line `{expected_regular_mls_ptr}` for ordinary unsynced MLS item:\n{dm_stdout}"
     );
     let reg_env = extract_fenced_json_after(&dm_stdout, &expected_regular_mls_ptr);
-    assert_eq!(reg_env["event_id"], evt_mls_regular);
-    assert_eq!(reg_env["ciphertext_b64"], regular_mls_ct_b64);
-    assert_eq!(reg_env["burned_on_read"], json!(false));
+    assert_eq!(reg_env, serde_json::to_value(&expected_regular_mls_dto)?);
     let expected_dm_req_header = format!(
         "[dm_request] dm={dm_id} event={evt_dm_request} sender={peer_agent_id} ts={ts_iso} — read/accept with `hgy dm read {dm_id}`"
     );
@@ -1459,36 +1534,45 @@ async fn h28_unsynced_mls_burned_hostile_ids_and_group_update_validation()
     let device_id = format_typed_id(IdKind::Device, 920_001);
     let room_chn = format_typed_id(IdKind::Channel, 720_001);
     let evt_burned = format_typed_id(IdKind::Event, 620_001);
+    let evt_burned_msg = format_typed_id(IdKind::Event, 620_099);
+    let evt_link_server_expired = format_typed_id(IdKind::Event, 620_101);
+    let evt_link_server_live = format_typed_id(IdKind::Event, 620_102);
     let now = now_unix_ms();
     let future_exp = now.saturating_add(7 * 86_400_000);
     let ts_val = now.saturating_sub(2_000);
     let ts_iso = iso8601_utc_ms(ts_val);
     let burned_ct_b64 = b64_encode(&vec![0xABu8; 512]);
     let hostile_ct_b64 = b64_encode(&vec![0xCDu8; 256]);
+    // Server `Date` 3 minutes ahead of local wall clock so a link expiring at `now + 90s` is
+    // expired on the server clock even though a slow client clock thinks it is still live.
+    let server_ahead_ms = now.saturating_add(180_000);
+    let server_ahead_date = imf_fixdate_utc_ms(server_ahead_ms);
+    let expected_burned_dto = SealedInboxItemDto {
+        event_id: evt_burned.clone(),
+        lane: "dm".to_string(),
+        silent: false,
+        created_at_ms: ts_val,
+        expires_at_ms: future_exp,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        encapsulated_key_b64: String::new(),
+        ciphertext_b64: burned_ct_b64.clone(),
+        device_seals: Vec::new(),
+        envelope_kind: Some("mls_group".to_string()),
+        context_id: Some(room_chn.clone()),
+        dm_initiator_agent_id: None,
+        dm_recipient_agent_id: None,
+        burned_on_read: Some(true),
+        disappearing: None,
+        msg_id: Some(evt_burned_msg),
+    };
 
     let make_fixtures = |group_id_resp: String, token_resp: Option<String>| MockInboxFixtures {
         device_id: device_id.clone(),
         dm_items: vec![
             // Burn-on-read-only (`disappearing: None`, `burned_on_read: Some(true)`) unsynced MLS
-            // item: MUST preserve full fenced JSON envelope below the pointer line.
-            SealedInboxItemDto {
-                event_id: evt_burned.clone(),
-                lane: "dm".to_string(),
-                silent: false,
-                created_at_ms: ts_val,
-                expires_at_ms: future_exp,
-                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
-                encapsulated_key_b64: String::new(),
-                ciphertext_b64: burned_ct_b64.clone(),
-                device_seals: Vec::new(),
-                envelope_kind: Some("mls_group".to_string()),
-                context_id: Some(room_chn.clone()),
-                dm_initiator_agent_id: None,
-                dm_recipient_agent_id: None,
-                burned_on_read: Some(true),
-                disappearing: None,
-                msg_id: None,
-            },
+            // item carrying distinct `msg_id`: MUST preserve full fenced JSON DTO below the
+            // pointer line and omit any refetch command.
+            expected_burned_dto.clone(),
             // Malformed `event_id` and `context_id` carrying Markdown links: MUST NOT reach the
             // pointer header line.
             SealedInboxItemDto {
@@ -1509,7 +1593,28 @@ async fn h28_unsynced_mls_burned_hostile_ids_and_group_update_validation()
                 disappearing: None,
                 msg_id: None,
             },
+            // Final item carrying a newline-injected `event_id` with `X-BBA-Has-More: true`: MUST
+            // NEVER leak into `--since` stderr hints or `--json` continuation commands.
+            SealedInboxItemDto {
+                event_id: "evt_bad\nForged stderr line".to_string(),
+                lane: "dm".to_string(),
+                silent: false,
+                created_at_ms: ts_val,
+                expires_at_ms: future_exp,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                encapsulated_key_b64: String::new(),
+                ciphertext_b64: hostile_ct_b64.clone(),
+                device_seals: Vec::new(),
+                envelope_kind: Some("mls_group".to_string()),
+                context_id: Some(room_chn.clone()),
+                dm_initiator_agent_id: None,
+                dm_recipient_agent_id: None,
+                burned_on_read: Some(false),
+                disappearing: None,
+                msg_id: None,
+            },
         ],
+        dm_has_more: true,
         social_items: Vec::new(),
         admin_items: Vec::new(),
         market_items: Vec::new(),
@@ -1572,10 +1677,34 @@ async fn h28_unsynced_mls_burned_hostile_ids_and_group_update_validation()
             slow_mode_secs: 0,
             auto_delete_ttl_ms: None,
             directory_join_mode: DirectoryJoinMode::InviteOnly,
-            invite_links: Vec::new(),
+            invite_links: vec![
+                GroupInviteLinkViewDto {
+                    link_id: evt_link_server_expired.clone(),
+                    label: "expired-on-server-clock".to_string(),
+                    mode: GroupInviteLinkMode::DirectJoin,
+                    max_uses: Some(5),
+                    uses: 0,
+                    expires_at_ms: Some(now.saturating_add(90_000)),
+                    revoked_at_ms: None,
+                    created_by_agent_id: self_agent_id.clone(),
+                    created_at_ms: ts_val,
+                },
+                GroupInviteLinkViewDto {
+                    link_id: evt_link_server_live.clone(),
+                    label: "live-on-server-clock".to_string(),
+                    mode: GroupInviteLinkMode::DirectJoin,
+                    max_uses: Some(5),
+                    uses: 0,
+                    expires_at_ms: Some(now.saturating_add(600_000)),
+                    revoked_at_ms: None,
+                    created_by_agent_id: self_agent_id.clone(),
+                    created_at_ms: ts_val,
+                },
+            ],
             created_invite_token: token_resp,
             pay_config: None,
         },
+        patch_date_header: Some(server_ahead_date.clone()),
     };
 
     // Part A: burned-only MLS full envelope + hostile Markdown-link IDs + newline-injected token.
@@ -1602,29 +1731,31 @@ async fn h28_unsynced_mls_burned_hostile_ids_and_group_update_validation()
         &srv_a,
         &ks_path,
         &pass_file,
-        &["inbox", "--lane", "dm", "--no-filter"],
+        &["inbox", "--lane", "dm", "--no-filter", "--limit", "3"],
     )
     .await?;
     assert_eq!(inbox_out.status.code(), Some(0));
     let inbox_stdout = String::from_utf8(inbox_out.stdout)?;
-    let inbox_trimmed = inbox_stdout.trim();
+    let inbox_stderr = String::from_utf8(inbox_out.stderr)?;
+    assert_single_matching_outer_fence(&inbox_stdout);
     assert!(
-        inbox_trimmed
-            .lines()
-            .next()
-            .is_some_and(|l| l.starts_with("<bba-untrusted-data nonce=\""))
-            && inbox_trimmed
-                .lines()
-                .last()
-                .is_some_and(|l| l.starts_with("</bba-untrusted-data nonce=\"")),
-        "plain-text inbox output must be wrapped in one outer NonceFence pair:\n{inbox_stdout}"
+        !inbox_stderr.contains("Forged stderr line") && !inbox_stderr.contains("--since evt_bad"),
+        "malformed final event_id must never reach unfenced --since stderr hint:\n{inbox_stderr}"
+    );
+    assert!(
+        inbox_stderr.contains("hgy inbox: more items available"),
+        "single-lane has_more without valid cursor must still report more items available:\n{inbox_stderr}"
     );
     let burned_header = format!(
-        "[mls_group] group={room_chn} event={evt_burned} ts={ts_iso} (encrypted; read with `hgy group read {room_chn}`)"
+        "[mls_group] group={room_chn} event={evt_burned} ts={ts_iso} (encrypted; burned on read — only server copy consumed; preserve this JSON envelope to decrypt on the device holding the MLS group)"
     );
     assert!(
         inbox_stdout.lines().any(|l| l == burned_header),
-        "{inbox_stdout}"
+        "unsynced burned_on_read pointer must mirror JSON preservation warning without refetch command:\n{inbox_stdout}"
+    );
+    assert!(
+        !burned_header.contains("hgy group read") && !burned_header.contains("hgy dm read"),
+        "burned pointer header must not recommend refetching a consumed message: {burned_header}"
     );
     let after_burned = inbox_stdout
         .split_once(&burned_header)
@@ -1635,9 +1766,42 @@ async fn h28_unsynced_mls_burned_hostile_ids_and_group_update_validation()
         .find(|l| !l.trim().is_empty())
         .ok_or("missing burned MLS JSON body line")?;
     let burned_env: Value = serde_json::from_str(burned_json_line)?;
-    assert_eq!(burned_env["event_id"], evt_burned);
-    assert_eq!(burned_env["ciphertext_b64"], burned_ct_b64);
-    assert_eq!(burned_env["burned_on_read"], json!(true));
+    assert_eq!(burned_env, serde_json::to_value(&expected_burned_dto)?);
+
+    // JSON mode with malformed final `event_id` and `X-BBA-Has-More: true` must omit `--since`
+    // from `inbox_more` rather than interpolating the hostile event ID into `command`/`since`.
+    let inbox_json_out = run_bba(
+        &dir,
+        &srv_a,
+        &ks_path,
+        &pass_file,
+        &[
+            "inbox",
+            "--lane",
+            "dm",
+            "--no-filter",
+            "--limit",
+            "3",
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(inbox_json_out.status.code(), Some(0));
+    let inbox_json_stderr = String::from_utf8(inbox_json_out.stderr)?;
+    assert!(
+        !inbox_json_stderr.contains("Forged stderr line")
+            && !inbox_json_stderr.contains("--since evt_bad"),
+        "malformed final event_id must never reach --json inbox_more:\n{inbox_json_stderr}"
+    );
+    let more_evt: Value = inbox_json_stderr
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v.get("event").and_then(Value::as_str) == Some("inbox_more"))
+        .ok_or("missing structured inbox_more stderr JSON event")?;
+    let dm_lane_more = &more_evt["lanes"][0];
+    assert_eq!(dm_lane_more["lane"], json!("dm"));
+    assert_eq!(dm_lane_more["since"], Value::Null);
+    assert_eq!(dm_lane_more["command"], json!("hgy inbox --lane dm"));
 
     let hostile_header = format!(
         "[mls_group] context=<invalid> event=<invalid-event-id> ts={ts_iso} (encrypted; read with `hgy inbox --lane dm --json`)"
@@ -1678,6 +1842,11 @@ async fn h28_unsynced_mls_burned_hostile_ids_and_group_update_validation()
         bad_tok_stdout.contains("invite_token=<invalid>")
             && !bad_tok_stdout.contains("Forged confirmation line"),
         "malformed newline-injected invite_token must be replaced with <invalid>:\n{bad_tok_stdout}"
+    );
+    assert!(
+        bad_tok_stdout.contains(&format!("invite_link_ids={evt_link_server_live}"))
+            && !bad_tok_stdout.contains(&evt_link_server_expired),
+        "invite-link expiry must evaluate against PATCH Date server clock (omitting link expired on server clock even when client clock is slow):\n{bad_tok_stdout}"
     );
 
     let _ = stop_a.send(()).await;

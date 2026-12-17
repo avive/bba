@@ -689,9 +689,9 @@ impl InboxDecryptContext {
     /// `hgy inbox` without `--json` avoids flooding stdout with base64 ciphertext while directing
     /// the caller to the right read or JSON inspect command. MLS envelopes (`mls_group` /
     /// `MlsPqCnsa2Level5`) are handled by `render_mls_channel_plain_text`, which decrypts them
-    /// read-only when local MLS state is present, summarizes non-disappearing unsynced items on a
-    /// single pointer line, and preserves the full `NonceFence`-framed envelope whenever the
-    /// server marks `disappearing == Some(true)` or `burned_on_read == Some(true)`.
+    /// read-only when local MLS state is present and always preserves the full
+    /// `NonceFence`-framed `SealedInboxItemDto` JSON below the pointer line for unsynced items so
+    /// expiring or burn-on-read deliveries never lose their ciphertext.
     pub async fn format_opaque_inbox_summary(
         &mut self,
         item: &SealedInboxItemDto,
@@ -909,12 +909,10 @@ impl InboxDecryptContext {
     /// group can decrypt the ciphertext in memory, renders the decrypted payload through
     /// `render_inbound_mls_payload` + `[post_decrypt]` hook + `NonceFence` under a trusted
     /// metadata header. On local `SecretReuseError`/`CannotDecryptOwnMessage` (already decrypted
-    /// or authored by this device), emits a concise single-line pointer. Otherwise preserves the
-    /// full `NonceFence`-framed `SealedInboxItemDto` JSON below the pointer header whenever the
-    /// server marks `disappearing == Some(true)` or `burned_on_read == Some(true)` so disappearing
-    /// and zero-delay ciphertexts are never lost, and emits only the compact single-line pointer
-    /// for retained non-disappearing items (which remain readable via `hgy dm read` / `hgy group read`
-    /// or `--json`).
+    /// or authored by this device), emits a concise single-line pointer. Otherwise always preserves
+    /// the full `NonceFence`-framed `SealedInboxItemDto` JSON below the pointer header so
+    /// disappearing and burn-on-read ciphertexts are never lost, mirroring the JSON preservation
+    /// warning without a refetch command when `burned_on_read == Some(true)`.
     #[allow(
         clippy::too_many_arguments,
         reason = "read-only MLS inbox decryption needs the optional snapshot, per-channel group clones, post_decrypt hook config, and DM-ID resolver"
@@ -1162,10 +1160,19 @@ impl InboxDecryptContext {
         // Unsynced MLS envelopes are not safely decrypted or stored in local `mls-state.enc` yet;
         // always keep the full `NonceFence`-framed `SealedInboxItemDto` JSON below the pointer
         // line so an expiring or burn-on-read message can never lose its last recoverable copy.
-        let text = format!(
-            "[mls_group] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)\n{}",
-            dec.fenced_body
-        );
+        // When `burned_on_read == Some(true)`, mirror the JSON preservation warning and omit any
+        // `hgy dm read` / `hgy group read` refetch command since the single server copy is gone.
+        let text = if item.burned_on_read == Some(true) {
+            format!(
+                "[mls_group] {target_prefix}event={event_id} ts={ts} (encrypted; burned on read — only server copy consumed; preserve this JSON envelope to decrypt on the device holding the MLS group)\n{}",
+                dec.fenced_body
+            )
+        } else {
+            format!(
+                "[mls_group] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)\n{}",
+                dec.fenced_body
+            )
+        };
         Ok(MlsPlainTextRender {
             text,
             mute_reason: None,

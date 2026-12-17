@@ -4502,13 +4502,26 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 .get("x-bba-has-more")
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+            let is_safe_inbox_cursor = |raw: &str| -> bool {
+                if raw.starts_with("evt_") {
+                    crate::text_fence::is_safe_typed_id(IdKind::Event, raw)
+                } else {
+                    crate::text_fence::is_safe_plain_cursor(raw)
+                }
+            };
             let next_cursor = headers
                 .get("x-bba-next-cursor")
                 .and_then(|v| v.to_str().ok())
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
+                .filter(|s| is_safe_inbox_cursor(s))
                 .map(str::to_string)
-                .or_else(|| page_items.last().map(|i| i.event_id.clone()));
+                .or_else(|| {
+                    page_items
+                        .last()
+                        .map(|i| i.event_id.as_str())
+                        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Event, id))
+                        .map(str::to_string)
+                });
 
             if is_default_filtered {
                 let page_opaque_cursor: Option<&str> = cur_since
@@ -4547,7 +4560,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             let page_start_idx = items.len();
             for item in page_items {
                 lane_fetched_count = lane_fetched_count.saturating_add(1);
-                lane_last_event_id = Some(item.event_id.clone());
+                lane_last_event_id =
+                    crate::text_fence::is_safe_typed_id(IdKind::Event, &item.event_id)
+                        .then(|| item.event_id.clone());
                 if seen_fetched_ids.insert(item.event_id.clone()) {
                     items.push(item);
                 }
@@ -4674,12 +4689,20 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             "hgy inbox: paused pagination before consuming additional disappearing items because local encrypted recovery capacity is nearly full; inspect suppressed items with `{inspect_cmd}`"
         );
     }
+    let is_safe_inbox_cursor = |raw: &str| -> bool {
+        if raw.starts_with("evt_") {
+            crate::text_fence::is_safe_typed_id(IdKind::Event, raw)
+        } else {
+            crate::text_fence::is_safe_plain_cursor(raw)
+        }
+    };
     if !more_lanes.is_empty() {
         if opts.json_output {
             let lanes_json: Vec<Value> = more_lanes
                 .iter()
                 .map(|entry| {
-                    let command = match entry.since.as_deref() {
+                    let safe_since = entry.since.as_deref().filter(|s| is_safe_inbox_cursor(s));
+                    let command = match safe_since {
                         Some(cursor) => {
                             format!("hgy inbox --lane {} --since {cursor}", entry.lane)
                         }
@@ -4688,7 +4711,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     json!({
                         "lane": entry.lane,
                         "reason": entry.reason,
-                        "since": entry.since,
+                        "since": safe_since,
                         "command": command,
                     })
                 })
@@ -4705,8 +4728,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             );
         } else {
             for entry in &more_lanes {
+                let safe_since = entry.since.as_deref().filter(|s| is_safe_inbox_cursor(s));
                 if multi_lane {
-                    match entry.since.as_deref() {
+                    match safe_since {
                         Some(cursor) => crate::cli_eprintln!(
                             "hgy inbox: more may be waiting in {}: hgy inbox --lane {} --since {cursor}",
                             entry.lane,
@@ -4718,10 +4742,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             entry.lane
                         ),
                     }
-                } else if let Some(ref cursor) = entry.since {
+                } else if let Some(cursor) = safe_since {
                     crate::cli_eprintln!(
                         "hgy inbox: more items available; resume with --since {cursor}"
                     );
+                } else {
+                    crate::cli_eprintln!("hgy inbox: more items available");
                 }
             }
         }
@@ -5924,8 +5950,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         crate::mls_chat::finish_burned_inbox_items(opts, &ks, pass, &burned_printed_drops);
     }
 
+    let safe_resume_cursor = resume_cursor.as_deref().filter(|s| is_safe_inbox_cursor(s));
     if let Some(mut err) = recovery_save_err {
-        if let Some(ref cursor) = resume_cursor {
+        if let Some(cursor) = safe_resume_cursor {
             let resume_hint = format!("more items remain on server; resume with --since {cursor}");
             err.body.hint = Some(match err.body.hint.take() {
                 Some(prev) if !prev.trim().is_empty() => format!("{prev}; {resume_hint}"),
@@ -5935,7 +5962,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         return Err(err);
     }
     if let Some(mut err) = burned_save_err {
-        if let Some(ref cursor) = resume_cursor {
+        if let Some(cursor) = safe_resume_cursor {
             let resume_hint = format!("more items remain on server; resume with --since {cursor}");
             err.body.hint = Some(match err.body.hint.take() {
                 Some(prev) if !prev.trim().is_empty() => format!("{prev}; {resume_hint}"),
@@ -5945,7 +5972,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         return Err(err);
     }
     if let Some(mut err) = continuation_err {
-        if let Some(ref cursor) = resume_cursor {
+        if let Some(cursor) = safe_resume_cursor {
             let resume_hint = format!("partial inbox emitted; resume with --since {cursor}");
             err.body.hint = Some(match err.body.hint.take() {
                 Some(prev) if !prev.trim().is_empty() => format!("{prev}; {resume_hint}"),
