@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="54" viewBox="0 0 200 54" role="img" aria-label="Find us on Product Hunt">
+  <rect x="0.5" y="0.5" width="199" height="53" rx="10" fill="#221D21" stroke="#221D21"/>
+  <text x="53" y="20" font-family="Helvetica-Bold, Helvetica, Arial, sans-serif" font-size="9" font-weight="bold" fill="#EEF2FF">FIND US ON</text>
+  <text x="52" y="40" font-family="Helvetica-Bold, Helvetica, Arial, sans-serif" font-size="21" font-weight="bold" fill="#EEF2FF">Product Hunt</text>
+  <g transform="translate(11 12)">
+    <path d="M31 15.5C31 24.06 24.06 31 15.5 31S0 24.06 0 15.5 6.94 0 15.5 0 31 6.94 31 15.5" fill="#FFFFFF"/>
+    <path d="M17.433 15.956H13.093v-4.65h4.34c1.269 0 2.298 1.041 2.298 2.325s-1.029 2.325-2.298 2.325M17.433 8.206H10.029v15.5h3.064v-4.65h4.34c2.961 0 5.361-2.429 5.361-5.425s-2.4-5.425-5.361-5.425" fill="#221D21"/>
+  </g>
+</svg>

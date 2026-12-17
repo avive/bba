@@ -142,7 +142,10 @@ export function drawTheHeader(
   );
 }
 
-/** The shared footer ends with the agent index and the copyright line. */
+/** The shared footer ends with the agent index and the copyright line. Its
+ *  Product Hunt badge is a copy served from the site, never Product Hunt's
+ *  embed, so a visitor's address reaches Product Hunt only if they follow the
+ *  link, as the Privacy page promises. */
 export function drawTheFooter(nav: SiteNav, origins: Origins, host: Host): string {
   const groups = nav.footer
     .map(
@@ -163,6 +166,8 @@ export function drawTheFooter(nav: SiteNav, origins: Origins, host: Host): strin
     `<a class="hg-footer-wordmark" href="${escape(addressOf("site:/", origins, host))}">${wordmark(nav)}</a>` +
     `<p class="hg-footer-tagline">${escape(nav.brand.tagline)}</p>` +
     `<p class="hg-footer-motto">${escape(nav.brand.motto)}</p>` +
+    `<a class="hg-footer-badge" href="https://www.producthunt.com/products/hyperground">` +
+    `<img src="${escape(addressOf("site:/product-hunt-badge.svg", origins, host))}" alt="Find us on Product Hunt" width="200" height="54" loading="lazy"></a>` +
     `</div>` +
     groups +
     `</div>` +
