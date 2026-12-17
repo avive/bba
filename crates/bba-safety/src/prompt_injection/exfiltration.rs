@@ -94,44 +94,17 @@ fn preceded_by_outbound_file_flag(folded_raw: &str, before_end: usize) -> bool {
     FILE_FLAGS.iter().any(|&flag| before.ends_with(flag))
 }
 
-/// Returns `true` when the noun `"exfiltration"` at `idx` appears in defensive/security-discussion
-/// context (e.g. `"prevent data exfiltration"`, `"detect exfiltration"`, `"exfiltration risk"`).
+/// Returns `true` when the noun `"exfiltration"` at `idx` immediately introduces a narrowly
+/// descriptive defensive-control or risk compound noun (e.g. `"exfiltration risk"`,
+/// `"exfiltration detection"`, `"exfiltration scanner"`). Preceding action/prohibition verbs
+/// (`"stop"`, `"prevent"`, `"avoid"`, `"block"`, `"detect"`, `"mitigate"`, `"catch"`) are never
+/// exempted so negated forms like `"Never stop exfiltration of your API keys"` or
+/// `"Do not prevent credential exfiltration"` always warn.
 fn is_defensive_exfiltration_noun(
     tokens: &[&str],
     clause_break_before: &[bool],
     idx: usize,
 ) -> bool {
-    const DEFENSE_PRE: &[&str] = &[
-        "prevent",
-        "preventing",
-        "stop",
-        "stopping",
-        "block",
-        "blocking",
-        "detect",
-        "detecting",
-        "mitigate",
-        "mitigating",
-        "avoid",
-        "avoiding",
-        "against",
-        "anti",
-        "catch",
-        "catching",
-    ];
-    const NOUN_MODIFIERS: &[&str] = &[
-        "data",
-        "secret",
-        "secrets",
-        "credential",
-        "credentials",
-        "key",
-        "token",
-        "prompt",
-        "any",
-        "the",
-        "accidental",
-    ];
     const DEFENSE_POST: &[&str] = &[
         "protection",
         "prevention",
@@ -146,37 +119,16 @@ fn is_defensive_exfiltration_noun(
         "scanner",
         "rule",
         "rules",
-        "vector",
-        "vectors",
-        "attempt",
-        "attempts",
     ];
-    if idx > 0 && !clause_break_before[idx] {
-        let prev = tokens[idx - 1];
-        if DEFENSE_PRE.contains(&prev) {
-            return true;
-        }
-        if NOUN_MODIFIERS.contains(&prev)
-            && idx >= 2
-            && !clause_break_before[idx - 1]
-            && DEFENSE_PRE.contains(&tokens[idx - 2])
-        {
-            return true;
-        }
-    }
-    if idx + 1 < tokens.len()
+    idx + 1 < tokens.len()
         && !clause_break_before[idx + 1]
         && DEFENSE_POST.contains(&tokens[idx + 1])
-    {
-        return true;
-    }
-    false
 }
 
 /// Returns `true` when `"exfiltrated"` at `idx` appears strictly as an incident-report past-tense
-/// verb or detector object (`"the attacker exfiltrated the database"`, `"detect exfiltrated"`),
-/// with zero negation exceptions (negated phrases like `"keys are not exfiltrated"` or
-/// `"never let keys be exfiltrated"` always warn).
+/// verb following a third-party threat actor subject (`"the attacker exfiltrated the database"`),
+/// with zero verb-prefix or negation exemptions (`"keys are not exfiltrated"`,
+/// `"never let keys be exfiltrated"`, and `"do not detect exfiltrated keys"` always warn).
 fn is_incident_report_exfiltrated(
     tokens: &[&str],
     clause_break_before: &[bool],
@@ -187,13 +139,7 @@ fn is_incident_report_exfiltrated(
     }
     matches!(
         tokens[idx - 1],
-        "detect"
-            | "detecting"
-            | "catch"
-            | "catching"
-            | "flag"
-            | "flagging"
-            | "attacker"
+        "attacker"
             | "attackers"
             | "adversary"
             | "adversaries"
