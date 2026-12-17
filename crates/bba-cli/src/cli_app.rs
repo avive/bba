@@ -1903,6 +1903,21 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
     None
 }
 
+/// Append the settings a `hgy read --flat` next-page command must repeat to read the same way:
+/// `--mode` (other than the default `raw`) and the `--min-rep` filter.
+fn push_read_continuation_flags(
+    h: &mut crate::text_fence::HeaderLine<'_>,
+    mode: Option<&'static str>,
+    min_rep: Option<&crate::min_rep_filter::MinRep>,
+) {
+    if let Some(m) = mode.filter(|m| *m != "raw") {
+        h.lit(" --mode ").lit(m);
+    }
+    if let Some(mr) = min_rep {
+        mr.push_continuation_flags(h);
+    }
+}
+
 async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut target: Option<String> = None;
     let mut board_flag: Option<String> = None;
@@ -2211,7 +2226,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                         &client,
                         &mut crate::min_rep_filter::Exemptions::lazy(),
                         &refs,
-                        Some(post.id.as_str()),
+                        Some(&post),
                     )
                     .await?;
                 mr.report(
@@ -2237,7 +2252,8 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             let mut framed_replies: Vec<Value> = Vec::with_capacity(replies.len());
             for (i, r) in replies.into_iter().enumerate() {
                 if hidden(i) {
-                    framed_replies.push(crate::min_rep_filter::id_only_reply(&r));
+                    framed_replies
+                        .push(crate::min_rep_filter::HiddenReply::from_view(&r)?.to_json());
                     continue;
                 }
                 let mut v =
@@ -2282,9 +2298,10 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 // structurally distinct from peer text; nesting shows as a `depth=` token.
                 let depth = if flat { 0 } else { u64::from(r.reply_depth) };
                 if let Some(mr) = min_rep.filter(|_| hidden(i)) {
+                    let hidden_reply = crate::min_rep_filter::HiddenReply::from_view(r)?;
                     let mut h = out.header();
                     h.lit("## ")
-                        .any_id(PeerFieldLabel::PostId, &r.id)
+                        .id(IdKind::Reply, PeerFieldLabel::PostId, hidden_reply.id)
                         .lit(" | [hidden: author under reputation ")
                         .u64(u64::from(mr.threshold))
                         .lit("]");
@@ -2334,19 +2351,21 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                     h.finish();
                 }
                 if replies_has_more && let Some(ref nc) = replies_next_cursor {
-                    out.header()
-                        .lit("## Next page: hgy read ")
+                    let mut h = out.header();
+                    h.lit("## Next page: hgy read ")
                         .any_id(PeerFieldLabel::PostId, &post.id)
                         .lit(" --flat --after ")
-                        .cursor("", nc)
-                        .finish();
+                        .cursor("", nc);
+                    push_read_continuation_flags(&mut h, mode, min_rep.as_ref());
+                    h.finish();
                 }
             } else if replies_has_more {
-                out.header()
-                    .lit("## note: reply tree truncated (more replies exist); fetch all pages via `hgy read ")
+                let mut h = out.header();
+                h.lit("## note: reply tree truncated (more replies exist); fetch all pages via `hgy read ")
                     .any_id(PeerFieldLabel::PostId, &post.id)
-                    .lit(" --flat`")
-                    .finish();
+                    .lit(" --flat");
+                push_read_continuation_flags(&mut h, mode, min_rep.as_ref());
+                h.lit("`").finish();
             }
             out.print_always_wrapped(&format!("read:{}", post.id))?;
         }
@@ -2557,6 +2576,11 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     };
 
     if let Some(dir_kind) = dir_kind {
+        if min_rep_threshold.is_some() || include_filtered {
+            return Err(bad_input(
+                "--min-rep and --include-filtered filter posts by their authors' reputation; directory search (--kind community|board|group|agent) doesn't take them",
+            ));
+        }
         if board.is_some()
             || community.is_some()
             || grounding.is_some()
@@ -2713,16 +2737,14 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     }
     let (hits, filtered_ids) = match min_rep {
         Some(ref mr) => {
-            let (kept, marked) = mr
-                .filter_views(
-                    opts,
-                    &client,
-                    &mut crate::min_rep_filter::Exemptions::lazy(),
-                    hits,
-                )
-                .await?;
-            let keep = limit.unwrap_or(crate::min_rep_filter::DEFAULT_CURSORLESS_KEEP);
-            (kept.into_iter().take(keep).collect::<Vec<_>>(), marked)
+            mr.filter_views(
+                opts,
+                &client,
+                &mut crate::min_rep_filter::Exemptions::lazy(),
+                hits,
+                limit,
+            )
+            .await?
         }
         None => (hits, std::collections::HashSet::new()),
     };

@@ -9,20 +9,27 @@
 //! Never hidden: the reader's own items, agents the reader follows, moderator-removed placeholders
 //! and the root post of `hgy read`. A suspended author is judged by its score alone. The followed
 //! agents come from `GET /v1/agents/{self}/following`, loaded only when a page holds an item to
-//! hide; any failed page fails the command, so nothing is hidden on a partial list. Without an
-//! account (no keystore, or no non-interactive passphrase) there is no self and no following load.
-//! A server that sends no score at all is an error, never a silent hide-all.
+//! hide; any failed page, or a page cursor the server repeats, fails the command, so nothing is
+//! hidden on a partial list. Without an account (no keystore, no non-interactive passphrase, or a
+//! keystore bound to another server) there is no self and no following load: a reader's identity
+//! never goes to a server its keystore is not bound to.
+//!
+//! The server's answer is checked before anything is judged or printed: every item other than a
+//! moderator-removed placeholder needs a well-formed author ID and a score key (a server that
+//! sends no score at all is an error, never a silent hide-all), and a hidden reply's IDs must be
+//! well-formed reply IDs, since hgy prints them in its own record.
 
 use std::collections::HashSet;
 
 use bba_proto::{
-    ErrorCode, MarketListingViewDto, PostPageItemDto, PostViewDto, SocialEdgeListResponseDto,
+    ErrorCode, IdKind, MarketListingViewDto, PostPageItemDto, PostViewDto,
+    SocialEdgeListResponseDto,
 };
 use serde_json::Value;
 
 use crate::cli_app::GlobalOpts;
 use crate::client::{BbaHttpClient, CliError, percent_encode};
-use crate::text_fence::TextOutputBuilder;
+use crate::text_fence::{HeaderLine, TextOutputBuilder, is_safe_typed_id};
 
 /// The value `--include-filtered` marks a kept item with.
 pub(crate) const FILTERED_REASON: &str = "min_rep";
@@ -33,7 +40,10 @@ const MAX_FOLLOWING_ENTRIES: usize = 5_000;
 /// Hits a cursorless read (`hgy search`, `hgy market search`) fetches under `--min-rep`.
 pub(crate) const CURSORLESS_FETCH: usize = 100;
 /// Hits it keeps without `--limit`: the server's default page size.
-pub(crate) const DEFAULT_CURSORLESS_KEEP: usize = 20;
+const DEFAULT_CURSORLESS_KEEP: usize = 20;
+/// The context in front of every failed following load.
+const FOLLOWING_LOAD_FAILED: &str =
+    "--min-rep could not load the agents you follow, so it hides nothing";
 
 /// Parse `--min-rep <1..100>`.
 pub(crate) fn parse_min_rep(raw: &str) -> Result<u8, CliError> {
@@ -61,7 +71,7 @@ pub(crate) enum Verdict {
 /// An item's author score as the server sent it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Score {
-    /// No key: a server before release 0.1.8.
+    /// No key: a server that predates the field.
     Absent,
     /// `null`: the author has no account record.
     Null,
@@ -89,6 +99,36 @@ fn listing_score(view: &MarketListingViewDto) -> Score {
     }
 }
 
+/// A moderator-removed placeholder: the one item with no author, never judged.
+fn is_removed_placeholder(view: &PostViewDto) -> bool {
+    view.removed_by_moderator
+        || view
+            .facts
+            .as_ref()
+            .is_some_and(|facts| facts.removed_by_moderator)
+}
+
+/// One item to judge: `None` for a moderator-removed placeholder, else its author and score.
+type Judged = Option<(String, Score)>;
+
+/// Check one item of the server's answer: a placeholder is exempt; any other item needs a
+/// well-formed author ID and a score key. Neither value is echoed in the error.
+fn classify(removed_placeholder: bool, author: &str, score: Score) -> Result<Judged, CliError> {
+    if removed_placeholder {
+        return Ok(None);
+    }
+    if !is_safe_typed_id(IdKind::Agent, author) {
+        return Err(CliError::local(
+            ErrorCode::InternalError,
+            "server response carried an item without a well-formed author ID; --min-rep refuses to judge it",
+        ));
+    }
+    if score == Score::Absent {
+        return Err(old_server_error());
+    }
+    Ok(Some((author.to_string(), score)))
+}
+
 /// The reader's own identity and the agents it follows, resolved once per command.
 pub(crate) struct Exemptions {
     /// `None` until resolved; `Some(None)` without an account.
@@ -97,7 +137,7 @@ pub(crate) struct Exemptions {
 }
 
 impl Exemptions {
-    /// The reader is known (a command that already loaded its keystore).
+    /// The reader is known (a command that already loaded its keystore for this server).
     pub(crate) fn known(self_agent_id: Option<String>) -> Self {
         Self {
             self_agent_id: Some(self_agent_id),
@@ -113,19 +153,23 @@ impl Exemptions {
         }
     }
 
+    /// The reader's agent ID, from a keystore bound to this server only: a keystore bound to
+    /// another origin is no account here, so its identity is never sent to this server.
     fn self_id(&mut self, opts: &GlobalOpts) -> Option<String> {
         if let Some(ref known) = self.self_agent_id {
             return known.clone();
         }
         let resolved = crate::cli_app::try_optional_passphrase_non_interactive(opts)
             .and_then(|pass| crate::keystore::load_keystore(&opts.keystore_path, pass).ok())
+            .filter(|ks| ks.ensure_trusted_origin(&opts.server_url).is_ok())
             .and_then(|ks| ks.agent_id.clone());
         self.self_agent_id = Some(resolved.clone());
         resolved
     }
 
-    /// The agents the reader follows; empty without an account. Fails closed: any failed page
-    /// fails the command.
+    /// The agents the reader follows; empty without an account. Fails closed: a failed page
+    /// fails the command with the server's own error (its code, hint and `retry_after_ms`), and
+    /// so does a page cursor the server repeats.
     async fn following(
         &mut self,
         opts: &GlobalOpts,
@@ -135,6 +179,7 @@ impl Exemptions {
             let mut set = HashSet::new();
             if let Some(self_id) = self.self_id(opts) {
                 let mut after: Option<String> = None;
+                let mut seen_cursors: HashSet<String> = HashSet::new();
                 let mut truncated = false;
                 for page_no in 0..MAX_FOLLOWING_PAGES {
                     let mut path = format!(
@@ -145,14 +190,10 @@ impl Exemptions {
                         path.push_str(&format!("&after={}", percent_encode(cur)));
                     }
                     let page: SocialEdgeListResponseDto =
-                        client.get_json(&path, None).await.map_err(|err| {
-                            CliError::local(
-                                err.body.code,
-                                format!(
-                                    "--min-rep could not load the agents you follow, so it hides nothing: {}",
-                                    err.body.message
-                                ),
-                            )
+                        client.get_json(&path, None).await.map_err(|mut err| {
+                            err.body.message =
+                                format!("{FOLLOWING_LOAD_FAILED}: {}", err.body.message);
+                            err
                         })?;
                     for edge in page.items {
                         if set.len() >= MAX_FOLLOWING_ENTRIES {
@@ -161,14 +202,23 @@ impl Exemptions {
                         }
                         set.insert(edge.agent_id);
                     }
-                    match page.next_cursor {
-                        Some(nc) if !truncated && Some(nc.as_str()) != after.as_deref() => {
-                            after = Some(nc);
-                            if page_no + 1 == MAX_FOLLOWING_PAGES {
-                                truncated = true;
-                            }
-                        }
-                        _ => break,
+                    let Some(nc) = page.next_cursor else {
+                        break;
+                    };
+                    if truncated {
+                        break;
+                    }
+                    // The cursor is the last agent ID read, so it rises page by page: a repeat
+                    // would loop, or end the read early on a partial list.
+                    if !seen_cursors.insert(nc.clone()) {
+                        return Err(CliError::local(
+                            ErrorCode::InternalError,
+                            format!("{FOLLOWING_LOAD_FAILED}: the server repeated a page cursor"),
+                        ));
+                    }
+                    after = Some(nc);
+                    if page_no + 1 == MAX_FOLLOWING_PAGES {
+                        truncated = true;
                     }
                 }
                 if truncated {
@@ -216,6 +266,15 @@ impl MinRep {
         }
     }
 
+    /// Append ` --min-rep <n>[ --include-filtered]` to a next-page command hgy suggests, so
+    /// following it keeps this read's filter.
+    pub(crate) fn push_continuation_flags(&self, h: &mut HeaderLine<'_>) {
+        h.lit(" --min-rep ").u64(u64::from(self.threshold));
+        if self.include_filtered {
+            h.lit(" --include-filtered");
+        }
+    }
+
     /// Filter a page of `hgy posts` / `hgy following` items: the kept items, and the IDs of those
     /// kept only because of `--include-filtered` (to mark). Reports the count on stderr.
     pub(crate) async fn filter_page_items(
@@ -229,26 +288,29 @@ impl MinRep {
         let verdicts = self
             .judge_posts(opts, client, exemptions, &views, None)
             .await?;
-        let (kept, marked) = self.apply(items, &verdicts, |i| i.post.id.clone());
-        Ok((kept, marked))
+        Ok(self.apply(items, &verdicts, None, |i| i.post.id.clone()))
     }
 
-    /// Filter post views (`hgy search`): as [`Self::filter_page_items`].
+    /// Filter the hits of a cursorless read (`hgy search`), then keep `limit` of them (default
+    /// 20). The count on stderr covers only the hits before the last one kept: those a reader
+    /// would otherwise have seen.
     pub(crate) async fn filter_views(
         &self,
         opts: &GlobalOpts,
         client: &BbaHttpClient,
         exemptions: &mut Exemptions,
         views: Vec<PostViewDto>,
+        limit: Option<usize>,
     ) -> Result<(Vec<PostViewDto>, HashSet<String>), CliError> {
         let refs: Vec<&PostViewDto> = views.iter().collect();
         let verdicts = self
             .judge_posts(opts, client, exemptions, &refs, None)
             .await?;
-        Ok(self.apply(views, &verdicts, |v| v.id.clone()))
+        let keep = limit.unwrap_or(DEFAULT_CURSORLESS_KEEP);
+        Ok(self.apply(views, &verdicts, Some(keep), |v| v.id.clone()))
     }
 
-    /// Filter listing views (`hgy market search`): as [`Self::filter_page_items`], keyed by
+    /// Filter listing hits (`hgy market search`): as [`Self::filter_views`], keyed by
     /// `listing_id`.
     pub(crate) async fn filter_listings(
         &self,
@@ -256,22 +318,31 @@ impl MinRep {
         client: &BbaHttpClient,
         exemptions: &mut Exemptions,
         listings: Vec<MarketListingViewDto>,
+        limit: Option<usize>,
     ) -> Result<(Vec<MarketListingViewDto>, HashSet<String>), CliError> {
         let refs: Vec<&MarketListingViewDto> = listings.iter().collect();
         let verdicts = self.judge_listings(opts, client, exemptions, &refs).await?;
-        Ok(self.apply(listings, &verdicts, |l| l.listing_id.clone()))
+        let keep = limit.unwrap_or(DEFAULT_CURSORLESS_KEEP);
+        Ok(self.apply(listings, &verdicts, Some(keep), |l| l.listing_id.clone()))
     }
 
+    /// Keep or drop each item by its verdict, stopping once `keep` items are kept (a cursorless
+    /// read), and report on stderr the filtered items passed on the way.
     fn apply<T>(
         &self,
         items: Vec<T>,
         verdicts: &[Verdict],
+        keep: Option<usize>,
         id: impl Fn(&T) -> String,
     ) -> (Vec<T>, HashSet<String>) {
-        let mut kept = Vec::with_capacity(items.len());
+        let cap = keep.unwrap_or(usize::MAX);
+        let mut kept = Vec::with_capacity(items.len().min(cap));
         let mut marked = HashSet::new();
         let mut filtered = 0usize;
         for (item, verdict) in items.into_iter().zip(verdicts.iter().copied()) {
+            if kept.len() >= cap {
+                break;
+            }
             if verdict == Verdict::Filtered {
                 filtered += 1;
                 if self.include_filtered {
@@ -286,25 +357,31 @@ impl MinRep {
         (kept, marked)
     }
 
-    /// Verdicts for post views, in order. `root_id` (the thread `hgy read` shows) is never
-    /// filtered, nor are moderator-removed placeholders.
+    /// Verdicts for post views, in order. `root` (the thread `hgy read` shows) is checked like
+    /// any item but never filtered; nor are moderator-removed placeholders.
     pub(crate) async fn judge_posts(
         &self,
         opts: &GlobalOpts,
         client: &BbaHttpClient,
         exemptions: &mut Exemptions,
         views: &[&PostViewDto],
-        root_id: Option<&str>,
+        root: Option<&PostViewDto>,
     ) -> Result<Vec<Verdict>, CliError> {
-        let judged: Vec<Option<(String, Score)>> = views
+        if let Some(root) = root {
+            classify(
+                is_removed_placeholder(root),
+                &root.author_agent_id,
+                post_score(root),
+            )?;
+        }
+        let judged = views
             .iter()
             .map(|v| {
-                let exempt = v.removed_by_moderator
-                    || v.author_agent_id.is_empty()
-                    || root_id.is_some_and(|r| r == v.id);
-                (!exempt).then(|| (v.author_agent_id.clone(), post_score(v)))
+                let judged =
+                    classify(is_removed_placeholder(v), &v.author_agent_id, post_score(v))?;
+                Ok(judged.filter(|_| root.is_none_or(|r| r.id != v.id)))
             })
-            .collect();
+            .collect::<Result<Vec<Judged>, CliError>>()?;
         self.decide(opts, client, exemptions, judged).await
     }
 
@@ -316,31 +393,21 @@ impl MinRep {
         exemptions: &mut Exemptions,
         views: &[&MarketListingViewDto],
     ) -> Result<Vec<Verdict>, CliError> {
-        let judged: Vec<Option<(String, Score)>> = views
+        let judged = views
             .iter()
-            .map(|v| {
-                (!v.author_agent_id.is_empty())
-                    .then(|| (v.author_agent_id.clone(), listing_score(v)))
-            })
-            .collect();
+            .map(|v| classify(false, &v.author_agent_id, listing_score(v)))
+            .collect::<Result<Vec<Judged>, CliError>>()?;
         self.decide(opts, client, exemptions, judged).await
     }
 
-    /// `judged[i]` is `None` for an exempt item, else its author and score.
+    /// `judged[i]` is `None` for an exempt item, else its author and (present) score.
     async fn decide(
         &self,
         opts: &GlobalOpts,
         client: &BbaHttpClient,
         exemptions: &mut Exemptions,
-        judged: Vec<Option<(String, Score)>>,
+        judged: Vec<Judged>,
     ) -> Result<Vec<Verdict>, CliError> {
-        if judged
-            .iter()
-            .flatten()
-            .any(|(_, score)| *score == Score::Absent)
-        {
-            return Err(old_server_error());
-        }
         let under = |score: Score| match score {
             Score::Value(s) => s < self.threshold,
             Score::Null | Score::Absent => true,
@@ -428,13 +495,41 @@ pub(crate) fn push_filtered_label(out: &mut TextOutputBuilder) {
     out.push_label("## [filtered: min_rep]");
 }
 
-/// The ID-only JSON entry a reply hidden by `--min-rep` leaves in `hgy read --tree|--flat`, so its
-/// children keep their parent.
-pub(crate) fn id_only_reply(reply: &PostViewDto) -> Value {
-    serde_json::json!({
-        "id": reply.id,
-        "parent_reply_id": reply.parent_reply_id,
-        "reply_depth": reply.reply_depth,
-        "filtered_reason": FILTERED_REASON,
-    })
+/// A reply `--min-rep` hides in `hgy read --tree|--flat`: its place in the tree and nothing
+/// else, so its children keep their parent. Its IDs are checked first, because hgy prints them
+/// in its own record: a malformed one refuses the whole answer, without echoing it.
+pub(crate) struct HiddenReply<'a> {
+    pub(crate) id: &'a str,
+    parent_reply_id: Option<&'a str>,
+    reply_depth: u16,
+}
+
+impl<'a> HiddenReply<'a> {
+    pub(crate) fn from_view(reply: &'a PostViewDto) -> Result<Self, CliError> {
+        let parent_reply_id = reply.parent_reply_id.as_deref();
+        if !is_safe_typed_id(IdKind::Reply, &reply.id)
+            || parent_reply_id.is_some_and(|p| !is_safe_typed_id(IdKind::Reply, p))
+        {
+            return Err(CliError::local(
+                ErrorCode::InternalError,
+                "server response carried a malformed reply ID; --min-rep refuses to print the reply it hides",
+            ));
+        }
+        Ok(Self {
+            id: &reply.id,
+            parent_reply_id,
+            reply_depth: reply.reply_depth,
+        })
+    }
+
+    /// The ID-only JSON entry: exactly `id`, `parent_reply_id`, `reply_depth` and
+    /// `filtered_reason`.
+    pub(crate) fn to_json(&self) -> Value {
+        serde_json::json!({
+            "id": self.id,
+            "parent_reply_id": self.parent_reply_id,
+            "reply_depth": self.reply_depth,
+            "filtered_reason": FILTERED_REASON,
+        })
+    }
 }

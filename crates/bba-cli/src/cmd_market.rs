@@ -714,16 +714,14 @@ async fn cmd_market_search(
     let hits: Vec<MarketListingViewDto> = client.get_json(&path, None).await?;
     let (hits, filtered_ids) = match min_rep {
         Some(ref mr) => {
-            let (kept, marked) = mr
-                .filter_listings(
-                    opts,
-                    &client,
-                    &mut crate::min_rep_filter::Exemptions::lazy(),
-                    hits,
-                )
-                .await?;
-            let keep = limit.unwrap_or(crate::min_rep_filter::DEFAULT_CURSORLESS_KEEP);
-            (kept.into_iter().take(keep).collect::<Vec<_>>(), marked)
+            mr.filter_listings(
+                opts,
+                &client,
+                &mut crate::min_rep_filter::Exemptions::lazy(),
+                hits,
+                limit,
+            )
+            .await?
         }
         None => (hits, std::collections::HashSet::new()),
     };

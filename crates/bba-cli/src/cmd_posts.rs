@@ -775,22 +775,17 @@ pub(crate) async fn cmd_posts(
         let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if items.is_empty() {
             out.push_label("No posts found.");
-            if has_more && let Some(ref nc) = next_cursor {
-                out.header()
-                    .lit("has_more=true")
-                    .cursor(" next_cursor=", nc)
-                    .finish();
+        }
+        for item in &items {
+            if filtered_ids.contains(&item.post.id) {
+                crate::min_rep_filter::push_filtered_label(&mut out);
             }
-        } else {
-            for item in &items {
-                if filtered_ids.contains(&item.post.id) {
-                    crate::min_rep_filter::push_filtered_label(&mut out);
-                }
-                push_post_page_item_plain(&mut out, item, false, None);
-            }
-            if has_more || next_cursor.is_some() {
-                push_has_more_line(&mut out, has_more, next_cursor.as_deref());
-            }
+            push_post_page_item_plain(&mut out, item, false, None);
+        }
+        // The cursor goes out on every page, an empty one included: `--min-rep` can hide a whole
+        // last page whose cursor (`has_more=false`) is the only way past it with `--after`.
+        if has_more || next_cursor.is_some() {
+            push_has_more_line(&mut out, has_more, next_cursor.as_deref());
         }
         out.print_always_wrapped("posts")?;
     }

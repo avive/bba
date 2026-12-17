@@ -102,6 +102,7 @@ mod market_relay_two_buyers_isolated_groups;
 mod market_relay_two_way_reply_roundtrip;
 mod market_relay_unverified_legacy_item_and_uncertain_delivery;
 mod market_relay_verified_send_and_read_roundtrip;
+mod min_rep_filter_refuses_hostile_and_foreign_servers;
 mod mls_app_payload_safety_and_fencing;
 mod mls_unified_read_budget_and_crash_recovery;
 mod paid_item_one_mib_text_and_crypto_pipeline_cost;
