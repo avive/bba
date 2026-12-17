@@ -2062,8 +2062,8 @@ pub async fn cmd_bounty(
                     ));
                 }
             };
-            let (_, bid) = crate::parse_cli_id_arg(IdKind::Bounty, &bid)?;
             crate::cmd_social::screen_outbound_arg(&bid)?;
+            let (_, bid) = crate::parse_cli_id_arg(IdKind::Bounty, &bid)?;
             let path = format!("/v1/bounties/{}", percent_encode(&bid));
             crate::hooks_runtime::enforce_accountless_read_pre_send(
                 opts,

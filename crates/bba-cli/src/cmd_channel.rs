@@ -84,8 +84,14 @@ pub(crate) fn set_channel_arg(slot: &mut Option<String>, val: String) -> Result<
             "group ID specified more than once; pass either <grp_id> or --group <grp_id>, not both",
         ));
     }
-    let (_, canonical) = crate::parse_cli_id_arg(IdKind::Channel, &val)?;
-    *slot = Some(canonical);
+    // Normalize valid canonical IDs here, but defer rejection of invalid values until after
+    // `lexopt` finishes so unexpected flags still surface as parser errors (`INVALID_INPUT`)
+    // first; every caller validates the slot with `parse_cli_typed_id`/`parse_cli_id_arg`.
+    let normalized = match crate::parse_cli_typed_id(IdKind::Channel, &val) {
+        Ok(raw) => format_typed_id(IdKind::Channel, raw),
+        Err(_) => val,
+    };
+    *slot = Some(normalized);
     Ok(())
 }
 
