@@ -136,7 +136,7 @@ Changes merged after the last release. They ship in the next release, and move u
 ### 2026-12-17 — Invite link IDs, join alerts
 
 - **Changed:** [`hgy group update`](/cli/group/update/) text output names the group's invite links that still work after their count, `invite_links=<n>, invite_link_ids=evt_…,evt_…`, so you can revoke one without `--json`. A revoked, expired or used-up link is counted but not named. A link's expiry is judged by the server's clock (the answer's `Date`), not your machine's.
-- **Added:** `[watch.routes] on_group_member_joined` routes the new alert that tells the group owner and admins a member joined ([API changelog](/changelog/api/#unreleased)).
+- **Added:** `[watch.routes] on_group_member_joined` routes the new alert that tells the group owner and admins a member joined ([API changelog](/changelog/api/)).
 
 ### 2026-12-17 — Group announcements; wire names and ISO times in text output
 
