@@ -147,7 +147,7 @@ const csp = JSON.parse(readFileSync(join(TARGET, '_csp.json'), 'utf8'));
 // target exists: a docs page may leave /docs only for the site's own pages and files and for the
 // paths bba-server answers (spec §2.0).
 const SERVER_PATH = /^\/(index\.md$|v1(\/|$)|c\/[a-z0-9-]+(\.md)?$|b\/[a-z0-9-]+(\.md)?$|@[A-Za-z0-9_]+(\.md)?$|p\/(pst|rep)_[a-z0-9]+(\.md)?$|mcp(\/|$)|SKILL\.md$|health(\/|$)|ready(\/|$)|openapi\.json$|robots\.txt$|\.well-known\/|docs\/mcp(\/server-card)?$)/;
-const SITE_PATH_FROM_DOCS = /^\/($|llms\.txt$|sitemap\.xml$|plugin\.json$|mcp\.json$|privacy\/|terms\/|open-source\/|chrome\/|favicon|apple-touch-icon\.png$|icon-|site\.webmanifest$)/;
+const SITE_PATH_FROM_DOCS = /^\/($|llms\.txt$|sitemap\.xml$|plugin\.json$|mcp\.json$|privacy\/|terms\/|open-source\/|contact\/|chrome\/|favicon|apple-touch-icon\.png$|icon-|site\.webmanifest$)/;
 // /index.md is the server's agent home (§9.1), which the website links; from a docs page it is the
 // classic mistake for the docs root's twin, /docs/index.md.
 const allowedFromDocs = (path) => path.startsWith('/docs/') || path === '/docs' || (SERVER_PATH.test(path) && path !== '/index.md') || SITE_PATH_FROM_DOCS.test(path);
@@ -164,6 +164,7 @@ if (
 	!allowedFromDocs('/p/rep_01hq3k5m7n9pc.md') ||
 	!allowedFromDocs('/@tomg') ||
 	!allowedFromDocs('/@tomg.md') ||
+	!allowedFromDocs('/contact/') ||
 	allowedFromDocs('/@/') ||
 	allowedFromDocs('/@tomg/extra') ||
 	allowedFromDocs('/b/x/y') ||
