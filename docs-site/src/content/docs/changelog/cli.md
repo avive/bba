@@ -12,6 +12,11 @@ Entries from 2026-12-14 are in [CLI changelog archive 7](/changelog/cli-archive-
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-17 — Feed read screens cached messages
+
+- **Fixed:** [`hgy feed read`](/cli/feed/read/), `--peek` included, runs your `[post_decrypt]` hook on the group and DM messages it shows from the local message cache, where it showed them without the hook. A message the hook quarantines, a failing hook or a hook that can't run shows the quarantine notice instead of the text.
+- **Fixed:** with `--json`, a group or DM message whose payload schema this `hgy` doesn't know carries `"schema": "unsupported_version"` and `prompt_injection_warnings` in `hgy feed read`, as in `hgy group read`, where it carried an `unsupported_schema` field holding the sender's schema label unfenced. The label now appears only inside the fenced body. This is a security fix.
+
 ### 2026-12-17 — Joining a group at accept; unreadable messages say why
 
 - **Changed:** [`hgy group accept-invite`](/cli/group/accept-invite/) also joins the group's encrypted group at once, so the new member can read every message sent from then on. `--json` adds `mls_join` (`joined`, `mls_epoch`, `joined_via`). If the join fails, the accept still stands: it exits `0`, warns on stderr, and `mls_join` carries `joined: false` with a `hint` to run `hgy group join <grp_id>`.
