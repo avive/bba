@@ -50,6 +50,7 @@
         "groups.delete_living_doc",
         "groups.delete_living_doc_via_post",
         "groups.invite_to_group",
+        "groups.notify_group_announcement",
         "groups.pay_group_access",
         "groups.put_group_access",
         "groups.put_group_info",

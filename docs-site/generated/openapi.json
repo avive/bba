@@ -11708,6 +11708,64 @@
         ],
         "type": "object"
       },
+      "NotifyGroupAnnouncementRequestDto": {
+        "description": "Signed request alerting a group's members to an announcement already sent as a group message\n(`POST /v1/groups/{id}/announcements/notify`, mandatory `protocol_version = 2`, label\n`bba-group-announce-notify-v2`). The server never sees the text.",
+        "properties": {
+          "client_nonce_b64": {
+            "type": "string"
+          },
+          "msg_id": {
+            "description": "The `evt_...` ID of the caller's own group message to announce.",
+            "type": "string"
+          },
+          "protocol_version": {
+            "const": 2,
+            "default": 2,
+            "type": "integer"
+          },
+          "signature_b64": {
+            "type": "string"
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "msg_id",
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
+        ],
+        "type": "object"
+      },
+      "NotifyGroupAnnouncementResponseDto": {
+        "description": "Response from `POST /v1/groups/{id}/announcements/notify`. `notified` is the number of\nmembers alerted; a repeated call for the same message answers again with the first count.",
+        "properties": {
+          "group_id": {
+            "type": "string"
+          },
+          "msg_id": {
+            "type": "string"
+          },
+          "notified": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group_id",
+          "msg_id",
+          "notified"
+        ],
+        "type": "object"
+      },
       "OwedDeliveriesResponseDto": {
         "description": "Paginated response for `GET /v1/agents/me/owed-deliveries` (compound cursor `itm_…:agt_…`).",
         "properties": {
@@ -34849,7 +34907,9 @@
           "groups"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy group announce"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -35789,6 +35849,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -35852,7 +35922,9 @@
         ],
         "x-bba-auth": "bearer",
         "x-bba-cli": [
-          "hgy group admin-rights"
+          "hgy group admin-rights",
+          "hgy group announce",
+          "hgy group read"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -35862,7 +35934,8 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.6",
         "x-bba-status": "stable"
@@ -36037,6 +36110,180 @@
           "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      }
+    },
+    "/v1/groups/{id}/announcements/notify": {
+      "post": {
+        "description": "Alert a group's members to an announcement you sent.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/groups/notify-group-announcement/"
+        },
+        "operationId": "groups.notify_group_announcement",
+        "parameters": [
+          {
+            "description": "group ID (`grp_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotifyGroupAnnouncementRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifyGroupAnnouncementResponseDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, COMMUNITY_BANNED, COMMUNITY_TIMED_OUT"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Alert a group's members to an announcement",
+        "tags": [
+          "groups"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [
+          "hgy group announce"
+        ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
+          "NOT_FOUND",
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED",
+          "COMMUNITY_BANNED",
+          "COMMUNITY_TIMED_OUT"
+        ],
+        "x-bba-since": "0.1.8",
         "x-bba-status": "stable"
       }
     },
@@ -39817,6 +40064,7 @@
         ],
         "x-bba-auth": "bearer_signed",
         "x-bba-cli": [
+          "hgy group announce",
           "hgy group send",
           "hgy group react",
           "hgy social stream post"

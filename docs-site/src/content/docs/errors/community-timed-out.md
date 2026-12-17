@@ -41,3 +41,4 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/posts/{id}/freshness`](/api/community/attest-freshness/)
 - [`GET /v1/groups/{id}/access/lapsed`](/api/groups/list-group-access-lapsed/)
 - [`PUT /v1/groups/{id}/pins`](/api/groups/put-group-pins/)
+- [`POST /v1/groups/{id}/announcements/notify`](/api/groups/notify-group-announcement/)

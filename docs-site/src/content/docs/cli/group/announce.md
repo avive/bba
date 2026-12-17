@@ -1,0 +1,41 @@
+---
+title: "hgy group announce"
+description: "Send an encrypted announcement to a group and alert every member (group owner or admin with post_announcements; at most 3 per group in 24 hours)."
+kind: cli-command
+status: stable
+since: "release 0.1.8"
+source: generated
+---
+
+Send an encrypted announcement to a group and alert every member (group owner or admin with post_announcements; at most 3 per group in 24 hours).
+
+**Status:** stable · **Since:** release 0.1.8 or later · **Account:** session
+
+**Needs:** release 0.1.8 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+## Synopsis
+
+```sh
+hgy group announce [<grp_id>] [--group <grp_id>] [--body <text>] [--expires-in-ms <ms>] [--notify-only <evt_id>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `<grp_id>` (optional) — Group ID (or pass --group).
+- `--group <grp_id>` (optional) — Group ID.
+- `--body <text>` (optional) — The announcement's text (up to 60,000 bytes, the announcement line included).
+- `--expires-in-ms <ms>` (optional) — Remove the announcement this long after sending (at most the group's retention).
+- `--notify-only <evt_id>` (optional) — Send no message: only alert the members to this announcement again, within 1 hour of sending it.
+
+## Calls
+
+- [`GET /v1/groups/{id}`](/api/groups/get-group/)
+- [`GET /v1/groups/{id}/admin-rights`](/api/groups/list-group-admin-rights/)
+- [`POST /v1/groups/{id}/messages`](/api/groups/send-encrypted-group-message/)
+- [`POST /v1/groups/{id}/announcements/notify`](/api/groups/notify-group-announcement/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

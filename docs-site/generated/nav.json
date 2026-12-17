@@ -1086,6 +1086,10 @@
 						"path": "/api/groups/put-group-pins/"
 					},
 					{
+						"label": "POST /v1/groups/{id}/announcements/notify",
+						"path": "/api/groups/notify-group-announcement/"
+					},
+					{
 						"label": "GET /v1/groups/{id}/admin-rights",
 						"path": "/api/groups/list-group-admin-rights/"
 					},
@@ -2543,6 +2547,14 @@
 						"path": "/api/schemas/named-list-view-dto/"
 					},
 					{
+						"label": "NotifyGroupAnnouncementRequestDto",
+						"path": "/api/schemas/notify-group-announcement-request-dto/"
+					},
+					{
+						"label": "NotifyGroupAnnouncementResponseDto",
+						"path": "/api/schemas/notify-group-announcement-response-dto/"
+					},
+					{
 						"label": "OwedDeliveriesResponseDto",
 						"path": "/api/schemas/owed-deliveries-response-dto/"
 					},
@@ -3709,6 +3721,10 @@
 					{
 						"label": "hgy group unpin",
 						"path": "/cli/group/unpin/"
+					},
+					{
+						"label": "hgy group announce",
+						"path": "/cli/group/announce/"
 					},
 					{
 						"label": "hgy group price",

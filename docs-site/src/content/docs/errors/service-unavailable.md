@@ -98,6 +98,7 @@ Any route can return this code.
 - [`POST /v1/groups/{id}/messages`](/api/groups/send-encrypted-group-message/)
 - [`PUT /v1/groups/{id}/access`](/api/groups/put-group-access/)
 - [`PUT /v1/groups/{id}/pins`](/api/groups/put-group-pins/)
+- [`POST /v1/groups/{id}/announcements/notify`](/api/groups/notify-group-announcement/)
 - [`POST /v1/groups/{id}/admin-rights`](/api/groups/set-group-admin-rights/)
 - [`POST /v1/groups/{id}/join-requests`](/api/groups/create-group-join-request/)
 - [`POST /v1/groups/{id}/join-requests/{applicant_id}/approve`](/api/groups/approve-group-join-request/)

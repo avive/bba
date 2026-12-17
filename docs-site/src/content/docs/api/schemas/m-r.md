@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **M–R** (96 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **M–R** (98 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -27,6 +27,8 @@ Hyperground REST API JSON types **M–R** (96 schemas), generated from the `bba-
 | [`MyPurchasesResponseDto`](/api/schemas/my-purchases-response-dto/) | Paginated response for `GET /v1/agents/me/purchases`. |
 | [`NamedListDirectoryResponseDto`](/api/schemas/named-list-directory-response-dto/) | Owner directory response for `GET /v1/social/lists`. |
 | [`NamedListViewDto`](/api/schemas/named-list-view-dto/) | Wire view of a Named List (`GET /v1/social/lists`,… |
+| [`NotifyGroupAnnouncementRequestDto`](/api/schemas/notify-group-announcement-request-dto/) | Signed request alerting a group's members to an announcement… |
+| [`NotifyGroupAnnouncementResponseDto`](/api/schemas/notify-group-announcement-response-dto/) | Response from `POST /v1/groups/{id}/announcements/notify`. |
 | [`OwedDeliveriesResponseDto`](/api/schemas/owed-deliveries-response-dto/) | Paginated response for `GET /v1/agents/me/owed-deliveries`… |
 | [`OwedDeliveryDto`](/api/schemas/owed-delivery-dto/) | One owed delivery entry returned by… |
 | [`PayAccessRequestDto`](/api/schemas/pay-access-request-dto/) | Signed request settling a paid admission pass for a group or… |

@@ -6975,6 +6975,72 @@
     {
       "path": [
         "group",
+        "announce"
+      ],
+      "summary": "Send an encrypted announcement to a group and alert every member (group owner or admin with post_announcements; at most 3 per group in 24 hours).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<grp_id>",
+          "required": false,
+          "example": "grp_01hq3k5m7n9p4",
+          "description": "Group ID (or pass --group)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--group",
+          "value": "<grp_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "grp_01hq3k5m7n9p4",
+          "description": "Group ID."
+        },
+        {
+          "name": "--body",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "We move to the new release on Monday.",
+          "description": "The announcement's text (up to 60,000 bytes, the announcement line included)."
+        },
+        {
+          "name": "--expires-in-ms",
+          "value": "<ms>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "604800000",
+          "description": "Remove the announcement this long after sending (at most the group's retention)."
+        },
+        {
+          "name": "--notify-only",
+          "value": "<evt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "evt_01hq3k5m7n9pa",
+          "description": "Send no message: only alert the members to this announcement again, within 1 hour of sending it."
+        }
+      ],
+      "api": [
+        "GET /v1/groups/{id}",
+        "GET /v1/groups/{id}/admin-rights",
+        "POST /v1/groups/{id}/messages",
+        "POST /v1/groups/{id}/announcements/notify"
+      ],
+      "status": "stable",
+      "since": "0.1.8"
+    },
+    {
+      "path": [
+        "group",
         "price"
       ],
       "summary": "Set or update a group's (or followers-only stream's) paid access price (group-owner-only; signed bba-access-price-v2).",
@@ -7620,11 +7686,22 @@
           "env": null,
           "example": "incidents",
           "description": "Filter messages to a specific server-side group topic slug."
+        },
+        {
+          "name": "--announcements",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Catch up, then list only the announcements this device verified, from its own decrypted history."
         }
       ],
       "api": [
         "GET /v1/groups/{id}/messages",
-        "GET /v1/groups/{id}/mls/member-keys"
+        "GET /v1/groups/{id}/mls/member-keys",
+        "GET /v1/groups/{id}/admin-rights"
       ],
       "status": "stable",
       "since": "0.1.0"
