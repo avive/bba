@@ -777,6 +777,17 @@ pub(crate) fn save_mls_state_core_locked(
                     .sum();
                 let pending_docs = state.pending_doc_rewrap_keys.len();
                 let mut drain_hints: Vec<String> = Vec::new();
+                let hook_deferred_rows: usize = state
+                    .pending_undecrypted_messages
+                    .values()
+                    .flatten()
+                    .filter(|m| m.hook_deferred)
+                    .count();
+                if hook_deferred_rows > 0 {
+                    drain_hints.push(format!(
+                        "{hook_deferred_rows} message(s) wait for your [post_decrypt] hook: fix the hook, then read their group (`hgy group read <grp_id>` / `hgy dm read <dm_id>`) or the feed that holds them (`hgy feed read <name>`)"
+                    ));
+                }
                 if pending_rows > 0 {
                     let chns: Vec<&str> = state
                         .pending_undecrypted_messages

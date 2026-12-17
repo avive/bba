@@ -802,3 +802,41 @@ async fn feed_read_reports_held_when_a_fresh_messages_hook_fails() -> TestResult
     }
     Ok(())
 }
+
+/// Codex's #2 on 85f89d4f: 501 and 502 both failed their hooks and wait in the kept set, and the
+/// cache is full of newer messages. A read with a working hook and a one-message share retries
+/// both; a retried message stays kept until the read that shows it flushes, so neither is lost
+/// when its restored cache copy is evicted at once: across the next reads, both show.
+#[tokio::test]
+async fn feed_read_keeps_a_retried_message_until_a_read_shows_it() -> TestResult {
+    let fx = Fixture::start(
+        "retry-share",
+        Seed {
+            cache_held: false,
+            fill_cache: true,
+            fill_pins: false,
+            serve_fresh: true,
+        },
+    )
+    .await?;
+
+    let (failing_out, _) = fx.read(&fx.failing_hooks.clone(), "4").await?;
+    let failing_s = String::from_utf8_lossy(&failing_out.stdout);
+    assert!(
+        !failing_s.contains("FRESH-501") && !failing_s.contains("FRESH-502"),
+        "{failing_s}"
+    );
+
+    let mut shown = String::new();
+    for limit in ["2", "4"] {
+        let (out, _) = fx.read(&fx.passing_hooks.clone(), limit).await?;
+        shown.push_str(&String::from_utf8_lossy(&out.stdout));
+    }
+    assert!(
+        shown.contains("FRESH-501") && shown.contains("FRESH-502"),
+        "both retried messages show across the reads:\n{shown}"
+    );
+
+    fx.stop().await;
+    Ok(())
+}

@@ -1401,6 +1401,15 @@ async fn process_one_group_attempt(
 
             let blocked_by_barrier = oldest_set_aside_raw.is_some_and(|sa| evt_raw >= sa)
                 || min_in_flight_raw.is_some_and(|inf| evt_raw >= inf);
+            // A kept message the read merged from beyond this page (a retry of an earlier hook
+            // failure) is recorded in `above_handled`: the cursor never passes unread messages
+            // between the page's end and it.
+            let beyond_page = !page.server_page_empty
+                && page
+                    .effective_next_since
+                    .as_deref()
+                    .and_then(|id| parse_typed_id(IdKind::Event, id).ok())
+                    .is_some_and(|frontier| evt_raw > frontier);
             let decrypt_status = val["decrypt_status"].as_str();
             let hook_deferred = val["hook_deferred"].as_bool() == Some(true);
             if matches!(decrypt_status, Some("expired_undecrypted" | "malformed")) {
@@ -1609,7 +1618,7 @@ async fn process_one_group_attempt(
             }
 
             let entry = st.cursors.entry(group_id.to_string()).or_default();
-            let changed = if blocked_by_barrier {
+            let changed = if blocked_by_barrier || beyond_page {
                 entry.record_above_handled(&mid)
             } else {
                 entry.advance_last_msg_id(&mid)

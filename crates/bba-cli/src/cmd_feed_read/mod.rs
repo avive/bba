@@ -1181,7 +1181,12 @@ pub(crate) async fn cmd_feed_read(
 
     // Complete MLS Steps 4 & 5 for every ingested private page (on `!stdout_ok`, Step 4 is
     // skipped so timer messages stay in the kept set for the next reader, and `.budget` settles).
-    for dc in deferred_commits {
+    // Step 4 drops only the kept messages this read actually emitted: a page's message the feed
+    // left unshown stays kept for the next read.
+    for mut dc in deferred_commits {
+        if stdout_ok {
+            dc.retain_emitted(&emitted_event_ids);
+        }
         dc.finish(opts, pass, stdout_ok, &[], false).await;
     }
 

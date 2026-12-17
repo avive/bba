@@ -1961,7 +1961,10 @@ impl LocalMlsStateV2 {
         for (chn, list) in &self.pending_undecrypted_messages {
             for m in list {
                 let is_fd = fd_ref.contains(&m.msg_id);
-                if is_fd || m.retention_priority() == 0 {
+                // A row holding decrypted plaintext (a `hook_deferred` message, or one waiting
+                // for its output to flush) can never be fetched and decrypted again: never
+                // trimmed, whatever the budget.
+                if (is_fd || m.retention_priority() == 0) && m.decrypted_plaintext.is_none() {
                     let prio = Self::pending_eviction_priority_with(fd_ref, m);
                     prio0.push((
                         prio,
@@ -2429,7 +2432,11 @@ impl LocalMlsStateV2 {
             existing.mls_epoch = dto.mls_epoch;
             // NEVER extend an existing retry deadline on subsequent failed attempts: keep the
             // original first-receipt grace (or tighter server expiry) strictly monotonic downward.
-            existing.retain_until_ms = existing.retain_until_ms.min(retain_until_ms);
+            // A row whose `[post_decrypt]` hook failed keeps its own deadline (the message's
+            // expiry): a refetch of its ciphertext never shortens it to a retry window.
+            if !existing.hook_deferred {
+                existing.retain_until_ms = existing.retain_until_ms.min(retain_until_ms);
+            }
             if existing.decrypted_plaintext.is_none() {
                 existing.wire_dto_json = wire_dto_json;
             }
@@ -2582,7 +2589,13 @@ impl LocalMlsStateV2 {
             .or_default();
         if let Some(existing) = list.iter_mut().find(|m| m.msg_id == dto.msg_id) {
             existing.mls_epoch = dto.mls_epoch;
-            existing.retain_until_ms = existing.retain_until_ms.min(retain_until_ms);
+            // Turning into (or staying) `hook_deferred` takes the message's own deadline,
+            // whatever shorter window the row had before (a timer row waiting for its flush).
+            existing.retain_until_ms = if hook_deferred {
+                retain_until_ms
+            } else {
+                existing.retain_until_ms.min(retain_until_ms)
+            };
             existing.wire_dto_json = wire_dto_json;
             existing.decrypted_plaintext = Some(plaintext);
             existing.decrypted_sender_device_id = sender_device_id;

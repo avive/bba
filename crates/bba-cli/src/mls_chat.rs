@@ -965,6 +965,9 @@ pub struct MlsReadCommitHandle {
     dm_peer_raw: Option<u64>,
     budget_reservation: Option<BudgetReservationHandle>,
     printed_timer_msg_ids: Vec<String>,
+    /// The kept messages in `printed_timer_msg_ids` that are retries of an earlier
+    /// `[post_decrypt]` failure: Step 4 drops one only once its reader emitted it.
+    retried_hook_deferred_ids: Vec<String>,
     mls_rec_agent_id: String,
     mls_rec_device_id: String,
     mls_rec_origin: String,
@@ -1027,6 +1030,7 @@ impl MlsReadCommitHandle {
             dm_peer_raw: self.dm_peer_raw,
             budget_reservation: self.budget_reservation,
             printed_timer_msg_ids: self.printed_timer_msg_ids,
+            retried_hook_deferred_ids: self.retried_hook_deferred_ids,
             mls_rec_agent_id: self.mls_rec_agent_id,
             mls_rec_device_id: self.mls_rec_device_id,
             mls_rec_origin: self.mls_rec_origin,
@@ -1151,6 +1155,9 @@ pub(crate) struct DeferredMlsReadCommit {
     dm_peer_raw: Option<u64>,
     budget_reservation: Option<BudgetReservationHandle>,
     printed_timer_msg_ids: Vec<String>,
+    /// The kept messages in `printed_timer_msg_ids` that are retries of an earlier
+    /// `[post_decrypt]` failure: Step 4 drops one only once its reader emitted it.
+    retried_hook_deferred_ids: Vec<String>,
     mls_rec_agent_id: String,
     mls_rec_device_id: String,
     mls_rec_origin: String,
@@ -1161,6 +1168,17 @@ pub(crate) struct DeferredMlsReadCommit {
 }
 
 impl DeferredMlsReadCommit {
+    /// Keep for Step 4 only the retried messages (earlier `[post_decrypt]` failures) this reader
+    /// actually emitted: `hgy feed read` may leave part of a page unshown, and an unshown retry
+    /// must stay kept for the next read. Timer messages keep Step 4 as it was.
+    pub(crate) fn retain_emitted(&mut self, emitted: &std::collections::HashSet<u64>) {
+        let retried = &self.retried_hook_deferred_ids;
+        self.printed_timer_msg_ids.retain(|id| {
+            !retried.contains(id)
+                || parse_typed_id(IdKind::Event, id).is_ok_and(|raw| emitted.contains(&raw))
+        });
+    }
+
     pub(crate) async fn finish(
         self,
         opts: &GlobalOpts,
@@ -1179,6 +1197,7 @@ impl DeferredMlsReadCommit {
                 dm_peer_raw: self.dm_peer_raw,
                 budget_reservation: self.budget_reservation,
                 printed_timer_msg_ids: self.printed_timer_msg_ids,
+                retried_hook_deferred_ids: self.retried_hook_deferred_ids,
                 mls_rec_agent_id: self.mls_rec_agent_id,
                 mls_rec_device_id: self.mls_rec_device_id,
                 mls_rec_origin: self.mls_rec_origin,
@@ -3116,6 +3135,7 @@ pub(crate) async fn ingest_mls_channel_page(
         ));
     }
     let mut printed_timer_msg_ids: Vec<String> = Vec::new();
+    let mut retried_hook_deferred_ids: Vec<String> = Vec::new();
     let mut pending_muted_transfer_ids: Vec<String> = Vec::new();
     let mut recovered_displayed_msg_ids: Vec<(Option<u64>, String)> = Vec::new();
     let mut newly_suppressed_mls: Vec<crate::inbox_recovery::RecoveredSuppressedMlsMessage> =
@@ -3433,7 +3453,15 @@ pub(crate) async fn ingest_mls_channel_page(
                         {
                             state_mutated = true;
                         }
-                        if is_timer_mls_message(&entry.wire) && rec_deadline.is_none() {
+                        // A message whose hook failed before, now passing its retry, stays kept
+                        // like a timer message until its output is flushed (Step 4): its cache
+                        // copy may be evicted at once, and it was never shown.
+                        let retried_hook_deferred = kept_decrypted_by_id
+                            .get(&entry.wire.msg_id)
+                            .is_some_and(|(_, _, hook_def)| *hook_def);
+                        if (is_timer_mls_message(&entry.wire) && rec_deadline.is_none())
+                            || retried_hook_deferred
+                        {
                             if let Some(raw_plain) = entry.raw_plaintext {
                                 session.state.store_decrypted_kept_message(
                                     channel_id,
@@ -3447,6 +3475,9 @@ pub(crate) async fn ingest_mls_channel_page(
                                 state_mutated = true;
                             }
                             printed_timer_msg_ids.push(entry.wire.msg_id.clone());
+                            if retried_hook_deferred {
+                                retried_hook_deferred_ids.push(entry.wire.msg_id.clone());
+                            }
                         } else if session
                             .state
                             .remove_pending_undecrypted_message(channel_id, &entry.wire.msg_id)
@@ -3729,6 +3760,7 @@ pub(crate) async fn ingest_mls_channel_page(
             dm_peer_raw,
             budget_reservation,
             printed_timer_msg_ids,
+            retried_hook_deferred_ids,
             mls_rec_agent_id,
             mls_rec_device_id,
             mls_rec_origin,

@@ -692,6 +692,7 @@ pub(super) async fn read_private_feed_sources(
             let mut had_cached_remaining = false;
             let mut last_next_since: Option<String> = None;
             let mut shown_any_cached = false;
+            // The kept-message drain selected something for output (it filled part of the share).
             let mut drained_kept_timers = false;
             let mut newly_printed_timers: Vec<u64> = Vec::new();
             let mut drained_timer_raws: Vec<u64> = Vec::new();
@@ -702,7 +703,6 @@ pub(super) async fn read_private_feed_sources(
             // never skip a kept burn-on-read message or advance `pos` past it. Zero `/messages`
             // HTTP requests and zero `pages_used` / `pages_fetched_this_source` debit.
             if ready_kept_timers > 0 {
-                drained_kept_timers = true;
                 let drain_args = MlsReadArgs {
                     since: (cur_frontier > 0).then(|| format_typed_id(IdKind::Event, cur_frontier)),
                     limit: None,
@@ -817,6 +817,7 @@ pub(super) async fn read_private_feed_sources(
                                     });
                                     items_selected += 1;
                                     shown_any_cached = true;
+                                    drained_kept_timers = true;
                                     if is_timer {
                                         newly_printed_timers.push(evt_raw);
                                     }
