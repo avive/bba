@@ -140,6 +140,115 @@ pub(crate) fn is_safe_plain_cursor(raw: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':' | b'='))
 }
 
+/// Returns `true` strictly when `raw` is a canonical `YYYY-MM-DD` ASCII calendar date
+/// (10 bytes, valid month `01..=12`, valid calendar day for that year/month).
+#[must_use]
+pub fn is_safe_iso_date(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    if b.len() != 10
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !b[0..4].iter().all(u8::is_ascii_digit)
+        || !b[5..7].iter().all(u8::is_ascii_digit)
+        || !b[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return false;
+    }
+    let year = u32::from(b[0] - b'0') * 1000
+        + u32::from(b[1] - b'0') * 100
+        + u32::from(b[2] - b'0') * 10
+        + u32::from(b[3] - b'0');
+    let month = (b[5] - b'0') * 10 + (b[6] - b'0');
+    let day = (b[8] - b'0') * 10 + (b[9] - b'0');
+    let is_leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=max_day).contains(&day)
+}
+
+/// Returns `raw` when it is a safe typed ID of `kind` ([`is_safe_typed_id`]), or `"<invalid>"`
+/// so a hostile server can never inject newlines, spaces, or forged `key=value` tokens onto an
+/// `hgy`-authored plain-text line.
+#[must_use]
+pub fn plain_typed_id(kind: IdKind, raw: &str) -> &str {
+    if is_safe_typed_id(kind, raw) {
+        raw
+    } else {
+        "<invalid>"
+    }
+}
+
+/// Returns `raw` when it is a safe typed ID of any Hyperground kind ([`is_safe_any_typed_id`]),
+/// or `"<invalid>"`.
+#[must_use]
+pub fn plain_any_typed_id(raw: &str) -> &str {
+    if is_safe_any_typed_id(raw) {
+        raw
+    } else {
+        "<invalid>"
+    }
+}
+
+/// Returns `raw` when it is a safe lowercase board/community slug ([`is_safe_plain_slug`]), or
+/// `"<invalid>"`.
+#[must_use]
+pub fn plain_slug(raw: &str) -> &str {
+    if is_safe_plain_slug(raw) {
+        raw
+    } else {
+        "<invalid>"
+    }
+}
+
+/// Returns `raw` when it is a safe single-token ASCII identifier ([`is_safe_plain_ident`]), or
+/// `fallback`.
+#[must_use]
+pub fn plain_ident<'a>(raw: &'a str, fallback: &'a str) -> &'a str {
+    if is_safe_plain_ident(raw) {
+        raw
+    } else {
+        fallback
+    }
+}
+
+/// Returns `raw` when it is an already-canonical group topic slug
+/// (`normalize_channel_topic_slug(raw).is_ok_and(|norm| norm == raw)`), or `"<invalid>"`.
+#[must_use]
+pub fn plain_topic_slug(raw: &str) -> &str {
+    if normalize_channel_topic_slug(raw).is_ok_and(|norm| norm == raw) {
+        raw
+    } else {
+        "<invalid>"
+    }
+}
+
+/// Returns `raw` when it is a valid `YYYY-MM-DD` calendar date ([`is_safe_iso_date`]), or
+/// `"<invalid>"`.
+#[must_use]
+pub fn plain_iso_date(raw: &str) -> &str {
+    if is_safe_iso_date(raw) {
+        raw
+    } else {
+        "<invalid>"
+    }
+}
+
+/// Returns `raw` when it is a safe opaque pagination cursor ([`is_safe_plain_cursor`]), or
+/// `"<invalid>"`.
+#[must_use]
+pub fn plain_cursor(raw: &str) -> &str {
+    if is_safe_plain_cursor(raw) {
+        raw
+    } else {
+        "<invalid>"
+    }
+}
+
 /// Returns `true` strictly when `name` is a safe canonical Living Doc path (`1..=128` B,
 /// `[A-Za-z0-9._/-]`, no leading/trailing `/`, no `..`).
 #[must_use]

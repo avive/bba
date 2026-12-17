@@ -117,6 +117,10 @@ pub use hooks_runtime::{
     PostDecryptOutcome, ResolvedPaymentDetails, apply_post_decrypt_hook, dispatch_watch_route,
     resolve_authoritative_payment_details, resolve_watch_route_name,
 };
+pub use text_fence::{
+    is_safe_iso_date, plain_any_typed_id, plain_cursor, plain_ident, plain_iso_date, plain_slug,
+    plain_topic_slug, plain_typed_id,
+};
 #[cfg(unix)]
 pub use watch::safe_hook_utf8_locale;
 pub use watch::{
