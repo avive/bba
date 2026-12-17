@@ -41,6 +41,7 @@ fn candidate(id: u64, sender: &str, at: u64) -> AnnouncementCandidate {
         has_topic: false,
         silent: false,
         delete_after_read: false,
+        marked_body: true,
     }
 }
 
@@ -362,4 +363,60 @@ fn a_hostile_group_title_never_speaks_in_hgys_voice() {
     let plain_json =
         announcement_alert_json(GROUP, "evt_0000000000001", OWNER, &plain, false).expect("json");
     assert!(plain_json.get("title").is_none());
+}
+
+#[test]
+fn an_unmarked_message_from_a_right_holder_is_judged_but_never_marked() {
+    // A group read judges every message that could be an announcement by its outer form, so
+    // asking the server who may announce never depends on the text; only a marked body is marked.
+    let mut verdicts = BTreeMap::new();
+    let mut plain = candidate(1, OWNER, 1_000);
+    plain.marked_body = false;
+    let marked_one = candidate(2, OWNER, 2_000);
+    let n = decide_announcement_verdicts(Some(&rights()), &mut verdicts, &[plain, marked_one]);
+    assert_eq!(n, 1);
+    assert_eq!(
+        verdicts.get("evt_0000000000001").map(|v| v.marked),
+        Some(false)
+    );
+    assert_eq!(
+        verdicts.get("evt_0000000000002").map(|v| v.marked),
+        Some(true)
+    );
+}
+
+#[test]
+fn an_alert_failure_after_the_send_is_never_retryable_and_names_the_message() {
+    use bba_cli::client::CliError;
+    use bba_cli::group_announcements::alert_not_confirmed;
+    use bba_proto::ErrorCode;
+    for (uncertain, hint, wording) in [
+        (
+            true,
+            "announcement_alert_uncertain",
+            "may or may not have been alerted",
+        ),
+        (false, "announcement_alert_failed", "were not alerted"),
+    ] {
+        let mut err = CliError::local(ErrorCode::ServiceUnavailable, "timed out");
+        err.delivery_uncertain = uncertain;
+        let out = alert_not_confirmed(err, "grp_01hq3k5m7n9p4", "evt_01hq3k5m7n9pa", true);
+        assert!(
+            !out.body.retryable,
+            "{uncertain}: never retry the whole command"
+        );
+        assert_eq!(out.body.hint.as_deref(), Some(hint));
+        assert!(out.body.message.contains(wording), "{}", out.body.message);
+        assert!(
+            out.body
+                .message
+                .contains("hgy group announce --notify-only evt_01hq3k5m7n9pa grp_01hq3k5m7n9p4"),
+            "{}",
+            out.body.message
+        );
+        assert_eq!(
+            out.body.details.as_ref().and_then(|d| d.msg_id.as_deref()),
+            Some("evt_01hq3k5m7n9pa")
+        );
+    }
 }

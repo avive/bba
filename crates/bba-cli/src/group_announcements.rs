@@ -40,6 +40,10 @@ pub struct AnnouncementCandidate {
     pub has_topic: bool,
     pub silent: bool,
     pub delete_after_read: bool,
+    /// The body starts with the announcement mark. A group read passes every message that could
+    /// be an announcement by its outer form, marked or not, so the rights lookup it may cause
+    /// never depends on the plaintext.
+    pub marked_body: bool,
 }
 
 /// What [`judge_announcements`] decided for one read.
@@ -246,7 +250,8 @@ pub fn decide_announcement_verdicts(
     let mut newly_marked = 0;
     for cand in ordered {
         let allowed = rights.is_some_and(|r| r.allows(&cand.sender_agent_id));
-        let eligible = allowed
+        let eligible = cand.marked_body
+            && allowed
             && cand.sender_verified
             && !cand.has_topic
             && !cand.silent
@@ -533,7 +538,31 @@ pub(crate) async fn cmd_group_announce(
         let msg_raw = parse_typed_id(IdKind::Event, &raw_evt)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let msg_id = format_typed_id(IdKind::Event, msg_raw);
-        let resp = notify_members(opts, &group_id, &msg_id).await?;
+        // Only an announcement this device recorded in this group: the server can't see the body,
+        // so the alert is sent only for a message this device knows to be one.
+        let payload = recorded_announcement(opts, &group_id, &msg_id)?;
+        // The owner's announcement policy rules the retry as it ruled the send.
+        let mut fields = payload.as_ref().map_or_else(
+            || json!({"announcement": true}),
+            crate::mls_payload_codec::announcement_pre_send_hook_fields,
+        );
+        if let Some(obj) = fields.as_object_mut() {
+            obj.insert("notify_only".into(), json!(true));
+            obj.insert("msg_id".into(), json!(msg_id));
+        }
+        let target = crate::mls_chat::MlsChatTarget::Channel {
+            channel_id: group_id.clone(),
+        };
+        crate::hooks_runtime::enforce_pre_send_hook(
+            opts,
+            &target.hook_command("announce"),
+            target.hook_target(),
+            fields,
+        )
+        .await?;
+        let resp = notify_members(opts, &group_id, &msg_id)
+            .await
+            .map_err(|err| alert_not_confirmed(err, &group_id, &msg_id, false))?;
         print_announce_result(opts, &resp);
         return Ok(());
     }
@@ -601,22 +630,111 @@ pub(crate) async fn cmd_group_announce(
         Some(&cap),
     )
     .await?;
-    match notify_members(opts, &group_id, &msg_id).await {
+    let notified = notify_members(opts, &group_id, &msg_id).await;
+    crate::mls_chat::best_effort_reseal_group_docs(opts, &group_id).await;
+    match notified {
         Ok(resp) => {
             print_announce_result(opts, &resp);
             Ok(())
         }
-        Err(mut err) => {
-            err.body.message = format!(
-                "the announcement was sent as {msg_id} but members were not alerted: {}. Retry the alert within 1 hour of sending with: hgy group announce --notify-only {msg_id} {group_id}",
-                err.body.message
-            );
-            let mut details = err.body.details.take().map(|d| *d).unwrap_or_default();
-            details.msg_id = Some(msg_id.clone());
-            err.body.details = Some(Box::new(details));
-            Err(err)
-        }
+        Err(err) => Err(alert_not_confirmed(err, &group_id, &msg_id, true)),
     }
+}
+
+/// The error for an alert that failed or may have failed. The message, if one was sent, is
+/// committed: running the command again would send it twice, so the error is never retryable;
+/// only the alert is retried, with `--notify-only`. When the alert's own request may have reached
+/// the server, the members may or may not have been alerted (hint
+/// `announcement_alert_uncertain`); otherwise they were not (`announcement_alert_failed`); a
+/// server's own hint, such as `announcement_rate`, is kept. `details.msg_id` names the message
+/// either way.
+pub fn alert_not_confirmed(
+    mut err: CliError,
+    group_id: &str,
+    msg_id: &str,
+    message_sent_now: bool,
+) -> CliError {
+    let uncertain = err.delivery_uncertain;
+    let what = if message_sent_now {
+        format!("the announcement was sent as {msg_id}, but ")
+    } else {
+        String::new()
+    };
+    let alerted = if uncertain {
+        "members may or may not have been alerted"
+    } else {
+        "members were not alerted"
+    };
+    err.body.message = format!(
+        "{what}{alerted}: {}. Don't send the announcement again; retry only the alert, within 1 hour of sending, from this device: hgy group announce --notify-only {msg_id} {group_id}",
+        err.body.message
+    );
+    // The server's own reason (such as `announcement_rate`) stays; a bare failure gets hgy's.
+    if err.body.hint.is_none() {
+        err.body = err.body.with_hint(if uncertain {
+            "announcement_alert_uncertain"
+        } else {
+            "announcement_alert_failed"
+        });
+    }
+    err.body.retryable = false;
+    let mut details = err.body.details.take().map(|d| *d).unwrap_or_default();
+    details.msg_id = Some(msg_id.to_string());
+    err.body.details = Some(Box::new(details));
+    err
+}
+
+/// What `--notify-only` knows of `msg_id` in `group_id`: it must be an announcement this device
+/// recorded (it sent it, or read it marked as sent with the right). That record is kept apart
+/// from the MLS state, so it survives a failed save after the send. The server refuses a message
+/// the caller didn't send. Returns the payload when this device still caches it, for the
+/// `[pre_send]` fields.
+fn recorded_announcement(
+    opts: &crate::GlobalOpts,
+    group_id: &str,
+    msg_id: &str,
+) -> Result<Option<bba_proto::MlsAppPayloadV2>, CliError> {
+    let pass = crate::require_passphrase(opts)?;
+    let ks =
+        crate::keystore::load_keystore(&opts.keystore_path, pass).map_err(crate::keystore_err)?;
+    let refuse = || {
+        let mut err = CliError::local(
+            ErrorCode::InvalidInput,
+            format!(
+                "--notify-only retries the alert only for an announcement this device has recorded in {group_id}, and {msg_id} isn't one (it is not an announcement, or this device never sent or read it; another device of yours that did can retry it)"
+            ),
+        );
+        err.body = err.body.with_hint("not_an_announcement_sent_here");
+        err
+    };
+    let Some(session) = crate::mls_sync::MlsSession::open_if_exists(opts, &ks, pass)? else {
+        return Err(refuse());
+    };
+    let recorded = session
+        .group_store
+        .read_group_announcement_verdicts(group_id)
+        .map_err(|e| CliError::local(e.code, e.message))?
+        .verdicts
+        .get(msg_id)
+        .is_some_and(|v| v.marked);
+    if !recorded {
+        return Err(refuse());
+    }
+    let cached = session
+        .state
+        .cached_messages
+        .get(msg_id)
+        .filter(|m| m.channel_id == group_id)
+        .and_then(|m| bba_proto::decode_mls_application_payload(&m.raw_payload_bytes).ok())
+        .and_then(|d| match d {
+            bba_proto::DecodedMlsAppPayload::V2(p)
+                if crate::mls_payload_codec::announcement_text(&p).is_some() =>
+            {
+                Some(p)
+            }
+            _ => None,
+        });
+    Ok(cached)
 }
 
 /// The cap `hgy group announce` checks, and the verdict it records, while

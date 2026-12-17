@@ -216,6 +216,44 @@ fn sanitize_and_dlp_outbound_body(raw: &str) -> Result<String, MlsCodecError> {
 pub fn prepare_outbound_mls_message(
     input: &OutboundMlsMessageInput,
 ) -> Result<(MlsAppPayloadV2, Vec<u8>), MlsCodecError> {
+    let prepared = prepare_outbound_mls_message_any(input)?;
+    if announcement_text(&prepared.0).is_some() && !announcement_line_allowed_for_tests() {
+        return Err(announcement_prefix_reserved_error());
+    }
+    Ok(prepared)
+}
+
+/// Tests act as an older `hgy` that sends the announcement line in an ordinary message
+/// (`HGY_TEST_SEND_ANNOUNCEMENT_LINE=1`), to show readers never mark it without the right.
+#[cfg(feature = "test-doubles")]
+fn announcement_line_allowed_for_tests() -> bool {
+    std::env::var("HGY_TEST_SEND_ANNOUNCEMENT_LINE").is_ok_and(|v| v == "1")
+}
+
+#[cfg(not(feature = "test-doubles"))]
+const fn announcement_line_allowed_for_tests() -> bool {
+    false
+}
+
+/// A message body may not start with the announcement mark: only `hgy group announce` sends one,
+/// after its `[pre_send]` policy and rights checks. Readers stay the authority: a marked message
+/// from a sender without the right (an older `hgy`, say) is still never shown as an announcement.
+fn announcement_prefix_reserved_error() -> MlsCodecError {
+    MlsCodecError {
+        code: ErrorCode::InvalidInput,
+        message: format!(
+            "a message body may not start with the line {:?}: it marks an announcement; send one with `hgy group announce`",
+            GROUP_ANNOUNCEMENT_MARK.trim_end()
+        ),
+        hint: Some("announcement_prefix_reserved".to_string()),
+        details: None,
+    }
+}
+
+/// [`prepare_outbound_mls_message`] without the reserved-mark check, for announcements.
+fn prepare_outbound_mls_message_any(
+    input: &OutboundMlsMessageInput,
+) -> Result<(MlsAppPayloadV2, Vec<u8>), MlsCodecError> {
     let clean_body = sanitize_and_dlp_outbound_body(&input.body)?;
 
     let reply_to = match &input.reply_to {
@@ -401,7 +439,7 @@ pub fn prepare_outbound_mls_announcement(
         reply_to: input.reply_to.clone(),
         quote: input.quote.clone(),
     };
-    let (payload, bytes) = prepare_outbound_mls_message(&marked)?;
+    let (payload, bytes) = prepare_outbound_mls_message_any(&marked)?;
     if announcement_text(&payload).is_none() {
         return Err(MlsCodecError::new(
             ErrorCode::InvalidInput,

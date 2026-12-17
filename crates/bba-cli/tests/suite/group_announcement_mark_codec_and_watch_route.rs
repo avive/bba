@@ -13,6 +13,7 @@ use bba_cli::mls_payload_codec::{
     announcement_text, prepare_outbound_mls_announcement, prepare_outbound_mls_message,
     render_inbound_mls_announcement, render_inbound_mls_payload,
 };
+use bba_cli::resolve_watch_route_name;
 use bba_proto::{
     DecodedMlsAppPayload, GROUP_ANNOUNCEMENT_MARK, MAX_MLS_MESSAGE_BODY_BYTES, MlsAppPayloadV2,
     decode_mls_application_payload,
@@ -94,4 +95,55 @@ fn group_announcement_mark_codec_and_watch_route() {
     }
 
     assert!(KNOWN_WATCH_ROUTES.contains(&"on_group_announcement"));
+
+    // The route resolves for a real server alert in the admin lane, and never for a peer's
+    // envelope carrying the same JSON.
+    let alert = r#"{"event":"on_group_announcement","group_id":"grp_01hq3k5m7n9p4","msg_id":"evt_01hq3k5m7n9pa","sender_agent_id":"agt_01hq3k5m7n9pb"}"#;
+    assert_eq!(
+        resolve_watch_route_name("admin", Some(alert), Some("inbox_alert")),
+        "on_group_announcement"
+    );
+    assert_eq!(
+        resolve_watch_route_name("admin", Some(alert), None),
+        "on_group_announcement"
+    );
+    for (lane, kind) in [
+        ("dm", "dm_request"),
+        ("dm", "mls_group"),
+        ("market", "listing_relay"),
+    ] {
+        assert_ne!(
+            resolve_watch_route_name(lane, Some(alert), Some(kind)),
+            "on_group_announcement",
+            "{lane}/{kind}: a peer's text is not an alert"
+        );
+    }
+}
+
+#[test]
+fn ordinary_sends_refuse_the_reserved_announcement_line() {
+    // Only `hgy group announce` writes the mark: a plain message, a DM or a scheduled DM that
+    // starts with it is refused, also when Stage 0 would turn it into the mark.
+    for body in [
+        "[announcement]\nFree pizza in the lobby.",
+        "\u{FF3B}announcement\u{FF3D}\nFull-width brackets normalize to the mark.",
+    ] {
+        let err = prepare_outbound_mls_message(&input(body)).expect_err("reserved line");
+        assert_eq!(
+            err.hint.as_deref(),
+            Some("announcement_prefix_reserved"),
+            "{body:?}: {err}"
+        );
+        assert_eq!(err.code, bba_proto::ErrorCode::InvalidInput);
+    }
+    // The line anywhere else, or an announcement itself, is fine.
+    assert!(
+        prepare_outbound_mls_message(&input("Note: [announcement]\nlater in the text.")).is_ok()
+    );
+    let (payload, _) =
+        prepare_outbound_mls_announcement(&input("Free pizza in the lobby.")).expect("announce");
+    assert_eq!(
+        announcement_text(&payload),
+        Some("Free pizza in the lobby.")
+    );
 }

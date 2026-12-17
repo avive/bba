@@ -84,14 +84,14 @@ impl MlsChatTarget {
         }
     }
 
-    fn hook_target(&self) -> &str {
+    pub(crate) fn hook_target(&self) -> &str {
         match self {
             Self::Dm { dm_id, .. } => dm_id,
             Self::Channel { channel_id } => channel_id,
         }
     }
 
-    fn hook_command(&self, verb: &str) -> String {
+    pub(crate) fn hook_command(&self, verb: &str) -> String {
         match self {
             Self::Dm { .. } => format!("dm {verb}"),
             Self::Channel { .. } => format!("group {verb}"),
@@ -792,11 +792,61 @@ pub(crate) async fn execute_mls_payload_send(
                         .or_else(|| post_clock.map(|c| c.now_ms()));
                     cap.record_sent(&session.group_store, channel_id, &msg_id, created_at_ms);
                 }
-                session.save(pass)?;
+                // The message is committed: a failed local save must still name it, so it is
+                // never sent twice, and an announcement's alert can still be retried.
+                let announce = verb == "announce";
+                // The announcement is committed: name it on stderr before anything local can
+                // fail, so the alert can always be retried by its ID.
+                if announce {
+                    let safe_msg_id = crate::text_fence::plain_typed_id(IdKind::Event, &msg_id);
+                    let safe_group =
+                        crate::text_fence::plain_typed_id(IdKind::Channel, target.channel_id());
+                    if opts.json_output {
+                        crate::cli_eprintln!(
+                            "{}",
+                            json!({
+                                "event": "announcement_sent",
+                                "group_id": safe_group,
+                                "msg_id": safe_msg_id,
+                            })
+                        );
+                    } else {
+                        crate::cli_eprintln!(
+                            "Sent announcement {safe_msg_id} to group {safe_group}; alerting the members"
+                        );
+                    }
+                }
+                let saved = if save_fails_after_send_for_tests() {
+                    Err(CliError::local(
+                        ErrorCode::InternalError,
+                        "test-injected save failure",
+                    ))
+                } else {
+                    session.save(pass)
+                };
+                saved.map_err(|mut err| {
+                    err.body.message = if announce {
+                        format!(
+                            "the announcement was sent as {msg_id}, but this device could not save its state: {}. Don't send it again; alert the members with: hgy group announce --notify-only {msg_id} {}",
+                            err.body.message,
+                            target.channel_id()
+                        )
+                    } else {
+                        format!(
+                            "the message was sent as {msg_id}, but this device could not save its state: {}. Don't send it again",
+                            err.body.message
+                        )
+                    };
+                    err.body.retryable = false;
+                    let mut details = err.body.details.take().map(|d| *d).unwrap_or_default();
+                    details.msg_id = Some(msg_id.clone());
+                    err.body.details = Some(Box::new(details));
+                    err
+                })?;
                 // Emit and flush the committed write confirmation BEFORE best-effort living-doc
                 // re-seal so a slow hook or server during re-seal can never hide `msg_id` and
-                // cause callers to resend a duplicate message. `announce` prints its own.
-                let announce = verb == "announce";
+                // cause callers to resend a duplicate message. `announce` named the sent message
+                // on stderr above and prints its result after the alert.
                 if !announce && !opts.json_output {
                     let action = if verb == "react" {
                         "Sent reaction"
@@ -831,7 +881,10 @@ pub(crate) async fn execute_mls_payload_send(
                     );
                 }
                 let _ = std::io::Write::flush(&mut std::io::stdout());
-                if let MlsChatTarget::Channel { channel_id } = target {
+                // An announcement's alert goes out first: `hgy group announce` re-seals after it.
+                if let MlsChatTarget::Channel { channel_id } = target
+                    && !announce
+                {
                     session
                         .best_effort_rewrap_cached_living_docs_after_epoch_advance(
                             &client, &mut ks, opts, pass, channel_id,
@@ -1305,6 +1358,38 @@ pub enum MlsIngestOutcome {
 /// (Step 4 of doc 05 §4.3).
 fn is_timer_mls_message(wire: &EncryptedGroupMessageViewDto) -> bool {
     wire.delete_after_read_ms.is_some() || wire.expires_in_ms.is_some()
+}
+
+/// Tests make the local save after a committed send fail (`HGY_TEST_FAIL_SAVE_AFTER_SEND=1`).
+#[cfg(feature = "test-doubles")]
+fn save_fails_after_send_for_tests() -> bool {
+    std::env::var("HGY_TEST_FAIL_SAVE_AFTER_SEND").is_ok_and(|v| v == "1")
+}
+
+#[cfg(not(feature = "test-doubles"))]
+const fn save_fails_after_send_for_tests() -> bool {
+    false
+}
+
+/// Best-effort re-seal of `channel_id`'s cached living documents after a send, as
+/// [`execute_mls_payload_send`] does for ordinary sends; `hgy group announce` runs it after the
+/// alert, so the alert never waits behind it.
+pub(crate) async fn best_effort_reseal_group_docs(opts: &GlobalOpts, channel_id: &str) {
+    let Ok(pass) = require_passphrase(opts) else {
+        return;
+    };
+    let Ok(mut ks) = load_keystore(&opts.keystore_path, pass) else {
+        return;
+    };
+    let client = BbaHttpClient::from_opts(opts);
+    let Ok(mut session) = MlsSession::open(opts, &ks, pass) else {
+        return;
+    };
+    session
+        .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+            &client, &mut ks, opts, pass, channel_id,
+        )
+        .await;
 }
 
 /// Cache a decrypted non-burn-on-read MLS message in `LocalMlsStateV2::cached_messages` with a
@@ -3045,8 +3130,13 @@ pub(crate) async fn ingest_mls_channel_page(
         );
     }
 
-    // Group announcements (doc 05 §3.5a): this device's verdict on each decrypted message whose
-    // body carries the mark, taken once; a marked one is rendered without its mark line.
+    // Group announcements (doc 05 §3.5a): this device's verdict on each decrypted message, taken
+    // once; a marked one is rendered without its mark line. In a group, every message that could
+    // be an announcement by its outer form (no topic, not silent, not disappearing on read, an
+    // MLS-verified sender) is judged, marked or not, so whether this read asks the server who may
+    // announce never depends on what a message says. Elsewhere only marked messages are judged,
+    // and nothing is asked.
+    let announceable_kind = target.dm_id().is_none() && args.stream_owner_agent_id.is_none();
     let announcements = {
         let candidates: Vec<crate::group_announcements::AnnouncementCandidate> = entries
             .iter()
@@ -3055,8 +3145,17 @@ pub(crate) async fn ingest_mls_channel_page(
                 let bba_proto::DecodedMlsAppPayload::V2(p) = &r.decoded else {
                     return None;
                 };
-                crate::mls_payload_codec::announcement_text(p)?;
-                Some(crate::group_announcements::AnnouncementCandidate {
+                let marked_body = crate::mls_payload_codec::announcement_text(p).is_some();
+                let outer_form_fits = e.wire.topic.is_none()
+                    && !e.wire.silent
+                    && e.wire.delete_after_read_ms.is_none()
+                    && e.sender_device_id.is_some();
+                let judged = if announceable_kind {
+                    outer_form_fits
+                } else {
+                    marked_body
+                };
+                judged.then(|| crate::group_announcements::AnnouncementCandidate {
                     msg_id: e.wire.msg_id.clone(),
                     sender_agent_id: e.wire.sender_agent_id.clone(),
                     sender_verified: e.sender_device_id.is_some(),
@@ -3064,10 +3163,10 @@ pub(crate) async fn ingest_mls_channel_page(
                     has_topic: e.wire.topic.is_some(),
                     silent: e.wire.silent,
                     delete_after_read: e.wire.delete_after_read_ms.is_some(),
+                    marked_body,
                 })
             })
             .collect();
-        let announceable_kind = target.dm_id().is_none() && args.stream_owner_agent_id.is_none();
         match crate::group_announcements::judge_announcements(
             &client,
             &mut ks,

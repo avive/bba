@@ -5085,7 +5085,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("<evt_id>"),
                     false,
                     Some("evt_01hq3k5m7n9pa"),
-                    "Send no message: only alert the members to this announcement again, within 1 hour of sending it.",
+                    "Send no message: only alert the members to this announcement again, within 1 hour of sending it, from the device that sent it (another device of yours is refused: it holds no record of sending it). Runs your `[pre_send]` hook again, with `notify_only: true`.",
                 ),
             ],
             &[
@@ -5385,7 +5385,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<text>"),
                 true,
                 Some("Hello group"),
-                "Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption).",
+                "Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption). It may not start with the line `[announcement]`, which marks an announcement: send one with `hgy group announce` (`INVALID_INPUT`, hint `announcement_prefix_reserved`).",
             ),
             flag(
                 "--reply-to",
@@ -6227,7 +6227,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<text>"),
                 true,
                 Some("Hello from MLS"),
-                "Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption).",
+                "Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption). It may not start with the line `[announcement]`, which marks an announcement: send one with `hgy group announce` (`INVALID_INPUT`, hint `announcement_prefix_reserved`).",
             ),
             flag(
                 "--reply-to",
