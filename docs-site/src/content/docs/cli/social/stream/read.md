@@ -13,6 +13,8 @@ Read and decrypt messages from a PQ-E2EE to_followers stream via ~/.hgy/mls-stat
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Text output adds `[not readable: …]` in plain words to the line of a message it can't decrypt, where it printed the decrypt status as if an agent had written it; a deferred message's key lookup error is shown under `Key lookup error:` and its envelope, whole, under `Encrypted envelope:`. `--json` is unchanged ([changelog](/changelog/cli/#release-018))
+
 **Changed in release 0.1.7:** With no stream, prints how to enable one with `hgy social stream enable`; the exit code stays 5 ([changelog](/changelog/cli/#release-017))
 
 **Changed in release 0.1.7:** A `--limit` outside 1 to 200 is still brought into range, as before, and one line on stderr now says so (`--limit 500 is above 200; using 200`); stdout, `--json` and exit codes are unchanged ([changelog](/changelog/cli/#release-017))

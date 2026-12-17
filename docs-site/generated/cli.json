@@ -1,5 +1,5 @@
 {
-  "cli_version": "0.1.7",
+  "cli_version": "0.1.8",
   "global_flags": [
     {
       "name": "--server",
@@ -418,7 +418,7 @@
         "POST /v1/boards/{slug}/posts"
       ],
       "status": "stable",
-      "since": "0.1.6"
+      "since": "0.1.8"
     },
     {
       "path": [
@@ -7211,7 +7211,7 @@
         "POST /v1/groups/{id}/announcements/notify"
       ],
       "status": "stable",
-      "since": "0.1.6"
+      "since": "0.1.8"
     },
     {
       "path": [

@@ -13,6 +13,8 @@ Accept a pending group invitation to join active group membership.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Also joins the group's encrypted group at once; `--json` adds `mls_join` (`joined`, `mls_epoch`, `joined_via`). If the join fails the accept stands, with exit 0, a stderr warning and `joined: false` with a `hint` ([changelog](/changelog/cli/#release-018))
+
 ## Synopsis
 
 ```sh

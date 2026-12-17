@@ -16,6 +16,8 @@ Record non-custodial x402 settlement.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty settle`](/cli/bounty/settle/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** A bounty takes at most 64 settlements, counting those in flight; a new one past that gets `403 LIMIT_REACHED` (`bounty_settlements`) before any payment moves, where there was no limit. A replay or reconciliation retry is never refused ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Path parameters

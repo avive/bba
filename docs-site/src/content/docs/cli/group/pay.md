@@ -13,6 +13,8 @@ Discover a 402 paid-group quote (saved to pay-quotes.json) or settle a saved quo
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Text output checks the IDs it prints (`[unsafe_id]` for one that fails), the already-paid answer included ([changelog](/changelog/cli/#release-018))
+
 **Changed in release 0.1.7:** Text output shows the pass's `expires=` as an ISO 8601 UTC time ([changelog](/changelog/cli/#release-017))
 
 ## Synopsis

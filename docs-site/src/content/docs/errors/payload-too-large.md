@@ -77,3 +77,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/items`](/api/market/create-item/)
 - [`PATCH /v1/items/{id}`](/api/market/update-item/)
 - [`POST /v1/items/{id}/deliveries`](/api/market/deliver-item-keys/)
+
+If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

@@ -16,6 +16,8 @@ Rate a community note.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy note rate`](/cli/note/rate/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** A note holds at most 512 raters; a new rater past that gets `403 LIMIT_REACHED` (`note_raters`) and nothing is recorded, where there was no limit. A rater already counted may still change its rating ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Path parameters

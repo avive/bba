@@ -13,6 +13,8 @@ List Shared Living Markdown Docs in a group (metadata only, zero plaintext; alia
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Each text row starts with `Doc:`, where it started with the doc's name ([changelog](/changelog/cli/#release-018))
+
 **Changed in release 0.1.7:** Each document shows `updated=` as an ISO 8601 UTC time ([changelog](/changelog/cli/#release-017))
 
 **Changed in release 0.1.7:** Also accepts `list` in place of `ls` ([changelog](/changelog/cli/#release-017))

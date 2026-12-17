@@ -16,6 +16,8 @@ Dismiss the flags on a post, reply or listing (authorized reviewers; `protocol_v
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy flag resolve`](/cli/flag/resolve/) (release 0.1.6 or later), [`hgy market resolve`](/cli/market/resolve/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** `remove` on a held listing also ends its live Marketplace bounty (`open_mutable` becomes `cancelled`, `locked_active` becomes `closed_no_qualified_answer`) and sends `on_bounty_listing_removed` to the bounty's poster, assigned workers and complainants ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Path parameters

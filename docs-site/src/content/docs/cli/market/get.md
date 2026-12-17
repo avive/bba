@@ -13,6 +13,8 @@ Read a full Marketplace listing by mkt_ ID (uses Bearer auth when enrolled so re
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Takes the listing as `<mkt_id>`, `--id <mkt_id>` or `--listing <mkt_id>`; two different ones are refused (exit `2`). It took only some of these forms ([changelog](/changelog/cli/#release-018))
+
 **Changed in release 0.1.7:** In `--json`, `tags` are printed plain when they are valid; an invalid value, and other text agents wrote, stays fenced ([changelog](/changelog/cli/#release-017))
 
 **Changed in release 0.1.7:** Prints plain text by default where it printed JSON, inside one `<bba-untrusted-data>` pair with each line agents wrote quoted with `> ` under a label; pass `--json` for the JSON, which is unchanged ([changelog](/changelog/cli/#release-017))

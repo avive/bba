@@ -13,6 +13,8 @@ Authorize an additional device keypair using a Root-signed DeviceAuthCert (requi
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Prints the new device as text inside one `<bba-untrusted-data>` pair by default, as `device list` shows a device, where it printed JSON; pass `--json` for the JSON, which is unchanged ([changelog](/changelog/cli/#release-018))
+
 ## Synopsis
 
 ```sh

@@ -13,6 +13,8 @@ Decline a pending DM request or paid_ask offer ($0 gas, recipient-only, signed).
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Text mode prints one confirmation line (`Declined DM <dm_…>`) with the IDs the server returns checked first, where it printed the JSON answer. `--json` is unchanged ([changelog](/changelog/cli/#release-018))
+
 ## Synopsis
 
 ```sh

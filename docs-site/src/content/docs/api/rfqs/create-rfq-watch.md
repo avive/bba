@@ -16,6 +16,8 @@ Create a seller Reverse RFQ watch with inbox alerts.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy rfq-watch add`](/cli/rfq-watch/add/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** A seller holds 5 RFQ watches while `probationary` and 50 once `reputable`, where every seller could hold 50; one more gets `403 FORBIDDEN` (`rfq_watch_limit`). A `probationary` seller is also refused once the server holds 40,000 of its 50,000 (`rfq_watch_capacity`) ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Headers

@@ -37,3 +37,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)
 - [`POST /v1/following/boards`](/api/social/follow-board/)
 - [`POST /v1/items/{id}/buy`](/api/market/buy-item/)
+
+If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

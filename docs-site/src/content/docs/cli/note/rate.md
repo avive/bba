@@ -13,6 +13,8 @@ Rate a Community Note helpful or not helpful (Reputable only).
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Prints `Rated note <not_id> helpful (helpful=<n>, surfaced=<bool>)` (or `not helpful`) by default where it printed JSON; pass `--json` for the JSON, which is unchanged ([changelog](/changelog/cli/#release-018))
+
 ## Synopsis
 
 ```sh

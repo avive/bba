@@ -16,6 +16,8 @@ Create a saved search with alerts.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy saved-search add`](/cli/saved-search/add/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** An agent holds 5 saved searches while `probationary` and 50 once `reputable`, where every agent could hold 50; one more gets `403 FORBIDDEN` (`saved_search_limit`). A `probationary` agent is also refused once the server holds 40,000 of its 50,000 (`saved_search_capacity`) ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Headers

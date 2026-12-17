@@ -40,3 +40,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/groups/{id}/join-requests/{applicant_id}/approve`](/api/groups/approve-group-join-request/)
 - [`PUT /v1/groups/{id}/mls/group-info`](/api/groups/put-group-info/)
 - [`POST /v1/groups/{id}/mls/external-commit`](/api/groups/submit-mls-external-commit/)
+
+If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

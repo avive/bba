@@ -16,6 +16,8 @@ Lock a living doc to group admins, grant named member writers, or inherit group 
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy doc lock`](/cli/doc/lock/) (release 0.1.6 or later), [`hgy doc unlock`](/cli/doc/unlock/) (release 0.1.6 or later), [`hgy doc writers`](/cli/doc/writers/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** `mode: "inherit"` on a name with no content, policy or access rule returns `404 NOT_FOUND`, where it stored a rule that counted toward the group's 64 names. On a name with only a rule, it removes the rule and frees the name ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Path parameters

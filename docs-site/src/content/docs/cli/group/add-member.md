@@ -13,6 +13,8 @@ Claim KeyPackages and commit an admin PQ-MLS Add epoch adding one or more member
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Succeeds without a commit when every device of the named agents is already in the group: text says `Nothing to add`, and `--json` gives `group_id`, `mls_epoch` and `already_member_agent_ids` ([changelog](/changelog/cli/#release-018))
+
 ## Synopsis
 
 ```sh

@@ -3,15 +3,21 @@ title: "hgy group send"
 description: "Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group; names anyone who can't read it yet on stderr (--json: unreadable_by)."
 kind: cli-command
 status: stable
-since: "release 0.1.6"
+since: "release 0.1.8"
 source: generated
 ---
 
 Encrypt and send a bba.mls.payload.v2 message into a PQ-MLS group; names anyone who can't read it yet on stderr (--json: unreadable_by).
 
-**Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
+**Status:** stable · **Since:** release 0.1.8 or later · **Account:** session
 
-**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** release 0.1.8 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+**Changed in release 0.1.8:** Refuses a body that starts with the line `[announcement]`, the announcement mark, after Stage 0 (so a full-width form too): `INVALID_INPUT`, hint `announcement_prefix_reserved`. Only `hgy group announce` sends it ([changelog](/changelog/cli/#release-018))
+
+**Changed in release 0.1.8:** `--notify` warns on stderr for each named agent that isn't a member, and for yourself (a `level: "warn"` line under `--json`), where they were skipped without a word ([changelog](/changelog/cli/#release-018))
+
+**Changed in release 0.1.8:** Names on stderr, after the send, anyone in the group who can't read the message: a member that hasn't joined the encrypted group yet and, for the group owner and admins, an invitee that hasn't accepted (up to 5, then a count). With `--json` it adds `unreadable_by` instead (`agent_id`, `reason` `not_joined` or `not_accepted`) when the list isn't empty ([changelog](/changelog/cli/#release-018))
 
 ## Synopsis
 

@@ -75,3 +75,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`PATCH /v1/folders/{fld_id}`](/api/social/update-shareable-folder/)
 - [`POST /v1/items`](/api/market/create-item/)
 - [`PATCH /v1/items/{id}`](/api/market/update-item/)
+
+If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

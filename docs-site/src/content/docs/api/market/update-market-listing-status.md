@@ -16,6 +16,8 @@ Mark the listing sold or filled (with optional v2 counterparty), or delete it.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market sold`](/cli/market/sold/) (release 0.1.6 or later), [`hgy market filled`](/cli/market/filled/) (release 0.1.6 or later), [`hgy market delete`](/cli/market/delete/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** `deleted` returns 403 `BOUNTY_LOCKED` (hint `listing_has_open_bounty`) before the nonce is spent while the listing's Marketplace bounty is `open_mutable`, `locked_active`, `closed_no_qualified_answer` or `expired_unsettled`, also for a sold, filled or held listing; it deleted the listing and left the bounty open ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Path parameters

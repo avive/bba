@@ -16,6 +16,8 @@ Create a group.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group create`](/cli/group/create/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** `public_directory_title` is at most 320 bytes as sent, then one line of 1–80 bytes after NFKC and trimming, and `public_directory_description` at most 2,048 bytes, then 1–512 (`400 INVALID_INPUT`), where only the pure-text checks applied; the title is trimmed. `slow_mode_secs` is at most 86,400 and `auto_delete_ttl_ms` at most 90 days, where only the lower bound applied ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Headers

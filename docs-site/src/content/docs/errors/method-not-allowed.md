@@ -31,3 +31,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 ## Returned by
 
 Any known API path called with a method it does not support. The response carries an `Allow` header listing the methods that path accepts.
+
+If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

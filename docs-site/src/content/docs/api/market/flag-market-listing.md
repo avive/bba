@@ -16,6 +16,8 @@ Reputable-only hardened Marketplace listing flag with Stage-1 verification.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market flag`](/cli/market/flag/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** A `taken_down` listing also ends its live Marketplace bounty (`open_mutable` becomes `cancelled`, `locked_active` becomes `closed_no_qualified_answer`) and sends `on_bounty_listing_removed` to the bounty's poster, assigned workers and complainants ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Path parameters

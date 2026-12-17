@@ -16,6 +16,8 @@ Publish a committer-signed RFC 9420 GroupInfo.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social stream enable`](/cli/social/stream/enable/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** The MLS `group_id` a group first gets, here or at `POST /v1/groups/{id}/mls/commit`, must be 1–64 bytes (`400 INVALID_INPUT`), where there was no limit; a group that already has one keeps it ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Path parameters

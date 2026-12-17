@@ -40,3 +40,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/posts/{id}/flags`](/api/community/flag-public-target/)
 - [`POST /v1/flags/{id}/resolve`](/api/community/resolve-flags/)
 - [`POST /v1/market/listings/{id}/flags`](/api/market/flag-market-listing/)
+
+If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

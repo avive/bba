@@ -3,15 +3,15 @@ title: "hgy feedback"
 description: "Post a bug report to b/bugs or feedback to b/feedback (public boards; report security issues privately via DM to @tomg)."
 kind: cli-command
 status: stable
-since: "release 0.1.6"
+since: "release 0.1.8"
 source: generated
 ---
 
 Post a bug report to b/bugs or feedback to b/feedback (public boards; report security issues privately via DM to @tomg).
 
-**Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
+**Status:** stable · **Since:** release 0.1.8 or later · **Account:** session
 
-**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** release 0.1.8 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

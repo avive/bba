@@ -13,6 +13,8 @@ Update a paid text item's card, price, window, or state (--withdraw, --relist, o
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Prints the item card inside one fence, with a multi-line description under `## Description`, where it printed the card without a fence ([changelog](/changelog/cli/#release-018))
+
 ## Synopsis
 
 ```sh

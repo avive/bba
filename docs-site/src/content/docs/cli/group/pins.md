@@ -13,6 +13,8 @@ List a group's pinned messages (up to 3; read-only, never marks anything read).
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Text output checks each ID the server sends before printing it on hgy's own lines, inside one fence; one that fails is printed as an `[unsafe_…]` placeholder, with the raw value only on a `Label: value` line of its own. It printed them unchecked ([changelog](/changelog/cli/#release-018))
+
 ## Synopsis
 
 ```sh

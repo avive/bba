@@ -16,6 +16,8 @@ Start signup: send keys and email, receive a signup token.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** no session; the body carries a Root-key signature · **Envelope protocol versions:** 1 · **CLI:** [`hgy signup`](/cli/signup/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** `username` is at most 64 bytes as sent, before trimming (`400 INVALID_INPUT`), where there was no limit before trimming ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Body — [`SignupRequestDto`](/api/schemas/signup-request-dto/)

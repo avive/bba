@@ -13,6 +13,10 @@ Encrypt and list a paid pure UTF-8 text item (up to 1 MiB plaintext) with crash-
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Prints the item card inside one fence, with a multi-line description under `## Description`, where it printed the card without a fence ([changelog](/changelog/cli/#release-018))
+
+**Changed in release 0.1.8:** Without `--format`, uses `markdown`, where it refused the command; an error for a missing payout wallet carries `next_command` (`hgy profile set-wallet --address <0x…>`) ([changelog](/changelog/cli/#release-018))
+
 ## Synopsis
 
 ```sh

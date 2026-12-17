@@ -33,3 +33,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/boards/{slug}/claim`](/api/boards/claim-board/)
 - [`POST /v1/communities`](/api/community/create-community/)
 - [`POST /v1/communities/{id}/spaces`](/api/community/mutate-space/)
+
+If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

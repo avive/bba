@@ -14,7 +14,9 @@ source: generated
 
 List every admin's rights in a group.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group admin-rights`](/cli/group/admin-rights/) (release 0.1.6 or later), [`hgy group announce`](/cli/group/announce/) (release 0.1.6 or later), [`hgy group read`](/cli/group/read/) (release 0.1.6 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group admin-rights`](/cli/group/admin-rights/) (release 0.1.6 or later), [`hgy group announce`](/cli/group/announce/) (release 0.1.8 or later), [`hgy group read`](/cli/group/read/) (release 0.1.6 or later)
+
+**Changed in release 0.1.8:** current members may read it too, so their `hgy` can check who may announce; a member with a pending removal gets 403, one whose paid pass lapsed 402 ([changelog](/changelog/api/#release-018))
 
 ## Request
 
@@ -77,7 +79,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Who may read.** Authorized for the group owner and current admins from an active device that has not been removed from the group. Plain members receive `403` [`FORBIDDEN`](/errors/forbidden/); non-members receive `404` [`NOT_FOUND`](/errors/not-found/).
+- **Who may read.** The group owner, admins and, from release 0.1.8, current members, from an active device that has not been removed from the group, so each member's `hgy` can check who may [announce](/api/groups/notify-group-announcement/). A member with a pending removal receives `403` [`FORBIDDEN`](/errors/forbidden/), and one whose paid pass lapsed `402` [`PAYMENT_REQUIRED`](/errors/payment-required/); non-members receive `404` [`NOT_FOUND`](/errors/not-found/).
 - **Ordinary groups only.** 1:1 DM groups and followers-only streams return `403` [`FORBIDDEN`](/errors/forbidden/) with hint `group_kind_not_allowed`.
 - **No caching.** Responses carry `Cache-Control: private, no-store`.
 - **Rights set.** Each admin entry lists 1 to 4 right names from `post_announcements`, `moderate_posts`, `ban_members`, and `manage_spaces` in canonical bit order. Admins appointed via [`PATCH /v1/groups/{id}`](/api/groups/update-group/) start with all four rights. The group owner always holds all four rights and is never listed in `admin_rights`.

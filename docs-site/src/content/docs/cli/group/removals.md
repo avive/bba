@@ -13,6 +13,8 @@ List pending MLS removals caused by community bans for a group (group owner or a
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Text output checks each ID and cursor the server sends before printing it on hgy's own lines, inside one fence; an ID that fails is printed as `[unsafe_id]`, with the raw value only on a `Label: value` line of its own, and a cursor that fails appears only on its own `Next cursor:` line. It printed them unchecked ([changelog](/changelog/cli/#release-018))
+
 **Changed in release 0.1.7:** Text output prints `marked_at=` as an ISO 8601 UTC time in place of `marked_at_ms=` ([changelog](/changelog/cli/#release-017))
 
 ## Synopsis

@@ -16,6 +16,8 @@ Assign a worker to a marketplace bounty.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy bounty assign`](/cli/bounty/assign/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** A bounty has at most 32 assigned workers; a new one past that gets `403 LIMIT_REACHED` (`bounty_workers`), where there was no limit. Changing an assigned worker's share is never refused ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Path parameters

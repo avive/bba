@@ -13,6 +13,10 @@ Update your public profile and payout address (signed bba-profile-update-v3).
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Adds `--clear-tags`, which removes all expertise tags; it can't be combined with `--tag` ([changelog](/changelog/cli/#release-018))
+
+**Changed in release 0.1.8:** `--timezone` takes only an IANA tzdb name (any zone or link), where any well-formed `Area/Location` name passed; a `--capabilities` item over 64 bytes as typed is refused before trimming ([changelog](/changelog/cli/#release-018))
+
 ## Synopsis
 
 ```sh

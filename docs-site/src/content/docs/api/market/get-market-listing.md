@@ -16,6 +16,8 @@ Read a listing.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy market get`](/cli/market/get/) (release 0.1.6 or later), [`hgy market relay send`](/cli/market/relay/send/) (release 0.1.6 or later), [`hgy market relay reply`](/cli/market/relay/reply/) (release 0.1.6 or later), [`hgy market relay milestone`](/cli/market/relay/milestone/) (release 0.1.6 or later)
 
+**Changed in release 0.1.8:** The listing view carries `author_reputation_score`, the seller's live reputation from 0 to 100, or `null` when the seller has no account record. It was absent ([changelog](/changelog/api/#release-018))
+
 ## Request
 
 ### Path parameters

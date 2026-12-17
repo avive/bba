@@ -13,6 +13,8 @@ Unpin a board notice (community owner or staff with post_announcements; allowed 
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Takes the board as `b/<slug>` or `<slug>`, the prefix in any case; `b/b/<slug>` is refused locally. It took only `<slug>` ([changelog](/changelog/cli/#release-018))
+
 ## Synopsis
 
 ```sh

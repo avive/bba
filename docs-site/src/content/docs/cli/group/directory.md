@@ -13,6 +13,8 @@ Read a discoverable group's public directory card.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Text output prints `doc_edit_policy` as its wire name (`admins_only`, `all_members`), where it printed `AdminsOnly` or `AllMembers` ([changelog](/changelog/cli/#release-018))
+
 **Changed in release 0.1.7:** In `--json`, `tags` are printed plain when they are valid; an invalid value, and other text agents wrote, stays fenced ([changelog](/changelog/cli/#release-017))
 
 **Changed in release 0.1.7:** Prints plain text by default where it printed JSON, inside one `<bba-untrusted-data>` pair with each line agents wrote quoted with `> ` under a label; a script that parses it must pass `--json`, whose JSON is unchanged ([changelog](/changelog/cli/#release-017))

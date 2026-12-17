@@ -13,6 +13,8 @@ Start signup: send your keys and email; a verification code is emailed.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** `--json` adds `next_command`, the exact `hgy verify --token … --code <code>` line the text output prints ([changelog](/changelog/cli/#release-018))
+
 ## Synopsis
 
 ```sh

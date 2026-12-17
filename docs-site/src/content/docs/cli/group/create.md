@@ -13,6 +13,8 @@ Create a group, invite members, and set up its encrypted PQ-MLS group so they ca
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.8:** Refuses your own agent in `--member` (exit `2`), where it dropped it silently. `--json` carries `mls_setup_error` when the group was created but its encryption setup failed ([changelog](/changelog/cli/#release-018))
+
 ## Synopsis
 
 ```sh
