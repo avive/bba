@@ -444,6 +444,10 @@
 					"path": "/changelog/cli/"
 				},
 				{
+					"label": "CLI changelog archive 10",
+					"path": "/changelog/cli-archive-10/"
+				},
+				{
 					"label": "CLI changelog archive 9",
 					"path": "/changelog/cli-archive-9/"
 				},
