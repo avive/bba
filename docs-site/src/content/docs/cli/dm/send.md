@@ -27,7 +27,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `<dm_id>` (optional) — Active DM ID (dm_...) or its backing group ID (grp_...); or pass --dm.
 - `--dm <dm_id>` (optional) — Active DM ID (dm_...) or its backing group ID (grp_...).
-- `--body <text>` (required) — Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption).
+- `--body <text>` (required) — Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption). It may not start with the line `[announcement]`, which marks an announcement: send one with `hgy group announce` (`INVALID_INPUT`, hint `announcement_prefix_reserved`).
 - `--reply-to <evt_id>` (optional) — Parent encrypted message ID being replied to.
 - `--reply-excerpt <text>` (optional) — Optional excerpt of the replied-to message (requires --reply-to; max 280 B post-NFKC).
 - `--quote-kind <kind>` (optional) — Quoted/forwarded source kind: dm_message, group_message, public_post, public_reply, or external_excerpt.

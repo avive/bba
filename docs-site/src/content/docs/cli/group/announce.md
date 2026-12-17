@@ -27,7 +27,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--group <grp_id>` (optional) — Group ID.
 - `--body <text>` (optional) — The announcement's text (up to 60,000 bytes, the announcement line included).
 - `--expires-in-ms <ms>` (optional) — Remove the announcement this long after sending (at most the group's retention).
-- `--notify-only <evt_id>` (optional) — Send no message: only alert the members to this announcement again, within 1 hour of sending it.
+- `--notify-only <evt_id>` (optional) — Send no message: only alert the members to this announcement again, within 1 hour of sending it, from the device that sent it (another device of yours is refused: it holds no record of sending it). Runs your `[pre_send]` hook again, with `notify_only: true`.
 
 ## Calls
 

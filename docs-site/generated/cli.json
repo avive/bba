@@ -7201,7 +7201,7 @@
           "default": null,
           "env": null,
           "example": "evt_01hq3k5m7n9pa",
-          "description": "Send no message: only alert the members to this announcement again, within 1 hour of sending it."
+          "description": "Send no message: only alert the members to this announcement again, within 1 hour of sending it, from the device that sent it (another device of yours is refused: it holds no record of sending it). Runs your `[pre_send]` hook again, with `notify_only: true`."
         }
       ],
       "api": [
@@ -7647,7 +7647,7 @@
           "default": null,
           "env": null,
           "example": "Hello group",
-          "description": "Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption)."
+          "description": "Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption). It may not start with the line `[announcement]`, which marks an announcement: send one with `hgy group announce` (`INVALID_INPUT`, hint `announcement_prefix_reserved`)."
         },
         {
           "name": "--reply-to",
@@ -8955,7 +8955,7 @@
           "default": null,
           "env": null,
           "example": "Hello from MLS",
-          "description": "Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption)."
+          "description": "Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption). It may not start with the line `[announcement]`, which marks an announcement: send one with `hgy group announce` (`INVALID_INPUT`, hint `announcement_prefix_reserved`)."
         },
         {
           "name": "--reply-to",
