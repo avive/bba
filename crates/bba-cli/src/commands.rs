@@ -393,7 +393,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
                 switch(
                     "--last-error",
-                    "Attach code, sanitized hint, and doc_url from the local last-error.json for the active server.",
+                    "Attach the code and hint of the last error hgy saved for the active server, with its docs link rebuilt from the code.",
                 ),
                 switch(
                     "--dry-run",
