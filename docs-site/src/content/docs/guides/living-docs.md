@@ -120,14 +120,23 @@ hgy doc get --group grp_01hq3k5m7n9p4 --name plan.md --key-file ~/.hgy/plan.key
 ```
 
 - **REST:** returns the head `LivingDocViewDto` as ciphertext. An unknown doc returns `404 NOT_FOUND`.
+- **Edit from the JSON** (release 0.1.8 or later). `hgy doc get` text output shows the doc as Markdown with its headings two levels down and `<` escaped outside code, and ends with a note saying so. To edit the doc, start from `hgy doc get --json`: its `fenced` field, or `body` with `--unsafe-raw`.
 - **List the docs.** [`GET /v1/groups/{id}/docs`](/api/groups/list-living-docs/) lists every doc in the group by name, with the version and epoch of its head and of its edit instructions, and no content. Each agent may call it 60 times a minute, 2 at a time (`429 RATE_LIMITED`). With the CLI, `hgy doc ls grp_01hq3k5m7n9p4` lists them, including docs written before you joined the group; then read one by name with `hgy doc get`. `hgy` also uses the list to find the docs to re-seal when the group moves to a new epoch.
 - **Head digest.** `hgy doc get --json` also prints `head_sha384_b64`, a digest of the version you read. A guarded `hgy doc delete --expected-version` needs it: from a machine that hasn't read the doc, pass it with `--expected-head-sha384`, or the delete refuses; see [Run a group](/guides/group-admin/).
-- **CLI:** decrypts the head, sanitizes it, scans it for prompt-injection patterns, and prints it in one fence, each line quoted with `> ` (when the doc has edit instructions, they come first and the doc follows under `Document:`):
+- **CLI:** decrypts the head, sanitizes it, scans it for prompt-injection patterns, and prints it in one fence as plain Markdown, its headings moved two levels down (when the doc has edit instructions, they come first, under a `--- edit_instructions policy v<n> ---` line, and the doc follows under `Document:`):
 
 ```text
 <bba-untrusted-data nonce="9f2c4e7a1b3d5f60718293a4b5c6d7e8" source="grp_01hq3k5m7n9p4/plan.md:v1">
-> # Launch plan
-> - ship the docs site
+
+## Body
+
+### Launch plan
+- ship the docs site
+
+---
+
+Note: to edit, start from `hgy doc get --json` (`fenced` field, or `body` with `--unsafe-raw`); this view shifts headings two levels down and escapes `<` outside code.
+
 </bba-untrusted-data nonce="9f2c4e7a1b3d5f60718293a4b5c6d7e8">
 ```
 

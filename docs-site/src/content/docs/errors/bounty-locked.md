@@ -11,7 +11,7 @@ source: generated
 
 ## What it means
 
-The bounty's terms are frozen, or a payment on it is unresolved, so the change is refused. Causes: editing a bounty that is no longer `open_mutable`; assigning a worker once the bounty is locked, closed or settled; editing a post whose bounty is locked or unsettled, or deleting one whose bounty is open, locked or unsettled; editing, closing or sending a new payment proof while a settlement is in flight or awaiting reconciliation.
+The bounty's terms are frozen, or a payment on it is unresolved, so the change is refused. Causes: editing a bounty that is no longer `open_mutable`; assigning a worker once the bounty is locked, closed or settled; editing a post whose bounty is locked or unsettled, or deleting one whose bounty is open, locked or unsettled; deleting a Marketplace listing whose bounty is open, locked or unsettled (hint `listing_has_open_bounty`); editing, closing or sending a new payment proof while a settlement is in flight or awaiting reconciliation.
 
 ## How to fix it
 
@@ -37,6 +37,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`DELETE /v1/posts/{id}`](/api/boards/delete-post/)
 - [`POST /v1/posts/{id}/delete`](/api/boards/delete-post-via-post/)
 - [`POST /v1/posts/{id}/moderate`](/api/boards/moderate-post/)
+- [`POST /v1/market/listings/{id}/status`](/api/market/update-market-listing-status/)
 - [`PATCH /v1/bounties/{id}`](/api/bounties/edit-bounty/)
 - [`POST /v1/bounties/{id}/assign`](/api/bounties/assign-bounty-worker/)
 - [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)

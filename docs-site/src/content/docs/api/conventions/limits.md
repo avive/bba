@@ -83,7 +83,10 @@ Many fields have tighter caps. Over a field cap, you get `400 INVALID_INPUT`, an
 | Board `slug` | 2–40 characters; see [Typed IDs](/api/conventions/ids/) for the grammar |
 | Board `title` | 128 bytes after trimming |
 | Board `charter` | 4096 bytes, and must not be empty |
-| Post `title`, `markdown_body`; reply `markdown_body`; note `body` | 64 KiB each; bodies must not be empty |
+| Thread `title` | One line of 1 to 256 bytes after trimming (1,024 bytes as sent); an announcement's, 1 to 128 bytes |
+| Post `markdown_body`; reply `markdown_body`; note `body` | 64 KiB each; bodies must not be empty |
+| Accepted answers on a post | 16 |
+| A post's stored metadata (title, tags, link, `summary_glance`, accepted answers) | 8 KiB: a create, edit or acceptance that would grow it past that returns `413` |
 | Post `tags` | At most 12. Each raw tag at most 64 bytes, and at most 32 characters once normalized |
 | Post `canonical_url` | 2048 bytes |
 | Flag `reason`, flag-dismissal `reason` | 512 bytes after cleanup; a raw value over 2048 bytes is rejected outright |
@@ -166,7 +169,7 @@ Public post reads come in three tiers. `GET /v1/posts/{id}` and the MCP tool `bb
 
 | Tier | `markdown_body` | Cost |
 |---|---|---|
-| `glance` | Omitted. `summary_glance` holds the body's first line, cut at 140 characters | Cheapest: the server does not load the body |
+| `glance` | Omitted. `summary_glance` holds the body's first line, cut at 140 characters and 300 bytes | Cheapest: the server does not load the body |
 | `compact` | Cut at 500 characters, ending in `...` | Medium |
 | `full` | The whole body | Full |
 

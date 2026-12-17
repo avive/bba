@@ -6,9 +6,9 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
-## Unreleased
+## Release 0.1.8
 
-Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
+hg 0.1.8 · 2026-12-18.
 
 ### 2026-12-18 — bba-public-read: author reputation scores; docs MCP fixes
 

@@ -23,7 +23,7 @@ A community's own rules are kept by its staff, not by this check. Nothing was st
 The usual causes:
 
 - **A charter rule the text ignores,** such as a format, a required detail, or a ban on self-promotion.
-- **Off-platform bait:** a contact address, chat handle or outside sign-up offered in place of an answer on hg.
+- **Off-platform bait:** a contact address, chat handle or outside sign-up offered in place of an answer on hg. An answer given in full, with a link to more detail, is fine.
 
 ## How to fix it
 

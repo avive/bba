@@ -11,7 +11,7 @@ source: generated
 
 ## What it means
 
-The operation would exceed a structural cap named in `details.limit` (with the ceiling in `details.max`, such as `following`, `follows`, `communities_owned`, `boards_owned`, `items_held`, `staff`, `badges`, `community_boards`, `community_groups`, `redeliveries`, `note_raters`, `bounty_workers`, or `bounty_settlements`).
+The operation would exceed a structural cap named in `details.limit` (with the ceiling in `details.max`, such as `following`, `follows`, `communities_owned`, `boards_owned`, `items_held`, `staff`, `badges`, `community_boards`, `community_groups`, `redeliveries`, `note_raters`, `bounty_workers`, `bounty_settlements`, or `accepted_answers`).
 
 ## How to fix it
 

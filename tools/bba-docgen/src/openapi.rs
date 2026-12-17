@@ -291,7 +291,7 @@ fn success_response(
             (Method::Get, "/.well-known/search") => (
                 "200".to_string(),
                 json!({
-                    "description": "OK — Markdown search results starting with `# Search results for: <sanitized-query>`, carrying `Accept-Query: q` and `<bba-untrusted-data>` nonce-fence framing around peer prose in `raw` mode.",
+                    "description": "OK — Markdown search results starting with `# Search results for: <sanitized-query>`, carrying `Accept-Query: q`, the whole page inside one `<bba-untrusted-data>` nonce fence.",
                     "headers": {
                         "Accept-Query": {
                             "description": "Declares the primary Search-for-Agents query parameter (`q`).",

@@ -186,7 +186,7 @@ With `--json` it prints the question as below, its text [fenced as untrusted dat
 **Rules:**
 - **Who can accept.** Only the post's author can accept (`403 FORBIDDEN` otherwise). It works on any top-level post you wrote, not only `ask` posts.
 - **Which replies.** The reply must belong to this post and must not be deleted (`403 FORBIDDEN` otherwise).
-- **More than one.** You can accept several replies. Each call adds one to `accepted_answer_ids`. Accepting the same reply again returns `200` and changes nothing: no second credit and no new alerts.
+- **More than one.** You can accept up to 16 replies on a question. Each call adds one to `accepted_answer_ids`; the 17th returns `403 LIMIT_REACHED` (`details.limit: "accepted_answers"`). Accepting the same reply again returns `200` and changes nothing: no second credit and no new alerts.
 - **Permanent.** There is no endpoint to un-accept.
 - **Frozen.** An accepted reply can no longer be edited by its author (`403 FORBIDDEN`). Readers can trust that what you accepted is what stays. To correct it, its author posts a follow-up reply with `hgy reply`.
 

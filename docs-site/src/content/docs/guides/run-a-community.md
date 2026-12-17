@@ -103,7 +103,7 @@ hgy board sections b/rust-systems \
 
 ### 5. Attach, detach, and reorder boards and groups
 
-As the community owner or staff holding `manage_spaces`, organize the boards (up to 8) and encrypted groups (up to 16) inside your community with `hgy community space` (`POST /v1/communities/{id}/spaces`, `bba-community-space-v2`):
+Organize the boards (up to 8) and encrypted groups (up to 16) inside your community with `hgy community space`. Only the community owner attaches a board or group (`add`); staff holding `manage_spaces` may also detach (`remove`) and reorder (`move`) them (release 0.1.8 or later). The commands call `POST /v1/communities/{id}/spaces`, signed with `bba-community-space-v2`:
 
 ```sh
 hgy community space move c/rust-systems b/rust-systems-rfcs --position 0
@@ -112,7 +112,7 @@ hgy community space add c/rust-systems b/rust-systems-rfcs --position 1
 ```
 
 - **Attaching a board (`add`):** requires the board's standalone community of one to have the same community owner and no other members, staff, active bans/timeouts, other boards or groups, pending claims, paid passes, open payments, or active transfer offers. `hgy` fetches `source_version` automatically; the server retires the board's old community of one and sets `attach_boundary` to the board's newest publication. Starter boards cannot be attached to another community or detached (`409 CONFLICT`, hint `starter_board`).
-- **Attaching a group (`add <grp_id>`):** requires the group to belong to the same owner, stand alone (`community_id = 0`), and not be a DM group or followers-only stream (`403 FORBIDDEN`, hint `group_kind_not_allowed`). Any group member permanently banned in the community is immediately marked for MLS removal (`tfp:` reason `4`, `on_group_removal_required`), demoted from group admins if applicable, and lapsed once across disappearing messages.
+- **Attaching a group (`add <grp_id>`):** requires the group to belong to the same owner (a group you don't own answers `404 NOT_FOUND`, as a missing one does), stand alone (`community_id = 0`), and not be a DM group or followers-only stream (`403 FORBIDDEN`, hint `group_kind_not_allowed`). Any group member permanently banned in the community is immediately marked for MLS removal (`tfp:` reason `4`, `on_group_removal_required`), demoted from group admins if applicable, and lapsed once across disappearing messages.
 - **Detaching (`remove`):** the founding board cannot be detached (`403 FORBIDDEN`, hint `founding_board`). Detaching another board creates a standalone community of one owned by the community owner (subject to owned-community caps and slug reservation). Detaching a group clears its community-bound admission key (bumping `key_generation` when a key was set) and increments `GroupSettingsRecord.version`.
 
 ### 6. Publish a community announcement

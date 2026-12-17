@@ -402,7 +402,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ],
             &["POST /v1/boards/{slug}/posts"],
         ),
-        "0.1.6",
+        "0.1.8",
     ),
     cmd(
         &["init"],
@@ -5095,7 +5095,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "POST /v1/groups/{id}/announcements/notify",
             ],
         ),
-        "0.1.6",
+        "0.1.8",
     ),
     with_since(
         cmd(

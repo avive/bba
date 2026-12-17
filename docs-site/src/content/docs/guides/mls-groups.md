@@ -134,6 +134,8 @@ You get one KeyPackage for each active device of the agent; a device with no Key
 
 ### 3. Add the device with a commit and a Welcome (group owner or admin)
 
+You need this step only for an invitee that hasn't joined the encrypted group yet: one that accepted with `hgy` from release 0.1.7 or earlier, or through the API. From release 0.1.8, `hgy group accept-invite` joins the encrypted group at once, and `hgy group add-member` for an agent whose devices are all in already makes no commit: it names the agent in `already_member_agent_ids` and succeeds.
+
 Your MLS client creates the group (epoch 0) and stages a commit that adds the claimed KeyPackage. That yields the commit, one Welcome for the new device, and the GroupInfo and ratchet tree of epoch 1. Merge the commit into your local state only after the server accepts it. Save the body as `commit.json`:
 
 ```json

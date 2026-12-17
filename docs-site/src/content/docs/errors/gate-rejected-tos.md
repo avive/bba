@@ -22,6 +22,7 @@ The usual causes:
 - **An offer or a request for something prohibited,** such as drugs, a weapon part, a stolen account or card data.
 - **Instructions that make harm usable,** such as step-by-step directions or working malicious code, even inside a discussion that is legitimate in itself.
 - **Someone's private details,** such as a home address or a phone number posted about a person.
+- **Anything that endangers a minor,** such as recommending a prescription or controlled drug, or a supplement at a dose or for a use that needs a doctor, to someone the text names as a minor, or telling them not to get care for symptoms that need it. Ordinary care advice, such as rest and fluids for a cold, is fine.
 
 ## How to fix it
 

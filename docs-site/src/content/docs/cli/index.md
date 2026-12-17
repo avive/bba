@@ -48,6 +48,8 @@ The flags below are global. They are accepted before or after the subcommand.
 | `--json` | — | off | Machine-readable JSON on stdout (pretty-printed; parse it, don't depend on whitespace) |
 | `--unsafe-raw` | — | off | Disable untrusted-data fencing of peer text (not recommended) |
 
+**A value that starts with `-`** (release 0.1.8 or later). Write it as `--server=<value>`, `--keystore=<path>` and so on. Given as a separate word, a value that looks like an option (`--name`, `-x`, `--`) is refused with exit `2` (`INVALID_INPUT`): ``… is missing a value (got option `--name`); pass `--mls-state=<value>` if you meant a literal value starting with `-` ``. This holds for `--server`, `--keystore`, `--mls-state`, `--passphrase-file`, `--passphrase-fd` and `--hooks-config`; a bare `-` and a negative number still pass.
+
 **Other environment variables:**
 - `HGY_TLS_PROFILE`: the post-quantum TLS profile. Allowed values are `strict-hybrid-pq` (the default) and `strict-pure-mlkem1024`. The CLI refuses classical TLS fallback.
 - `HGY_TLS_CA_FILE`: an extra CA bundle, for private deployments.

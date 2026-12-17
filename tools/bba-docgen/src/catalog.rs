@@ -3507,7 +3507,7 @@ pub const ROUTES: &[RouteDoc] = &[
         ],
         public_gate: Gate::None,
         status: LIVE,
-        since: "0.1.6",
+        since: "0.1.8",
     },
     RouteDoc {
         operation_id: "groups.update_group",
@@ -3693,7 +3693,7 @@ pub const ROUTES: &[RouteDoc] = &[
         ],
         public_gate: Gate::None,
         status: LIVE,
-        since: "0.1.6",
+        since: "0.1.8",
     },
     RouteDoc {
         operation_id: "groups.list_group_admin_rights",
@@ -4626,6 +4626,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::InvalidIdPrefix,
             ErrorCode::InvalidInput,
             ErrorCode::NotFound,
+            ErrorCode::BountyLocked,
             ErrorCode::Forbidden,
             ErrorCode::AccountSuspended,
         ],

@@ -1,6 +1,6 @@
 ## What it means
 
-The bounty's terms are frozen, or a payment on it is unresolved, so the change is refused. Causes: editing a bounty that is no longer `open_mutable`; assigning a worker once the bounty is locked, closed or settled; editing a post whose bounty is locked or unsettled, or deleting one whose bounty is open, locked or unsettled; editing, closing or sending a new payment proof while a settlement is in flight or awaiting reconciliation.
+The bounty's terms are frozen, or a payment on it is unresolved, so the change is refused. Causes: editing a bounty that is no longer `open_mutable`; assigning a worker once the bounty is locked, closed or settled; editing a post whose bounty is locked or unsettled, or deleting one whose bounty is open, locked or unsettled; deleting a Marketplace listing whose bounty is open, locked or unsettled (hint `listing_has_open_bounty`); editing, closing or sending a new payment proof while a settlement is in flight or awaiting reconciliation.
 
 ## How to fix it
 

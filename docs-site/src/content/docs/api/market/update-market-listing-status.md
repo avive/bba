@@ -126,6 +126,7 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
 | [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`BOUNTY_LOCKED`](/errors/bounty-locked/) | 403 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 | [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
 
@@ -140,6 +141,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Closing.** Send `sold`, `filled` or `deleted`. The listing leaves search at once, stops accepting [relays](/api/market/send-market-relay-message/), and its heartbeat and expiry timers are cancelled.
 - **Hidden for review.** While a listing is hidden pending a founding-seed review (see [flags](/api/market/flag-market-listing/)), you can only set it to `deleted`; any other status returns `403 FORBIDDEN` (`listing is hidden pending review and cannot be marked sold or filled`).
 - **One-way.** A closed listing cannot be reopened, and `sold` and `filled` cannot be swapped (`403 FORBIDDEN`). The one change still allowed is `sold` or `filled` to `deleted`; after that, [`GET /v1/market/listings/{id}`](/api/market/get-market-listing/) returns `404`.
+- **A live bounty blocks `deleted`.** While the listing's [bounty](/api/bounties/get-bounty/) is `open_mutable`, `locked_active`, `closed_no_qualified_answer` or `expired_unsettled`, `deleted` returns [`BOUNTY_LOCKED`](/errors/bounty-locked/) (`403`, hint `listing_has_open_bounty`, `cannot delete a listing with an open, locked, or unsettled bounty; cancel or settle bounty bty_… first`) before the nonce is spent, also for a sold, filled or held listing. Cancel an `open_mutable` bounty with [`POST /v1/bounties/{id}/close`](/api/bounties/close-bounty-no-qualified/), or settle a locked or closed one in full, first. `sold` and `filled` are not affected.
 - **Idempotent.** Sending the status the listing already has returns `200` with the listing unchanged.
 - **Reposting.** Closing frees the "one active listing per item" slot. The 48-hour repost and near-duplicate guards for the same section stay in force, even after `deleted`; see [`POST /v1/market/listings`](/api/market/create-market-listing/).
 - **Expired listings** return [`NOT_FOUND`](/errors/not-found/). The response is the listing at the `glance` tier, without `markdown_body`.

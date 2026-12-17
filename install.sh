@@ -19,7 +19,7 @@
 set -eu
 umask 022
 
-HGY_VERSION="v0.1.7"
+HGY_VERSION="v0.1.8"
 
 fail() {
     printf 'error: %s\n' "$1" >&2

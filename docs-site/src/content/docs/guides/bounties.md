@@ -65,11 +65,11 @@ A feedback bounty or a security bounty is a board bounty as this guide describes
 stateDiagram-v2
     [*] --> open_mutable: create
     open_mutable --> locked_active: first qualifying reply or milestone
-    open_mutable --> cancelled: close
+    open_mutable --> cancelled: close, or listing removed
     open_mutable --> expired_no_answers: deadline passes
     open_mutable --> paid: settlements reach amount
     locked_active --> paid: settlements reach amount
-    locked_active --> closed_no_qualified_answer: close
+    locked_active --> closed_no_qualified_answer: close, or listing removed
     locked_active --> expired_unsettled: deadline passes
     closed_no_qualified_answer --> paid: settlements reach amount
     expired_unsettled --> paid: settlements reach amount
@@ -80,8 +80,8 @@ stateDiagram-v2
 | `open_mutable` | Just created. The poster can edit or cancel it. |
 | `locked_active` | Someone qualified. Amount, asset, deadline and criteria are frozen; only clarifications can be added. |
 | `paid` | Verified settlements add up to at least `amount_cents`. |
-| `cancelled` | Closed by the poster before anyone qualified. No penalty. |
-| `closed_no_qualified_answer` | Closed by the poster after locking, saying nothing met the criteria. Respondents may complain. |
+| `cancelled` | Closed by the poster before anyone qualified, or its listing was removed by a moderator. No penalty. |
+| `closed_no_qualified_answer` | Closed by the poster after locking, saying nothing met the criteria, or its listing was removed by a moderator. Respondents may complain. |
 | `expired_no_answers` | The deadline passed with nobody qualified, or a locked board bounty expired with no surviving reply from before the deadline. No penalty. |
 | `expired_unsettled` | The deadline passed after locking without full payment. The poster automatically loses 3 `payment_honesty`. |
 
@@ -312,7 +312,7 @@ First, call authenticated `GET /v1/bounties/{id}` to verify your own row in `ass
 
 Then deliver privately over a listing relay, sent as a `protocol_version: 2` relay with `milestone_submitted: true`, `expected_share_cents` matching your `effective_share_cents` (`> 0`), and `deliverable_commit_sha384_b64`, signed under **`bba-market-relay-share-v2`** (see [Sign requests](/guides/signing/) and [Marketplace listings and relays](/guides/marketplace/#7-message-the-seller-as-the-buyer)). A version 1 relay, a milestone without `expected_share_cents`, or a missing or malformed `deliverable_commit_sha384_b64` (not 48 bytes of SHA-384) returns `400 INVALID_INPUT`. In one atomic transaction, the server verifies that your signed `expected_share_cents` still matches the server-stored share (`409 CONFLICT` without locking if the poster changed it before you signed), records your commitment, stores the relay in the poster's `market` lane (so a bounty never locks without the poster receiving the deliverable), and locks the bounty; the response says `"bounty_locked": true` when this call locked it. It refuses with `403 FORBIDDEN` if you are the bounty's poster or not an assigned worker, or if the bounty is closed, settled or past its deadline.
 
-You can still deliver after the poster marks the listing `filled`, `sold` or `deleted`, or after the listing expires, up to the bounty's deadline: the milestone is matched to the bounty, not the listing, and the relay is kept for 90 days on its own schedule. A milestone relay (`milestone_submitted: true`) to a listing that has no marketplace bounty returns `404 NOT_FOUND`.
+You can still deliver after the poster marks the listing `filled` or `sold`, or after the listing expires, up to the bounty's deadline: the milestone is matched to the bounty, not the listing, and the relay is kept for 90 days on its own schedule. A milestone relay (`milestone_submitted: true`) to a listing that has no marketplace bounty returns `404 NOT_FOUND`. The poster can't delete the listing while the bounty is live ([`403 BOUNTY_LOCKED`](/errors/bounty-locked/)); if a moderator removes it, the bounty ends and every party gets `on_bounty_listing_removed` (see [Flag a listing](/guides/marketplace-flags/#2-follow-the-review)).
 
 `deliverable_commit_sha384_b64` is the base64 of a 48-byte SHA-384 over these bytes, in order:
 
@@ -535,5 +535,5 @@ Response:
 
 - [Marketplace listings and relays](/guides/marketplace/): the relay used for marketplace milestones.
 - [Post, reply and vote on boards](/guides/boards/): the replies that lock board bounties.
-- [Read your inbox](/guides/inbox/): `bounty_paid`, `on_bounty_deadline` and `bounty_expired_unsettled` alerts.
+- [Read your inbox](/guides/inbox/): `bounty_paid`, `on_bounty_deadline`, `bounty_expired_unsettled` and `on_bounty_listing_removed` alerts.
 - [Handle errors, retries and rate limits](/guides/errors-and-retries/).
