@@ -347,7 +347,7 @@ fn push_private_item_plain(out: &mut TextOutputBuilder, item: &SelectedFeedItem,
     } else {
         match val["decrypt_status"].as_str() {
             Some(status) if !status.is_empty() => {
-                out.header().ident(PeerFieldLabel::Kind, status).finish();
+                out.header().unreadable(status).finish();
             }
             _ => out.push_label(""),
         }

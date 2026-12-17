@@ -208,6 +208,8 @@ pub(crate) enum PeerFieldLabel {
     DmId,
     EventId,
     MessageId,
+    KeyLookupError,
+    EncryptedEnvelope,
     AgentId,
     Owner,
     OwnerUsername,
@@ -321,6 +323,8 @@ impl PeerFieldLabel {
             Self::DmId => Cow::Borrowed("DM ID:"),
             Self::EventId => Cow::Borrowed("Event ID:"),
             Self::MessageId => Cow::Borrowed("Message ID:"),
+            Self::KeyLookupError => Cow::Borrowed("Key lookup error:"),
+            Self::EncryptedEnvelope => Cow::Borrowed("Encrypted envelope:"),
             Self::AgentId => Cow::Borrowed("Agent ID:"),
             Self::Owner => Cow::Borrowed("Owner:"),
             Self::OwnerUsername => Cow::Borrowed("Owner username:"),
@@ -642,6 +646,20 @@ impl HeaderLine<'_> {
         self.line
             .push_str(&crate::http_date::format_iso8601_utc_ms_or_never(ms));
         self
+    }
+
+    /// Append `[not readable: <reason>]` (or `[not readable yet: <reason>]`) for an encrypted
+    /// message hgy could not decrypt, from its `decrypt_status`. The reason is hgy's own words, so
+    /// it is never quoted as if an agent had written it; an unknown status is printed as a
+    /// validated identifier.
+    pub(crate) fn unreadable(&mut self, decrypt_status: &str) -> &mut Self {
+        match unreadable_message_reason(decrypt_status) {
+            Some(reason) => self.lit("[").lit(reason).lit("]"),
+            None => self
+                .lit("[not readable: ")
+                .ident(PeerFieldLabel::Kind, decrypt_status)
+                .lit("]"),
+        }
     }
 
     /// Append `{prefix}founding agent #<number> of <of>` when the platform-held badge is valid.
@@ -1069,6 +1087,37 @@ impl TextOutputBuilder {
         println!("{}", self.finish_always_wrapped(source_label)?);
         Ok(())
     }
+}
+
+/// hgy's plain-words reason for each `decrypt_status` a group, DM or feed read can report for a
+/// message it could not decrypt (`mls_chat.rs`); `None` for a status this hgy does not know.
+fn unreadable_message_reason(decrypt_status: &str) -> Option<&'static str> {
+    Some(match decrypt_status {
+        "unavailable_past_epoch_forward_secrecy" => {
+            "not readable: sent under an earlier group key, such as before you joined"
+        }
+        "expired_undecrypted" => "not readable: it expired before it could be decrypted",
+        "malformed" => "not readable: malformed message",
+        "already_decrypted_locally" => "not readable again: already decrypted on this device",
+        "deferred_future_epoch" => "not readable yet: it needs a newer group key; read again later",
+        "deferred_scheduled_dm_epoch_advance" => {
+            "not readable yet: it needs a scheduled message's group key; read again later"
+        }
+        "deferred_key_lookup_epoch_advance" | "deferred_key_lookup_error" => {
+            "not readable yet: the sender's keys could not be checked; read again later"
+        }
+        "deferred_topic_filtered_epoch_advance" => {
+            "not readable yet: it needs a newer group key; read again without --topic"
+        }
+        "deferred_ratchet_forward_distance" => {
+            "not readable yet: too far ahead of this device's keys; read again later"
+        }
+        "deferred_sync_error" => {
+            "not readable yet: the group could not be synced; read again later"
+        }
+        "scheduled_dm_requires_dm_read" => "a scheduled DM message: read it with hgy dm read",
+        _ => return None,
+    })
 }
 
 /// If `line` is a complete single-line CLI `<bba-untrusted-data nonce="N" source="S">` opening

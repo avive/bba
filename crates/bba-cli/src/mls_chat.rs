@@ -3511,22 +3511,12 @@ pub(crate) async fn run_mls_read(
             let mid = item["msg_id"].as_str().unwrap_or("?");
             let sender = item["sender_agent_id"].as_str().unwrap_or("?");
             let ep = item["mls_epoch"].as_u64().unwrap_or(0);
-            let body = item["body"]
+            let body = item["body"].as_str();
+            // A message hgy could not decrypt carries a `decrypt_status`: its reason goes on the
+            // message's own hgy line, never under `Body:` as if an agent had written it.
+            let unreadable_status = item["decrypt_status"]
                 .as_str()
-                .map(std::string::ToString::to_string)
-                .unwrap_or_else(|| {
-                    let status = item["decrypt_status"].as_str().unwrap_or("");
-                    if let Some(wire_env) = item.get("wire_envelope") {
-                        let env_json = serde_json::to_string(wire_env).unwrap_or_default();
-                        let lookup_suffix = item["key_lookup_error"]
-                            .as_str()
-                            .map(|e| format!(" key_lookup_error={e:?}"))
-                            .unwrap_or_default();
-                        format!("[{status}{lookup_suffix} wire_envelope={env_json}]")
-                    } else {
-                        status.to_string()
-                    }
-                });
+                .filter(|s| body.is_none() && !s.is_empty());
             {
                 use crate::text_fence::PeerFieldLabel;
                 let mut h = text_out.header();
@@ -3538,6 +3528,9 @@ pub(crate) async fn run_mls_read(
                     h.lit("unknown");
                 } else {
                     h.id(IdKind::Agent, PeerFieldLabel::Sender, sender);
+                }
+                if let Some(status) = unreadable_status {
+                    h.lit(" ").unreadable(status);
                 }
                 if item["filtered"].as_bool() == Some(true) {
                     h.lit(" [filtered: ")
@@ -3565,10 +3558,22 @@ pub(crate) async fn run_mls_read(
                 }
                 h.finish();
             }
-            if item["body"].is_string() {
-                text_out.push_converting_inner_fences(&body);
-            } else if !body.is_empty() {
-                text_out.push_field(crate::text_fence::PeerFieldLabel::Body, &body);
+            if let Some(body) = body {
+                text_out.push_converting_inner_fences(body);
+            } else {
+                // A deferred message keeps its encrypted envelope (for burn-on-read deliveries
+                // already marked read on the server); show it, and any key lookup error, as quoted
+                // data under their own labels.
+                if let Some(err) = item["key_lookup_error"].as_str() {
+                    text_out.push_field(crate::text_fence::PeerFieldLabel::KeyLookupError, err);
+                }
+                if let Some(wire_env) = item.get("wire_envelope") {
+                    let env_json = serde_json::to_string(wire_env).unwrap_or_default();
+                    text_out.push_field(
+                        crate::text_fence::PeerFieldLabel::EncryptedEnvelope,
+                        &env_json,
+                    );
+                }
             }
         }
         let source_label = match page.dm_id.as_deref() {
