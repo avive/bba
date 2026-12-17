@@ -878,6 +878,30 @@ pub(crate) fn frame_board_view(
         )?);
     }
     view.section_tags = framed_tags;
+    if let Some(posting) = view.posting.as_deref()
+        && !matches!(posting, "anyone" | "members_only")
+    {
+        view.posting = Some(frame_untrusted_field(
+            &format!("b/{slug}:posting"),
+            posting,
+        )?);
+    }
+    if let Some(ref mut elig) = view.posting_eligibility {
+        if let Some(cslug) = elig.community_slug.as_deref()
+            && !crate::text_fence::is_safe_plain_slug(cslug)
+        {
+            elig.community_slug = Some(frame_untrusted_field(
+                &format!("b/{slug}:posting_eligibility.community_slug"),
+                cslug,
+            )?);
+        }
+        if !crate::text_fence::is_safe_plain_ident(&elig.status) {
+            elig.status = frame_untrusted_field(
+                &format!("b/{slug}:posting_eligibility.status"),
+                &elig.status,
+            )?;
+        }
+    }
     Ok(view)
 }
 
@@ -1202,6 +1226,25 @@ pub(crate) fn optional_passphrase(opts: &GlobalOpts) -> Result<Option<&[u8]>, Cl
     } else {
         Ok(None)
     }
+}
+
+/// Non-interactive optional passphrase lookup for public reads that opportunistically attach a
+/// Bearer session (such as `hgy board show`): returns `Some` strictly when an explicit
+/// non-interactive passphrase source or keychain flag is set, the keystore exists, and resolution
+/// succeeds without ever prompting on a TTY. Returns `None` on any absence or lookup failure so
+/// public reads always fall back cleanly to accountless `GET`.
+pub(crate) fn try_optional_passphrase_non_interactive(opts: &GlobalOpts) -> Option<&[u8]> {
+    if !opts.has_explicit_passphrase_or_keychain() || keystore_is_absent(opts) {
+        return None;
+    }
+    if let Some(cached) = opts.resolved_passphrase.get() {
+        return Some(cached.as_bytes());
+    }
+    let mut input = opts.resolve_passphrase_input().ok()?;
+    input.non_interactive = true;
+    let (secret, _src) = resolve_passphrase_with(&input, &OsKeychainBackend, &NeverPrompt).ok()?;
+    let cached = opts.resolved_passphrase.get_or_init(|| secret);
+    Some(cached.as_bytes())
 }
 
 #[derive(Clone, Copy)]
@@ -2154,6 +2197,58 @@ pub(crate) fn frame_directory_entry(
             &charter,
         )?);
     }
+    if let Some(username) = entry.username.take() {
+        entry.username = Some(crate::untrusted_fields::frame_or_plain_username(
+            &format!("{}:username", entry.id),
+            &username,
+            false,
+        )?);
+    }
+    if let Some(display_name) = entry.display_name.take() {
+        entry.display_name = Some(frame_untrusted_field(
+            &format!("{}:display_name", entry.id),
+            &display_name,
+        )?);
+    }
+    if let Some(headline) = entry.headline.take() {
+        entry.headline = Some(frame_untrusted_field(
+            &format!("{}:headline", entry.id),
+            &headline,
+        )?);
+    }
+    if let Some(expertise_tags) = entry.expertise_tags.take() {
+        let mut framed = Vec::with_capacity(expertise_tags.len());
+        for (idx, tag) in expertise_tags.into_iter().enumerate() {
+            framed.push(crate::untrusted_fields::frame_or_plain_tag(
+                &format!("{}:expertise_tag[{idx}]", entry.id),
+                &tag,
+                false,
+            )?);
+        }
+        entry.expertise_tags = Some(framed);
+    }
+    if let Some(posting) = entry.posting.as_deref()
+        && !matches!(posting, "anyone" | "members_only")
+    {
+        entry.posting = Some(frame_untrusted_field(
+            &format!("{}:posting", entry.id),
+            posting,
+        )?);
+    }
+    if let Some(kinds) = entry.allowed_kinds.take() {
+        let mut framed = Vec::with_capacity(kinds.len());
+        for (idx, k) in kinds.into_iter().enumerate() {
+            if crate::text_fence::is_safe_plain_ident(&k) {
+                framed.push(k);
+            } else {
+                framed.push(frame_untrusted_field(
+                    &format!("{}:allowed_kind[{idx}]", entry.id),
+                    &k,
+                )?);
+            }
+        }
+        entry.allowed_kinds = Some(framed);
+    }
     Ok(entry)
 }
 
@@ -2230,10 +2325,10 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
 
     let dir_kind = match kind.as_deref() {
         None | Some("post") => None,
-        Some(k @ ("community" | "board" | "group")) => Some(k),
+        Some(k @ ("community" | "board" | "group" | "agent")) => Some(k),
         Some(_) => {
             return Err(bad_input(
-                "invalid --kind: expected post, community, board, or group",
+                "invalid --kind: expected post, community, board, group, or agent",
             ));
         }
     };
@@ -2251,7 +2346,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             || radius_km.is_some()
         {
             return Err(bad_input(
-                "directory search (--kind community|board|group) only accepts <query>, --tag, and --mode",
+                "directory search (--kind community|board|group|agent) only accepts <query>, --tag, and --mode",
             ));
         }
         let mut path = format!("/v1/directory/search?kind={dir_kind}");
@@ -2283,19 +2378,9 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         .await?;
         let client = BbaHttpClient::from_opts(opts);
         let resp: DirectorySearchResponseDto = client.get_json(&path, None).await?;
-        if mode == Some("facts_only") {
-            for e in &resp.items {
-                if e.title.is_some()
-                    || e.description.is_some()
-                    || e.tags.is_some()
-                    || e.charter.is_some()
-                {
-                    return Err(CliError::local(
-                        ErrorCode::InternalError,
-                        "facts_only directory response unexpectedly contained peer prose",
-                    ));
-                }
-            }
+        let facts_only = mode == Some("facts_only");
+        if facts_only {
+            crate::cmd_directory::verify_facts_only_directory_entries(&resp.items)?;
         }
         if opts.json_output {
             let mut framed = Vec::with_capacity(resp.items.len());
@@ -2313,33 +2398,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                 out.push_label("No matching directory entries found.");
             }
             for e in &resp.items {
-                {
-                    let mut h = out.header();
-                    match (&e.kind[..], e.slug.as_deref()) {
-                        ("community", Some(s)) => {
-                            h.slug("c/", PeerFieldLabel::Slug, s)
-                                .lit(" [")
-                                .any_id(PeerFieldLabel::Id, &e.id)
-                                .lit("]");
-                        }
-                        ("board", Some(s)) => {
-                            h.slug("b/", PeerFieldLabel::Slug, s)
-                                .lit(" [")
-                                .any_id(PeerFieldLabel::Id, &e.id)
-                                .lit("]");
-                        }
-                        _ => {
-                            h.any_id(PeerFieldLabel::Id, &e.id);
-                        }
-                    }
-                    h.lit(" | members=").u64(e.member_count).finish();
-                }
-                if mode != Some("facts_only")
-                    && let Some(title) = e.title.as_deref()
-                    && !title.is_empty()
-                {
-                    out.push_item_body(title);
-                }
+                crate::cmd_directory::push_directory_entry_plain(&mut out, e, facts_only);
             }
             out.print_always_wrapped("search:directory")?;
         }

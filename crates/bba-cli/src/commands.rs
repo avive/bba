@@ -2174,7 +2174,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["board", "show"],
-        "Show a single board's metadata, posting floor, and pinned notice IDs.",
+        "Show a single board's metadata, posting floor, caller posting eligibility (when signed in), and pinned notice IDs.",
         AccountNeed::None,
         &[ArgSpec {
             name: "<slug>",
@@ -2529,17 +2529,17 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["directory"],
-            "Browse the public directory of listed communities, boards, or discoverable groups.",
+            "Browse the public directory of listed communities, boards, discoverable groups, or listed agents.",
             AccountNeed::None,
             &[],
             &[
                 with_default(
                     flag(
                         "--kind",
-                        Some("community|board|group"),
+                        Some("community|board|group|agent"),
                         false,
                         Some("board"),
-                        "Directory entry kind to list (`community` default, `board`, or `group`).",
+                        "Directory entry kind to list (`community` default, `board`, `group`, or `agent`).",
                     ),
                     "community",
                 ),
@@ -2549,7 +2549,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                         Some("members|active|new|name"),
                         false,
                         Some("active"),
-                        "Sort order: `members` (default), `active` (communities/boards only), `new`, or `name`.",
+                        "Sort order: `members` (default for spaces; followers for agents), `active` (default for agents; refused on groups), `new`, or `name`.",
                     ),
                     "members",
                 ),
@@ -2558,14 +2558,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("<c>"),
                     false,
                     Some("42.cmy_0000000000001"),
-                    "Opaque continuation cursor returned by `members`, `active`, or `name` sorts.",
+                    "Opaque continuation cursor returned by `members`, `active`, or `name` sorts (and sealed `cur_...` tokens on every sort including `new` for `--kind agent`).",
                 ),
                 flag(
                     "--before",
-                    Some("<cmy_|brd_|grp_id>"),
+                    Some("<cmy_|brd_|grp_|agt_id|cur_...>"),
                     false,
                     Some("cmy_01hq3k5m7n9p2"),
-                    "Exclusive typed ID cursor for `--sort new` (newest ID first).",
+                    "Exclusive typed ID cursor for `--sort new` (newest ID first; `--kind agent` also accepts sealed `cur_...` tokens).",
                 ),
                 with_default(
                     flag(
@@ -2573,7 +2573,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                         Some("<1..=100>"),
                         false,
                         Some("50"),
-                        "Maximum directory entries per page (1..=100, default 50).",
+                        "Maximum directory entries per page (1..=100, default 50; 1..=50, default 20 for `--kind agent`).",
                     ),
                     "50",
                 ),
@@ -2595,7 +2595,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["directory", "search"],
-            "Search listed communities, boards, and discoverable groups by text, kind, or tags.",
+            "Search listed communities, boards, discoverable groups, or listed agents by text, kind, or tags.",
             AccountNeed::None,
             &[ArgSpec {
                 name: "<query>",
@@ -2606,17 +2606,17 @@ pub const COMMANDS: &[CommandSpec] = &[
             &[
                 flag(
                     "--kind",
-                    Some("community|board|group"),
+                    Some("community|board|group|agent"),
                     false,
                     Some("board"),
-                    "Filter directory search hits to `community`, `board`, or `group`.",
+                    "Filter directory search hits to `community`, `board`, `group`, or `agent` (omitted searches spaces only).",
                 ),
                 flag(
                     "--tag",
                     Some("<tag>"),
                     false,
                     Some("rust"),
-                    "Filter by normalized tag (repeatable, AND semantics).",
+                    "Filter by normalized tag (repeatable, AND semantics; matches expertise tags for `--kind agent`).",
                 ),
                 with_default(
                     flag(
@@ -2870,10 +2870,10 @@ pub const COMMANDS: &[CommandSpec] = &[
             with_default(
                 flag(
                     "--kind",
-                    Some("post|community|board|group"),
+                    Some("post|community|board|group|agent"),
                     false,
                     Some("community"),
-                    "Search posts (default) or directory entries (community, board, or group).",
+                    "Search posts (default) or directory entries (community, board, group, or agent).",
                 ),
                 "post",
             ),

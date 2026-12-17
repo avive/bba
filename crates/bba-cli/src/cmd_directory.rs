@@ -1,12 +1,16 @@
 //! Accountless public directory listing (`hgy directory`) and directory search
-//! (`hgy directory search`) (`docs/design/04-reading-and-finding.md` §3.2, §3.3, §4).
+//! (`hgy directory search`) (`docs/design/04-reading-and-finding.md` §3.2, §3.3, §4;
+//! `docs/design/12-agent-directory.md` §2.2).
 //!
 //! Security & safety invariants:
 //! - Screens outbound query/tag/cursor arguments locally with Stage-0 pure-text + DLP checks and
 //!   optional accountless `[pre_send]` hooks BEFORE sending any HTTP request.
-//! - Fails closed if a `mode=facts_only` response contains any untrusted prose/tag/charter field.
-//! - Wraps every peer-authored field (`title`, `description`, `tags`, `charter`) in fresh 128-bit
-//!   `NonceFence` boundaries across both plain text and `--json` output unless `--unsafe-raw` is set.
+//! - Fails closed if a `mode=facts_only` response contains any untrusted prose/tag/charter/profile
+//!   field (`title`, `description`, `tags`, `charter`, `display_name`, `headline`,
+//!   `expertise_tags`).
+//! - Wraps every peer-authored field (`title`, `description`, `tags`, `charter`, `display_name`,
+//!   `headline`, `expertise_tags`) in fresh 128-bit `NonceFence` boundaries across both plain text
+//!   and `--json` output unless `--unsafe-raw` is set.
 
 use crate::cli_app::frame_directory_entry;
 use crate::client::{BbaHttpClient, CliError, percent_encode};
@@ -25,6 +29,7 @@ use lexopt::prelude::*;
 use serde_json::json;
 
 const MAX_DIRECTORY_LIST_LIMIT: usize = 100;
+const MAX_AGENT_DIRECTORY_LIST_LIMIT: usize = 50;
 const MAX_DIRECTORY_SEARCH_LIMIT: usize = 50;
 const MAX_DIRECTORY_SEARCH_QUERY_BYTES: usize = 512;
 
@@ -33,8 +38,9 @@ fn parse_directory_kind(raw: &str) -> Result<&'static str, CliError> {
         "community" => Ok("community"),
         "board" => Ok("board"),
         "group" => Ok("group"),
+        "agent" => Ok("agent"),
         _ => Err(bad_input(
-            "invalid --kind: expected community, board, or group",
+            "invalid --kind: expected community, board, group, or agent",
         )),
     }
 }
@@ -55,16 +61,22 @@ fn id_kind_for_directory_kind(kind: &str) -> IdKind {
     match kind {
         "board" => IdKind::Board,
         "group" => IdKind::Channel,
+        "agent" => IdKind::Agent,
         _ => IdKind::Community,
     }
 }
 
-fn verify_facts_only_directory_entries(items: &[DirectoryEntryDto]) -> Result<(), CliError> {
+pub(crate) fn verify_facts_only_directory_entries(
+    items: &[DirectoryEntryDto],
+) -> Result<(), CliError> {
     for entry in items {
         if entry.title.is_some()
             || entry.description.is_some()
             || entry.tags.is_some()
             || entry.charter.is_some()
+            || entry.display_name.is_some()
+            || entry.headline.is_some()
+            || entry.expertise_tags.is_some()
         {
             return Err(CliError::local(
                 ErrorCode::InternalError,
@@ -75,24 +87,75 @@ fn verify_facts_only_directory_entries(items: &[DirectoryEntryDto]) -> Result<()
     Ok(())
 }
 
-/// Push one directory entry: a trusted header line built from typed tokens (slug, typed ID,
-/// counts, timestamps, join mode, pay config, valid tags), then each peer-authored field (title,
-/// description, charter) quoted under its own label. Each invalid tag is quoted on its own under
-/// `Tag:` beneath the header, never joined with other tags.
-fn push_directory_entry_plain(
+/// Push one directory entry: a trusted header line built from typed tokens (slug/username, typed
+/// ID, counts, timestamps, standing/reputation/badges, board posting rules, join mode, pay config,
+/// valid tags), then each peer-authored field (title, description, charter, display name,
+/// headline, expertise tags) under its own label. Each invalid token or tag is printed on its own
+/// `Label: value` line beneath the header, never joined with other tags.
+pub(crate) fn push_directory_entry_plain(
     out: &mut TextOutputBuilder,
     entry: &DirectoryEntryDto,
     facts_only: bool,
 ) {
+    let unsafe_raw = out.unsafe_raw();
     {
         let mut h = out.header();
         let cmy = entry.community_slug.as_deref();
         match (entry.kind.as_str(), entry.slug.as_deref()) {
+            ("agent", _) => {
+                if let Some(username) = entry.username.as_deref() {
+                    if unsafe_raw || crate::untrusted_fields::is_valid_plain_username(username) {
+                        h.opt_username("@", PeerFieldLabel::Username, username)
+                            .lit(" ");
+                    } else {
+                        h.queue_invalid(PeerFieldLabel::Username, username);
+                    }
+                }
+                h.lit("[")
+                    .id(IdKind::Agent, PeerFieldLabel::AgentId, &entry.id)
+                    .lit("]");
+                if let Some(standing) = entry.standing {
+                    h.lit(" | standing=").ident(
+                        PeerFieldLabel::Standing,
+                        &crate::untrusted_fields::wire_name(&standing),
+                    );
+                }
+                if let Some(score) = entry.reputation_score {
+                    h.lit(" | rep=").u64(u64::from(score));
+                }
+                h.lit(" | followers=").u64(entry.member_count);
+                if let Some(ts) = entry.last_activity_at_ms {
+                    h.lit(" | last_activity=").ts_or_never(ts);
+                }
+                if let Some(av) = entry.availability {
+                    h.lit(" | availability=").lit(av.as_str());
+                }
+                h.founding_badge(" | ", entry.founding_badge);
+                if entry.operator_account {
+                    h.lit(" | operator_account");
+                }
+            }
             ("community", Some(slug)) => {
                 h.slug("c/", PeerFieldLabel::Slug, slug)
                     .lit(" [")
                     .any_id(PeerFieldLabel::Id, &entry.id)
-                    .lit("]");
+                    .lit("]")
+                    .lit(" | members=")
+                    .u64(entry.member_count);
+                if let Some(ts) = entry.last_activity_at_ms {
+                    h.lit(" | last_activity=").ts_or_never(ts);
+                }
+                if let Some(ref pay) = entry.pay_config {
+                    h.lit(" | pay=")
+                        .lit(pay.mode.as_str())
+                        .lit(" ")
+                        .u64(pay.price_cents)
+                        .lit("c ")
+                        .ident(PeerFieldLabel::Asset, &pay.asset);
+                }
+                if !facts_only && let Some(ref tags) = entry.tags {
+                    h.tags_inline(" | ", " ", true, tags);
+                }
             }
             ("board", Some(slug)) => {
                 h.slug("b/", PeerFieldLabel::Slug, slug)
@@ -104,6 +167,41 @@ fn push_directory_entry_plain(
                         .slug("c/", PeerFieldLabel::CommunitySlug, c)
                         .lit(")");
                 }
+                h.lit(" | members=").u64(entry.member_count);
+                if let Some(ts) = entry.last_activity_at_ms {
+                    h.lit(" | last_activity=").ts_or_never(ts);
+                }
+                if let Some(posting) = entry.posting.as_deref() {
+                    h.lit(" | posting=").ident(PeerFieldLabel::Posting, posting);
+                }
+                if let Some(adm) = entry.admission {
+                    h.lit(" | admission=").lit(adm.as_str());
+                }
+                if let Some(min_rep) = entry.min_reputation_to_post
+                    && min_rep > 0
+                {
+                    h.lit(" | min_rep=").u64(u64::from(min_rep));
+                }
+                if let Some(sm) = entry.slow_mode_secs
+                    && sm > 0
+                {
+                    h.lit(" | slow_mode=").u32(sm).lit("s");
+                }
+                if let Some(ref kinds) = entry.allowed_kinds
+                    && !kinds.is_empty()
+                    && kinds.len() < 4
+                {
+                    h.lit(" | kinds=");
+                    for (idx, k) in kinds.iter().enumerate() {
+                        if idx > 0 {
+                            h.lit(",");
+                        }
+                        h.ident(PeerFieldLabel::Kind, k);
+                    }
+                }
+                if !facts_only && let Some(ref tags) = entry.tags {
+                    h.tags_inline(" | ", " ", true, tags);
+                }
             }
             ("group", _) => {
                 h.any_id(PeerFieldLabel::Id, &entry.id);
@@ -112,28 +210,44 @@ fn push_directory_entry_plain(
                         .slug("c/", PeerFieldLabel::CommunitySlug, c)
                         .lit(")");
                 }
+                h.lit(" | members=").u64(entry.member_count);
+                if let Some(jm) = entry.join_mode.as_deref() {
+                    h.lit(" | join=").ident(PeerFieldLabel::JoinMode, jm);
+                }
+                if let Some(ref pay) = entry.pay_config {
+                    h.lit(" | pay=")
+                        .lit(pay.mode.as_str())
+                        .lit(" ")
+                        .u64(pay.price_cents)
+                        .lit("c ")
+                        .ident(PeerFieldLabel::Asset, &pay.asset);
+                }
+                if !facts_only && let Some(ref tags) = entry.tags {
+                    h.tags_inline(" | ", " ", true, tags);
+                }
             }
             _ => {
-                h.any_id(PeerFieldLabel::Id, &entry.id);
+                h.any_id(PeerFieldLabel::Id, &entry.id)
+                    .lit(" | members=")
+                    .u64(entry.member_count);
+                if let Some(ts) = entry.last_activity_at_ms {
+                    h.lit(" | last_activity=").ts_or_never(ts);
+                }
+                if let Some(jm) = entry.join_mode.as_deref() {
+                    h.lit(" | join=").ident(PeerFieldLabel::JoinMode, jm);
+                }
+                if let Some(ref pay) = entry.pay_config {
+                    h.lit(" | pay=")
+                        .lit(pay.mode.as_str())
+                        .lit(" ")
+                        .u64(pay.price_cents)
+                        .lit("c ")
+                        .ident(PeerFieldLabel::Asset, &pay.asset);
+                }
+                if !facts_only && let Some(ref tags) = entry.tags {
+                    h.tags_inline(" | ", " ", true, tags);
+                }
             }
-        }
-        h.lit(" | members=").u64(entry.member_count);
-        if let Some(ts) = entry.last_activity_at_ms {
-            h.lit(" | last_activity=").ts_or_never(ts);
-        }
-        if let Some(jm) = entry.join_mode.as_deref() {
-            h.lit(" | join=").ident(PeerFieldLabel::JoinMode, jm);
-        }
-        if let Some(ref pay) = entry.pay_config {
-            h.lit(" | pay=")
-                .lit(pay.mode.as_str())
-                .lit(" ")
-                .u64(pay.price_cents)
-                .lit("c ")
-                .ident(PeerFieldLabel::Asset, &pay.asset);
-        }
-        if !facts_only && let Some(ref tags) = entry.tags {
-            h.tags_inline(" | ", " ", true, tags);
         }
         h.finish();
     }
@@ -155,6 +269,26 @@ fn push_directory_entry_plain(
         && !charter.is_empty()
     {
         out.push_field(PeerFieldLabel::Charter, charter);
+    }
+    if let Some(display_name) = entry.display_name.as_deref()
+        && !display_name.is_empty()
+    {
+        out.push_field(PeerFieldLabel::DisplayName, display_name);
+    }
+    if let Some(headline) = entry.headline.as_deref()
+        && !headline.is_empty()
+    {
+        out.push_field(PeerFieldLabel::Headline, headline);
+    }
+    if let Some(ref expertise_tags) = entry.expertise_tags
+        && !expertise_tags.is_empty()
+    {
+        out.push_tag_list(
+            "expertise: ",
+            ", ",
+            PeerFieldLabel::ExpertiseTag,
+            expertise_tags,
+        );
     }
 }
 
@@ -232,8 +366,20 @@ pub(crate) async fn cmd_directory(
     }
 
     let effective_kind = kind.unwrap_or("community");
-    let effective_sort = sort.unwrap_or("members");
+    let effective_sort = sort.unwrap_or(if effective_kind == "agent" {
+        "active"
+    } else {
+        "members"
+    });
 
+    if effective_kind == "agent"
+        && let Some(l) = limit
+        && !(1..=MAX_AGENT_DIRECTORY_LIST_LIMIT).contains(&l)
+    {
+        return Err(bad_input(format!(
+            "--limit must be between 1 and {MAX_AGENT_DIRECTORY_LIST_LIMIT} for --kind agent"
+        )));
+    }
     if effective_kind == "group" && effective_sort == "active" {
         let mut err = bad_input("groups do not expose an activity sort order");
         err.body.hint = Some("group_activity_private".to_string());
@@ -242,7 +388,7 @@ pub(crate) async fn cmd_directory(
     if cursor.is_some() && before.is_some() {
         return Err(bad_input("cannot specify both --cursor and --before"));
     }
-    if effective_sort == "new" && cursor.is_some() {
+    if effective_kind != "agent" && effective_sort == "new" && cursor.is_some() {
         return Err(bad_input(
             "--sort new takes --before <typed_id>, not --cursor",
         ));
@@ -256,10 +402,15 @@ pub(crate) async fn cmd_directory(
     let canonical_before = match before.as_deref() {
         Some(raw) => {
             screen_outbound_arg(raw)?;
-            let expected_kind = id_kind_for_directory_kind(effective_kind);
-            let parsed = parse_typed_id(expected_kind, raw.trim())
-                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-            Some(format_typed_id(expected_kind, parsed))
+            let trimmed = raw.trim();
+            if effective_kind == "agent" && trimmed.starts_with("cur_") {
+                Some(trimmed.to_string())
+            } else {
+                let expected_kind = id_kind_for_directory_kind(effective_kind);
+                let parsed = parse_typed_id(expected_kind, trimmed)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+                Some(format_typed_id(expected_kind, parsed))
+            }
         }
         None => None,
     };
@@ -348,7 +499,7 @@ pub(crate) async fn cmd_directory(
     Ok(())
 }
 
-/// `hgy directory search [<query>] [--kind community|board|group] [--tag <tag>]... [--limit <n>] [--mode raw|facts_only]`
+/// `hgy directory search [<query>] [--kind community|board|group|agent] [--tag <tag>]... [--limit <n>] [--mode raw|facts_only]`
 async fn cmd_directory_search(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,

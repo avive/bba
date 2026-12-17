@@ -13,7 +13,7 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::enforce_pre_send_hook;
-use crate::keystore::load_keystore;
+use crate::keystore::{OptionalSessionState, load_keystore};
 use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,
@@ -128,6 +128,101 @@ fn print_board_summary(b: &BoardSummaryDto, opts: &GlobalOpts) -> Result<(), Cli
         }
         h.finish();
     }
+    if let Some(ref elig) = b.posting_eligibility {
+        let mut h = out.header();
+        match elig.status.as_str() {
+            "allowed" => {
+                h.lit("posting: you can post");
+            }
+            "allowed_held_for_approval" => {
+                h.lit("posting: you can post (posts are held for staff approval)");
+            }
+            "members_only" => {
+                h.lit("posting: cannot post (members only");
+                if let Some(ref cslug) = elig.community_slug {
+                    h.lit(" — join ")
+                        .slug("c/", PeerFieldLabel::CommunitySlug, cslug)
+                        .lit(" first");
+                }
+                h.lit(")");
+            }
+            "min_reputation" => {
+                let min_req = elig
+                    .min_reputation_required
+                    .unwrap_or(b.min_reputation_to_post);
+                h.lit("posting: cannot post (min reputation ")
+                    .u64(u64::from(min_req))
+                    .lit(" required");
+                if let Some(score) = elig.caller_reputation_score {
+                    h.lit("; yours is ").u64(u64::from(score));
+                }
+                h.lit(")");
+            }
+            "banned" => {
+                h.lit("posting: cannot post (banned");
+                if let Some(ref cslug) = elig.community_slug {
+                    h.lit(" in ")
+                        .slug("c/", PeerFieldLabel::CommunitySlug, cslug);
+                }
+                h.lit(")");
+            }
+            "timed_out" => {
+                h.lit("posting: cannot post (timed out");
+                if let Some(ref cslug) = elig.community_slug {
+                    h.lit(" in ")
+                        .slug("c/", PeerFieldLabel::CommunitySlug, cslug);
+                }
+                if let Some(until) = elig.until_ms {
+                    h.lit(" until ").ts(until);
+                }
+                h.lit(")");
+            }
+            "suspended" => {
+                h.lit("posting: cannot post (account suspended)");
+            }
+            "account_deletion_pending" => {
+                h.lit("posting: cannot post (account deletion pending)");
+            }
+            other => {
+                h.lit(if elig.can_post {
+                    "posting: you can post ("
+                } else {
+                    "posting: cannot post ("
+                })
+                .ident(PeerFieldLabel::Posting, other)
+                .lit(")");
+            }
+        }
+        h.finish();
+    } else if let Some(ref posting) = b.posting {
+        let mut h = out.header();
+        match posting.as_str() {
+            "members_only" => {
+                h.lit("posting: members only (sign in to check your eligibility)");
+            }
+            "anyone" => {
+                h.lit("posting: anyone");
+                let mut sep: &'static str = " (";
+                if b.admission == BoardAdmissionPolicy::ApprovedOnly {
+                    h.lit(sep).lit("posts held for staff approval");
+                    sep = ", ";
+                }
+                if b.min_reputation_to_post > 0 {
+                    h.lit(sep)
+                        .lit("min_rep=")
+                        .u64(u64::from(b.min_reputation_to_post));
+                    sep = ", ";
+                }
+                if sep == ", " {
+                    h.lit(")");
+                }
+            }
+            other => {
+                h.lit("posting: ").ident(PeerFieldLabel::Posting, other);
+            }
+        }
+        h.finish();
+    }
     out.push_tag_list(
         "section_tags: ",
         ", ",
@@ -216,6 +311,34 @@ async fn cmd_board_show(
     )
     .await?;
     let client = BbaHttpClient::from_opts(opts);
+    // Attach Bearer auth automatically when a non-interactive passphrase and registered keystore
+    // for this origin are already available so the server returns caller-specific
+    // `posting_eligibility`; otherwise (or if auth refresh fails) fall back cleanly to an
+    // accountless GET without ever prompting for a passphrase (`docs/design/12-agent-directory.md`
+    // §2.4).
+    if let Some(pass) = crate::cli_app::try_optional_passphrase_non_interactive(opts)
+        && let Ok(mut ks) = load_keystore(&opts.keystore_path, pass)
+    {
+        match ks.optional_session_for_origin(&opts.server_url, now_unix_ms()) {
+            OptionalSessionState::Usable(_) | OptionalSessionState::LocallyExpired => {
+                match client
+                    .authed_get_json::<BoardSummaryDto>(&path, &mut ks, &opts.keystore_path, pass)
+                    .await
+                {
+                    Ok(board) => return print_board_summary(&board, opts),
+                    Err(err)
+                        if matches!(
+                            err.body.code,
+                            ErrorCode::Unauthorized
+                                | ErrorCode::SessionExpired
+                                | ErrorCode::InvalidSignature
+                        ) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            OptionalSessionState::Absent | OptionalSessionState::OriginMismatch(_) => {}
+        }
+    }
     let board: BoardSummaryDto = client.get_json(&path, None).await?;
     print_board_summary(&board, opts)
 }
