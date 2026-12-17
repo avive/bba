@@ -2,7 +2,8 @@
 //! `muted_tags`, and `muted_accounts` on opaque PQ-MLS (`mls_channel`) DM and channel items via
 //! strictly read-only in-memory OpenMLS decryption:
 //! - Default `hgy inbox --json` suppresses keyword-muted and `#tag`-muted MLS items from stdout,
-//!   keeps emitted unmuted items strictly lossless ciphertext JSON (zero plaintext in stdout),
+//!   keeps emitted unmuted items' sealed fields (lossless) and adds their in-memory decrypted
+//!   text, fenced, as `fenced` (muted items' plaintext never reaches stdout),
 //!   leaves persisted OpenMLS group ratchets untouched (verified by decrypting all messages again
 //!   in plain text afterwards), and persists suppressed zero-delay (`burned_on_read`) items into
 //!   encrypted `0o600` `inbox-filtered-recovery.enc` with zero plaintext on disk.
@@ -11,8 +12,8 @@
 //! - Recovered `burned_on_read` MLS items are decrypted inline during `--json --include-filtered`
 //!   through the crash-safe kept-set -> `[post_decrypt]` -> ratchet pipeline (returning fenced
 //!   plaintext + lossless `ciphertext_b64`, omitting any bogus refetch `next_command`, and draining
-//!   the burned entry from recovery), while retained non-burned MLS items stay opaque for
-//!   `next_command` / plain-text inspection.
+//!   the burned entry from recovery), while retained non-burned MLS items keep their sealed
+//!   fields and `next_command` and gain `fenced` when this device decrypts them in memory.
 //! - `--no-filter` skips `/v1/state/mutes` and emits all opaque MLS items unfiltered.
 //! - Private-channel `mls_channel` notifications (delivered on the `dm` inbox lane) honor
 //!   `muted_accounts` in `--json` mode.
@@ -613,15 +614,21 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         let stdout_str = String::from_utf8_lossy(&out.stdout);
         let stderr_str = String::from_utf8_lossy(&out.stderr);
         assert!(
-            !stdout_str.contains("Hello Bob")
-                && !stdout_str.contains("Spoiler-Alpha")
-                && !stdout_str.contains("#promo"),
-            "--json inbox must never emit decrypted MLS plaintext: {stdout_str}"
+            !stdout_str.contains("Spoiler-Alpha") && !stdout_str.contains("#promo"),
+            "--json inbox must never emit a muted MLS item's plaintext: {stdout_str}"
         );
         let arr: Vec<Value> = serde_json::from_slice(&out.stdout)?;
         assert_eq!(arr.len(), 1, "expected only unmuted evt_1 in JSON: {arr:?}");
         assert_eq!(arr[0]["event_id"].as_str(), Some(evt_1.as_str()));
-        assert!(arr[0]["fenced"].is_null());
+        // The unmuted item is decrypted in memory: its text appears only inside the fence.
+        assert!(
+            arr[0]["fenced"]
+                .as_str()
+                .is_some_and(|f| f.starts_with("<bba-untrusted-data")
+                    && f.contains("Hello Bob, normal status update.")),
+            "unmuted MLS item gains fenced text: {}",
+            arr[0]
+        );
         assert_eq!(
             arr[0]["ciphertext_b64"].as_str(),
             Some(b64_encode(&ct_1).as_str())
@@ -3422,8 +3429,8 @@ async fn inbox_json_decrypts_burned_zero_delay_dm_and_recovers_after_hook_failur
         let _ = srv_tasks.join_next().await;
     }
 
-    // Part C: Retained non-burned DM (`burned_on_read == Some(false)`) stays opaque and keeps
-    // normal `next_command: "hgy dm read <dm_id>"`.
+    // Part C: Retained non-burned DM (`burned_on_read == Some(false)`) keeps its sealed fields and
+    // normal `next_command: "hgy dm read <dm_id>"`, and gains its text, decrypted in memory.
     {
         let sub_c = dir.join("part-c");
         fs::create_dir_all(&sub_c)?;
@@ -3464,8 +3471,16 @@ async fn inbox_json_decrypts_burned_zero_delay_dm_and_recovers_after_hook_failur
         assert_eq!(arr_c.len(), 1);
         assert_eq!(arr_c[0]["dm_id"].as_str(), Some(dm_id.as_str()));
         assert!(
-            arr_c[0]["fenced"].is_null(),
-            "retained non-burned DM must stay opaque in --json: {}",
+            arr_c[0]["fenced"]
+                .as_str()
+                .is_some_and(|f| f.starts_with("<bba-untrusted-data")
+                    && f.contains("Retained ordinary DM payload gamma")),
+            "retained non-burned DM gains fenced text in --json: {}",
+            arr_c[0]
+        );
+        assert!(
+            arr_c[0]["ciphertext_b64"].is_string(),
+            "and keeps its sealed fields: {}",
             arr_c[0]
         );
         assert_eq!(

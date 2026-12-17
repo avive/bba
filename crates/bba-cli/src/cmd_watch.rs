@@ -82,13 +82,21 @@ impl TargetedGroupExpiryCtx {
 }
 
 fn build_callback_payload(dec: &DecryptedInboxItem) -> Value {
-    json!({
+    let mut payload = json!({
         "event_id": dec.event_id,
         "route": dec.route,
         "lane": dec.lane,
         "prompt_injection_warnings": dec.pi_warnings,
         "fenced_body": dec.fenced_body,
-    })
+    });
+    // The sender, only when it is verified (an MLS credential, or a signed market payload).
+    if dec.sender_verified == Some(true)
+        && let Some(sender) = dec.sender_agent_id.as_deref()
+        && let Some(obj) = payload.as_object_mut()
+    {
+        obj.insert("sender_agent_id".into(), json!(sender));
+    }
+    payload
 }
 
 fn dlq_entry_for_item(
@@ -1537,6 +1545,16 @@ async fn cmd_watch_inner(
                 }
             };
 
+            // One read-only MLS snapshot and one clone per group for this chunk's events.
+            let mut mls_batch = crate::inbox_decrypt::MlsReadOnlyBatch::for_groups(
+                messages.iter().filter_map(|msg| {
+                    let item: SealedInboxItemDto = serde_json::from_str(&msg.data).ok()?;
+                    crate::inbox_decrypt::is_mls_inbox_item(&item)
+                        .then_some(item.context_id)
+                        .flatten()
+                }),
+            )
+            .never_waiting();
             for msg in messages {
                 if msg.event.as_deref() == Some("resync") {
                     if exit_loop {
@@ -1750,7 +1768,7 @@ async fn cmd_watch_inner(
                     }
                 };
 
-                let filter_decision = if let Some(ref mut engine) = filter_engine {
+                let mut filter_decision = if let Some(ref mut engine) = filter_engine {
                     engine
                         .maybe_refresh_for_watch(&client, &mut ks, &opts.keystore_path, &pass)
                         .await;
@@ -1770,6 +1788,73 @@ async fn cmd_watch_inner(
                         quality_filter_status: None,
                     }
                 };
+                // an `mls_group` item this device can decrypt in memory shows its text,
+                // screened by `[post_decrypt]` and fenced as `hgy inbox` shows it, and stays unread
+                // for `hgy dm read` / `hgy group read`. One a discreet mute matches is suppressed as
+                // an HPKE item is; one it can't decrypt shows a pointer to the read command, the
+                // sealed envelope kept only for a burned or disappearing item.
+                if dec.is_opaque
+                    && crate::inbox_decrypt::is_mls_inbox_item(&item)
+                    && matches!(filter_decision, FilterDecision::Pass { .. })
+                {
+                    match mls_batch.decrypt(opts, &ks, &pass, &item) {
+                        Ok(Some(decrypted)) => {
+                            let muted = filter_engine.as_ref().and_then(|engine| {
+                                engine
+                                    .match_decrypted_mls_mute_with_rule(
+                                        &item.lane,
+                                        decrypted.sender_agent_id.as_deref(),
+                                        &decrypted.text_parts(),
+                                        now_unix_ms(),
+                                    )
+                                    .map(|m| m.reason)
+                            });
+                            if let Some(reason) = muted {
+                                drop(decrypted);
+                                filter_decision = FilterDecision::Suppress { reason };
+                            } else {
+                                match decrypted
+                                    .screen_and_fence(
+                                        post_decrypt_cfg.as_ref(),
+                                        &item.event_id,
+                                        &item.lane,
+                                        &format!("{}:{}", item.lane, item.event_id),
+                                    )
+                                    .await
+                                {
+                                    Ok(plain) => plain.apply_to_watch_item(&mut dec),
+                                    Err(e) => {
+                                        crate::cli_eprintln!(
+                                            "hgy watch: [post_decrypt] error on {}: {}",
+                                            item.event_id,
+                                            e.body.message
+                                        );
+                                        tracker.record_failed_blocking(&ev_id);
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        Ok(None) => {
+                            if item.burned_on_read != Some(true) && item.disappearing != Some(true)
+                            {
+                                let pointer = crate::inbox_decrypt::mls_watch_pointer_text(&item);
+                                dec.fenced_body = crate::frame_untrusted_field(
+                                    &format!("{}:{}", item.lane, item.event_id),
+                                    &pointer,
+                                )
+                                .unwrap_or(pointer);
+                            }
+                        }
+                        Err(e) => {
+                            crate::cli_eprintln!(
+                                "hgy watch: could not open local MLS state to decrypt {}: {}",
+                                item.event_id,
+                                e.body.message
+                            );
+                        }
+                    }
+                }
                 let (suppressed_reason, qf_status) = match filter_decision {
                     FilterDecision::Suppress { reason } => (Some(reason), None),
                     FilterDecision::Pass {

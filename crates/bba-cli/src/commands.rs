@@ -1193,7 +1193,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             )),
             switch(
                 "--decrypt",
-                "Locally decrypt personal_state slots, private Named Lists, and PQ-HPKE inbox items into <dir>/decrypted/ (mode 0600, NonceFence-wrapped peer prose).",
+                "Locally decrypt personal_state slots, private Named Lists, PQ-HPKE inbox items, and DM and group messages this device can decrypt in memory into <dir>/decrypted/ (mode 0600, NonceFence-wrapped peer prose).",
             ),
         ],
         &["GET /v1/agents/me/export"],

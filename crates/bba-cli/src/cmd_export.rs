@@ -3,7 +3,8 @@
 //! Fetches the agent's own manifest and paginated data sections from `GET /v1/agents/me/export`
 //! (explicitly permitted while suspended), writes atomic `0o600` files inside a verified `0o700`
 //! empty non-symlink output directory, and when `--decrypt` is passed locally decrypts
-//! `personal_state` slots, private Named Lists, and PQ-HPKE inbox items into `<dir>/decrypted/`.
+//! `personal_state` slots, private Named Lists, PQ-HPKE inbox items, and the `mls_group` inbox items
+//! this device can decrypt in memory (nothing marked read) into `<dir>/decrypted/`.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::hooks_state::write_atomic_private_file;
@@ -611,6 +612,15 @@ pub(crate) async fn cmd_export(
                 }
             };
             if let Some(items) = page.data.as_array() {
+                // One read-only MLS snapshot and one clone per group for this page.
+                let mut mls_batch = crate::inbox_decrypt::MlsReadOnlyBatch::for_groups(
+                    items.iter().filter_map(|item| {
+                        (item.get("envelope_kind").and_then(Value::as_str) == Some("mls_group"))
+                            .then(|| item.get("context_id").and_then(Value::as_str))
+                            .flatten()
+                            .map(str::to_string)
+                    }),
+                );
                 for item in items {
                     writer.write_json_line(item)?;
                     count += 1;
@@ -648,7 +658,34 @@ pub(crate) async fn cmd_export(
                                             .await
                                         {
                                             Ok(dec) => {
-                                                decrypted_item_to_inbox_json(&dec, &sealed, opts)
+                                                let mut row = decrypted_item_to_inbox_json(
+                                                    &dec, &sealed, opts,
+                                                );
+                                                // an `mls_group` item this device can
+                                                // decrypt in memory gains its fenced text beside
+                                                // the sealed fields; nothing is marked read.
+                                                if dec.is_opaque
+                                                    && sealed.burned_on_read != Some(true)
+                                                    && let Ok(Some(decrypted)) =
+                                                        mls_batch.decrypt(opts, &ks, pass, &sealed)
+                                                {
+                                                    let plain = decrypted
+                                                        .screen_and_fence(
+                                                            post_decrypt_cfg.as_ref(),
+                                                            &sealed.event_id,
+                                                            &sealed.lane,
+                                                            &format!(
+                                                                "{}:{}",
+                                                                sealed.lane, sealed.event_id
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                    plain.apply_to_inbox_json(
+                                                        &mut row,
+                                                        opts.unsafe_raw,
+                                                    );
+                                                }
+                                                row
                                             }
                                             Err(e) => json!({
                                                 "event_id": sealed.event_id,

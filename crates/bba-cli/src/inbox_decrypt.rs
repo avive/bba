@@ -1190,20 +1190,30 @@ impl InboxDecryptContext {
     /// plaintext or running `[post_decrypt]` hooks.
     ///
     /// Used by `hgy inbox --json` so opaque MLS items honor keyword, tag, and account mutes
-    /// identically to plain-text `hgy inbox` while keeping `--json` output strictly ciphertext.
+    /// identically to plain-text `hgy inbox`. With `want_plaintext`, an item no mute matches
+    /// is also returned decrypted, from the same single in-memory decryption, for the caller to
+    /// screen with `[post_decrypt]` and add as `fenced` beside the sealed fields.
     pub fn evaluate_mls_channel_mute_read_only(
         item: &SealedInboxItemDto,
         mls_snapshot: Option<&ReadOnlyMlsSnapshot>,
         mls_groups: &mut HashMap<String, MlsGroup>,
         filter_engine: Option<&crate::inbox_filter::InboxFilterEngine>,
         eval_now_ms: u64,
-    ) -> MlsJsonMuteEval {
-        let Some(engine) = filter_engine else {
-            return MlsJsonMuteEval::NoActiveRules;
-        };
-        if !engine.has_active_mls_mutes(&item.lane, eval_now_ms) {
-            return MlsJsonMuteEval::NoActiveRules;
+        want_plaintext: bool,
+    ) -> (MlsJsonMuteEval, Option<MlsInboxDecrypted>) {
+        let rules_active = filter_engine
+            .is_some_and(|engine| engine.has_active_mls_mutes(&item.lane, eval_now_ms));
+        if !rules_active {
+            let plain = if want_plaintext {
+                decrypt_mls_inbox_item_with(item, mls_snapshot, mls_groups)
+            } else {
+                None
+            };
+            return (MlsJsonMuteEval::NoActiveRules, plain);
         }
+        let Some(engine) = filter_engine else {
+            return (MlsJsonMuteEval::NoActiveRules, None);
+        };
         let fallback_fp = mls_item_ciphertext_fingerprint_hex(item);
         match try_decrypt_mls_channel_read_only(item, mls_snapshot, mls_groups) {
             ReadOnlyMlsDecryptOutcome::Decrypted {
@@ -1220,23 +1230,46 @@ impl InboxDecryptContext {
                         eval_now_ms,
                     )
                 };
-                zeroize_rendered_mls_message(&mut rendered);
                 match matched {
-                    Some(matched) => MlsJsonMuteEval::Matched {
-                        matched,
-                        fingerprint_hex,
-                    },
-                    None => MlsJsonMuteEval::Clean,
+                    Some(matched) => {
+                        zeroize_rendered_mls_message(&mut rendered);
+                        (
+                            MlsJsonMuteEval::Matched {
+                                matched,
+                                fingerprint_hex,
+                            },
+                            None,
+                        )
+                    }
+                    None => {
+                        let decrypted = MlsInboxDecrypted {
+                            sender_agent_id,
+                            rendered,
+                        };
+                        let readable = want_plaintext
+                            && !matches!(
+                                decrypted.rendered.rendered,
+                                RenderedMlsPayload::Reaction { .. }
+                            )
+                            && !decrypted.text_parts().is_empty();
+                        (MlsJsonMuteEval::Clean, readable.then_some(decrypted))
+                    }
                 }
             }
             ReadOnlyMlsDecryptOutcome::PriorEpoch(_)
             | ReadOnlyMlsDecryptOutcome::AlreadyDecryptedLocally
-            | ReadOnlyMlsDecryptOutcome::ScheduledDmExporter => MlsJsonMuteEval::RatchetPassed {
-                fingerprint_hex: fallback_fp,
-            },
-            ReadOnlyMlsDecryptOutcome::Unavailable => MlsJsonMuteEval::StateUnavailable {
-                fingerprint_hex: fallback_fp,
-            },
+            | ReadOnlyMlsDecryptOutcome::ScheduledDmExporter => (
+                MlsJsonMuteEval::RatchetPassed {
+                    fingerprint_hex: fallback_fp,
+                },
+                None,
+            ),
+            ReadOnlyMlsDecryptOutcome::Unavailable => (
+                MlsJsonMuteEval::StateUnavailable {
+                    fingerprint_hex: fallback_fp,
+                },
+                None,
+            ),
         }
     }
 }
@@ -1446,6 +1479,300 @@ fn sanitize_summary_token(raw: &str) -> String {
         .filter(|c| c.is_ascii_graphic())
         .take(128)
         .collect()
+}
+
+/// The most `mls_group` items one snapshot of [`MlsReadOnlyBatch`] decrypts; the next item opens
+/// a fresh snapshot, so every item is still decrypted and the clones never grow past this.
+pub const MAX_MLS_IN_MEMORY_DECRYPTS_PER_BATCH: usize = 256;
+
+#[cfg(feature = "test-doubles")]
+fn mls_in_memory_decrypts_per_batch() -> usize {
+    std::env::var("HGY_TEST_MLS_BATCH_CAP")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(MAX_MLS_IN_MEMORY_DECRYPTS_PER_BATCH)
+}
+
+#[cfg(not(feature = "test-doubles"))]
+const fn mls_in_memory_decrypts_per_batch() -> usize {
+    MAX_MLS_IN_MEMORY_DECRYPTS_PER_BATCH
+}
+
+/// An `mls_group` inbox item this device decrypted in memory, before `[post_decrypt]`.
+/// Its plaintext is scrubbed when it is dropped.
+pub struct MlsInboxDecrypted {
+    /// The sender, from the MLS credential.
+    pub sender_agent_id: Option<String>,
+    rendered: Box<RenderedMlsMessage>,
+}
+
+impl MlsInboxDecrypted {
+    /// The Stage-0-sanitized text parts (body, reply excerpt, quote), as discreet mutes and
+    /// `[post_decrypt]` see them.
+    #[must_use]
+    pub fn text_parts(&self) -> Vec<&str> {
+        collect_mls_text_parts(&self.rendered)
+    }
+
+    /// Screen with `[post_decrypt]` and fence, exactly as plain-text `hgy inbox` does: the parts
+    /// joined, the hook run on them, and `fenced_body` the fenced text or the hook's quarantine
+    /// notice.
+    pub async fn screen_and_fence(
+        mut self,
+        post_decrypt: Option<&PostDecryptHookConfig>,
+        event_id: &str,
+        lane: &str,
+        fence_source: &str,
+    ) -> Result<MlsInboxPlaintext, CliError> {
+        let combined = self.text_parts().join("\n---\n");
+        let pi_warnings = self.rendered.pi_warnings.clone();
+        let outcome = apply_post_decrypt_hook(
+            post_decrypt,
+            event_id,
+            lane,
+            fence_source,
+            &combined,
+            &pi_warnings,
+        )
+        .await?;
+        Ok(MlsInboxPlaintext {
+            sender_agent_id: self.sender_agent_id.take(),
+            sanitized_text: Zeroizing::new(combined),
+            fenced_body: outcome.fenced_body,
+            pi_warnings,
+            quarantined_by_hook: outcome.quarantined || outcome.hook_failed,
+        })
+    }
+}
+
+impl Drop for MlsInboxDecrypted {
+    fn drop(&mut self) {
+        zeroize_rendered_mls_message(&mut self.rendered);
+    }
+}
+
+/// An `mls_group` inbox item decrypted in memory and screened.
+pub struct MlsInboxPlaintext {
+    /// The sender, from the MLS credential.
+    pub sender_agent_id: Option<String>,
+    /// The Stage-0-sanitized text, unfenced (shown only under `--unsafe-raw`).
+    pub sanitized_text: Zeroizing<String>,
+    /// The fenced text, or the `[post_decrypt]` quarantine notice.
+    pub fenced_body: String,
+    pub pi_warnings: Vec<&'static str>,
+    pub quarantined_by_hook: bool,
+}
+
+impl MlsInboxPlaintext {
+    /// Put the decrypted message on an `hgy inbox --json` or `hgy export --decrypt` item: the
+    /// sealed fields stay (lossless), and `fenced`, `sender_agent_id` and `sender_verified` are
+    /// added; `--unsafe-raw` adds `decrypted` unless the hook quarantined it.
+    pub fn apply_to_inbox_json(&self, view: &mut Value, unsafe_raw: bool) {
+        let Some(obj) = view.as_object_mut() else {
+            return;
+        };
+        obj.insert("fenced".into(), json!(self.fenced_body));
+        obj.insert("sender_agent_id".into(), json!(self.sender_agent_id));
+        obj.insert(
+            "sender_verified".into(),
+            json!(self.sender_agent_id.is_some()),
+        );
+        obj.insert("pi_warnings".into(), json!(self.pi_warnings));
+        if self.quarantined_by_hook {
+            obj.insert("quarantined_by_hook".into(), json!(true));
+        } else if unsafe_raw {
+            obj.insert("decrypted".into(), json!(self.sanitized_text.as_str()));
+        }
+    }
+
+    /// Put the decrypted message on the `hgy watch` item: its `fenced_body`, sender and warnings.
+    pub fn apply_to_watch_item(self, dec: &mut DecryptedInboxItem) {
+        dec.fenced_body = self.fenced_body;
+        dec.sanitized_body = Some(self.sanitized_text.to_string());
+        dec.pi_warnings = self.pi_warnings;
+        dec.sender_verified = Some(self.sender_agent_id.is_some());
+        dec.sender_agent_id = self.sender_agent_id;
+        dec.quarantined_by_hook = self.quarantined_by_hook;
+    }
+}
+
+/// `true` for an `mls_group` inbox item (an MLS DM or group message).
+#[must_use]
+pub fn is_mls_inbox_item(item: &SealedInboxItemDto) -> bool {
+    item.envelope_kind.as_deref() == Some("mls_group")
+        || item.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5
+}
+
+/// Decrypt one `mls_group` item in memory on `mls_groups`, the per-batch clones of this device's
+/// groups, the read-only path plain-text `hgy inbox` uses: nothing is saved, so the message stays
+/// unread for `hgy dm read` / `hgy group read`. `None` for a reaction, a prior epoch, a message
+/// this device already decrypted or sent, a scheduled DM, or no local copy of the group.
+#[must_use]
+pub fn decrypt_mls_inbox_item_with(
+    item: &SealedInboxItemDto,
+    mls_snapshot: Option<&ReadOnlyMlsSnapshot>,
+    mls_groups: &mut HashMap<String, MlsGroup>,
+) -> Option<MlsInboxDecrypted> {
+    if !is_mls_inbox_item(item) {
+        return None;
+    }
+    let ReadOnlyMlsDecryptOutcome::Decrypted {
+        sender_agent_id,
+        rendered,
+        ..
+    } = try_decrypt_mls_channel_read_only(item, mls_snapshot, mls_groups)
+    else {
+        return None;
+    };
+    let decrypted = MlsInboxDecrypted {
+        sender_agent_id,
+        rendered,
+    };
+    let readable = !matches!(
+        decrypted.rendered.rendered,
+        RenderedMlsPayload::Reaction { .. }
+    ) && !decrypted.text_parts().is_empty();
+    readable.then_some(decrypted)
+}
+
+/// One batch of in-memory `mls_group` decryption: one read-only snapshot of
+/// `mls-state.enc` holding the batch's groups, opened on its first MLS item, and one clone per
+/// group, used in message order and never saved. After
+/// [`MAX_MLS_IN_MEMORY_DECRYPTS_PER_BATCH`] items it starts over with a fresh snapshot.
+#[derive(Default)]
+pub struct MlsReadOnlyBatch {
+    wanted_groups: std::collections::BTreeSet<String>,
+    snapshot: Option<Option<ReadOnlyMlsSnapshot>>,
+    groups: HashMap<String, MlsGroup>,
+    attempted: usize,
+    never_wait: bool,
+}
+
+impl MlsReadOnlyBatch {
+    /// A batch for `group_ids`, the groups of the MLS items it will see, so one snapshot holds
+    /// them all.
+    #[must_use]
+    pub fn for_groups(group_ids: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            wanted_groups: group_ids
+                .into_iter()
+                .filter(|g| parse_typed_id(IdKind::Channel, g).is_ok())
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Never wait for the MLS state lock: while another `hgy` step holds it, the batch decrypts
+    /// nothing and its items keep their pointer. `hgy watch` uses this so its event loop never
+    /// stalls behind a group read that holds the lock across a callback.
+    #[must_use]
+    pub fn never_waiting(mut self) -> Self {
+        self.never_wait = true;
+        self
+    }
+
+    /// Decrypt `item` if it is an `mls_group` item this device can decrypt in memory.
+    ///
+    /// # Errors
+    /// Opening `mls-state.enc` failed (the batch then decrypts nothing more).
+    pub fn decrypt(
+        &mut self,
+        opts: &GlobalOpts,
+        ks: &LocalKeystoreState,
+        pass: &[u8],
+        item: &SealedInboxItemDto,
+    ) -> Result<Option<MlsInboxDecrypted>, CliError> {
+        if !is_mls_inbox_item(item) {
+            return Ok(None);
+        }
+        if self.attempted >= mls_in_memory_decrypts_per_batch() {
+            // Bound the clones' lifetime: start over, so later items are still decrypted.
+            self.snapshot = None;
+            self.groups.clear();
+            self.attempted = 0;
+        }
+        let Some(group_id) = item
+            .context_id
+            .as_deref()
+            .filter(|g| parse_typed_id(IdKind::Channel, g).is_ok())
+        else {
+            return Ok(None);
+        };
+        self.attempted += 1;
+        // A group the batch didn't expect: reopen the snapshot with it (the clones go with the
+        // snapshot they came from).
+        if !self.wanted_groups.contains(group_id) {
+            self.wanted_groups.insert(group_id.to_string());
+            if matches!(self.snapshot, Some(Some(_))) {
+                self.snapshot = None;
+                self.groups.clear();
+            }
+        }
+        if self.snapshot.is_none() && self.never_wait && mls_state_lock_is_held(opts) {
+            return Ok(None);
+        }
+        if self.snapshot.is_none() {
+            match ReadOnlyMlsSnapshot::open_if_exists_for_groups(
+                opts,
+                ks,
+                pass,
+                &self.wanted_groups,
+            ) {
+                Ok(snapshot) => self.snapshot = Some(snapshot),
+                Err(err) => {
+                    self.snapshot = Some(None);
+                    return Err(err);
+                }
+            }
+        }
+        let snapshot = self.snapshot.as_ref().and_then(Option::as_ref);
+        Ok(decrypt_mls_inbox_item_with(
+            item,
+            snapshot,
+            &mut self.groups,
+        ))
+    }
+}
+
+/// `true` when another step holds this device's MLS state lock right now (checked without
+/// waiting; a missing lock file is free).
+fn mls_state_lock_is_held(opts: &GlobalOpts) -> bool {
+    let state_path = crate::mls_state::resolve_mls_state_path(
+        opts.mls_state_path.as_deref(),
+        &opts.keystore_path,
+    );
+    let Some(lock_path) = state_path.parent().map(|p| p.join(".bba-mls-state.lock")) else {
+        return false;
+    };
+    let Ok(file) = std::fs::OpenOptions::new().read(true).open(&lock_path) else {
+        return false;
+    };
+    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+}
+
+/// What `hgy watch` shows for an `mls_group` item it can't decrypt in memory: hgy's own line,
+/// built from the item's checked IDs, naming the command that reads it.
+#[must_use]
+pub fn mls_watch_pointer_text(item: &SealedInboxItemDto) -> String {
+    let group = item
+        .context_id
+        .as_deref()
+        .filter(|g| parse_typed_id(IdKind::Channel, g).is_ok());
+    let event = Some(item.event_id.as_str()).filter(|e| parse_typed_id(IdKind::Event, e).is_ok());
+    let command = match group {
+        Some(g) if item.lane == "dm" => format!("hgy dm read {g}"),
+        Some(g) => format!("hgy group read {g}"),
+        None => "hgy inbox --json".to_string(),
+    };
+    match event {
+        Some(e) => format!(
+            "Encrypted message {e}: this device can't decrypt it here. Read it with: {command}"
+        ),
+        None => {
+            format!("Encrypted message: this device can't decrypt it here. Read it with: {command}")
+        }
+    }
 }
 
 /// Convert a decrypted inbox item + raw `SealedInboxItemDto` into the `hgy inbox --json` JSON

@@ -5031,8 +5031,15 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     is_mls_item(item) && eng.has_active_mls_mutes(&item.lane, eval_now_ms)
                 })
             });
+        // `--json` also decrypts non-burned MLS items in memory for `fenced`.
+        let need_mls_for_json_plaintext = opts.json_output
+            && items
+                .iter()
+                .any(|item| is_mls_item(item) && item.burned_on_read != Some(true));
         let read_only_mls =
-            if (!opts.json_output || need_mls_for_json_mutes) && items.iter().any(is_mls_item) {
+            if (!opts.json_output || need_mls_for_json_mutes || need_mls_for_json_plaintext)
+                && items.iter().any(is_mls_item)
+            {
                 let needed_groups: std::collections::BTreeSet<String> = items
                     .iter()
                     .filter(|item| is_mls_item(item))
@@ -5180,12 +5187,30 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             //   `dm_request` items carry a trusted metadata header (`event`, context, verified
             //   `sender`) outside `NonceFence` above the fenced payload.
             // Returns `(rendered_text, optional_mls_mute_reason, can_drain_if_recovered)`.
+            // screen an in-memory decrypted MLS item with `[post_decrypt]` exactly as plain
+            // text does, and add `fenced`, `sender_agent_id` and `sender_verified` beside its
+            // sealed fields.
+            let apply_json_mls_plaintext = async |plain: Option<
+                crate::inbox_decrypt::MlsInboxDecrypted,
+            >,
+                                                  view: &mut Value|
+                   -> Result<(), CliError> {
+                let Some(decrypted) = plain else {
+                    return Ok(());
+                };
+                let screened = decrypted
+                    .screen_and_fence(post_decrypt_cfg, &item.event_id, &item.lane, &item.event_id)
+                    .await?;
+                screened.apply_to_inbox_json(view, opts.unsafe_raw);
+                Ok(())
+            };
             let mut render_text_item =
                 async |decrypt_ctx: &mut InboxDecryptContext,
                        ks: &mut crate::keystore::LocalKeystoreState,
                        mls_groups: &mut std::collections::HashMap<String, bba_crypto::MlsGroup>,
                        filter_ref: Option<&inbox_filter::InboxFilterEngine>,
-                       include_filtered_render: bool|
+                       include_filtered_render: bool,
+                       json_mls_plain: &mut Option<crate::inbox_decrypt::MlsInboxDecrypted>|
                        -> Result<(String, Option<&'static str>, bool), CliError> {
                     if opts.json_output {
                         // Evaluate keyword/tag/account mutes via read-only in-memory OpenMLS
@@ -5196,13 +5221,17 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         let is_mls_env = is_mls_item(item);
                         let mut mls_mute_reason: Option<&'static str> = None;
                         if dec.is_opaque && is_mls_env {
-                            match InboxDecryptContext::evaluate_mls_channel_mute_read_only(
-                                item,
-                                read_only_mls.as_ref(),
-                                mls_groups,
-                                filter_ref,
-                                eval_now_ms,
-                            ) {
+                            let (mute_eval, plain) =
+                                InboxDecryptContext::evaluate_mls_channel_mute_read_only(
+                                    item,
+                                    read_only_mls.as_ref(),
+                                    mls_groups,
+                                    filter_ref,
+                                    eval_now_ms,
+                                    item.burned_on_read != Some(true),
+                                );
+                            *json_mls_plain = plain;
+                            match mute_eval {
                                 crate::inbox_decrypt::MlsJsonMuteEval::NoActiveRules
                                 | crate::inbox_decrypt::MlsJsonMuteEval::Clean => {}
                                 crate::inbox_decrypt::MlsJsonMuteEval::Matched {
@@ -5514,14 +5543,19 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     {
                         obj.insert("quality_filter_status".into(), json!(status));
                     }
+                    let mut json_mls_plain = None;
                     let (text_repr, mls_mute_reason, can_drain) = render_text_item(
                         &mut decrypt_ctx,
                         &mut ks,
                         &mut mls_groups,
                         filter_engine.as_ref(),
                         include_filtered || no_filter,
+                        &mut json_mls_plain,
                     )
                     .await?;
+                    if mls_mute_reason.is_none() {
+                        apply_json_mls_plaintext(json_mls_plain, &mut view).await?;
+                    }
                     let effective_mute_reason = mls_mute_reason.or(recovered_reason);
                     if no_filter {
                         let (eff_deadline, expired_dropped, burned_usable) =
@@ -5614,14 +5648,17 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 inbox_filter::FilterDecision::Suppress { reason } => {
                     if no_filter {
                         let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
+                        let mut json_mls_plain = None;
                         let (text_repr, _, can_drain) = render_text_item(
                             &mut decrypt_ctx,
                             &mut ks,
                             &mut mls_groups,
                             None,
                             true,
+                            &mut json_mls_plain,
                         )
                         .await?;
+                        apply_json_mls_plaintext(json_mls_plain, &mut view).await?;
                         let (eff_deadline, expired_dropped, burned_usable) =
                             enrich_and_maybe_decrypt_burned_json(
                                 &mut decrypt_ctx,
@@ -5660,14 +5697,17 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     }),
                                 );
                             }
+                            let mut json_mls_plain = None;
                             let (text_repr, _, can_drain) = render_text_item(
                                 &mut decrypt_ctx,
                                 &mut ks,
                                 &mut mls_groups,
                                 None,
                                 true,
+                                &mut json_mls_plain,
                             )
                             .await?;
+                            apply_json_mls_plaintext(json_mls_plain, &mut view).await?;
                             let (eff_deadline, expired_dropped, burned_usable) =
                                 enrich_and_maybe_decrypt_burned_json(
                                     &mut decrypt_ctx,
