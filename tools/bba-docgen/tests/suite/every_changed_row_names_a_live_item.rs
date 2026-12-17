@@ -1,14 +1,15 @@
 //! Contract (docs/versioning-spec.md, the `CHANGED` row): every row in `versions::CHANGED` names an
 //! item that exists, and one that existed before the change. A row is matched to its page by exact
 //! name, so a mistyped operation ID, command path, error code or tool name would drop its
-//! "Changed in" line with no error. And an item new in a release has no earlier form to have
-//! changed from, so a row whose version is the item's own `since` is a mistake.
+//! "Changed in" line with no error. And an item has no earlier form to have changed from before
+//! the release that added it, so a row whose version is not after the item's own `since` is a
+//! mistake.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use bba_docgen::catalog::ROUTES;
-use bba_docgen::versions::{CHANGED, Item};
+use bba_docgen::versions::{CHANGED, Item, compare};
 use bba_proto::ErrorCode;
 
 #[test]
@@ -69,9 +70,11 @@ fn every_changed_row_names_a_live_item() {
         };
         if !known {
             unknown.push(format!("{kind} `{name}` (version {})", change.version));
-        } else if since == Some(change.version) {
+        } else if let Some(since) = since
+            && compare(change.version, since) != std::cmp::Ordering::Greater
+        {
             same_release.push(format!(
-                "{kind} `{name}` is new in {} and has a CHANGED row for that same version",
+                "{kind} `{name}` is new in {since} and has a CHANGED row for {}, not a later release",
                 change.version
             ));
         }
@@ -84,8 +87,8 @@ fn every_changed_row_names_a_live_item() {
     );
     assert!(
         same_release.is_empty(),
-        "an item new in a release can't have changed in that release; drop the row or fix its \
-         version:\n  {}",
+        "an item can only change in a release after the one that added it; drop the row or fix \
+         its version:\n  {}",
         same_release.join("\n  ")
     );
 }
