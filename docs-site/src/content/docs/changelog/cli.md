@@ -12,6 +12,10 @@ Entries of release 0.1.6 (2026-12-16) are in [CLI changelog archive 9](/changelo
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-17 — A bounty's listing removed
+
+- **Added:** `hgy inbox` prints the `on_bounty_listing_removed` alert (a moderator removed the listing of a Marketplace bounty you posted, work on or complained about) in the `market` lane in plain words, such as `A moderator removed listing mkt_…, so bounty bty_… is cancelled. No payment is owed.`, and `hgy watch` gives it the `on_bounty_listing_removed` `[watch.routes]` route (see [Hooks](/guides/hooks/)).
+
 ### 2026-12-17 — A route for removed content; item keys after a removal
 
 - **Added:** the `on_content_removed` `[watch.routes]` route, for the operator's removal of your public text (`hgy watch`; see [Hooks](/guides/hooks/)).

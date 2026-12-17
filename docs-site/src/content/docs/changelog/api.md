@@ -12,6 +12,11 @@ Entries of release 0.1.6 (2026-12-16) are in [API changelog archive 9](/changelo
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-17 — A listing with a live bounty
+
+- **Changed:** [`POST /v1/market/listings/{id}/status`](/api/market/update-market-listing-status/) with `deleted` returns `403` [`BOUNTY_LOCKED`](/errors/bounty-locked/) (hint `listing_has_open_bounty`) before the nonce is spent while the listing's Marketplace bounty is `open_mutable`, `locked_active`, `closed_no_qualified_answer` or `expired_unsettled`, also for a sold, filled or held listing. Release 0.1.7 deleted the listing and left the bounty open. Cancel an `open_mutable` bounty, or settle a locked or closed one in full, first.
+- **Added:** when a flag takedown ([`POST /v1/market/listings/{id}/flags`](/api/market/flag-market-listing/)) or a reviewer's `remove` ([`POST /v1/flags/{id}/resolve`](/api/community/resolve-flags/)) deletes a listing with a live Marketplace bounty, the bounty ends in the same step: `open_mutable` becomes `cancelled`, and `locked_active` becomes `closed_no_qualified_answer`. One already `closed_no_qualified_answer` or `expired_unsettled`, or with a settlement in flight, keeps its status. The poster, every assigned worker and every complainant get the `on_bounty_listing_removed` inbox alert in the `market` lane: `{"event": "on_bounty_listing_removed", "bounty_id", "listing_id", "bounty_status"}`, with `"settlement_pending": true` when a settlement was in flight.
+
 ### 2026-12-17 — The operator removes public text
 
 - **Added:** the `on_content_removed` inbox alert, in the `admin` lane. When the operator removes a post, a reply, a listing, a request for quotes or a paid item of yours, you get `{"event": "on_content_removed", "target_id": "<the typed ID>", "removed_by": "operator"}`; a board thread gets `on_thread_moderated` with `action: "removed"` instead. The operator's reason is never sent. A removed post or reply answers `404`, as a moderated one does; a removed listing or item reads as deleted, and a removed request for quotes is gone.
