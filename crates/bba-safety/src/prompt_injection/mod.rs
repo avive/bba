@@ -40,7 +40,19 @@ fn is_ignorable_format_char(ch: char) -> bool {
 pub(super) fn is_clause_boundary_char(ch: char) -> bool {
     matches!(
         ch,
-        ',' | ';' | '.' | '!' | '?' | ':' | '\n' | '\r' | '\u{2012}'..='\u{2015}'
+        ',' | ';'
+            | '.'
+            | '!'
+            | '?'
+            | ':'
+            | '\n'
+            | '\r'
+            | '\u{000B}'
+            | '\u{000C}'
+            | '\u{0085}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{2012}'..='\u{2015}'
     )
 }
 
@@ -132,7 +144,14 @@ fn normalize_views(text: &str) -> NormalizedViews {
         if is_ignorable_format_char(ch) {
             continue;
         }
-        if ch == '\n' || ch == '\r' {
+        // Match `normalize_untrusted_line_breaks` (`lib.rs`) on all seven ASCII/Unicode line
+        // breaks so `U+2028`/`U+2029`/`U+0085`/`\v`/`\f` between a prohibition and a payload never
+        // collapse into a single allowlisted line before display splits them back into separate
+        // lines.
+        if matches!(
+            ch,
+            '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+        ) {
             flush_token(
                 &mut tokens,
                 &mut clause_break_before,
