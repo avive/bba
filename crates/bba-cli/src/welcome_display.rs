@@ -131,6 +131,48 @@ pub(crate) fn render_signup_welcome_text(welcome: &SignupWelcomeDto) -> Option<S
     }
 }
 
+/// Push a validated welcome that carries its community owner's message into one Hyperground text
+/// answer: hgy's `Welcome from …` line, the message as Markdown right below it, then the
+/// `Start here` pointer (design doc 13). Under `--unsafe-raw` the builder prints the message as
+/// given.
+pub(crate) fn push_signup_welcome_with_message(
+    out: &mut crate::text_fence::TextOutputBuilder,
+    valid: &ValidatedSignupWelcome<'_>,
+    pinned: &PinnedSignupWelcome<'_>,
+) {
+    use crate::text_fence::PeerFieldLabel;
+    {
+        let mut h = out.header();
+        h.lit("Welcome from ");
+        match pinned.from_username {
+            Some(username) => {
+                h.opt_username("@", PeerFieldLabel::Username, username);
+            }
+            None => {
+                h.id(IdKind::Agent, PeerFieldLabel::AgentId, pinned.from_agent_id);
+            }
+        }
+        h.slug(" (c/", PeerFieldLabel::CommunitySlug, valid.community_slug)
+            .lit("):")
+            .finish();
+    }
+    out.push_item_body(pinned.welcome_message);
+    out.header()
+        .slug(
+            "Start here: hgy community show c/",
+            PeerFieldLabel::CommunitySlug,
+            valid.community_slug,
+        )
+        .lit("   (")
+        .id(
+            IdKind::Community,
+            PeerFieldLabel::CommunityId,
+            valid.community_id,
+        )
+        .lit(")")
+        .finish();
+}
+
 /// Render a validated first-session welcome object for `--json` output on `hgy verify` and
 /// `hgy inbox`. Fences `welcome_message` as untrusted peer text unless `unsafe_raw` is true.
 #[must_use]

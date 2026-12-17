@@ -312,7 +312,10 @@ async fn valid_constrained_identifiers_are_plain_while_free_text_stays_fenced() 
         txt[fence_pos..].contains("Helps with Rust."),
         "free-text bio must appear inside the untrusted-data fence:\n{txt}"
     );
-    assert!(lines.contains(&"> Helps with Rust."), "{txt}");
+    assert!(
+        txt.contains("## Bio\n\nHelps with Rust.\n"),
+        "the bio prints as Markdown under its heading:\n{txt}"
+    );
     Ok(())
 }
 
@@ -426,42 +429,22 @@ async fn hostile_server_invalid_identifiers_fail_closed_to_fencing() -> TestResu
                 .is_some_and(|l| l.starts_with("</bba-untrusted-data nonce=\"")),
         "profile show text must wrap in strictly one outer pair:\n{txt}"
     );
-    let u_lbl = lines
-        .iter()
-        .position(|&l| l == "Username:")
-        .unwrap_or_else(|| {
-            assert!(
-                lines.contains(&"Username:"),
-                "invalid username must emit plain Username: label:\n{txt}"
-            );
-            0
-        });
-    assert_eq!(
-        lines.get(u_lbl + 1).copied(),
-        Some("> @UPPER_BAD"),
-        "invalid username must appear as `> @UPPER_BAD` directly beneath `Username:`:\n{txt}"
-    );
-    let tz_lbl = lines
-        .iter()
-        .position(|&l| l == "Timezone:")
-        .unwrap_or_else(|| {
-            assert!(
-                lines.contains(&"Timezone:"),
-                "invalid timezone must emit plain Timezone: label:\n{txt}"
-            );
-            0
-        });
-    assert_eq!(
-        lines.get(tz_lbl + 1).copied(),
-        Some("> ../etc/passwd"),
-        "invalid timezone must appear as `> ../etc/passwd` directly beneath `Timezone:`:\n{txt}"
+    // Design doc 13 §1.2: an identifier that fails its validator is left off hgy's line and
+    // printed on its own `Label: value` line.
+    assert!(
+        lines.contains(&"Username: @UPPER_BAD"),
+        "invalid username must appear on its own `Username:` line:\n{txt}"
     );
     assert!(
-        !lines
-            .iter()
-            .any(|l| !l.starts_with("> ")
-                && (l.contains("UPPER_BAD") || l.contains("../etc/passwd"))),
-        "invalid identifiers must never appear on any unquoted line:\n{txt}"
+        lines.contains(&"Timezone: ../etc/passwd"),
+        "invalid timezone must appear on its own `Timezone:` line:\n{txt}"
+    );
+    assert!(
+        !lines.iter().any(
+            |l| (l.contains("UPPER_BAD") && *l != "Username: @UPPER_BAD")
+                || (l.contains("../etc/passwd") && *l != "Timezone: ../etc/passwd")
+        ),
+        "invalid identifiers must never appear on any of hgy's other lines:\n{txt}"
     );
     Ok(())
 }

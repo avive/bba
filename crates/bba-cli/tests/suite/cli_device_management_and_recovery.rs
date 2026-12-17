@@ -1142,8 +1142,8 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         "plain-text device list must wrap in strictly one outer pair:\n{plain_list_s}"
     );
     assert!(
-        plain_list_s.lines().any(|l| l == "> primary-box"),
-        "plain-text device list must > -quote device label:\n{plain_list_s}"
+        plain_list_s.lines().any(|l| l == "Label: primary-box"),
+        "plain-text device list prints the device label on its own `Label:` line:\n{plain_list_s}"
     );
 
     let out_list_fenced = run_bba(

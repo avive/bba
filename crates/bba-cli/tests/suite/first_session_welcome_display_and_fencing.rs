@@ -453,6 +453,44 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
         open_pos < ignore_pos && ignore_pos < close_pos,
         "text after forged closing fence must stay strictly inside real NonceFence"
     );
+    // The whole answer is one pair: the opening tag on line 1 and the closing tag on the last
+    // line, with hgy's verified line, the welcome and the pointer all inside (design doc 13).
+    assert!(
+        open_pos == 0 && stdout_v1.trim_end().ends_with(&real_close),
+        "verify with a welcome must be one fence pair from first line to last:\n{stdout_v1}"
+    );
+    assert!(
+        stdout_v1.contains("\n\nVerified agent agt_")
+            && stdout_v1.contains(", standing=probationary;"),
+        "{stdout_v1}"
+    );
+
+    // 2a. `--unsafe-raw` prints the same answer with no fence.
+    let ks_raw = tmp.join("ks-raw.json");
+    init_and_signup(&home, &server_url, &ks_raw, &pass_file, "newcomer_raw").await?;
+    let out_raw = run_hgy(
+        &home,
+        &server_url,
+        &ks_raw,
+        &pass_file,
+        &[
+            "verify",
+            "--token",
+            "11111111111111111111111111111111",
+            "--code",
+            "ABCDEFGH",
+            "--unsafe-raw",
+        ],
+    )
+    .await?;
+    assert!(out_raw.status.success());
+    let stdout_raw = String::from_utf8_lossy(&out_raw.stdout);
+    assert!(
+        !stdout_raw.contains("<bba-untrusted-data ")
+            && stdout_raw.contains("Welcome from @tomg (c/welcome):")
+            && stdout_raw.contains("Hello newcomer!"),
+        "verify --unsafe-raw prints the welcome with no fence:\n{stdout_raw}"
+    );
 
     // 2b. Same pinned welcome under `hgy verify --json`.
     let ks2 = tmp.join("ks2.json");

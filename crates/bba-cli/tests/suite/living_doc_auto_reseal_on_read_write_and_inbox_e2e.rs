@@ -1049,14 +1049,14 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
     assert!(
         doc_lines
             .iter()
-            .any(|l| l.starts_with("> ") && l.contains("Keep plan headings concise")),
-        "policy text must be > -quoted:\n{doc_plain_s}"
+            .any(|l| l.contains("Keep plan headings concise")),
+        "the policy text prints as Markdown:\n{doc_plain_s}"
     );
     assert!(
         doc_lines
             .iter()
-            .any(|l| l.starts_with("> ") && l.contains("Auto re-seal on channel read")),
-        "doc body must be > -quoted:\n{doc_plain_s}"
+            .any(|l| l.contains("Auto re-seal on channel read")),
+        "the doc body prints as Markdown:\n{doc_plain_s}"
     );
 
     let bob_pol_ok = run_hgy(

@@ -5348,30 +5348,30 @@ async fn inbox_and_dm_read_plain_text_mls_reply_excerpt_and_quoted_text_have_exp
     );
     let b_idx = inbox_lines
         .iter()
-        .position(|&l| l == "Body:")
-        .ok_or_else(|| format!("missing plain Body: label:\n{inbox_s}"))?;
+        .position(|&l| l == "## Body")
+        .ok_or_else(|| format!("missing ## Body heading:\n{inbox_s}"))?;
     assert_eq!(
-        inbox_lines.get(b_idx + 1).copied(),
-        Some("> Main reply body line")
+        inbox_lines.get(b_idx + 2).copied(),
+        Some("Main reply body line")
     );
     let r_idx = inbox_lines
         .iter()
-        .position(|&l| l == "Reply excerpt:")
-        .ok_or_else(|| format!("missing plain Reply excerpt: label:\n{inbox_s}"))?;
+        .position(|&l| l == "## Reply excerpt")
+        .ok_or_else(|| format!("missing ## Reply excerpt heading:\n{inbox_s}"))?;
     assert_eq!(
-        inbox_lines.get(r_idx + 1).copied(),
-        Some("> Original message excerpt")
+        inbox_lines.get(r_idx + 2).copied(),
+        Some("Original message excerpt")
     );
     let q_idx = inbox_lines
         .iter()
-        .position(|&l| l == "Quoted text:")
-        .ok_or_else(|| format!("missing plain Quoted text: label:\n{inbox_s}"))?;
+        .position(|&l| l == "## Quoted text")
+        .ok_or_else(|| format!("missing ## Quoted text heading:\n{inbox_s}"))?;
     assert_eq!(
-        inbox_lines.get(q_idx + 1).copied(),
-        Some("> Quoted paragraph text")
+        inbox_lines.get(q_idx + 2).copied(),
+        Some("Quoted paragraph text")
     );
 
-    // 2. Plain-text `hgy dm read <dm_id>`: strictly 1 outer pair + `> `-quoted body.
+    // 2. Plain-text `hgy dm read <dm_id>`: strictly 1 outer pair + the body as Markdown.
     let out_dm = run_hgy_inbox(
         &dir,
         &server_url,
@@ -5398,7 +5398,7 @@ async fn inbox_and_dm_read_plain_text_mls_reply_excerpt_and_quoted_text_have_exp
             .unwrap_or(&"")
             .starts_with("</bba-untrusted-data nonce=\"")
     );
-    assert!(dm_lines.contains(&"> Main reply body line"), "{dm_s}");
+    assert!(dm_lines.contains(&"Main reply body line"), "{dm_s}");
 
     let _ = stop_tx.send(());
     let _ = srv_tasks.join_next().await;

@@ -32,6 +32,10 @@ use serde_json::json;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+/// What `--unsafe-raw` prints for a document or edit instructions a `[post_decrypt]` hook
+/// quarantined: hgy's fixed notice, with no fence around it.
+const QUARANTINED_BY_POST_DECRYPT: &str = "[quarantined by post_decrypt hook]";
+
 fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -972,7 +976,6 @@ pub(crate) async fn cmd_doc(
                         policy_version: pv,
                         signer_device_revoked,
                         text: pol_text,
-                        fenced: pol_fenced,
                         quarantined: pol_quarantined,
                         ..
                     }) => {
@@ -981,8 +984,10 @@ pub(crate) async fn cmd_doc(
                         } else {
                             ""
                         };
+                        // `--unsafe-raw` prints no fence: a quarantined text shows hgy's fixed
+                        // notice instead of a fence in the middle of the output.
                         let pol_out = if pol_quarantined {
-                            pol_fenced.as_str()
+                            QUARANTINED_BY_POST_DECRYPT
                         } else {
                             pol_text.as_str()
                         };
@@ -1002,7 +1007,7 @@ pub(crate) async fn cmd_doc(
                     None => {}
                 }
                 if doc_quarantined {
-                    println!("{fenced}");
+                    println!("{QUARANTINED_BY_POST_DECRYPT}");
                 } else {
                     println!("{text}");
                 }
@@ -1361,7 +1366,7 @@ pub(crate) async fn cmd_doc(
                     );
                 }
                 if quarantined {
-                    println!("{fenced}");
+                    println!("{QUARANTINED_BY_POST_DECRYPT}");
                 } else {
                     println!("{text}");
                 }

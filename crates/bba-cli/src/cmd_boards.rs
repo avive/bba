@@ -732,31 +732,59 @@ async fn cmd_board_sections(
     let mut resp: BoardSectionsDto = client
         .authed_put_json(&path, &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    if !opts.unsafe_raw {
-        let mut framed_tags = Vec::with_capacity(resp.section_tags.len());
-        for (idx, tag) in resp.section_tags.iter().enumerate() {
-            framed_tags.push(crate::untrusted_fields::frame_or_plain_tag(
-                &format!("b/{}:section_tag:{idx}", resp.slug),
-                tag,
-                false,
-            )?);
-        }
-        resp.section_tags = framed_tags;
-    }
     if opts.json_output {
+        if !opts.unsafe_raw {
+            let mut framed_tags = Vec::with_capacity(resp.section_tags.len());
+            for (idx, tag) in resp.section_tags.iter().enumerate() {
+                framed_tags.push(crate::untrusted_fields::frame_or_plain_tag(
+                    &format!("b/{}:section_tag:{idx}", resp.slug),
+                    tag,
+                    false,
+                )?);
+            }
+            resp.section_tags = framed_tags;
+        }
         println!(
             "{}",
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
+        return Ok(());
+    }
+    // One answer in one fence: valid section tags and kinds stay on hgy's lines, and each one
+    // that fails its validator goes on its own `Label: value` line (design doc 13 §1.2), never
+    // as a fence in the middle of a line.
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    out.header()
+        .lit("Updated sections on ")
+        .slug("b/", PeerFieldLabel::Slug, &resp.slug)
+        .lit(" [")
+        .id(IdKind::Board, PeerFieldLabel::BoardId, &resp.board_id)
+        .lit("] (version=")
+        .u64(resp.version)
+        .lit(")")
+        .finish();
+    if resp.section_tags.is_empty() {
+        out.push_label("section_tags: none");
     } else {
-        println!(
-            "Updated sections on b/{} [{}] (version={}, sections=[{}], kinds=[{}])",
-            resp.slug,
-            resp.board_id,
-            resp.version,
-            resp.section_tags.join(", "),
-            resp.allowed_kinds.join(", "),
+        out.push_tag_list(
+            "section_tags: ",
+            ", ",
+            PeerFieldLabel::SectionTag,
+            &resp.section_tags,
         );
     }
+    if resp.allowed_kinds.is_empty() {
+        out.push_label("allowed_kinds: none");
+    } else {
+        out.push_validated_list(
+            "allowed_kinds: ",
+            "",
+            ", ",
+            PeerFieldLabel::Kind,
+            &resp.allowed_kinds,
+            crate::text_fence::is_safe_plain_ident,
+        );
+    }
+    out.print_always_wrapped(&format!("board:b/{slug}"))?;
     Ok(())
 }

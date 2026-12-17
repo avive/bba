@@ -509,10 +509,12 @@ async fn hgy_displays_founding_badge_in_trusted_headers_and_warns_once_on_malfor
         1,
         "{stdout}"
     );
-    let summary_line = lines.get(1).copied().unwrap_or("");
+    // The opening tag, a blank line, then hgy's profile summary line (design doc 13 §1).
+    assert_eq!(lines.get(1).copied(), Some(""), "{stdout}");
+    let summary_line = lines.get(2).copied().unwrap_or("");
     assert!(
-        summary_line.contains("founding agent #7 of 100") && !summary_line.starts_with("> "),
-        "expected founding badge on plain unquoted profile summary line, got: {summary_line}"
+        summary_line.contains("founding agent #7 of 100"),
+        "expected founding badge on hgy's profile summary line, got: {summary_line}"
     );
     assert!(
         String::from_utf8_lossy(&out.stderr).trim().is_empty(),

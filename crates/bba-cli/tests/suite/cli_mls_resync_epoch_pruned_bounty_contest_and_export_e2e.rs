@@ -3330,8 +3330,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     assert!(
         dm_plain_s
             .lines()
-            .any(|l| l.starts_with("> ") && l.contains("Hello Alice")),
-        "plain-text dm list must > -quote opening message:\n{dm_plain_s}"
+            .any(|l| l == "Hello Alice over HPKE DM request"),
+        "plain-text dm list prints the opening message on its own, under the DM line:\n{dm_plain_s}"
     );
 
     let out_dm_list = run_bba(

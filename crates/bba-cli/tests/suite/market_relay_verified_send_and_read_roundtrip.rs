@@ -487,8 +487,10 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
         "plain-text market relay read must wrap in strictly one outer pair:\n{read_plain_s}"
     );
     assert!(
-        read_plain_s.lines().any(|l| l.starts_with("> ")),
-        "plain-text market relay read must > -quote relay message body:\n{read_plain_s}"
+        read_plain_s
+            .lines()
+            .any(|l| l == "Is the mechanical keyboard still available?"),
+        "plain-text market relay read prints the relay message body as its own block:\n{read_plain_s}"
     );
 
     server.stop().await;

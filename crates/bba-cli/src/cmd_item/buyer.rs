@@ -177,20 +177,14 @@ pub(super) async fn exec_item_buy(
         "description": fenced_desc,
     });
     if !opts.json_output {
+        // The card goes to stderr as one Hyperground answer in one fence, as `hgy item show`
+        // prints it, never with a fence in the middle of a line (design doc 13).
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        super::push_item_card_plain(&mut out, &card);
         crate::cli_eprintln!(
-            "Item {} by {} — {} cents {} (deliver within {}h)",
-            card.item_id,
-            card.seller_agent_id,
-            card.price_cents,
-            card.asset,
-            card.deliver_within_hours
+            "{}",
+            out.finish_always_wrapped(&format!("item:{}", card.item_id))?
         );
-        if let Some(ref t) = fenced_title {
-            crate::cli_eprintln!("  title: {t}");
-        }
-        if let Some(ref d) = fenced_desc {
-            crate::cli_eprintln!("  description: {d}");
-        }
     }
 
     let effective_proof = proof.as_deref().map(str::trim).unwrap_or("");

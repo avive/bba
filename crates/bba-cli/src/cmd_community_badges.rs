@@ -3,11 +3,12 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_community::{
-    frame_badge_list, fresh_v2_nonce, normalize_community_target, now_unix_ms,
+    frame_badge_list, fresh_v2_nonce, normalize_community_target, now_unix_ms, push_fixed_badges,
 };
 use crate::cmd_social::{resolve_target_agent_id, screen_outbound_arg};
 use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
+use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, parse_arg_err,
     require_passphrase, unexpected_arg_err,
@@ -203,31 +204,58 @@ pub(crate) async fn cmd_community_badge(
     let mut resp: CommunityBadgeResponseDto = client
         .authed_post_json(&path, &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    resp.membership.badges = frame_badge_list(
-        resp.membership.badges,
-        &format!("{community_id_str}:member:{target_agent_str}"),
-        opts.unsafe_raw,
-    )?;
 
     if opts.json_output {
+        resp.membership.badges = frame_badge_list(
+            resp.membership.badges,
+            &format!("{community_id_str}:member:{target_agent_str}"),
+            opts.unsafe_raw,
+        )?;
         println!(
             "{}",
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
-    } else if resp.changed {
-        let verb = if action_code == 1 {
-            "Granted"
-        } else {
-            "Revoked"
-        };
-        println!(
-            "{verb} badge `{normalized_badge}` (id={badge_id}) for {target_agent_str} in {community_id_str} (badges={})",
-            resp.membership.badges.join(", ")
-        );
-    } else {
-        println!(
-            "No change for badge `{normalized_badge}` (id={badge_id}) on {target_agent_str} in {community_id_str}"
-        );
+        return Ok(());
     }
+    // One answer in one fence: the member's custom badges are names a community owner wrote, so
+    // each goes on its own `Custom badge:` line, never into hgy's line (design doc 13).
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    let custom_badges = {
+        let mut h = out.header();
+        if resp.changed {
+            h.lit(if action_code == 1 {
+                "Granted badge `"
+            } else {
+                "Revoked badge `"
+            });
+        } else {
+            h.lit("No change for badge `");
+        }
+        h.ident(PeerFieldLabel::BadgeName, &normalized_badge)
+            .lit("` (id=")
+            .u64(u64::from(badge_id))
+            .lit(if resp.changed { ") for " } else { ") on " })
+            .id(IdKind::Agent, PeerFieldLabel::AgentId, &target_agent_str)
+            .lit(" in ")
+            .id(
+                IdKind::Community,
+                PeerFieldLabel::CommunityId,
+                &community_id_str,
+            );
+        let custom = if resp.changed {
+            h.lit(" (badges: ");
+            let custom = push_fixed_badges(&mut h, &resp.membership.badges);
+            h.lit(")");
+            custom
+        } else {
+            Vec::new()
+        };
+        h.finish();
+        custom
+    };
+    for badge in custom_badges {
+        out.push_field(PeerFieldLabel::CustomBadge, badge);
+    }
+    out.print_always_wrapped(&format!("community:badge:{community_id_str}"))?;
     Ok(())
 }

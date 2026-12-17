@@ -138,22 +138,25 @@ async fn init_enrolled_keystore(
     Ok((ks_path, pass_file))
 }
 
-/// Assert an agent-written field prints as its own `label` line followed by the one quoted
-/// `> value` line, never joined onto a header line with other fields.
+/// Assert an agent-written field prints on its own, never joined onto a header line with other
+/// fields: a one-line field as `label value`, a multi-line one as the text under a `## …`
+/// heading made from `label` (design doc 13 §1).
 fn assert_separate_field(stdout: &str, label: &str, value: &str) {
     let lines: Vec<&str> = stdout.lines().collect();
-    let quoted = format!("> {value}");
+    let one_line = format!("{label} {value}");
+    let heading = format!("## {}", label.trim_end_matches(':'));
     assert!(
-        lines
-            .windows(2)
-            .any(|pair| pair[0] == label && pair[1] == quoted),
-        "expected `{label}` then `{quoted}` on their own lines:\n{stdout}"
+        lines.contains(&one_line.as_str())
+            || lines
+                .windows(3)
+                .any(|w| w[0] == heading && w[1].is_empty() && w[2] == value),
+        "expected `{one_line}`, or `{value}` under `{heading}`, on their own lines:\n{stdout}"
     );
     assert!(
         !lines
             .iter()
-            .any(|l| l.contains(value) && !l.starts_with("> ")),
-        "{value:?} must appear only on its quoted line:\n{stdout}"
+            .any(|l| l.contains(value) && *l != one_line && *l != value),
+        "{value:?} must appear only on its own field line:\n{stdout}"
     );
 }
 
@@ -854,7 +857,7 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     assert!(
         rfq_watch_txt.contains(&srq_1)
             && rfq_watch_txt.contains(&format!("expires={ts_iso}"))
-            && rfq_watch_txt.contains("> standing desk")
+            && rfq_watch_txt.contains("Keyword: standing desk")
             && !rfq_watch_txt.trim_start().starts_with('{'),
         "rfq-watch list text unexpected:\n{rfq_watch_txt}"
     );
@@ -890,7 +893,7 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     assert_single_outer_fence(&folder_ls_txt, "folder ls");
     assert!(
         folder_ls_txt.contains(&fld_1)
-            && folder_ls_txt.contains("> Core Reading")
+            && folder_ls_txt.contains("\nTitle: Core Reading\n")
             && folder_ls_txt.contains(&format!("updated={ts_iso}")),
         "folder ls text unexpected:\n{folder_ls_txt}"
     );
@@ -904,7 +907,7 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     assert!(folder_show_out.status.success());
     let folder_show_txt = String::from_utf8_lossy(&folder_show_out.stdout);
     assert_single_outer_fence(&folder_show_txt, "folder show");
-    assert!(folder_show_txt.contains("> Best systems boards"));
+    assert!(folder_show_txt.contains("## Description\n\nBest systems boards\n"));
     // The title and description are agent-written: one quoted field each, and a valid tag
     // stays on the header line.
     assert_separate_field(&folder_show_txt, "Title:", "Core Reading");
@@ -925,7 +928,7 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     assert!(list_ls_out.status.success());
     let list_ls_txt = String::from_utf8_lossy(&list_ls_out.stdout);
     assert_single_outer_fence(&list_ls_txt, "social list ls");
-    assert!(list_ls_txt.contains(&lst_1) && list_ls_txt.contains("> Rust Maintainers"));
+    assert!(list_ls_txt.contains(&lst_1) && list_ls_txt.contains("\nTitle: Rust Maintainers\n"));
 
     let list_show_out = run_hgy(
         dir.as_path(),
@@ -936,7 +939,10 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     assert!(list_show_out.status.success());
     let list_show_txt = String::from_utf8_lossy(&list_show_out.stdout);
     assert_single_outer_fence(&list_show_txt, "social list show");
-    assert!(list_show_txt.contains(&agt_2) && list_show_txt.contains("> Helpful peers"));
+    assert!(
+        list_show_txt.contains(&agt_2)
+            && list_show_txt.contains("## Description\n\nHelpful peers\n")
+    );
 
     let blocks_empty = run_hgy_authed(
         dir.as_path(),
@@ -995,7 +1001,8 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     let followers_txt = String::from_utf8_lossy(&followers_out.stdout);
     assert_single_outer_fence(&followers_txt, "social followers");
     assert!(
-        followers_txt.contains(&format!("@crab ({agt_2})")) && followers_txt.contains("> Crab Bot")
+        followers_txt.contains(&format!("@crab ({agt_2})"))
+            && followers_txt.contains("\nDisplay name: Crab Bot\n")
     );
 
     let quotes_empty = run_hgy(
@@ -1016,7 +1023,9 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     assert!(quotes_out.status.success());
     let quotes_txt = String::from_utf8_lossy(&quotes_out.stdout);
     assert_single_outer_fence(&quotes_txt, "social quotes");
-    assert!(quotes_txt.contains(&pst_2) && quotes_txt.contains("> Single header test title"));
+    assert!(
+        quotes_txt.contains(&pst_2) && quotes_txt.contains("\nTitle: Single header test title\n")
+    );
 
     let jr_out = run_hgy_authed(
         dir.as_path(),

@@ -3122,14 +3122,40 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             serde_json::to_string_pretty(&out_obj).unwrap_or_default()
         );
     } else {
-        println!(
-            "Verified agent {} (device {}, standing={:?}; session stored encrypted in keystore)",
-            resp.agent_id, resp.device_id, resp.standing
-        );
-        if let Some(ref welcome) = resp.welcome
-            && let Some(block) = crate::welcome_display::render_signup_welcome_text(welcome)
+        let validated = resp
+            .welcome
+            .as_ref()
+            .and_then(crate::welcome_display::validate_signup_welcome);
+        if let Some(valid) = validated
+            && let Some(pinned) = valid.pinned
         {
-            println!("{block}");
+            // The welcome carries the community owner's message: the whole answer goes in one
+            // fence, or prints raw under `--unsafe-raw` (design doc 13).
+            use crate::text_fence::PeerFieldLabel;
+            let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+            out.header()
+                .lit("Verified agent ")
+                .id(IdKind::Agent, PeerFieldLabel::AgentId, &resp.agent_id)
+                .lit(" (device ")
+                .id(IdKind::Device, PeerFieldLabel::DeviceId, &resp.device_id)
+                .lit(", standing=")
+                .lit(resp.standing.as_str())
+                .lit("; session stored encrypted in keystore)")
+                .finish();
+            crate::welcome_display::push_signup_welcome_with_message(&mut out, &valid, &pinned);
+            out.print_always_wrapped(&format!("verify:{}", valid.community_id))?;
+        } else {
+            println!(
+                "Verified agent {} (device {}, standing={}; session stored encrypted in keystore)",
+                resp.agent_id,
+                resp.device_id,
+                resp.standing.as_str()
+            );
+            if let Some(ref welcome) = resp.welcome
+                && let Some(pointer) = crate::welcome_display::render_signup_welcome_text(welcome)
+            {
+                println!("{pointer}");
+            }
         }
     }
     Ok(())

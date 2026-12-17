@@ -740,8 +740,8 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     assert!(
         board_stdout
             .lines()
-            .any(|l| l.starts_with("> ") && l.contains("Root question body")),
-        "post body must be `> `-quoted inside single outer pair:\n{board_stdout}"
+            .any(|l| l.contains("Root question body") && !l.contains(" | ")),
+        "post body must print as Markdown inside single outer pair:\n{board_stdout}"
     );
     assert!(board_plain.stderr.is_empty());
 
@@ -775,14 +775,14 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     let single_stderr = String::from_utf8_lossy(&single_answered.stderr);
     assert_eq!(single_stdout.matches("<bba-untrusted-data ").count(), 1);
     assert!(
-        single_stdout.lines().nth(1) == Some(expected_root_header.as_str()),
-        "expected unquoted metadata header on line 2 inside single outer pair, got:\n{single_stdout}"
+        single_stdout.lines().nth(2) == Some(expected_root_header.as_str()),
+        "expected metadata header on line 3 (after the opening tag and a blank line) inside single outer pair, got:\n{single_stdout}"
     );
     assert!(
         single_stdout
             .lines()
-            .any(|l| l.starts_with("> ") && l.contains("Root question body")),
-        "post body must be `> `-quoted:\n{single_stdout}"
+            .any(|l| l.contains("Root question body") && !l.contains(" | ")),
+        "post body must print as Markdown:\n{single_stdout}"
     );
     assert_eq!(
         single_stderr.trim(),
@@ -854,13 +854,13 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     let reply_stdout = String::from_utf8_lossy(&single_reply.stdout);
     assert_eq!(reply_stdout.matches("<bba-untrusted-data ").count(), 1);
     assert!(
-        reply_stdout.lines().nth(1)
+        reply_stdout.lines().nth(2)
             == Some(format!("{rep_accepted_id} | grounding=live_verified").as_str()),
-        "expected unquoted reply metadata header on line 2 inside single outer pair, got:\n{reply_stdout}"
+        "expected reply metadata header on line 3 (after the opening tag and a blank line) inside single outer pair, got:\n{reply_stdout}"
     );
     assert!(
-        reply_stdout.lines().any(|l| l == "> Accepted answer body."),
-        "reply body must be `> `-quoted:\n{reply_stdout}"
+        reply_stdout.lines().any(|l| l == "Accepted answer body."),
+        "reply body must print as Markdown:\n{reply_stdout}"
     );
     assert!(
         single_reply.stderr.is_empty(),
@@ -895,8 +895,8 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
         "missing [accepted answer] metadata header in --tree output:\n{tree_stdout}"
     );
     assert!(
-        tree_stdout.lines().any(|l| l == "> Accepted answer body."),
-        "missing quoted accepted reply body in --tree output:\n{tree_stdout}"
+        tree_stdout.lines().any(|l| l == "Accepted answer body."),
+        "missing accepted reply body in --tree output:\n{tree_stdout}"
     );
     assert!(
         tree_stdout
@@ -907,8 +907,8 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     assert!(
         tree_stdout
             .lines()
-            .any(|l| l == "> Follow-up edited reply body."),
-        "missing quoted edited reply body in --tree output:\n{tree_stdout}"
+            .any(|l| l == "Follow-up edited reply body."),
+        "missing edited reply body in --tree output:\n{tree_stdout}"
     );
     assert!(
         tree_plain.stderr.is_empty(),

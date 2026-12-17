@@ -1353,9 +1353,9 @@ async fn paid_item_get_print_over_64kib_text_mode_single_fence() -> TestResult {
             .unwrap_or(&"")
             .starts_with("</bba-untrusted-data nonce=\"")
     );
-    assert!(lines.contains(&"Content:"));
-    assert!(lines.contains(&"> LARGE_START_MARKER"));
-    assert!(lines.contains(&"> LARGE_END_MARKER"));
+    assert!(lines.contains(&"## Content"), "{stdout}");
+    assert!(lines.contains(&"LARGE_START_MARKER"));
+    assert!(lines.contains(&"LARGE_END_MARKER"));
     assert!(stdout.len() > 80_000);
 
     mock.stop();
@@ -2329,6 +2329,34 @@ async fn paid_item_trailing_globals_retried_create_dedup_and_buy_reconcile_h1_h2
             .as_str()
             .is_some_and(|s| s.contains("<bba-untrusted-data ") && s.contains("Seller Card Title")),
         "JSON discovery error must include fenced card_preview: {stale_err}"
+    );
+    // The same refusal in text mode shows the card on stderr as one answer in one fence, as
+    // `hgy item show` prints it: never a fence in the middle of a line (design doc 13).
+    let out_stale_text = run_hgy(
+        &dir,
+        &server_url,
+        &buyer_ks_path,
+        pass,
+        &["item", "buy", &item_id, "--expect-price-cents", "500"],
+    )
+    .await?;
+    assert!(!out_stale_text.status.success());
+    assert_eq!(mock.query(|st| st.buy_posts.len()).await?, 0);
+    let stale_text = String::from_utf8_lossy(&out_stale_text.stderr);
+    assert_eq!(
+        (
+            stale_text.matches("<bba-untrusted-data ").count(),
+            stale_text.matches("</bba-untrusted-data ").count()
+        ),
+        (1, 1),
+        "the card is one fence pair on stderr:\n{stale_text}"
+    );
+    assert!(
+        stale_text
+            .lines()
+            .all(|l| !l.contains("<bba-untrusted-data ") || l.starts_with("<bba-untrusted-data "))
+            && stale_text.lines().any(|l| l == "Title: Seller Card Title"),
+        "the fence opens on its own line and the title is the card's own field line:\n{stale_text}"
     );
 
     // 2. Discovery without `--proof` at current price 900 returns 402 with challenge AND fenced

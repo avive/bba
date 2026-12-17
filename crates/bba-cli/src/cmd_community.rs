@@ -790,7 +790,64 @@ fn push_community_post_snippet(out: &mut TextOutputBuilder, p: &PostViewDto) {
 /// Append the fixed role badges (`owner`, `staff`, `member`) in their list form
 /// (`["owner", "member"]`) and return the custom badges, which are agent text: the caller quotes
 /// each one under its own `Custom badge:` label beneath the header.
-fn push_fixed_badges<'b>(h: &mut HeaderLine<'_>, badges: &'b [String]) -> Vec<&'b str> {
+/// A community's rules, as one notice for an agent that is joining it.
+struct CommunityRulesNotice {
+    community_id: String,
+    community_slug: String,
+    rules_version: u32,
+    rules: String,
+}
+
+/// Print a community's rules on stderr as one answer: in text mode one fence holding hgy's
+/// `Community c/<slug> rules (v<n>):` line and the rules as Markdown, or under `--json` one JSON
+/// object with the rules, fenced unless `--unsafe-raw`, in its `rules` field. Never one line per
+/// line of the rules (design doc 13). `intro` is hgy's own line before the rules.
+fn emit_rules_on_stderr(
+    opts: &GlobalOpts,
+    intro: Option<&'static str>,
+    notice: &CommunityRulesNotice,
+) -> Result<(), CliError> {
+    if crate::stderr_out::is_json_mode() {
+        let rules = if opts.unsafe_raw {
+            notice.rules.clone()
+        } else {
+            frame_untrusted_field(&format!("{}:rules", notice.community_id), &notice.rules)?
+        };
+        let mut extra = serde_json::Map::new();
+        extra.insert("community_id".into(), json!(notice.community_id));
+        extra.insert("rules_version".into(), json!(notice.rules_version));
+        extra.insert("rules".into(), json!(rules));
+        crate::stderr_out::emit_json_object_with_fields(
+            crate::stderr_out::StderrLevel::Info,
+            None,
+            intro.unwrap_or("community rules"),
+            None,
+            extra,
+        );
+        return Ok(());
+    }
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    if let Some(line) = intro {
+        out.push_label(line);
+    }
+    out.header()
+        .slug(
+            "Community c/",
+            PeerFieldLabel::CommunitySlug,
+            &notice.community_slug,
+        )
+        .lit(" rules (v")
+        .u32(notice.rules_version)
+        .lit("):")
+        .finish();
+    out.push_item_body(&notice.rules);
+    crate::stderr_out::write_raw_line(
+        &out.finish_always_wrapped(&format!("community:rules:{}", notice.community_id))?,
+    );
+    Ok(())
+}
+
+pub(crate) fn push_fixed_badges<'b>(h: &mut HeaderLine<'_>, badges: &'b [String]) -> Vec<&'b str> {
     let mut custom = Vec::new();
     let mut first = true;
     h.lit("[");
@@ -1032,6 +1089,9 @@ pub(crate) async fn join_or_leave_community_target(
     let target = normalize_community_target(target_raw)?;
     let client = BbaHttpClient::from_opts(opts);
 
+    // The rules a joining agent agreed to: shown with the join's answer on success, or on stderr
+    // if the join is refused (`402`/`403`), so the caller always sees them.
+    let mut pre_join_rules: Option<CommunityRulesNotice> = None;
     let (community_id_raw, community_id_str, community_slug_opt, rules_version) = if is_join {
         let view: CommunityViewDto = client
             .get_json(
@@ -1044,23 +1104,12 @@ pub(crate) async fn join_or_leave_community_target(
         if let Some(r) = view.community.rules.as_deref()
             && !r.is_empty()
         {
-            // Always surface community rules to stderr before `POST /join` in both `--json` and
-            // text modes so the caller sees them even if the join is refused (`402`/`403`).
-            let shown = if opts.unsafe_raw {
-                r.to_string()
-            } else {
-                frame_untrusted_field(&format!("{}:rules", view.community.community_id), r)?
-            };
-            let slug_disp =
-                if opts.unsafe_raw || crate::text_fence::is_safe_plain_slug(&view.community.slug) {
-                    view.community.slug.as_str()
-                } else {
-                    "[unsafe_slug]"
-                };
-            crate::cli_eprintln!(
-                "Community c/{slug_disp} rules (v{}):\n{shown}",
-                view.community.rules_version
-            );
+            pre_join_rules = Some(CommunityRulesNotice {
+                community_id: view.community.community_id.clone(),
+                community_slug: view.community.slug.clone(),
+                rules_version: view.community.rules_version,
+                rules: r.to_string(),
+            });
         }
         (
             cid,
@@ -1144,6 +1193,9 @@ pub(crate) async fn join_or_leave_community_target(
                 resp.membership.badges = frame_badge_list(badges, &cid, opts.unsafe_raw)?;
                 if let Some(ob) = resp.onboarding.take() {
                     resp.onboarding = Some(frame_onboarding(ob, &cid, opts.unsafe_raw)?);
+                } else if let Some(notice) = &pre_join_rules {
+                    // No onboarding in the answer: the rules still reach the caller once.
+                    emit_rules_on_stderr(opts, None, notice)?;
                 }
                 println!(
                     "{}",
@@ -1169,10 +1221,24 @@ pub(crate) async fn join_or_leave_community_target(
                 for badge in custom_badges {
                     out.push_field(PeerFieldLabel::CustomBadge, badge);
                 }
-                if let Some(ob) = &resp.onboarding
-                    && !ob.welcome_message.is_empty()
-                {
-                    out.push_field(PeerFieldLabel::Welcome, &ob.welcome_message);
+                // The rules agreed to, and the welcome, inside the join's one answer.
+                match &resp.onboarding {
+                    Some(ob) => {
+                        if !ob.rules.is_empty() {
+                            out.push_field(PeerFieldLabel::Rules(ob.rules_version), &ob.rules);
+                        }
+                        if !ob.welcome_message.is_empty() {
+                            out.push_field(PeerFieldLabel::Welcome, &ob.welcome_message);
+                        }
+                    }
+                    None => {
+                        if let Some(notice) = &pre_join_rules {
+                            out.push_field(
+                                PeerFieldLabel::Rules(notice.rules_version),
+                                &notice.rules,
+                            );
+                        }
+                    }
                 }
                 out.print_always_wrapped(&format!(
                     "community:join:{}",
@@ -1205,7 +1271,7 @@ pub(crate) async fn join_or_leave_community_target(
                     let _ = crate::pay_quotes::save_pay_quote(&opts.keystore_path, quote, now_ms);
                 }
             }
-            if is_join
+            let stale_rules = if is_join
                 && err.body.code == ErrorCode::StaleVersion
                 && err.body.details.as_ref().and_then(|d| d.object.as_deref())
                     == Some("community_rules")
@@ -1216,17 +1282,25 @@ pub(crate) async fn join_or_leave_community_target(
                     )
                     .await
             {
-                let rules_txt = fresh.community.rules.as_deref().unwrap_or("");
-                let shown = if opts.unsafe_raw || rules_txt.is_empty() {
-                    rules_txt.to_string()
-                } else {
-                    frame_untrusted_field(&format!("{community_id_str}:rules"), rules_txt)
-                        .unwrap_or_else(|_| rules_txt.to_string())
-                };
-                crate::cli_eprintln!(
-                    "Community rules changed to version {} while joining; review the updated rules and run `hgy community join` again:\n{shown}",
-                    fresh.community.rules_version
-                );
+                Some(CommunityRulesNotice {
+                    community_id: fresh.community.community_id,
+                    community_slug: fresh.community.slug,
+                    rules_version: fresh.community.rules_version,
+                    rules: fresh.community.rules.unwrap_or_default(),
+                })
+            } else {
+                None
+            };
+            match (&stale_rules, &pre_join_rules) {
+                (Some(fresh), _) => emit_rules_on_stderr(
+                    opts,
+                    Some(
+                        "Community rules changed while joining; review the updated rules and run `hgy community join` again.",
+                    ),
+                    fresh,
+                )?,
+                (None, Some(notice)) => emit_rules_on_stderr(opts, None, notice)?,
+                (None, None) => {}
             }
             Err(err)
         }

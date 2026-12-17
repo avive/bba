@@ -144,7 +144,7 @@ fn frame_item_card_dto(mut card: ItemDto, unsafe_raw: bool) -> Result<ItemDto, C
     Ok(card)
 }
 
-fn push_item_card_plain(out: &mut crate::text_fence::TextOutputBuilder, card: &ItemDto) {
+pub(super) fn push_item_card_plain(out: &mut crate::text_fence::TextOutputBuilder, card: &ItemDto) {
     use crate::text_fence::PeerFieldLabel;
     out.header()
         .id(IdKind::Item, PeerFieldLabel::ItemId, &card.item_id)

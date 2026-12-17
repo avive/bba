@@ -545,6 +545,17 @@ async fn cmd_note_rate(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             pass,
         )
         .await?;
+    if !opts.json_output {
+        // hgy's own words only: the canonical ID given, the vote and the counts.
+        println!(
+            "Rated note {} {} (helpful={}, surfaced={})",
+            bba_proto::format_typed_id(IdKind::Note, note_raw),
+            if helpful { "helpful" } else { "not helpful" },
+            updated.helpful_count,
+            updated.surfaced
+        );
+        return Ok(());
+    }
     let clean = sanitize_or_quarantine(&updated.body);
     let pi = scan_local_prompt_injection(&clean);
     let body_out = if opts.unsafe_raw {

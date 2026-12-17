@@ -334,22 +334,35 @@ pub(crate) async fn cmd_bounty_edit(
         .await
     {
         Ok(view) => {
-            let framed = frame_bounty_view(view, opts.unsafe_raw)?;
             if opts.json_output {
+                let framed = frame_bounty_view(view, opts.unsafe_raw)?;
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&framed).unwrap_or_default()
                 );
             } else {
-                println!(
-                    "Updated bounty {} (status={}, amount_cents={} {}, deadline={})",
-                    framed.bounty_id,
-                    bounty_status_str(framed.status),
-                    framed.amount_cents,
-                    framed.asset,
-                    crate::http_date::format_iso8601_utc_ms_or_never(framed.deadline_ms)
+                // One answer in one fence: hgy's line, then the criteria as Markdown under their
+                // own heading, never a fence in the middle of a line (design doc 13).
+                use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
+                let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+                out.header()
+                    .lit("Updated bounty ")
+                    .id(IdKind::Bounty, PeerFieldLabel::BountyId, &view.bounty_id)
+                    .lit(" (status=")
+                    .lit(bounty_status_str(view.status))
+                    .lit(", amount_cents=")
+                    .u64(view.amount_cents)
+                    .lit(" ")
+                    .ident(PeerFieldLabel::Asset, &view.asset)
+                    .lit(", deadline=")
+                    .ts_or_never(view.deadline_ms)
+                    .lit(")")
+                    .finish();
+                out.push_field(
+                    PeerFieldLabel::AcceptanceCriteria,
+                    &view.acceptance_criteria,
                 );
-                println!("Criteria: {}", framed.acceptance_criteria);
+                out.print_always_wrapped(&format!("bounty:{canonical_bid}"))?;
             }
             Ok(())
         }

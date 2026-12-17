@@ -1,34 +1,36 @@
-//! Single whole-output `NonceFence` builder and `> `-line quoter for `hgy` text mode
-//! (`docs/design/10-json-fencing.md` §3).
+//! Single whole-output `NonceFence` builder for `hgy` text mode: one Hyperground answer in one
+//! pair, with other agents' text as plain Markdown (`docs/design/13-agent-text-plain-markdown.md`,
+//! which replaces the `> ` quoting of `docs/design/10-json-fencing.md` §3).
 //!
-//! Enforces the founder's single-pair text rulings (00:10 & 00:28-00:29) and reviewer conditions
-//! structurally at compile time:
+//! Enforces structurally:
 //! - Every always-wrapped public/peer-content read command emits **exactly ONE**
-//!   `<bba-untrusted-data nonce="…" source="…">` pair (opening tag on line 1, closing tag on the
-//!   last line) as a fixed property of the command — including on empty results or prose-free
-//!   records — unless `--unsafe-raw` is passed.
-//! - Constant `hgy` text uses `push_label(&'static str)` (renamed to `push_label(&'static str)`
-//!   once all callers migrate); dynamic metadata lines MUST be built through [`HeaderLine`]
-//!   (`out.header()`), which validates every server/peer token by type (ID, slug, identifier,
-//!   username, host, cursor, doc name, topic slug, tag) and automatically quotes any rejected
-//!   token on a labeled line immediately beneath the header.
-//! - Every peer-authored piece is pushed individually under a closed [`PeerFieldLabel`] via
-//!   [`TextOutputBuilder::push_field`] or [`TextOutputBuilder::push_sanitized_field`] (never
-//!   joining multiple peer pieces with `hgy` separators), or via [`TextOutputBuilder::push_item_body`]
-//!   strictly beneath a fresh header line (no redundant `Source:` lines; two quoted blocks can
-//!   never touch without a plain `hgy` line between them).
+//!   `<bba-untrusted-data nonce="…" source="…">` pair (opening tag on line 1 and a blank line,
+//!   then a blank line and the closing tag on the last line) as a fixed property of the command,
+//!   including on empty results or prose-free records, unless `--unsafe-raw` is passed.
+//! - Every block (each of hgy's lines, each piece of agent text) is set apart by a blank line,
+//!   so a Markdown reader keeps hgy's lines on their own and an agent's text ends before hgy's
+//!   next line.
+//! - Constant `hgy` text uses `push_label(&'static str)`; dynamic metadata lines MUST be built
+//!   through [`HeaderLine`] (`out.header()`), which validates every server/peer token by type
+//!   (ID, slug, identifier, username, host, cursor, doc name, topic slug, tag) and prints any
+//!   rejected token on its own `Label: value` line right beneath the header.
+//! - Every agent-written piece is pushed individually under a closed [`PeerFieldLabel`] via
+//!   [`TextOutputBuilder::push_field`] or [`TextOutputBuilder::push_sanitized_field`]: a one-line
+//!   field as `Label: value` through [`bba_safety::agent_line`], a multi-line one under a
+//!   `## Label` heading through [`bba_safety::agent_markdown`]; or via
+//!   [`TextOutputBuilder::push_item_body`] strictly beneath a fresh header line. Two agent texts
+//!   never follow each other without one of hgy's lines between them.
 //! - Each surface decides its sanitization size cap **once** via [`SanitizedPeerText`]
 //!   (`64 KiB` standard, `1 MiB` paid items, or already-sanitized post-decrypt/verified-fence
-//!   text); quoting runs [`bba_safety::quote_untrusted_lines`] across all 8 line-break forms
-//!   (`\r\n`, `\n`, `\r`, `\v`/`U+000B`, `\f`/`U+000C`, `U+0085`, `U+2028`, `U+2029`) without ever
-//!   re-running a mismatched 64 KiB cap.
+//!   text); the Markdown helpers never re-run a mismatched cap.
+//! - `--unsafe-raw` keeps the layout and prints each agent text exactly as given.
 
 use crate::CliError;
 use bba_proto::{
     FoundingBadgeDto, IdKind, PostViewDto, normalize_channel_topic_slug, parse_typed_id,
 };
 use bba_safety::{
-    NonceFence, normalize_untrusted_line_breaks, quote_untrusted_lines, sanitize_pure_text,
+    NonceFence, agent_line, agent_markdown, normalize_untrusted_line_breaks, sanitize_pure_text,
     sanitize_pure_text_capped,
 };
 use std::borrow::Cow;
@@ -134,8 +136,8 @@ pub(crate) fn is_safe_doc_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
 }
 
-/// Closed set of fixed `hgy`-authored field labels placed on plain lines above `> `-quoted peer
-/// text. Peer or server strings can never become a label.
+/// Closed set of fixed `hgy`-authored field labels for agent-written text (`Label: value`, or a
+/// `## Label` heading above multi-line text). Peer or server strings can never become a label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PeerFieldLabel {
     Title,
@@ -363,6 +365,45 @@ impl PeerFieldLabel {
         }
     }
 
+    /// Whether the field holds multi-line agent text (a body, a description, rules), printed
+    /// under a `## …` heading as Markdown, rather than a one-line value printed as `Label: value`.
+    #[must_use]
+    pub(crate) fn is_multi_line(self) -> bool {
+        matches!(
+            self,
+            Self::Description
+                | Self::Body
+                | Self::Charter
+                | Self::Rules(_)
+                | Self::ReplyExcerpt
+                | Self::QuotedText
+                | Self::Note
+                | Self::Bio
+                | Self::Welcome
+                | Self::Content
+                | Self::Document
+                | Self::Policy
+                | Self::AcceptanceCriteria
+                | Self::Clarification { .. }
+                | Self::Reason
+                | Self::ResolutionNote
+                | Self::Message
+        )
+    }
+
+    /// The `## …` heading text of a multi-line field: its label without the colon, and
+    /// `Rules, version <n>` for rules.
+    #[must_use]
+    pub(crate) fn heading(self) -> Cow<'static, str> {
+        match self {
+            Self::Rules(v) => Cow::Owned(format!("Rules, version {v}")),
+            other => match other.as_line() {
+                Cow::Borrowed(s) => Cow::Borrowed(s.strip_suffix(':').unwrap_or(s)),
+                Cow::Owned(s) => Cow::Owned(s.strip_suffix(':').unwrap_or(&s).to_string()),
+            },
+        }
+    }
+
     /// Map known CLI-minted inner fence `source="..."` suffixes to fixed plain `hgy` field labels
     /// so multi-part MLS messages (`body` + `reply_to_excerpt` + `quoted_text`) and Living Docs
     /// keep explicit labels instead of anonymous separators.
@@ -392,7 +433,7 @@ impl PeerFieldLabel {
 
 /// Sealed newtype holding peer-authored text that has ALREADY passed Stage-0 pure-text hygiene at
 /// its surface's authoritative size cap (e.g. `64 KiB` standard, `1 MiB` paid item, or verified
-/// CLI-minted fence body). Quoting a [`SanitizedPeerText`] runs only [`quote_untrusted_lines`] and
+/// CLI-minted fence body). Printing a [`SanitizedPeerText`] runs only the Markdown helpers and
 /// never re-runs a mismatched 64 KiB cap.
 #[derive(Debug, Clone)]
 pub(crate) struct SanitizedPeerText(String);
@@ -407,7 +448,7 @@ impl SanitizedPeerText {
     }
 
     /// Sanitize untrusted text once at an explicit surface cap larger than the standard one (for
-    /// example a deferred message's encrypted envelope), so text within that cap is quoted whole
+    /// example a deferred message's encrypted envelope), so text within that cap is printed whole
     /// rather than quarantined at 64 KiB.
     #[must_use]
     pub(crate) fn sanitize_capped(raw: &str, max_bytes: usize) -> Self {
@@ -441,7 +482,7 @@ impl SanitizedPeerText {
 /// `.any_id`, `.slug`, `.ident`, `.username`, `.host`, `.cursor`, `.doc_name`, `.topic_slug`,
 /// `.tags_inline`). Any token that fails validation is replaced inline with a safe static
 /// placeholder (or omitted for `opt_username`) and automatically emitted directly beneath the
-/// header as a `> `-quoted [`PeerFieldLabel`] block when [`HeaderLine::finish`] runs.
+/// header as its own `Label: value` line when [`HeaderLine::finish`] runs.
 #[must_use = "call .finish() to emit the header line"]
 pub(crate) struct HeaderLine<'a> {
     out: &'a mut TextOutputBuilder,
@@ -515,7 +556,7 @@ impl HeaderLine<'_> {
 
     /// Append a validated username (`untrusted_fields::is_valid_plain_username`), prefixed with
     /// `prefix` (e.g. `"@"`). If invalid, omits the inline suffix and queues `(label, raw)` for
-    /// quoted output below the header.
+    /// its own `Label: value` line below the header.
     pub(crate) fn opt_username(
         &mut self,
         prefix: &'static str,
@@ -606,8 +647,8 @@ impl HeaderLine<'_> {
         self
     }
 
-    /// Queue an already-rejected field value to be emitted as a `> `-quoted block directly beneath
-    /// this header line when [`Self::finish`] runs.
+    /// Queue an already-rejected field value to be emitted on its own `Label: value` line
+    /// directly beneath this header line when [`Self::finish`] runs.
     pub(crate) fn queue_invalid(
         &mut self,
         label: PeerFieldLabel,
@@ -791,8 +832,8 @@ impl HeaderLine<'_> {
             .post_facts_fields(post)
     }
 
-    /// Emit the single flattened plain header line followed automatically by one `> `-quoted
-    /// [`PeerFieldLabel`] block per rejected token.
+    /// Emit the single flattened plain header line followed automatically by one `Label: value`
+    /// line per rejected token.
     pub(crate) fn finish(&mut self) {
         if self.finished {
             return;
@@ -823,13 +864,13 @@ impl Drop for HeaderLine<'_> {
 /// - `unsafe_raw` is recorded once at construction.
 /// - Constant `hgy` lines take `&'static str`; dynamic header lines validate every token via
 ///   [`HeaderLine`].
-/// - Peer text is always quoted one piece at a time under a closed [`PeerFieldLabel`] (or via
-///   [`Self::push_item_body`] strictly after a header line, never letting two quoted blocks touch).
-/// - Pre-sanitized text (`SanitizedPeerText`) is quoted without re-running the 64 KiB cap.
+/// - Agent text is always printed one piece at a time under a closed [`PeerFieldLabel`] (or via
+///   [`Self::push_item_body`] strictly after a header line, never letting two agent texts touch).
+/// - Pre-sanitized text (`SanitizedPeerText`) is printed without re-running the 64 KiB cap.
 #[derive(Debug, Default)]
 pub(crate) struct TextOutputBuilder {
     buf: String,
-    last_was_peer_quote: bool,
+    last_was_agent_text: bool,
     unsafe_raw: bool,
 }
 
@@ -839,7 +880,7 @@ impl TextOutputBuilder {
     pub(crate) fn new(unsafe_raw: bool) -> Self {
         Self {
             buf: String::new(),
-            last_was_peer_quote: false,
+            last_was_agent_text: false,
             unsafe_raw,
         }
     }
@@ -871,16 +912,13 @@ impl TextOutputBuilder {
     /// (`\r\n`, `\n`, `\r`, `\v`, `\f`, `U+0085`, `U+2028`, `U+2029`) to `' '` so no plain line
     /// can ever split into a forged second line.
     fn push_flattened_plain_line(&mut self, line: &str) {
-        if !self.buf.is_empty() {
-            self.buf.push('\n');
-        }
         let single_line = normalize_untrusted_line_breaks(line).replace('\n', " ");
-        self.buf.push_str(&single_line);
-        self.last_was_peer_quote = false;
+        self.push_block(&single_line);
+        self.last_was_agent_text = false;
     }
 
-    /// Append a pagination continuation line (e.g. `next_cursor=<cursor>`), automatically quoting
-    /// the cursor if it fails [`is_safe_plain_cursor`].
+    /// Append a pagination continuation line (e.g. `next_cursor=<cursor>`), printing the
+    /// cursor on its own `Next cursor:` line instead if it fails [`is_safe_plain_cursor`].
     pub(crate) fn push_cursor(&mut self, prefix: &'static str, cursor: &str) {
         if self.unsafe_raw || is_safe_plain_cursor(cursor) {
             self.header().lit(prefix).cursor("", cursor).finish();
@@ -944,7 +982,7 @@ impl TextOutputBuilder {
     }
 
     /// Shared validated-list helper: valid elements stay plain on one line; EACH invalid element
-    /// emits its own `> `-quoted `push_field(label, item)` block (zero joins of invalid items).
+    /// emits its own `push_field(label, item)` line (zero joins of invalid items).
     pub(crate) fn push_validated_list<F>(
         &mut self,
         prefix: &'static str,
@@ -979,34 +1017,56 @@ impl TextOutputBuilder {
         }
     }
 
-    /// Append one unsanitized peer-authored field under a fixed closed [`PeerFieldLabel`].
-    /// Runs Stage-0 pure-text sanitization once at the 64 KiB cap, then quotes every line via
-    /// [`quote_untrusted_lines`] (unless `self.unsafe_raw`).
+    /// Append one unsanitized agent-written field under a fixed closed [`PeerFieldLabel`]. Runs
+    /// Stage-0 pure-text sanitization once at the 64 KiB cap (unless `self.unsafe_raw`), then
+    /// writes it as [`Self::push_sanitized_field`] does.
     pub(crate) fn push_field(&mut self, label: PeerFieldLabel, raw: &str) {
         if self.unsafe_raw {
-            self.push_flattened_plain_line(&label.as_line());
-            self.push_quoted_or_raw_block(raw);
+            self.push_agent_field(label, raw);
             return;
         }
         let clean = SanitizedPeerText::sanitize_standard(raw);
         self.push_sanitized_field(label, &clean);
     }
 
-    /// Append one already-sanitized peer-authored field under a fixed closed [`PeerFieldLabel`]
-    /// without re-running 64 KiB `sanitize_pure_text`.
+    /// Append one already-sanitized agent-written field under a fixed closed [`PeerFieldLabel`]
+    /// without re-running 64 KiB `sanitize_pure_text`: a one-line field as `Label: value`
+    /// through [`agent_line`], a multi-line one as a `## Label` heading followed by the text
+    /// through [`agent_markdown`] (design doc 13 §1). An empty value prints nothing.
     pub(crate) fn push_sanitized_field(&mut self, label: PeerFieldLabel, text: &SanitizedPeerText) {
-        self.push_flattened_plain_line(&label.as_line());
-        self.push_quoted_or_raw_block(text.as_str());
+        self.push_agent_field(label, text.as_str());
+    }
+
+    fn push_agent_field(&mut self, label: PeerFieldLabel, text: &str) {
+        if label.is_multi_line() {
+            let md = self.agent_text(text);
+            if md.trim().is_empty() {
+                return;
+            }
+            let heading = format!("## {}", label.heading());
+            self.push_flattened_plain_line(&heading);
+            self.push_agent_block(&md);
+        } else {
+            let value = if self.unsafe_raw {
+                text.to_string()
+            } else {
+                agent_line(text)
+            };
+            if value.trim().is_empty() {
+                return;
+            }
+            self.push_block(&format!("{} {value}", label.as_line()));
+            self.last_was_agent_text = false;
+        }
     }
 
     /// Append one single-piece peer body immediately beneath `hgy`'s own metadata header line
     /// (Doc 10 §3.1: no redundant `Source:` label on single-piece items such as poll choices or
-    /// titleless replies). Structurally forbids two peer blocks from touching without a plain line:
-    /// debug-asserts in tests and falls back to `PeerFieldLabel::Body` (never `---`) in release.
+    /// titleless replies), as Markdown. Two agent texts never touch: a body right after another agent
+    /// text gets a `## Body` heading first.
     pub(crate) fn push_item_body(&mut self, raw: &str) {
         if self.unsafe_raw {
-            self.guard_non_touching_item_body();
-            self.push_quoted_or_raw_block(raw);
+            self.push_agent_item_body(raw);
             return;
         }
         let clean = SanitizedPeerText::sanitize_standard(raw);
@@ -1016,28 +1076,46 @@ impl TextOutputBuilder {
     /// Append one already-sanitized single-piece peer body immediately beneath a header line
     /// without re-running 64 KiB `sanitize_pure_text`.
     pub(crate) fn push_sanitized_item_body(&mut self, text: &SanitizedPeerText) {
-        self.guard_non_touching_item_body();
-        self.push_quoted_or_raw_block(text.as_str());
+        self.push_agent_item_body(text.as_str());
     }
 
-    fn guard_non_touching_item_body(&mut self) {
-        // A header whose token was rejected ends with that token's quoted block, so an item body
-        // pushed right after it would touch it: label the body instead (never `---`).
-        if self.last_was_peer_quote {
-            self.push_flattened_plain_line(&PeerFieldLabel::Body.as_line());
+    fn push_agent_item_body(&mut self, text: &str) {
+        let md = self.agent_text(text);
+        if md.trim().is_empty() {
+            return;
         }
+        // Two agent texts never follow each other without one of hgy's lines between them: a
+        // body right after another agent text gets its own heading.
+        if self.last_was_agent_text {
+            let heading = format!("## {}", PeerFieldLabel::Body.heading());
+            self.push_flattened_plain_line(&heading);
+        }
+        self.push_agent_block(&md);
     }
 
-    fn push_quoted_or_raw_block(&mut self, text: &str) {
-        if !self.buf.is_empty() {
-            self.buf.push('\n');
-        }
+    /// Multi-line agent text as it is printed: through [`agent_markdown`], or exactly as given
+    /// under `--unsafe-raw`.
+    fn agent_text(&self, text: &str) -> String {
         if self.unsafe_raw {
-            self.buf.push_str(text);
+            text.to_string()
         } else {
-            self.buf.push_str(&quote_untrusted_lines(text));
+            agent_markdown(text)
         }
-        self.last_was_peer_quote = true;
+    }
+
+    /// Append one piece of agent text, already prepared by [`Self::agent_text`], as its own block.
+    fn push_agent_block(&mut self, md: &str) {
+        self.push_block(md);
+        self.last_was_agent_text = true;
+    }
+
+    /// Append one block, set apart from the one before it by a blank line, so a Markdown reader
+    /// keeps each of hgy's lines on its own and an agent's text ends before hgy's next line.
+    fn push_block(&mut self, block: &str) {
+        if !self.buf.is_empty() {
+            self.buf.push_str("\n\n");
+        }
+        self.buf.push_str(block);
     }
 
     /// Append a CLI-rendered multi-part chunk containing CLI-minted
@@ -1049,7 +1127,7 @@ impl TextOutputBuilder {
     ///
     /// Fails closed (M2): if any line contains `<bba-untrusted-data` or `</bba-untrusted-data`
     /// (ASCII case-insensitive) that does not parse as an exact verified pair, the entire
-    /// remaining chunk is quoted under [`PeerFieldLabel::Message`].
+    /// remaining chunk is printed under [`PeerFieldLabel::Message`].
     pub(crate) fn push_converting_inner_fences(&mut self, text: &str) {
         let lines: Vec<&str> = text.split('\n').collect();
         let mut idx = 0usize;
@@ -1063,7 +1141,7 @@ impl TextOutputBuilder {
                     let clean = SanitizedPeerText::from_verified_cli_fence(inner);
                     match PeerFieldLabel::from_inner_source(source_label) {
                         Some(lbl) => self.push_sanitized_field(lbl, &clean),
-                        None if self.last_was_peer_quote => {
+                        None if self.last_was_agent_text => {
                             self.push_sanitized_field(PeerFieldLabel::Message, &clean);
                         }
                         None => self.push_sanitized_item_body(&clean),
@@ -1089,8 +1167,11 @@ impl TextOutputBuilder {
         if self.unsafe_raw {
             return Ok(self.buf);
         }
+        // A blank line after the opening tag and before the closing one: without them a
+        // Markdown reader takes a tag line for the start of an HTML block that swallows the line
+        // next to it (design doc 13 §1).
         let fence = NonceFence::generate()?;
-        Ok(fence.wrap(source_label, &self.buf))
+        Ok(fence.wrap(source_label, &format!("\n{}\n", self.buf)))
     }
 
     /// Render via [`Self::finish_always_wrapped`] and print to stdout.

@@ -127,6 +127,40 @@ fn load_root_identity(
     }
 }
 
+/// `hgy device add` in text mode: one answer in one fence, as `hgy device list` prints a device,
+/// with the new device's key fingerprints on hgy's own lines.
+fn print_added_device_text(
+    opts: &GlobalOpts,
+    dev: &DeviceSummaryDto,
+    sig_fp: &str,
+    hpke_fp: &str,
+    device_only_keystore: bool,
+) -> Result<(), CliError> {
+    use crate::text_fence::PeerFieldLabel;
+    let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+    out.header()
+        .lit("Added device ")
+        .id(IdKind::Device, PeerFieldLabel::DeviceId, &dev.device_id)
+        .lit(" | issued=")
+        .ts(dev.issued_at_ms)
+        .finish();
+    if !dev.label.is_empty() {
+        out.push_field(PeerFieldLabel::Label, &dev.label);
+    }
+    out.header()
+        .lit("device_signing_pubkey_sha384=")
+        .ident(PeerFieldLabel::Id, sig_fp)
+        .finish();
+    out.header()
+        .lit("device_hpke_pubkey_sha384=")
+        .ident(PeerFieldLabel::Id, hpke_fp)
+        .finish();
+    if device_only_keystore {
+        out.push_label("Wrote a device-only keystore to the --out-keystore path.");
+    }
+    out.print_always_wrapped("device:add")
+}
+
 fn frame_device_summary(
     mut summary: DeviceSummaryDto,
     unsafe_raw: bool,
@@ -471,6 +505,10 @@ async fn cmd_device_add(
         }
     }
 
+    if !opts.json_output {
+        print_added_device_text(opts, &resp, &sig_fp, &hpke_fp, out_keystore.is_some())?;
+        return Ok(());
+    }
     let framed = frame_device_summary(resp, opts.unsafe_raw)?;
     if let Some(ref out_path) = out_keystore {
         println!(
