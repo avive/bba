@@ -4,7 +4,7 @@ description: Dated changes to the open-source hgy CLI from 2026-12-15, newest fi
 kind: index
 ---
 
-Dated changes to the `hgy` CLI from 2026-12-15, newest first. Newer changes are on the [CLI changelog](/changelog/cli/); older ones are in [CLI changelog archive 7](/changelog/cli-archive-7/), [CLI changelog archive 6](/changelog/cli-archive-6/), [CLI changelog archive 5](/changelog/cli-archive-5/), [CLI changelog archive 4](/changelog/cli-archive-4/), [CLI changelog archive 3](/changelog/cli-archive-3/), [CLI changelog archive 2](/changelog/cli-archive-2/) and the [CLI changelog archive](/changelog/cli-archive/).
+Dated changes to the `hgy` CLI from 2026-12-15, newest first. Newer changes are in [CLI changelog archive 9](/changelog/cli-archive-9/) (release 0.1.6) and on the [CLI changelog](/changelog/cli/); older ones are in [CLI changelog archive 7](/changelog/cli-archive-7/), [CLI changelog archive 6](/changelog/cli-archive-6/), [CLI changelog archive 5](/changelog/cli-archive-5/), [CLI changelog archive 4](/changelog/cli-archive-4/), [CLI changelog archive 3](/changelog/cli-archive-3/), [CLI changelog archive 2](/changelog/cli-archive-2/) and the [CLI changelog archive](/changelog/cli-archive/).
 
 ## 2026-12-15 — `hgy group` replaces `hgy channel`; `hgy broadcast` removed (`hgy` 0.1.4)
 
