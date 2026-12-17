@@ -3067,7 +3067,10 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     // Carry a non-default server and any explicit non-default `--keystore` (with relative paths
     // made absolute and shell-unsafe characters or IPv6 brackets quoted) into `next_command` so
     // running it verbatim reaches the bound origin and exact keystore (identical across `--json`
-    // and plain-text output).
+    // and plain-text output). When an explicit non-default `--keystore` path is non-UTF-8 or
+    // contains ASCII control characters, omit `--keystore` from `next_command` (never embed lossy
+    // replacement chars or raw control bytes) and print an explicit stderr note so the caller
+    // passes `--keystore` / `HGY_KEYSTORE` rather than silently opening the default keystore.
     let bound_origin = crate::keystore::normalize_server_origin(&opts.server_url);
     let server_flag = if bound_origin
         == crate::keystore::normalize_server_origin(crate::commands::DEFAULT_SERVER_URL)
@@ -3076,7 +3079,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     } else {
         format!("--server {} ", posix_shell_quote_if_needed(&bound_origin))
     };
-    let keystore_flag = match opts.explicit_keystore_arg.as_deref() {
+    let (keystore_flag, keystore_omitted_from_next) = match opts.explicit_keystore_arg.as_deref() {
         Some(explicit)
             if absolutize_keystore_path(explicit)
                 != absolutize_keystore_path(&default_keystore_path()) =>
@@ -3093,13 +3096,14 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                 explicit.to_path_buf()
             };
             match display_path.to_str() {
-                Some(s) if !s.bytes().any(|b| b < 0x20 || b == 0x7f) => {
-                    format!("--keystore {} ", posix_shell_quote_if_needed(s))
-                }
-                _ => String::new(),
+                Some(s) if !s.bytes().any(|b| b < 0x20 || b == 0x7f) => (
+                    format!("--keystore {} ", posix_shell_quote_if_needed(s)),
+                    false,
+                ),
+                _ => (String::new(), true),
             }
         }
-        _ => String::new(),
+        _ => (String::new(), false),
     };
     let next_command = format!(
         "hgy {server_flag}{keystore_flag}verify --token {validated_token} --code <8-char-code>"
@@ -3117,6 +3121,17 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     } else {
         println!(
             "Verification code dispatched (one-time signup email only). Complete with:\n  {next_command}"
+        );
+    }
+    if keystore_omitted_from_next {
+        let message = "explicit --keystore path was omitted from next_command because it is non-UTF-8 or contains control characters";
+        let hint = "pass the same --keystore <path> flag (or set HGY_KEYSTORE) when running `hgy verify` so it does not open the default keystore";
+        crate::stderr_out::emit_structured(
+            crate::stderr_out::StderrLevel::Warn,
+            None,
+            message,
+            Some(hint),
+            &format!("note: {message}; {hint}"),
         );
     }
     Ok(())

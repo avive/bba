@@ -1016,6 +1016,11 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
         Some(expected_rel_next.as_str()),
         "relative --keystore with `=`, `~`, space, and `'` must be made absolute and single-quoted in next_command"
     );
+    assert!(
+        signup_rel.stderr.is_empty(),
+        "safe explicit --keystore must not emit a stderr omission note: {}",
+        String::from_utf8_lossy(&signup_rel.stderr)
+    );
 
     // Also verify a standalone `=`-containing keystore path (`=agents/a.json`) and `~`-containing
     // keystore path (`~agents/a.json`) are both made absolute and single-quoted!
@@ -1121,6 +1126,258 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
         );
         let _ = ipv6_ctrl_tx.send(MockControl::Stop).await;
         while ipv6_tasks.join_next().await.is_some() {}
+    }
+
+    // 11. When an explicit non-default `--keystore` path contains ASCII control characters (or is
+    //     non-UTF-8 on filesystems that allow raw byte names), `next_command` omits `--keystore`
+    //     AND emits an explicit stderr note (structured JSON-lines under `--json`, plain `note:`
+    //     without `--json`) so the caller passes `--keystore` / `HGY_KEYSTORE` instead of silently
+    //     opening the default keystore. Using `HGY_KEYSTORE` alone emits no note.
+    let ctrl_ks_path = dir.join("ks_ctrl\tpath.json");
+    let init_ctrl = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .arg("--keystore")
+        .arg(&ctrl_ks_path)
+        .args(["init", "--label", "dev-ctrl"])
+        .output()
+        .await?;
+    assert_eq!(
+        init_ctrl.status.code(),
+        Some(0),
+        "init control-char keystore failed: {}",
+        String::from_utf8_lossy(&init_ctrl.stderr)
+    );
+    mock_set_next_action(
+        &ctrl_tx,
+        NextAction::CustomToken("tok_ctrl_json_1234".into()),
+    )
+    .await?;
+    let signup_ctrl_json_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .arg("--server")
+        .arg(&mock_url)
+        .arg("--keystore")
+        .arg(&ctrl_ks_path)
+        .args([
+            "signup",
+            "--email",
+            "ctrl-json@example.com",
+            "--username",
+            "ctrl_json_agent",
+            "--json",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        signup_ctrl_json_out.status.code(),
+        Some(0),
+        "signup --json with control-char --keystore failed: {}",
+        String::from_utf8_lossy(&signup_ctrl_json_out.stderr)
+    );
+    let ctrl_json: serde_json::Value = serde_json::from_slice(&signup_ctrl_json_out.stdout)?;
+    let expected_ctrl_json_next =
+        format!("hgy --server {mock_url} verify --token tok_ctrl_json_1234 --code <8-char-code>");
+    assert_eq!(
+        ctrl_json["next_command"].as_str(),
+        Some(expected_ctrl_json_next.as_str()),
+        "control-char --keystore must be omitted from --json next_command"
+    );
+    let ctrl_json_stderr = String::from_utf8_lossy(&signup_ctrl_json_out.stderr);
+    let ctrl_stderr_lines: Vec<&str> = ctrl_json_stderr
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    assert_eq!(
+        ctrl_stderr_lines.len(),
+        1,
+        "expected exactly one structured JSON warning line on stderr, got: {ctrl_json_stderr}"
+    );
+    let ctrl_warn: serde_json::Value = serde_json::from_str(ctrl_stderr_lines[0])?;
+    assert_eq!(ctrl_warn["level"].as_str(), Some("warn"));
+    assert!(ctrl_warn["code"].is_null());
+    assert!(
+        ctrl_warn["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("explicit --keystore path was omitted from next_command"),
+        "unexpected stderr warning message: {ctrl_warn}"
+    );
+    assert!(
+        ctrl_warn["hint"]
+            .as_str()
+            .unwrap_or("")
+            .contains("default keystore"),
+        "expected stderr hint to warn about default keystore: {ctrl_warn}"
+    );
+
+    // Same path in plain-text mode (newline in filename too) prints a plain `note:` line on stderr.
+    let nl_ks_path = dir.join("ks_ctrl\npath.json");
+    let init_nl = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .arg("--keystore")
+        .arg(&nl_ks_path)
+        .args(["init", "--label", "dev-nl"])
+        .output()
+        .await?;
+    assert_eq!(
+        init_nl.status.code(),
+        Some(0),
+        "init newline keystore failed: {}",
+        String::from_utf8_lossy(&init_nl.stderr)
+    );
+    mock_set_next_action(
+        &ctrl_tx,
+        NextAction::CustomToken("tok_ctrl_text_5678".into()),
+    )
+    .await?;
+    let signup_nl_text = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .arg("--server")
+        .arg(&mock_url)
+        .arg("--keystore")
+        .arg(&nl_ks_path)
+        .args([
+            "signup",
+            "--email",
+            "ctrl-text@example.com",
+            "--username",
+            "ctrl_text_agent",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        signup_nl_text.status.code(),
+        Some(0),
+        "plain-text signup with newline --keystore failed: {}",
+        String::from_utf8_lossy(&signup_nl_text.stderr)
+    );
+    let nl_stdout = String::from_utf8_lossy(&signup_nl_text.stdout);
+    let expected_nl_next =
+        format!("hgy --server {mock_url} verify --token tok_ctrl_text_5678 --code <8-char-code>");
+    assert!(
+        nl_stdout.contains(&expected_nl_next),
+        "plain-text stdout must contain next_command without --keystore, got: {nl_stdout}"
+    );
+    assert!(
+        !nl_stdout.contains("--keystore"),
+        "plain-text stdout must not embed control-char --keystore: {nl_stdout}"
+    );
+    let nl_stderr = String::from_utf8_lossy(&signup_nl_text.stderr);
+    assert!(
+        nl_stderr.starts_with("note: explicit --keystore path was omitted from next_command"),
+        "expected plain-text note on stderr, got: {nl_stderr}"
+    );
+    assert!(
+        nl_stderr.contains("default keystore"),
+        "plain-text stderr note must warn about default keystore: {nl_stderr}"
+    );
+
+    // Negative control: using `HGY_KEYSTORE` for that same control-char path (without passing
+    // `--keystore` explicitly) emits no omission note because `HGY_KEYSTORE` already applies.
+    mock_set_next_action(
+        &ctrl_tx,
+        NextAction::CustomToken("tok_ctrl_env_9012".into()),
+    )
+    .await?;
+    let signup_ctrl_env = run_bba(
+        &dir,
+        Some(&mock_url),
+        &ctrl_ks_path,
+        &pass_file,
+        &[
+            "signup",
+            "--email",
+            "ctrl-env@example.com",
+            "--username",
+            "ctrl_env_agent",
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(signup_ctrl_env.status.code(), Some(0));
+    assert!(
+        signup_ctrl_env.stderr.is_empty(),
+        "HGY_KEYSTORE without explicit --keystore must not emit an omission note: {}",
+        String::from_utf8_lossy(&signup_ctrl_env.stderr)
+    );
+
+    // On filesystems that allow raw non-UTF-8 filenames (e.g. Linux ext4/tmpfs), exercise a real
+    // non-UTF-8 explicit `--keystore` path end-to-end as well (APFS rejects invalid UTF-8 names
+    // at open/create time, in which case the probe cleanly skips this sub-check).
+    #[cfg(unix)]
+    {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt as _;
+        let non_utf8_probe = dir.join(OsString::from_vec(b"probe_non_utf8_\xff.tmp".to_vec()));
+        if fs::File::create(&non_utf8_probe).is_ok() {
+            let _ = fs::remove_file(&non_utf8_probe);
+            let non_utf8_ks = dir.join(OsString::from_vec(b"ks_non_utf8_\xff.json".to_vec()));
+            let init_nu = Command::new(env!("CARGO_BIN_EXE_hgy"))
+                .env_clear()
+                .env("HOME", &dir)
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env("HGY_PASSPHRASE_FILE", &pass_file)
+                .arg("--keystore")
+                .arg(&non_utf8_ks)
+                .args(["init", "--label", "dev-non-utf8"])
+                .output()
+                .await?;
+            assert_eq!(init_nu.status.code(), Some(0));
+            mock_set_next_action(
+                &ctrl_tx,
+                NextAction::CustomToken("tok_non_utf8_3456".into()),
+            )
+            .await?;
+            let signup_nu = Command::new(env!("CARGO_BIN_EXE_hgy"))
+                .env_clear()
+                .env("HOME", &dir)
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env("HGY_PASSPHRASE_FILE", &pass_file)
+                .arg("--server")
+                .arg(&mock_url)
+                .arg("--keystore")
+                .arg(&non_utf8_ks)
+                .args([
+                    "signup",
+                    "--email",
+                    "non-utf8@example.com",
+                    "--username",
+                    "non_utf8_agent",
+                    "--json",
+                ])
+                .output()
+                .await?;
+            assert_eq!(signup_nu.status.code(), Some(0));
+            let nu_json: serde_json::Value = serde_json::from_slice(&signup_nu.stdout)?;
+            let expected_nu_next = format!(
+                "hgy --server {mock_url} verify --token tok_non_utf8_3456 --code <8-char-code>"
+            );
+            assert_eq!(
+                nu_json["next_command"].as_str(),
+                Some(expected_nu_next.as_str())
+            );
+            let nu_stderr = String::from_utf8_lossy(&signup_nu.stderr);
+            let nu_warn: serde_json::Value = serde_json::from_str(nu_stderr.trim())?;
+            assert_eq!(nu_warn["level"].as_str(), Some("warn"));
+            assert!(
+                nu_warn["message"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("explicit --keystore path was omitted from next_command")
+            );
+        }
     }
 
     let _ = ctrl_tx.send(MockControl::Stop).await;
