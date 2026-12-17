@@ -5,6 +5,7 @@
 use crate::client::{BbaHttpClient, CliError, SettledAccessPassContext, percent_encode};
 use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
 use crate::keystore::load_keystore;
+use crate::limit::{LimitFlag, MLS_READ_LIMIT};
 use crate::mls_chat::{MlsChatTarget, MlsReadArgs, MlsSendArgs, run_mls_read, run_mls_send};
 use crate::mls_sync::{
     InlinePayOpts, JoinCommitProbeOutcome, MlsSession, fresh_v2_nonce, now_unix_ms,
@@ -1002,7 +1003,7 @@ async fn cmd_stream_read(
 ) -> Result<(), CliError> {
     let mut target: Option<String> = None;
     let mut since: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = LimitFlag::default();
     let mut include_filtered = false;
     let mut no_filter = false;
 
@@ -1015,19 +1016,14 @@ async fn cmd_stream_read(
         match arg {
             Long("agent") => target = Some(next_str(parser)?),
             Long("since") => since = Some(next_str(parser)?),
-            Long("limit") => {
-                let n: usize = next_parse(parser)?;
-                if !(1..=200).contains(&n) {
-                    return Err(bad_input("--limit must be between 1 and 200"));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Long("include-filtered") => include_filtered = true,
             Long("no-filter") => no_filter = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => return Err(crate::unexpected_arg_err("social stream read", other)),
         }
     }
+    let limit = limit.resolve(MLS_READ_LIMIT);
 
     let view = match resolve_stream_view(opts, target.as_deref()).await {
         Ok(view) => view,

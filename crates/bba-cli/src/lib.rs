@@ -77,6 +77,7 @@ mod inbox_filter;
 pub mod inbox_recovery;
 pub mod keychain;
 pub mod keystore;
+mod limit;
 mod market_attrs;
 pub mod mls_chat;
 mod mls_doc_rewrap;

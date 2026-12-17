@@ -8,6 +8,7 @@ use crate::cmd_dm_opening::{
     parse_dm_or_channel_lookup, render_pending_dm_read, resolve_dm_for_read,
 };
 use crate::keystore::load_keystore;
+use crate::limit::{LimitFlag, MLS_READ_LIMIT};
 use crate::mls_chat::{
     MlsChatTarget, MlsReadArgs, MlsSendArgs, parse_mls_reaction_arg, run_mls_react, run_mls_read,
     run_mls_send,
@@ -1092,7 +1093,7 @@ async fn resolve_active_dm_target_after_validate(
 async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut dm_id: Option<String> = None;
     let mut since: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = LimitFlag::default();
     let mut include_filtered = false;
     let mut no_filter = false;
 
@@ -1105,13 +1106,7 @@ async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         match arg {
             Long("dm") => dm_id = Some(next_str(parser)?),
             Long("since") => since = Some(next_str(parser)?),
-            Long("limit") => {
-                let n: usize = next_parse(parser)?;
-                if !(1..=200).contains(&n) {
-                    return Err(bad_input("--limit must be between 1 and 200"));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Long("include-filtered") => include_filtered = true,
             Long("no-filter") => no_filter = true,
             Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
@@ -1120,6 +1115,7 @@ async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     }
     let dm_id = dm_id
         .ok_or_else(|| bad_input("usage: hgy dm read <dm_id> [--since <evt_id>] [--limit <n>]"))?;
+    let limit = limit.resolve(MLS_READ_LIMIT);
     match resolve_dm_for_read(opts, &dm_id).await? {
         ResolvedDmForRead::Active { target, dm } => {
             run_mls_read(

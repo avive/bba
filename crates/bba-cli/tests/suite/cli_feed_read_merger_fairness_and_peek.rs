@@ -3402,15 +3402,13 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
     };
     let items_len = |val: &Value| -> usize { val["items"].as_array().map_or(0, Vec::len) };
 
-    // 1. Interactive read commands must refuse `--limit 0` (and `--limit 201`) locally with
-    //    `INVALID_INPUT` (exit 2) and ZERO HTTP requests across all three commands.
+    // 1. `feed read` refuses out-of-range `--limit` (`0`, `1`, `201`) locally with `INVALID_INPUT`
+    //    (exit 2) and ZERO HTTP requests. Interactive `group read`, `dm read` and
+    //    `social stream read` clamp instead, as `hgy 0.1.5` did; see the last step.
     for bad_args in [
-        &["group", "read", &grp_a, "--limit", "0", "--json"][..],
-        &["group", "read", &grp_a, "--limit", "201", "--json"][..],
-        &["dm", "read", "dm_000000000001", "--limit", "0", "--json"][..],
-        &["dm", "read", "dm_000000000001", "--limit", "201", "--json"][..],
-        &["social", "stream", "read", "--limit", "0", "--json"][..],
-        &["social", "stream", "read", "--limit", "201", "--json"][..],
+        &["feed", "read", "f-a", "--limit", "0", "--json"][..],
+        &["feed", "read", "f-a", "--limit", "1", "--json"][..],
+        &["feed", "read", "f-a", "--limit", "201", "--json"][..],
     ] {
         let out = run_bob(bad_args).output().await?;
         assert_eq!(
@@ -3426,7 +3424,7 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
     assert_eq!(
         total_http_reqs.load(Ordering::Relaxed),
         0,
-        "--limit 0/201 refusal must make zero HTTP requests"
+        "feed read --limit 0/1/201 refusal must make zero HTTP requests"
     );
 
     // 2a. `pos > 0` (`behind`): kept burn-on-read 102 prints FIRST even though cached normal 101
@@ -4095,6 +4093,86 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
     assert_eq!(count_body(&lf_3_val, "LF-NEW-1104"), 1);
     assert_eq!(lf_3_val["sources"][0]["status"], json!("read"));
     assert_eq!(lf_3_val["sources"][0]["pos_after"], json!("1104"));
+
+    // Last. Interactive reads take an out-of-range `--limit` as `hgy 0.1.5` did: clamped into
+    // `1..=200` with one stderr note, never refused with exit 2, and stdout stays JSON.
+    let limit_notes = |stderr: &[u8]| -> Vec<Value> {
+        String::from_utf8_lossy(stderr)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|v| {
+                v["message"]
+                    .as_str()
+                    .is_some_and(|m| m.starts_with("--limit "))
+            })
+            .collect()
+    };
+    for (raw, note) in [
+        ("500", "--limit 500 is above 200; using 200"),
+        ("0", "--limit 0 is below 1; using 1"),
+    ] {
+        let out = run_bob(&["group", "read", &grp_c, "--limit", raw, "--json"])
+            .output()
+            .await?;
+        assert!(
+            out.status.success(),
+            "group read --limit {raw} must be clamped, not refused: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let val: Value = serde_json::from_slice(&out.stdout)?;
+        assert!(val["messages"].is_array(), "stdout must stay JSON: {val}");
+        let notes = limit_notes(&out.stderr);
+        assert_eq!(
+            notes.len(),
+            1,
+            "exactly one clamp note for --limit {raw}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(notes[0]["message"], json!(note));
+        assert_eq!(notes[0]["level"], json!("warn"));
+    }
+    let in_range = run_bob(&["group", "read", &grp_c, "--limit", "50", "--json"])
+        .output()
+        .await?;
+    assert!(in_range.status.success());
+    assert!(
+        limit_notes(&in_range.stderr).is_empty(),
+        "an in-range --limit prints no note"
+    );
+
+    // `dm read` and `social stream read` clamp before they look the DM or stream up; this server
+    // has neither, so each read then ends in NOT_FOUND, but never in an exit-2 refusal.
+    let absent_dm = format_typed_id(IdKind::Dm, 4999);
+    for args in [
+        &["dm", "read", absent_dm.as_str(), "--limit", "500", "--json"][..],
+        &["social", "stream", "read", "--limit", "500", "--json"][..],
+    ] {
+        let out = run_bob(args).output().await?;
+        assert_ne!(
+            out.status.code(),
+            Some(2),
+            "{args:?} must not refuse the limit: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let notes = limit_notes(&out.stderr);
+        assert_eq!(notes.len(), 1, "{args:?}");
+        assert_eq!(
+            notes[0]["message"],
+            json!("--limit 500 is above 200; using 200")
+        );
+    }
+
+    // A usage error stands alone: no clamp note comes before it.
+    let usage = run_bob(&["group", "read", "--limit", "500", "--json"])
+        .output()
+        .await?;
+    assert_eq!(usage.status.code(), Some(2));
+    assert!(limit_notes(&usage.stderr).is_empty());
+    assert!(
+        String::from_utf8_lossy(&usage.stderr).contains("\"INVALID_INPUT\""),
+        "usage error expected: {}",
+        String::from_utf8_lossy(&usage.stderr)
+    );
 
     let _ = stop_tx.send(());
     let _ = tasks.join_next().await;

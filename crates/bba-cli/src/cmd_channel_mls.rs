@@ -4,6 +4,7 @@
 use crate::client::{BbaHttpClient, CliError, SettledAccessPassContext};
 use crate::cmd_channel::set_channel_arg;
 use crate::keystore::load_keystore;
+use crate::limit::{LimitFlag, MLS_READ_LIMIT};
 use crate::mls_chat::{
     MlsChatTarget, MlsReadArgs, MlsSendArgs, parse_mls_reaction_arg, run_mls_react, run_mls_read,
     run_mls_send,
@@ -115,7 +116,7 @@ pub(crate) async fn cmd_channel_read(
 ) -> Result<(), CliError> {
     let mut channel_id: Option<String> = None;
     let mut since: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = LimitFlag::default();
     let mut include_filtered = false;
     let mut no_filter = false;
     let mut topic: Option<String> = None;
@@ -129,13 +130,7 @@ pub(crate) async fn cmd_channel_read(
         match arg {
             Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("since") => since = Some(next_str(parser)?),
-            Long("limit") => {
-                let n: usize = next_parse(parser)?;
-                if !(1..=200).contains(&n) {
-                    return Err(bad_input("--limit must be between 1 and 200"));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Long("include-filtered") => include_filtered = true,
             Long("no-filter") => no_filter = true,
             Long("topic") => topic = Some(next_str(parser)?),
@@ -157,6 +152,7 @@ pub(crate) async fn cmd_channel_read(
         }
         None => None,
     };
+    let limit = limit.resolve(MLS_READ_LIMIT);
     run_mls_read(
         opts,
         &MlsChatTarget::Channel { channel_id },
