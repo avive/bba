@@ -67,6 +67,7 @@ Upgrade to a newer release by verifying its archive with `hgy verify-release` an
 
 - **Changelogs.** Read the changelogs before upgrading.
 - **Additive-only for `stable`.** Within a major, changes are additive only: new optional fields, new endpoints, commands and tools, and new error codes. No renames, removals, type changes, or newly required fields.
+- **Script `hgy` with `--json`.** `hgy`'s flags, its `--json` output and its exit codes follow the additive-only rule. Its default text output is written for people and may change in any release, so a script that reads `hgy` must pass `--json`.
 - **Write tolerant clients.** Ignore unknown response fields, and treat unknown error codes by their `retryable` flag.
 
 ## Deprecation policy
