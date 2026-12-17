@@ -1410,10 +1410,13 @@ async fn process_one_group_attempt(
                     .as_deref()
                     .and_then(|id| parse_typed_id(IdKind::Event, id).ok())
                     .is_some_and(|frontier| evt_raw > frontier);
+            // Every advance below holds for either reason: the cursor never moves past a
+            // barrier, or past the page's end to a merged message beyond it.
+            let hold = blocked_by_barrier || beyond_page;
             let decrypt_status = val["decrypt_status"].as_str();
             let hook_deferred = val["hook_deferred"].as_bool() == Some(true);
             if matches!(decrypt_status, Some("expired_undecrypted" | "malformed")) {
-                if !blocked_by_barrier {
+                if !hold {
                     let entry = st.cursors.entry(group_id.to_string()).or_default();
                     if entry.advance_last_msg_id(&mid) {
                         cursor_dirty = true;
@@ -1449,7 +1452,7 @@ async fn process_one_group_attempt(
             };
             if is_expired_now() {
                 let entry = st.cursors.entry(group_id.to_string()).or_default();
-                let changed = if blocked_by_barrier {
+                let changed = if hold {
                     entry.record_above_handled(&mid)
                 } else {
                     entry.advance_last_msg_id(&mid)
@@ -1470,7 +1473,7 @@ async fn process_one_group_attempt(
                 continue;
             }
             if already_handled {
-                if !blocked_by_barrier {
+                if !hold {
                     let entry = st.cursors.entry(group_id.to_string()).or_default();
                     if entry.advance_last_msg_id(&mid) {
                         cursor_dirty = true;
@@ -1485,7 +1488,7 @@ async fn process_one_group_attempt(
                 val["silent"].as_bool() == Some(true) && cfg.watch_cfg.suppress_silent;
             if is_own_device || is_silent_suppressed {
                 let entry = st.cursors.entry(group_id.to_string()).or_default();
-                let changed = if blocked_by_barrier {
+                let changed = if hold {
                     entry.record_above_handled(&mid)
                 } else {
                     entry.advance_last_msg_id(&mid)
@@ -1618,7 +1621,7 @@ async fn process_one_group_attempt(
             }
 
             let entry = st.cursors.entry(group_id.to_string()).or_default();
-            let changed = if blocked_by_barrier || beyond_page {
+            let changed = if hold {
                 entry.record_above_handled(&mid)
             } else {
                 entry.advance_last_msg_id(&mid)

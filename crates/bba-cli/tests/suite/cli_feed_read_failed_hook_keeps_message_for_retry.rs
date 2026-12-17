@@ -154,6 +154,8 @@ struct Seed {
     fill_pins: bool,
     /// Alice's message 502, waiting on the server.
     serve_fresh: bool,
+    /// Alice's message 503 too, after 502.
+    serve_third: bool,
 }
 
 /// Bob in alice's group, with message 501 in his message cache (read once, above the feed's
@@ -253,6 +255,9 @@ impl Fixture {
         }
         if seed.serve_fresh {
             fresh.push((FRESH_RAW, "FRESH-502"));
+        }
+        if seed.serve_third {
+            fresh.push((FRESH_RAW + 1, "FRESH-503"));
         }
         for (raw, body) in fresh {
             let ct = alice_mls.encrypt_mls_app_payload_v2(
@@ -614,6 +619,29 @@ impl Fixture {
         })
     }
 
+    /// The deadline of event `raw`'s row in the group's kept set, if it has one.
+    fn kept_retain_until(&self, raw: u64) -> Result<Option<u64>, Box<dyn std::error::Error>> {
+        let lock = acquire_mls_state_lock(&self.bob_mls_path)?;
+        let signer = self.bob_ks.device_signer()?;
+        let loaded = load_or_init_mls_state(
+            &self.bob_mls_path,
+            PASS.as_bytes(),
+            &self.bob_aid,
+            &self.bob_did,
+            &self.base_url,
+            &signer,
+            now_ms(),
+            &lock,
+        )?;
+        let id = format_typed_id(IdKind::Event, raw);
+        Ok(loaded
+            .state
+            .pending_undecrypted_messages
+            .get(&self.grp)
+            .and_then(|list| list.iter().find(|m| m.msg_id == id))
+            .map(|m| m.retain_until_ms))
+    }
+
     /// The `since` cursors of the `/messages` requests answered since the last call.
     fn requested_since(&mut self) -> Vec<String> {
         let mut out = Vec::new();
@@ -663,6 +691,7 @@ async fn feed_read_pins_a_cached_message_whose_hook_failed_so_a_full_cache_never
             fill_cache: true,
             fill_pins: false,
             serve_fresh: true,
+            serve_third: false,
         },
     )
     .await?;
@@ -730,6 +759,7 @@ async fn feed_read_shows_no_cached_message_it_cannot_pin() -> TestResult {
             fill_cache: false,
             fill_pins: true,
             serve_fresh: false,
+            serve_third: false,
         },
     )
     .await?;
@@ -768,6 +798,7 @@ async fn feed_read_reports_held_when_a_fresh_messages_hook_fails() -> TestResult
                 fill_cache: false,
                 fill_pins: false,
                 serve_fresh: true,
+                serve_third: false,
             },
         )
         .await?;
@@ -816,6 +847,7 @@ async fn feed_read_keeps_a_retried_message_until_a_read_shows_it() -> TestResult
             fill_cache: true,
             fill_pins: false,
             serve_fresh: true,
+            serve_third: false,
         },
     )
     .await?;
@@ -836,6 +868,52 @@ async fn feed_read_keeps_a_retried_message_until_a_read_shows_it() -> TestResult
         shown.contains("FRESH-501") && shown.contains("FRESH-502"),
         "both retried messages show across the reads:\n{shown}"
     );
+
+    fx.stop().await;
+    Ok(())
+}
+
+/// main's M1 on 68f9fa2b: three messages failed their hooks and wait in the kept set, the cache is
+/// full, and each read has a one-message share. A retry that passes but isn't shown keeps its row,
+/// its plaintext and its own deadline, so across three reads all three show.
+#[tokio::test]
+async fn feed_read_keeps_every_unshown_retry_until_a_read_shows_it() -> TestResult {
+    let fx = Fixture::start(
+        "three-retries",
+        Seed {
+            cache_held: false,
+            fill_cache: true,
+            fill_pins: false,
+            serve_fresh: true,
+            serve_third: true,
+        },
+    )
+    .await?;
+
+    let (failing_out, _) = fx.read(&fx.failing_hooks.clone(), "4").await?;
+    let failing_s = String::from_utf8_lossy(&failing_out.stdout);
+    assert!(!failing_s.contains("FRESH-50"), "{failing_s}");
+    let deadline_503 = fx.kept_retain_until(FRESH_RAW + 1)?.ok_or("503 is kept")?;
+
+    let mut shown = String::new();
+    for read in 0..3 {
+        let (out, _) = fx.read(&fx.passing_hooks.clone(), "2").await?;
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        if read == 0 && !text.contains("FRESH-503") {
+            assert_eq!(
+                fx.kept_retain_until(FRESH_RAW + 1)?,
+                Some(deadline_503),
+                "an unshown retry keeps its row and its own deadline"
+            );
+        }
+        shown.push_str(&text);
+    }
+    for body in ["FRESH-501", "FRESH-502", "FRESH-503"] {
+        assert!(
+            shown.contains(body),
+            "{body} shows across the reads:\n{shown}"
+        );
+    }
 
     fx.stop().await;
     Ok(())

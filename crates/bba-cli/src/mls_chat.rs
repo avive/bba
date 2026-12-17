@@ -3453,15 +3453,24 @@ pub(crate) async fn ingest_mls_channel_page(
                         {
                             state_mutated = true;
                         }
-                        // A message whose hook failed before, now passing its retry, stays kept
-                        // like a timer message until its output is flushed (Step 4): its cache
-                        // copy may be evicted at once, and it was never shown.
-                        let retried_hook_deferred = kept_decrypted_by_id
-                            .get(&entry.wire.msg_id)
-                            .is_some_and(|(_, _, hook_def)| *hook_def);
-                        if (is_timer_mls_message(&entry.wire) && rec_deadline.is_none())
-                            || retried_hook_deferred
-                        {
+                        // A message shown from its kept plaintext that isn't a timer (the retry of an
+                        // earlier hook failure, or one an earlier read left unshown) stays kept,
+                        // with its own deadline, until a reader emits it (Step 4): its cache copy
+                        // may be evicted at once, and it may not be shown in this read.
+                        let is_timer = is_timer_mls_message(&entry.wire) && rec_deadline.is_none();
+                        let kept_retry = rec_deadline.is_none()
+                            && !is_timer_mls_message(&entry.wire)
+                            && kept_decrypted_by_id.contains_key(&entry.wire.msg_id);
+                        if kept_retry {
+                            if session
+                                .state
+                                .mark_kept_message_screened(channel_id, &entry.wire.msg_id)
+                            {
+                                state_mutated = true;
+                            }
+                            printed_timer_msg_ids.push(entry.wire.msg_id.clone());
+                            retried_hook_deferred_ids.push(entry.wire.msg_id.clone());
+                        } else if is_timer {
                             if let Some(raw_plain) = entry.raw_plaintext {
                                 session.state.store_decrypted_kept_message(
                                     channel_id,
@@ -3475,9 +3484,6 @@ pub(crate) async fn ingest_mls_channel_page(
                                 state_mutated = true;
                             }
                             printed_timer_msg_ids.push(entry.wire.msg_id.clone());
-                            if retried_hook_deferred {
-                                retried_hook_deferred_ids.push(entry.wire.msg_id.clone());
-                            }
                         } else if session
                             .state
                             .remove_pending_undecrypted_message(channel_id, &entry.wire.msg_id)

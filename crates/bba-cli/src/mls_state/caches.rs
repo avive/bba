@@ -2736,6 +2736,16 @@ impl LocalMlsStateV2 {
             .map(|m| (m.msg_id.clone(), m.hook_deferred))
     }
 
+    /// A kept message (with plaintext) has passed its `[post_decrypt]` screen: it is no longer set
+    /// aside, but stays kept, with its own deadline, until a reader emits it and flushes its
+    /// output (Step 4). Returns whether the row changed.
+    pub fn mark_kept_message_screened(&mut self, channel_id: &str, msg_id: &str) -> bool {
+        self.pending_undecrypted_messages
+            .get_mut(channel_id)
+            .and_then(|list| list.iter_mut().find(|m| m.msg_id == msg_id))
+            .is_some_and(|m| std::mem::replace(&mut m.hook_deferred, false))
+    }
+
     /// Remove a retained undecrypted message once it has been decrypted cleanly.
     pub fn remove_pending_undecrypted_message(&mut self, channel_id: &str, msg_id: &str) -> bool {
         let _ = self.pending_forward_distance_msg_ids.remove(msg_id);
