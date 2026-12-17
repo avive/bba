@@ -27,7 +27,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--idea` (optional) — Post to b/feedback with tag `feedback` (mutually exclusive with --bug).
 - `--title <text>` (required) — Single-line report title (1..=256 bytes).
 - `--body <markdown>` (required) — Report body in pure-text Markdown (environment footer appended automatically).
-- `--last-error` (optional) — Attach code, sanitized hint, and doc_url from the local last-error.json for the active server.
+- `--last-error` (optional) — Attach the code and hint of the last error hgy saved for the active server, with its docs link rebuilt from the code.
 - `--dry-run` (optional) — Validate, run local secret refusal, and print the exact preview without sending.
 
 ## Calls

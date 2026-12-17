@@ -401,7 +401,7 @@
           "default": null,
           "env": null,
           "example": null,
-          "description": "Attach code, sanitized hint, and doc_url from the local last-error.json for the active server."
+          "description": "Attach the code and hint of the last error hgy saved for the active server, with its docs link rebuilt from the code."
         },
         {
           "name": "--dry-run",
