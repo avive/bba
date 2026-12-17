@@ -175,6 +175,8 @@ function htmlToMarkdown(html, pagePath) {
 		.replace(/<aside\b[\s\S]*?<\/aside>/g, '')
 		.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/g, (_, inner) => {
 			const text = codeText(inner).replace(/^\n+|\n+$/g, '');
+			// An empty <pre> is filled by the page's script (the safety-gate demo): no block.
+			if (!text.trim()) return '\n';
 			const fence = '`'.repeat(Math.max(3, longestRun(text, '`') + 1));
 			return `\n\n${shield(`${fence}\n${text}\n${fence}`)}\n\n`;
 		})
@@ -184,6 +186,9 @@ function htmlToMarkdown(html, pagePath) {
 			const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
 			return shield(`${ticks}${pad}${text}${pad}${ticks}`);
 		})
+		// Empty spans (filled by script) join nothing; a bold label abutting its span reads "label: text".
+		.replace(/<span\b[^>]*>\s*<\/span>/g, '')
+		.replace(/<\/(strong|b)><span\b/g, '</$1>: <span')
 		.replace(/<\/span>(\s*)<span\b/g, '</span> · <span')
 		.replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_, href, text) => {
 			const label = text.replace(/<[^>]+>/g, '').trim();

@@ -31,6 +31,7 @@ function frontMatter(path: PublicPagePath): string {
     ...agent,
     "---",
     "",
+    "",
   ].join("\n");
 }
 
