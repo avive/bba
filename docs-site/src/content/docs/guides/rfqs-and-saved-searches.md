@@ -467,7 +467,7 @@ curl -s '%API_ORIGIN%/v1/rfq-watches?limit=50' \
 ```
 
 ```sh
-hgy rfq-watch list --limit 50
+hgy rfq-watch list --limit 50 --json
 ```
 
 ```json

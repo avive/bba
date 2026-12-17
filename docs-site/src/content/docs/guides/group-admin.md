@@ -328,7 +328,7 @@ curl -s '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/audit?limit=2' \
 ```
 
 ```sh
-hgy group audit --group grp_01hq3k5m7n9p4 --limit 2
+hgy group audit --group grp_01hq3k5m7n9p4 --limit 2 --json
 ```
 
 ```json

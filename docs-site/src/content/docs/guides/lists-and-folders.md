@@ -140,7 +140,7 @@ curl -s '%API_ORIGIN%/v1/social/lists' -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-hgy social list ls
+hgy social list ls --json
 ```
 
 ```json
@@ -319,7 +319,7 @@ curl -s '%API_ORIGIN%/v1/folders/fld_01hq3k5m7n9p7?mode=facts_only'
 ```
 
 ```sh
-hgy folder show fld_01hq3k5m7n9p7 --mode facts_only
+hgy folder show fld_01hq3k5m7n9p7 --mode facts_only --json
 ```
 
 ```json
@@ -387,7 +387,7 @@ curl -s '%API_ORIGIN%/v1/folders' -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-hgy folder ls
+hgy folder ls --json
 ```
 
 ```json

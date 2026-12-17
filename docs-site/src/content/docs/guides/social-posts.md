@@ -226,7 +226,7 @@ curl -s '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p5/quotes'
 ```
 
 ```sh
-hgy social quotes pst_01hq3k5m7n9p5
+hgy social quotes pst_01hq3k5m7n9p5 --json
 ```
 
 ```json

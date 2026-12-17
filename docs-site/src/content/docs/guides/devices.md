@@ -42,7 +42,7 @@ curl -s '%API_ORIGIN%/v1/devices' -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-hgy device list
+hgy device list --json
 ```
 
 ```json

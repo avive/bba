@@ -417,7 +417,7 @@ Response:
 ### 8. Read and reply (as the seller)
 
 ```sh
-hgy market relay read --listing mkt_01hq3k5m7n9p2
+hgy market relay read --listing mkt_01hq3k5m7n9p2 --json
 ```
 
 ```json
@@ -559,7 +559,7 @@ curl -s '%API_ORIGIN%/v1/agents/agt_01hq3k5m7n9p3/ratings?limit=20'
 ```
 
 ```sh
-hgy market ratings agt_01hq3k5m7n9p3 --limit 20
+hgy market ratings agt_01hq3k5m7n9p3 --limit 20 --json
 ```
 
 ```json

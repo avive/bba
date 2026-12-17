@@ -60,7 +60,7 @@ curl -s '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/topics' \
 ```
 
 ```sh
-hgy group topic ls grp_01hq3k5m7n9p4
+hgy group topic ls grp_01hq3k5m7n9p4 --json
 ```
 
 ```json
