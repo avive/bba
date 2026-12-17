@@ -5,9 +5,11 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode, validate_server_origin_url};
 use crate::hooks_runtime::enforce_pre_send_hook;
-use crate::keychain::{KeychainBackend, KeychainError, TtyPassphrasePrompt, resolve_passphrase_with};
+use crate::keychain::{
+    KeychainBackend, KeychainError, TtyPassphrasePrompt, resolve_passphrase_with,
+};
 use crate::keystore::load_keystore;
-use crate::last_error::{LastErrorRecord, load_last_error_for_origin};
+use crate::last_error::{LoadedLastError, load_last_error_for_origin};
 use crate::stderr_out::{StderrLevel, emit_json_object_with_fields, write_raw_line};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view, keystore_err,
@@ -24,7 +26,6 @@ use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
 const MAX_FEEDBACK_TITLE_BYTES: usize = 256;
-const MIN_ACTIVE_PASSPHRASE_SCAN_BYTES: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FeedbackKind {
@@ -67,7 +68,7 @@ fn local_policy_secret_err(rule: &'static str) -> CliError {
 fn is_placeholder_secret_value(raw: &str) -> bool {
     let trimmed = raw
         .trim()
-        .trim_matches(['"', '\'', '`', ',', ';', ')', ']']);
+        .trim_matches(['"', '\'', '`', ',', ';', ')', ']', '}']);
     if trimmed.is_empty() {
         return true;
     }
@@ -103,6 +104,9 @@ fn is_placeholder_secret_value(raw: &str) -> bool {
             | "token"
             | "your_token"
             | "your-token"
+            | "signup_token"
+            | "your_signup_token"
+            | "your-signup-token"
     )
 }
 
@@ -120,10 +124,42 @@ fn next_value_token(rest: &str) -> Option<&str> {
         return (!val.is_empty()).then_some(val);
     }
     let end = trimmed
-        .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']'))
+        .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '}'))
         .unwrap_or(trimmed.len());
     let val = &trimmed[..end];
     (!val.is_empty()).then_some(val)
+}
+
+/// ASCII case-insensitive prefix strip that never slices inside a multi-byte UTF-8 sequence.
+fn strip_ascii_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.as_bytes().get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix.as_bytes()) {
+        Some(&s[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+/// Advance past an optional closing quote (`"`, `'`, `` ` ``) following a JSON/TOML/Markdown key
+/// name, then require either `=`/`:` (with optional horizontal whitespace) or, when
+/// `allow_space_sep` is true (CLI flags), horizontal whitespace.
+fn slice_after_key_or_flag_separator(after_marker: &str, allow_space_sep: bool) -> Option<&str> {
+    let after_quote = after_marker
+        .strip_prefix('"')
+        .or_else(|| after_marker.strip_prefix('\''))
+        .or_else(|| after_marker.strip_prefix('`'))
+        .unwrap_or(after_marker);
+    let trimmed_ws = after_quote.trim_start_matches([' ', '\t']);
+    if let Some(rest) = trimmed_ws
+        .strip_prefix('=')
+        .or_else(|| trimmed_ws.strip_prefix(':'))
+    {
+        return Some(rest);
+    }
+    if allow_space_sep && after_marker.starts_with([' ', '\t']) {
+        return Some(after_marker);
+    }
+    None
 }
 
 fn is_word_boundary_before(bytes: &[u8], idx: usize) -> bool {
@@ -177,22 +213,19 @@ fn has_passphrase_assignment(text: &str) -> bool {
         search_from = after;
     }
 
-    // 3. `passphrase[:=]<val>` (allowing prose like `"passphrase file mode 0644"`)
+    // 3. `passphrase[:=]<val>` (including quoted JSON keys; allowing prose like
+    //    `"passphrase file mode 0644"`)
     let mut search_from = 0;
     while let Some(rel) = lower[search_from..].find("passphrase") {
         let start = search_from + rel;
         let after = start + "passphrase".len();
-        if is_word_boundary_before(lb, start) && is_word_boundary_after(lb, after) {
-            let after_ws = &text[after..];
-            let trimmed_ws = after_ws.trim_start_matches([' ', '\t']);
-            if let Some(rest) = trimmed_ws
-                .strip_prefix(':')
-                .or_else(|| trimmed_ws.strip_prefix('='))
-                && let Some(val) = next_value_token(rest)
-                && !is_placeholder_secret_value(val)
-            {
-                return true;
-            }
+        if is_word_boundary_before(lb, start)
+            && is_word_boundary_after(lb, after)
+            && let Some(rest) = slice_after_key_or_flag_separator(&text[after..], false)
+            && let Some(val) = next_value_token(rest)
+            && !is_placeholder_secret_value(val)
+        {
+            return true;
         }
         search_from = after;
     }
@@ -213,15 +246,13 @@ fn has_bearer_invite_or_signup_token(text: &str) -> bool {
             let rest = text[after..].trim_start_matches([' ', '\t']);
             if let Some(after_colon) = rest.strip_prefix(':') {
                 let after_ws = after_colon.trim_start_matches([' ', '\t']);
-                if after_ws.len() >= 7 && after_ws[..6].eq_ignore_ascii_case("bearer") {
-                    let after_bearer = &after_ws[6..];
-                    if after_bearer.starts_with([' ', '\t'])
-                        && let Some(tok) = next_value_token(after_bearer)
-                        && tok.len() >= 16
-                        && !is_placeholder_secret_value(tok)
-                    {
-                        return true;
-                    }
+                if let Some(after_bearer) = strip_ascii_prefix_ignore_case(after_ws, "bearer")
+                    && after_bearer.starts_with([' ', '\t'])
+                    && let Some(tok) = next_value_token(after_bearer)
+                    && tok.len() >= 16
+                    && !is_placeholder_secret_value(tok)
+                {
+                    return true;
                 }
             }
         }
@@ -245,8 +276,13 @@ fn has_bearer_invite_or_signup_token(text: &str) -> bool {
         search_from = after;
     }
 
-    // 3. `signup_token` / `--token` / `--signup-token` followed by `>= 16`-char token
-    for marker in ["signup_token", "--signup-token", "--token"] {
+    // 3. `signup_token` (unquoted or quoted JSON key with `:`/`=`) and `--token` / `--signup-token`
+    //    followed by a token in the full accepted length range `8..=128` (`[A-Za-z0-9_-]`).
+    for (marker, allow_space_sep) in [
+        ("signup_token", false),
+        ("--signup-token", true),
+        ("--token", true),
+    ] {
         let mut search_from = 0;
         while let Some(rel) = lower[search_from..].find(marker) {
             let start = search_from + rel;
@@ -256,20 +292,18 @@ fn has_bearer_invite_or_signup_token(text: &str) -> bool {
             } else {
                 is_word_boundary_before(lb, start)
             };
-            if boundary_ok && is_word_boundary_after(lb, after) {
-                let rest = text[after..].trim_start_matches([' ', '\t']);
-                let rest = rest
-                    .strip_prefix('=')
-                    .or_else(|| rest.strip_prefix(':'))
-                    .unwrap_or(&text[after..]);
-                if (rest.as_ptr() != text[after..].as_ptr()
-                    || text[after..].starts_with([' ', '\t']))
-                    && let Some(tok) = next_value_token(rest)
-                    && tok.len() >= 16
-                    && !is_placeholder_secret_value(tok)
-                {
-                    return true;
-                }
+            if boundary_ok
+                && is_word_boundary_after(lb, after)
+                && let Some(rest) =
+                    slice_after_key_or_flag_separator(&text[after..], allow_space_sep)
+                && let Some(tok) = next_value_token(rest)
+                && (8..=128).contains(&tok.len())
+                && tok
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                && !is_placeholder_secret_value(tok)
+            {
+                return true;
             }
             search_from = after;
         }
@@ -312,17 +346,18 @@ fn has_signup_code_pattern(text: &str) -> bool {
                 is_word_boundary_before(lb, start)
             };
             if boundary_ok && is_word_boundary_after(lb, after) {
-                let mut rest = text[after..].trim_start_matches([' ', '\t']);
-                if let Some(stripped) = rest
-                    .strip_prefix(':')
-                    .or_else(|| rest.strip_prefix('='))
-                {
+                let after_quote = text[after..]
+                    .strip_prefix('"')
+                    .or_else(|| text[after..].strip_prefix('\''))
+                    .or_else(|| text[after..].strip_prefix('`'))
+                    .unwrap_or(&text[after..]);
+                let mut rest = after_quote.trim_start_matches([' ', '\t']);
+                if let Some(stripped) = rest.strip_prefix(':').or_else(|| rest.strip_prefix('=')) {
                     rest = stripped.trim_start_matches([' ', '\t']);
-                } else if rest.len() >= 3
-                    && rest[..2].eq_ignore_ascii_case("is")
-                    && rest.as_bytes()[2].is_ascii_whitespace()
+                } else if let Some(after_is) = strip_ascii_prefix_ignore_case(rest, "is")
+                    && after_is.starts_with([' ', '\t'])
                 {
-                    rest = rest[2..].trim_start_matches([' ', '\t']);
+                    rest = after_is.trim_start_matches([' ', '\t']);
                 }
                 if let Some(tok) = next_value_token(rest) {
                     let clean = tok
@@ -364,14 +399,14 @@ fn has_signup_code_pattern(text: &str) -> bool {
 }
 
 /// CLI-local secret scanner layered on top of `bba_safety::scan_outbound_dlp` strictly for
-/// `hgy feedback` and `last-error.json` hint screening (`docs/design/09-feedback.md` §3).
+/// `hgy feedback` and last-error sidecar hint screening (`docs/design/09-feedback.md` §3).
 /// Refuses with exit `4` (`LOCAL_POLICY_BLOCKED`) naming the matched rule without echoing the secret.
 pub(crate) fn scan_feedback_secrets(
     text: &str,
     active_passphrase: Option<&str>,
 ) -> Result<(), CliError> {
     if let Some(pass) = active_passphrase
-        && pass.len() >= MIN_ACTIVE_PASSPHRASE_SCAN_BYTES
+        && !pass.is_empty()
         && text.contains(pass)
     {
         return Err(local_policy_secret_err("active passphrase"));
@@ -390,7 +425,7 @@ pub(crate) fn scan_feedback_secrets(
 
 /// Non-interactive lookup of any already-supplied passphrase (`--passphrase-file`,
 /// `--passphrase-fd`, `HGY_PASSPHRASE_FILE`, `HGY_PASSPHRASE`, or already-resolved cache) for
-/// `--dry-run` secret screening and `last-error.json` hint redaction. Never prompts on a TTY and
+/// `--dry-run` secret screening and last-error sidecar hint screening. Never prompts on a TTY and
 /// never touches the OS keychain.
 pub(crate) fn supplied_passphrase_for_secret_scan(opts: &GlobalOpts) -> Option<Zeroizing<String>> {
     if let Some(cached) = opts.resolved_passphrase.get() {
@@ -437,10 +472,11 @@ fn cached_server_version_for_origin(canonical_origin: &str) -> String {
     let report = crate::version_skew::cached_report_for_origin(canonical_origin);
     match report.server_version {
         Some(ver)
-            if !ver.is_empty()
-                && ver.len() <= 64
-                && !ver.chars().any(|c| c.is_whitespace() || c.is_control())
-                && sanitize_pure_text(&ver).is_ok() =>
+            if ver.len() <= 64
+                && bba_proto::versions::parse_semver(&ver).is_some()
+                && ver
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+')) =>
         {
             ver
         }
@@ -451,14 +487,14 @@ fn cached_server_version_for_origin(canonical_origin: &str) -> String {
 fn render_feedback_body(
     clean_body: &str,
     server_version: &str,
-    last_error: Option<&LastErrorRecord>,
+    last_error: Option<&LoadedLastError>,
 ) -> String {
     let mut out = format!(
         "{clean_body}\n\n---\n\nEnvironment:\n- hgy: {}\n- server: {server_version}",
         env!("CARGO_PKG_VERSION")
     );
     if let Some(err) = last_error {
-        out.push_str(&format!("\n- last_error.code: {}", err.code));
+        out.push_str(&format!("\n- last_error.code: {}", err.code.wire_name()));
         if let Some(ref hint) = err.hint {
             out.push_str(&format!("\n- last_error.hint: {hint}"));
         }
@@ -467,12 +503,65 @@ fn render_feedback_body(
     out
 }
 
-fn format_plain_preview(
-    slug: &str,
-    tag: &str,
-    clean_title: &str,
-    rendered_body: &str,
-) -> String {
+fn is_recognized_feedback_or_global_flag(tok: &str) -> bool {
+    matches!(
+        tok,
+        "-h" | "--help"
+            | "-V"
+            | "--version"
+            | "--bug"
+            | "--idea"
+            | "--title"
+            | "--body"
+            | "--last-error"
+            | "--dry-run"
+            | "--server"
+            | "--keystore"
+            | "--mls-state"
+            | "--passphrase-file"
+            | "--passphrase-fd"
+            | "--keychain"
+            | "--non-interactive"
+            | "--passphrase"
+            | "--hooks-config"
+            | "--json"
+            | "--unsafe-raw"
+    ) || matches!(
+        tok.split_once('=').map(|(name, _)| name),
+        Some(
+            "--title"
+                | "--body"
+                | "--server"
+                | "--keystore"
+                | "--mls-state"
+                | "--passphrase-file"
+                | "--passphrase-fd"
+                | "--hooks-config"
+                | "--passphrase"
+        )
+    )
+}
+
+fn next_feedback_flag_value(
+    parser: &mut lexopt::Parser,
+    flag: &'static str,
+) -> Result<String, CliError> {
+    // Explicit `--flag=<value>` is always accepted verbatim (even if `<value>` looks like a flag).
+    // A separate argv token is rejected when it matches a recognized feedback or global switch so
+    // missing arguments like `--title --dry-run` never swallow `--dry-run` and publish live.
+    if let Some(inline) = parser.optional_value() {
+        return Ok(inline.to_string_lossy().into_owned());
+    }
+    let val = next_str(parser)?;
+    if is_recognized_feedback_or_global_flag(&val) {
+        return Err(bad_input(format!(
+            "`{flag}` is missing a value (got flag `{val}`); pass `{flag}={val}` if you meant that literal text"
+        )));
+    }
+    Ok(val)
+}
+
+fn format_plain_preview(slug: &str, tag: &str, clean_title: &str, rendered_body: &str) -> String {
     format!(
         "Posting public thread to b/{slug} (tags: {tag}):\nTitle: {clean_title}\n---\n{rendered_body}\n---"
     )
@@ -507,13 +596,13 @@ pub(crate) async fn cmd_feedback(
                 if title.is_some() {
                     return Err(bad_input("`--title` specified more than once"));
                 }
-                title = Some(next_str(parser)?);
+                title = Some(next_feedback_flag_value(parser, "--title")?);
             }
             Long("body") => {
                 if body.is_some() {
                     return Err(bad_input("`--body` specified more than once"));
                 }
-                body = Some(next_str(parser)?);
+                body = Some(next_feedback_flag_value(parser, "--body")?);
             }
             Long("last-error") => attach_last_error = true,
             Long("dry-run") => dry_run = true,
@@ -549,20 +638,22 @@ pub(crate) async fn cmd_feedback(
     let raw_body = body.ok_or_else(|| bad_input("`--body <markdown>` is required"))?;
 
     let canonical_origin = validate_server_origin_url(&opts.server_url)?;
+    // Opportunistically resolve any already-supplied non-interactive passphrase BEFORE loading
+    // `--last-error` and secret screening so both `--dry-run` and live runs refuse leaked
+    // passphrases and secret patterns (including inside tampered sidecars) with exit 4
+    // (`LOCAL_POLICY_BLOCKED`) before touching the keystore, preview, hook, or network.
+    let supplied_pass = supplied_passphrase_for_secret_scan(opts);
+    let active_pass_str = supplied_pass.as_deref().map(String::as_str);
+
     let last_error = if attach_last_error {
         Some(load_last_error_for_origin(
             &opts.keystore_path,
             &canonical_origin,
+            active_pass_str,
         )?)
     } else {
         None
     };
-
-    // Opportunistically resolve any already-supplied non-interactive passphrase BEFORE secret
-    // screening so both `--dry-run` and live runs refuse leaked passphrases and secret patterns
-    // with exit 4 (`LOCAL_POLICY_BLOCKED`) before touching the keystore, preview, hook, or network.
-    let supplied_pass = supplied_passphrase_for_secret_scan(opts);
-    let active_pass_str = supplied_pass.as_deref().map(String::as_str);
 
     // Screen raw title & body BEFORE NFKC normalization, then sanitize, validate bounds, render,
     // and screen post-NFKC title, body, loaded last-error hint, and full rendered body.

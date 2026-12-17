@@ -247,20 +247,82 @@ pub fn read_private_regular_file(
     Ok(Some(raw))
 }
 
+/// Returns `true` when `dir` is a real (non-symlink) directory at or inside `hgy`'s own default
+/// state/config directory trees (`~/.hgy` or `~/.config/hgy`, via `$HOME` or OS `passwd` home).
+#[cfg(unix)]
+fn is_hgy_owned_state_dir(dir: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        return false;
+    }
+    let Ok(canon_dir) = fs::canonicalize(dir) else {
+        return false;
+    };
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(home) = std::env::var("HOME")
+        && !home.trim().is_empty()
+    {
+        let h = PathBuf::from(home);
+        roots.push(h.join(".hgy"));
+        roots.push(h.join(".config").join("hgy"));
+    }
+    if let Some(pw_home) = crate::hooks_config::os_passwd_home_dir() {
+        roots.push(pw_home.join(".hgy"));
+        roots.push(pw_home.join(".config").join("hgy"));
+    }
+    roots.into_iter().any(|root| {
+        fs::symlink_metadata(&root)
+            .is_ok_and(|m| m.file_type().is_dir() && !m.file_type().is_symlink())
+            && fs::canonicalize(&root).ok().is_some_and(|canon_root| {
+                canon_dir == canon_root || canon_dir.starts_with(&canon_root)
+            })
+    })
+}
+
+/// Ensure `parent` exists before creating a `0o600` private file or lock file.
+///
+/// Applies `0o700` ONLY when creating a new directory or when `parent` lies inside `hgy`'s own
+/// default state/config trees (`~/.hgy`, `~/.config/hgy`). Never `chmod`s an unrelated pre-existing
+/// directory (such as a project working directory holding a custom `--keystore ./keystore.json`).
+fn ensure_parent_dir_for_private_file(parent: &Path) -> Result<(), String> {
+    if parent.as_os_str().is_empty() {
+        return Ok(());
+    }
+    let existed = parent.exists();
+    if !existed {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true).mode(0o700);
+            builder
+                .create(parent)
+                .map_err(|e| format!("create directory {}: {e}", parent.display()))?;
+        }
+        #[cfg(not(unix))]
+        {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("create directory {}: {e}", parent.display()))?;
+        }
+    }
+    #[cfg(unix)]
+    {
+        if !existed || is_hgy_owned_state_dir(parent) {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
+    }
+    Ok(())
+}
+
 /// Atomically write a private (`0o600` on Unix) file via unique temp file + `sync_all` + `rename`,
 /// refusing symlinks and group/world-writable files on the target path.
 pub fn write_atomic_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     ensure_not_symlink_if_exists(path)?;
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("create directory {}: {e}", parent.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-        }
+    if let Some(parent) = path.parent() {
+        ensure_parent_dir_for_private_file(parent)?;
     }
     let rand = random_bytes::<8>().map_err(|e| format!("rng failed: {e}"))?;
     let mut suffix = String::with_capacity(16);
@@ -313,16 +375,8 @@ fn acquire_private_lock_with_suffix(
     target_path: &Path,
     suffix: &str,
 ) -> Result<PrivateFileLockGuard, String> {
-    if let Some(parent) = target_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("create directory {}: {e}", parent.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-        }
+    if let Some(parent) = target_path.parent() {
+        ensure_parent_dir_for_private_file(parent)?;
     }
     let file_name = target_path
         .file_name()

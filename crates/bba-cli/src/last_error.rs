@@ -1,19 +1,28 @@
-//! Local `0o600` last-error recorder (`last-error.json`) for `hgy feedback --last-error`
-//! (`docs/design/09-feedback.md` §2).
+//! Local `0o600` last-error sidecar (`<keystore-filename>.hgy-last-error.json`) for
+//! `hgy feedback --last-error` (`docs/design/09-feedback.md` §2).
 //!
 //! Security & durability invariants:
-//! - Lives beside the active `--keystore` (`last-error.json` beside default `keystore.json`, or
-//!   `<keystore-filename>.last-error.json` beside any non-default keystore filename so multiple
-//!   profiles or test sandboxes sharing a directory never overwrite each other).
-//! - Persists strictly `{ version, origin, code, hint, doc_url, recorded_at_ms }` (`<= 8 KiB`,
-//!   `#[serde(deny_unknown_fields)]`): NEVER persists `err.body.message`, HTTP bodies, request
-//!   payloads, argv, headers, or credentials.
+//! - Uses a dedicated `hgy`-namespaced sidecar filename beside the active `--keystore`
+//!   (`<keystore-filename>.hgy-last-error.json`, e.g. `keystore.json.hgy-last-error.json`) so a
+//!   custom `--keystore ./keystore.json` never collides with an unrelated `last-error.json`.
+//! - Persists strictly `{ schema: "hgy-last-error-v1", version: 1, origin, code, hint?, recorded_at_ms }`
+//!   (`<= 8 KiB`, `#[serde(deny_unknown_fields)]`): NEVER persists `err.body.message`, HTTP bodies,
+//!   request payloads, argv, headers, credentials, free-text hints, or server-supplied URLs.
+//! - Keeps `hint` strictly when it is a machine-readable snake_case token (`^[a-z0-9_]{1,64}$`,
+//!   e.g. `group_free_transition_cleanup_in_progress`) free of secret/sensitive markers on BOTH
+//!   write and read; drops any prose, path, URL, or instruction hint to `None` on write and fails
+//!   closed on read.
+//! - Reconstructs `doc_url` strictly from the validated `ErrorCode` via
+//!   `bba_proto::docs::error_doc_url(code)` at read time — never trusts a URL from disk or from a
+//!   server error payload.
 //! - Written under an exclusive advisory file lock (`hooks_state::with_private_file_lock`) via
-//!   `hooks_state::write_atomic_private_file` (`0o700` parent dir, `0o600` temp file, `sync_all`,
-//!   atomic rename, symlink refusal) and read via `hooks_state::read_private_regular_file`.
+//!   `hooks_state::write_atomic_private_file` (creating `0o600` temp/lock files without chmodding
+//!   unrelated pre-existing directories), verifying under the lock that any pre-existing target
+//!   file is already a recognized `hgy-last-error-v1` sidecar before replacing it.
 //! - Recording is strictly best-effort and never alters stderr JSON or the failing command's exit
-//!   code; reading for `--last-error` fails closed with exit `2` (`INVALID_INPUT`) on missing,
-//!   foreign-origin, corrupt, symlinked, oversized, or group/world-writable files.
+//!   code; reading for `--last-error` fails closed on missing, foreign-origin, corrupt, symlinked,
+//!   oversized, non-token, or group/world-accessible files; `--wipe-local` classifies structurally
+//!   invalid or insecure sidecars as `SkippedForeign` so account wiping is never interrupted.
 
 use crate::bad_input;
 use crate::client::{CliError, validate_server_origin_url};
@@ -25,20 +34,21 @@ use crate::mls_state::LocalFileWipeOutcome;
 use bba_proto::ErrorCode;
 use bba_proto::docs::error_doc_url;
 use serde::{Deserialize, Serialize};
-use std::ffi::OsStr;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-/// On-disk schema version for `last-error.json`.
+/// Explicit schema tag verifying ownership of `<keystore-filename>.hgy-last-error.json` before
+/// overwriting or removing an existing file.
+pub const LAST_ERROR_SCHEMA: &str = "hgy-last-error-v1";
+/// On-disk schema version for `<keystore-filename>.hgy-last-error.json`.
 pub const LAST_ERROR_FILE_VERSION: u32 = 1;
-/// Hard file-size ceiling when reading `last-error.json` (`8 KiB`).
+/// Hard file-size ceiling when reading `<keystore-filename>.hgy-last-error.json` (`8 KiB`).
 pub const MAX_LAST_ERROR_FILE_BYTES: usize = 8 * 1024;
-/// Maximum persisted UTF-8 byte length for the optional sanitized `hint` field.
-pub const MAX_LAST_ERROR_HINT_BYTES: usize = 512;
-/// Maximum UTF-8 byte length for `doc_url`.
-pub const MAX_LAST_ERROR_DOC_URL_BYTES: usize = 512;
+/// Maximum byte length for an optional machine-readable `hint` token (`^[a-z0-9_]{1,64}$`).
+pub const MAX_LAST_ERROR_HINT_BYTES: usize = 64;
 
-/// Markers indicating a CLI error hint may carry secret or sensitive operational material
-/// (stripped to `None` before persisting `last-error.json`).
+/// Markers indicating a hint token or tampered sidecar value may carry secret or sensitive
+/// operational material.
 const SENSITIVE_HINT_MARKERS: &[&str] = &[
     "disclosure_salt_b64",
     "--salt",
@@ -52,102 +62,59 @@ const SENSITIVE_HINT_MARKERS: &[&str] = &[
     "verification_code",
 ];
 
-/// Strictly bounded, prose-free record of the last CLI error for one server origin.
+/// Strictly bounded, prose-free, URL-free on-disk record of the last CLI error for one origin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LastErrorRecord {
+    pub schema: String,
     pub version: u32,
     pub origin: String,
     pub code: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
-    pub doc_url: String,
     pub recorded_at_ms: u64,
 }
 
-/// Resolve the `last-error.json` path beside `keystore_path` (`last-error.json` beside default
-/// `keystore.json`, or `<keystore-filename>.last-error.json` beside any non-default keystore
-/// filename).
+/// Validated last-error metadata returned to `hgy feedback --last-error`, with `doc_url`
+/// reconstructed locally from the validated [`ErrorCode`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedLastError {
+    pub code: ErrorCode,
+    pub hint: Option<String>,
+    pub doc_url: String,
+}
+
+/// Resolve the dedicated last-error sidecar path beside `keystore_path`
+/// (`<keystore-filename>.hgy-last-error.json`, e.g. `keystore.json.hgy-last-error.json`).
 #[must_use]
 pub fn resolve_last_error_path(keystore_path: &Path) -> PathBuf {
     let parent = keystore_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    match keystore_path.file_name() {
-        Some(name) if name != OsStr::new("keystore.json") => {
-            let safe = name.to_string_lossy();
-            parent.join(format!("{safe}.last-error.json"))
-        }
-        _ => parent.join("last-error.json"),
-    }
+    let ks_name = keystore_path
+        .file_name()
+        .filter(|n| !n.is_empty())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "keystore.json".to_string());
+    parent.join(format!("{ks_name}.hgy-last-error.json"))
 }
 
-fn is_known_error_code_wire(wire: &str) -> bool {
-    ErrorCode::ALL.iter().any(|c| c.wire_name() == wire)
+fn parse_known_error_code(wire: &str) -> Option<ErrorCode> {
+    ErrorCode::ALL
+        .iter()
+        .copied()
+        .find(|c| c.wire_name() == wire)
 }
 
-fn contains_line_break_or_tab(s: &str) -> bool {
-    s.chars()
-        .any(|c| matches!(c, '\r' | '\n' | '\t' | '\u{0085}' | '\u{2028}' | '\u{2029}'))
-}
-
-/// Validate an error `doc_url`: `https://` or loopback `http://`, `<= 512` bytes, no userinfo,
-/// no query or fragment, no control/whitespace bytes, no path traversal, and clean of DLP secrets.
-pub(crate) fn validate_doc_url(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > MAX_LAST_ERROR_DOC_URL_BYTES
-        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
-        || trimmed.contains('?')
-        || trimmed.contains('#')
-        || trimmed.contains('\\')
-    {
-        return None;
-    }
-    let scheme_len = if trimmed.starts_with("https://") {
-        8
-    } else if trimmed.starts_with("http://") {
-        7
-    } else {
-        return None;
-    };
-    let rest = &trimmed[scheme_len..];
-    let (authority, path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, ""),
-    };
-    if authority.is_empty() || authority.contains('@') {
-        return None;
-    }
-    let origin = &trimmed[..scheme_len + authority.len()];
-    if validate_server_origin_url(origin).is_err() {
-        return None;
-    }
-    if !path.is_empty()
-        && (!path.starts_with('/')
-            || path.contains("..")
-            || !path.bytes().all(|b| {
-                b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~' | b'%')
-            }))
-    {
-        return None;
-    }
-    if bba_safety::scan_outbound_dlp(trimmed).is_err() {
-        return None;
-    }
-    Some(trimmed.to_string())
-}
-
-fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
-    if s.len() <= max_bytes {
-        return s;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
+/// Returns `true` iff `s` is a machine-readable hint token (`^[a-z0-9_]{1,64}$`), such as
+/// `group_free_transition_cleanup_in_progress`. Prose, paths, URLs, and arbitrary instructions
+/// are rejected.
+pub(crate) fn is_machine_hint_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_LAST_ERROR_HINT_BYTES
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 fn contains_sensitive_hint_marker(s: &str) -> bool {
@@ -157,42 +124,48 @@ fn contains_sensitive_hint_marker(s: &str) -> bool {
         .any(|marker| lower.contains(marker))
 }
 
-fn sanitize_hint_for_storage(raw_hint: &str, active_passphrase: Option<&str>) -> Option<String> {
-    if contains_sensitive_hint_marker(raw_hint)
-        || bba_safety::scan_outbound_dlp(raw_hint).is_err()
-        || crate::cmd_feedback::scan_feedback_secrets(raw_hint, active_passphrase).is_err()
-    {
-        return None;
+fn screen_hint_for_secrets_both_forms(
+    raw_hint: &str,
+    active_passphrase: Option<&str>,
+) -> Result<(), CliError> {
+    let screen_one = |candidate: &str| -> Result<(), CliError> {
+        if contains_sensitive_hint_marker(candidate) {
+            return Err(CliError::local(
+                ErrorCode::LocalPolicyBlocked,
+                "refused to attach last-error hint because it matched a sensitive-data marker",
+            ));
+        }
+        crate::scan_outbound_dlp(candidate)?;
+        crate::cmd_feedback::scan_feedback_secrets(candidate, active_passphrase)?;
+        Ok(())
+    };
+    screen_one(raw_hint)?;
+    if let Ok(normalized) = bba_safety::sanitize_pure_text(raw_hint) {
+        screen_one(&normalized)?;
     }
-    let clean = bba_safety::sanitize_pure_text(raw_hint).ok()?;
-    let collapsed: String = clean
-        .chars()
-        .map(|c| {
-            if matches!(c, '\r' | '\n' | '\t' | '\u{0085}' | '\u{2028}' | '\u{2029}') {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-    let trimmed = collapsed.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let bounded = truncate_utf8_bytes(trimmed, MAX_LAST_ERROR_HINT_BYTES).trim_end();
-    if bounded.is_empty()
-        || contains_sensitive_hint_marker(bounded)
-        || bba_safety::scan_outbound_dlp(bounded).is_err()
-        || crate::cmd_feedback::scan_feedback_secrets(bounded, active_passphrase).is_err()
-    {
-        return None;
-    }
-    Some(bounded.to_string())
+    Ok(())
 }
 
-/// Best-effort persistence of a terminal CLI error into `last-error.json` beside `keystore_path`.
-/// Never records `err.body.message` and silently ignores filesystem, permission, or origin errors
-/// so recording can never mask or alter the failing command's output or exit code.
+fn sanitize_hint_for_storage(raw_hint: &str, active_passphrase: Option<&str>) -> Option<String> {
+    if !is_machine_hint_token(raw_hint) {
+        return None;
+    }
+    if screen_hint_for_secrets_both_forms(raw_hint, active_passphrase).is_err() {
+        return None;
+    }
+    Some(raw_hint.to_string())
+}
+
+fn is_recognized_sidecar_bytes(raw: &[u8]) -> bool {
+    serde_json::from_slice::<LastErrorRecord>(raw)
+        .is_ok_and(|rec| rec.schema == LAST_ERROR_SCHEMA && rec.version == LAST_ERROR_FILE_VERSION)
+}
+
+/// Best-effort persistence of a terminal CLI error into `<keystore-filename>.hgy-last-error.json`
+/// beside `keystore_path`. Never records `err.body.message`, free-text hints, or untrusted URLs;
+/// refuses to overwrite any pre-existing file that is not a recognized `hgy-last-error-v1`
+/// sidecar; and silently ignores filesystem, permission, or origin errors so recording can never
+/// mask or alter the failing command's output or exit code.
 pub fn record_last_error_best_effort(
     keystore_path: &Path,
     server_url: &str,
@@ -208,19 +181,17 @@ pub fn record_last_error_best_effort(
     {
         return;
     }
-    let doc_url = validate_doc_url(&err.body.doc_url)
-        .unwrap_or_else(|| error_doc_url(err.body.code));
     let hint = err
         .body
         .hint
         .as_deref()
         .and_then(|h| sanitize_hint_for_storage(h, active_passphrase));
     let record = LastErrorRecord {
+        schema: LAST_ERROR_SCHEMA.to_string(),
         version: LAST_ERROR_FILE_VERSION,
         origin,
         code: err.body.code.wire_name().to_string(),
         hint,
-        doc_url,
         recorded_at_ms: now_unix_ms(),
     };
     let Ok(mut bytes) = serde_json::to_vec_pretty(&record) else {
@@ -230,7 +201,34 @@ pub fn record_last_error_best_effort(
     if bytes.len() > MAX_LAST_ERROR_FILE_BYTES {
         return;
     }
-    let _ = with_private_file_lock(&path, || write_atomic_private_file(&path, &bytes));
+    let _ = with_private_file_lock(&path, || {
+        // Under the lock, establish ownership of any pre-existing file before replacing it so an
+        // unrelated user file or another keystore at the target path is never clobbered.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            match std::fs::symlink_metadata(&path) {
+                Ok(m) => {
+                    if m.file_type().is_symlink() || !m.file_type().is_file() {
+                        return Err("refusing non-regular or symlinked target".to_string());
+                    }
+                    let mode = m.permissions().mode() & 0o777;
+                    if (mode & 0o077) != 0 {
+                        return Err("refusing group/world-accessible target".to_string());
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("stat target: {e}")),
+            }
+        }
+        if let Some(existing) =
+            read_private_regular_file(&path, "last-error sidecar", MAX_LAST_ERROR_FILE_BYTES)?
+            && !is_recognized_sidecar_bytes(&existing)
+        {
+            return Err("existing file is not a recognized hgy last-error sidecar".to_string());
+        }
+        write_atomic_private_file(&path, &bytes)
+    });
 }
 
 fn missing_last_error_err() -> CliError {
@@ -240,17 +238,18 @@ fn missing_last_error_err() -> CliError {
     err
 }
 
-/// Load and structurally validate `last-error.json` for `canonical_origin`.
+/// Load and strictly validate `<keystore-filename>.hgy-last-error.json` for `canonical_origin`.
 ///
 /// Fails closed with exit `2` (`INVALID_INPUT`) if the file is absent, symlinked, non-regular,
-/// group/world-writable, oversized (`> 8 KiB`), malformed, or recorded for a different origin.
-/// Deliberately preserves `hint` verbatim (after structural single-line pure-text bounds checks)
-/// so `cmd_feedback`'s outbound DLP/secret scanner refuses a tampered secret `hint` with exit `4`
-/// (`LOCAL_POLICY_BLOCKED`).
+/// group/world-accessible (`mode & 0o077 != 0`), oversized (`> 8 KiB`), malformed, wrong
+/// schema/version, recorded for a different origin, or carries a non-token `hint`. Refuses any
+/// sensitive/secret tampered `hint` (pre- and post-NFKC) with exit `4` (`LOCAL_POLICY_BLOCKED`).
+/// Always reconstructs `doc_url` locally from the validated [`ErrorCode`].
 pub fn load_last_error_for_origin(
     keystore_path: &Path,
     canonical_origin: &str,
-) -> Result<LastErrorRecord, CliError> {
+    active_passphrase: Option<&str>,
+) -> Result<LoadedLastError, CliError> {
     let path = resolve_last_error_path(keystore_path);
     match std::fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -296,15 +295,17 @@ pub fn load_last_error_for_origin(
 
     let rec: LastErrorRecord = serde_json::from_slice(&raw)
         .map_err(|_| bad_input("last-error file is malformed or contains unknown fields"))?;
+    if rec.schema != LAST_ERROR_SCHEMA {
+        return Err(bad_input("last-error file has an unrecognized schema"));
+    }
     if rec.version != LAST_ERROR_FILE_VERSION {
         return Err(bad_input(format!(
             "unsupported last-error file version `{}`",
             rec.version
         )));
     }
-    if !is_known_error_code_wire(&rec.code) {
-        return Err(bad_input("last-error file contains an unknown error code"));
-    }
+    let code = parse_known_error_code(&rec.code)
+        .ok_or_else(|| bad_input("last-error file contains an unknown error code"))?;
     let rec_origin = validate_server_origin_url(&rec.origin)
         .map_err(|_| bad_input("last-error file contains an invalid server origin"))?;
     if rec_origin != canonical_origin {
@@ -312,23 +313,34 @@ pub fn load_last_error_for_origin(
             "last recorded error belongs to `{rec_origin}`, not active server `{canonical_origin}`; omit `--last-error` or reproduce the error against `{canonical_origin}`"
         )));
     }
-    if validate_doc_url(&rec.doc_url).is_none() {
-        return Err(bad_input("last-error file contains an invalid `doc_url`"));
-    }
-    if let Some(ref hint) = rec.hint {
-        if hint.len() > MAX_LAST_ERROR_HINT_BYTES || contains_line_break_or_tab(hint) {
+    let validated_hint = if let Some(hint) = rec.hint {
+        // Screen raw + NFKC-normalized input for sensitive/secret patterns FIRST so tampered
+        // secret hints fail closed with exit 4 (`LOCAL_POLICY_BLOCKED`), then enforce the strict
+        // machine-readable token contract (`^[a-z0-9_]{1,64}$`) identically to writes.
+        screen_hint_for_secrets_both_forms(&hint, active_passphrase)?;
+        if !is_machine_hint_token(&hint) {
             return Err(bad_input(
-                "last-error file contains an invalid or overlong `hint`",
+                "last-error file contains a non-token `hint` (only machine-readable snake_case tokens are permitted)",
             ));
         }
-        bba_safety::sanitize_pure_text(hint)?;
-    }
-    Ok(rec)
+        Some(hint)
+    } else {
+        None
+    };
+    Ok(LoadedLastError {
+        code,
+        hint: validated_hint,
+        doc_url: error_doc_url(code),
+    })
 }
 
-/// Remove `last-error.json` during `hgy account delete --wipe-local` strictly when its recorded
-/// `origin` matches `canonical_origin`, leaving foreign-origin, corrupt, or non-regular files
-/// untouched (`SkippedForeign`).
+/// Remove `<keystore-filename>.hgy-last-error.json` during `hgy account delete --wipe-local`
+/// strictly when it is a recognized private sidecar whose `origin` matches `canonical_origin`.
+///
+/// Classifies foreign-origin, symlinked, non-regular, oversized (`> 8 KiB`), group/world-accessible
+/// (e.g. mode `0o666`), or unparseable files as [`LocalFileWipeOutcome::SkippedForeign`] so a bad
+/// sidecar never interrupts account wiping before keystore/keychain removal, while preserving
+/// genuine filesystem I/O errors.
 pub fn wipe_last_error_if_owned(
     keystore_path: &Path,
     canonical_origin: &str,
@@ -341,7 +353,20 @@ pub fn wipe_last_error_if_owned(
         Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
             return Ok((path, LocalFileWipeOutcome::SkippedForeign));
         }
-        Ok(_) => {}
+        Ok(m) if m.len() > MAX_LAST_ERROR_FILE_BYTES as u64 => {
+            return Ok((path, LocalFileWipeOutcome::SkippedForeign));
+        }
+        Ok(m) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                if (m.permissions().mode() & 0o077) != 0 {
+                    return Ok((path, LocalFileWipeOutcome::SkippedForeign));
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = m;
+        }
         Err(e) => {
             return Err(CliError::local(
                 ErrorCode::InternalError,
@@ -349,16 +374,64 @@ pub fn wipe_last_error_if_owned(
             ));
         }
     }
+
     let outcome = with_private_file_lock(&path, || {
-        let Some(raw) =
-            read_private_regular_file(&path, "last-error file", MAX_LAST_ERROR_FILE_BYTES)?
-        else {
-            return Ok(LocalFileWipeOutcome::NotPresent);
+        let lmeta = match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(LocalFileWipeOutcome::NotPresent);
+            }
+            Ok(m) => m,
+            Err(e) => return Err(format!("stat last-error file {}: {e}", path.display())),
         };
+        if lmeta.file_type().is_symlink()
+            || !lmeta.file_type().is_file()
+            || lmeta.len() > MAX_LAST_ERROR_FILE_BYTES as u64
+        {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            if (lmeta.permissions().mode() & 0o077) != 0 {
+                return Ok(LocalFileWipeOutcome::SkippedForeign);
+            }
+        }
+        let file = match std::fs::File::open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(LocalFileWipeOutcome::NotPresent);
+            }
+            Err(e) => return Err(format!("open last-error file {}: {e}", path.display())),
+        };
+        let fmeta = file
+            .metadata()
+            .map_err(|e| format!("stat opened last-error file {}: {e}", path.display()))?;
+        if !fmeta.file_type().is_file() || fmeta.len() > MAX_LAST_ERROR_FILE_BYTES as u64 {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+            if (lmeta.dev(), lmeta.ino()) != (fmeta.dev(), fmeta.ino())
+                || (fmeta.permissions().mode() & 0o077) != 0
+            {
+                return Ok(LocalFileWipeOutcome::SkippedForeign);
+            }
+        }
+        let mut raw = Vec::new();
+        file.take(MAX_LAST_ERROR_FILE_BYTES as u64 + 1)
+            .read_to_end(&mut raw)
+            .map_err(|e| format!("read last-error file {}: {e}", path.display()))?;
+        if raw.len() > MAX_LAST_ERROR_FILE_BYTES {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        }
         let Ok(rec) = serde_json::from_slice::<LastErrorRecord>(&raw) else {
             return Ok(LocalFileWipeOutcome::SkippedForeign);
         };
-        if rec.version != LAST_ERROR_FILE_VERSION || rec.origin != canonical_origin {
+        if rec.schema != LAST_ERROR_SCHEMA
+            || rec.version != LAST_ERROR_FILE_VERSION
+            || rec.origin != canonical_origin
+        {
             return Ok(LocalFileWipeOutcome::SkippedForeign);
         }
         match std::fs::remove_file(&path) {
