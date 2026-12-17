@@ -1193,7 +1193,7 @@ pub struct SealedInboxItemDto {
     pub burned_on_read: Option<bool>,
     /// Authoritative wire-only `true` when the server observes a disappearing timer at delivery
     /// time from persisted state: either an explicit `delete_after_read_ms` record, or a
-    /// non-`SavedMessages` channel/DM `auto_delete_ttl_ms` that covers the item's own stamped
+    /// non-`SavedMessages` group or DM `auto_delete_ttl_ms` that covers the item's own stamped
     /// lifetime (`expires_at_ms - created_at_ms <= auto_delete_ttl_ms`; may include a message
     /// whose tier lifetime is shorter than a later-set TTL, which errs toward earlier DLQ
     /// deletion). Omitted (`None`, never `false`) otherwise.

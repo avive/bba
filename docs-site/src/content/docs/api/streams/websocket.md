@@ -150,7 +150,7 @@ JSON Schema for a `type: "item"` payload (`SealedInboxItemDto`):
 |---|---|
 | `Ping` | Replies with `Pong` carrying the same payload |
 | `Close` | Ends the connection |
-| `Text`, `Binary` or `Pong` | Ignores it; nothing is accepted on this channel |
+| `Text`, `Binary` or `Pong` | Ignores it; nothing is accepted on this connection |
 | Any message or frame larger than 8 KiB (8,192 bytes) | Treats it as a protocol error and drops the connection |
 
 ## Connection caps and slow consumers
