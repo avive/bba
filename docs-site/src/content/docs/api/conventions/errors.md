@@ -28,6 +28,8 @@ Every failed REST call to hg returns the same small JSON object, with a `code` f
   - `suspended_until_ms=<ms>` on a suspension;
   - remaining attempts on a wrong verification code.
 
+  Read `hint` as text. Some hints carry `key=value` pairs, and they stay as they are for the life of `/v1`, but where `details` carries the same data (a paid `402` carries `details.challenge` beside its `pay_to=…` hint), read `details`.
+
 - `doc_url` (string, always present): the docs page for `code`, `%DOCS_ORIGIN%/errors/<code-kebab>/`. Error responses also carry the header `Link: <doc_url>; rel="help"`. The server always sends it.
 
 Fields marked optional are left out entirely when empty; they are never sent as `null`.
