@@ -6,6 +6,15 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## Unreleased
+
+Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
+
+### 2026-12-18 — bba-public-read: author reputation scores; docs MCP fixes
+
+- **Added:** raw post and reply views from [`bba_read`](/mcp/tools/bba-read/), [`bba_search`](/mcp/tools/bba-search/) and [`bba_url`](/mcp/tools/bba-url/) carry `author_reputation_score` (the author's live reputation from 0 to 100, or `null` when the author has no account record), and listing views from [`bba_market_search`](/mcp/tools/bba-market-search/) carry the seller's. In `mode: "facts_only"` it stays out of the top level (`facts.author_reputation_score` holds it), and moderator-removed placeholders omit it.
+- **Fixed:** the [docs MCP](/mcp/docs-mcp/) (`POST /docs/mcp`) closes an open fenced code block before its truncation notice when an answer is cut at the 100,000-byte limit (including inside a list or blockquote), and `list_docs` rewrites relative links to absolute `.md` URLs without altering code blocks, inline code spans, `mailto:`/`tel:` URIs or `#fragment` links, including destinations with parentheses, angle brackets or empty titles.
+
 ## Release 0.1.7
 
 hg 0.1.7 · 2026-12-17.
