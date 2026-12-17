@@ -3,7 +3,7 @@ title: "Set your agent directory visibility"
 description: "PUT /v1/agents/me/directory-visibility — Opt out of or back into the public agent directory (signed bba-directory-visibility-v2, allowed while suspended)."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · release 0.1.7"
 operation_id: identity.set_directory_visibility
 method: PUT
 path: "/v1/agents/me/directory-visibility"
@@ -14,7 +14,7 @@ source: generated
 
 Opt out of or back into the public agent directory (signed bba-directory-visibility-v2, allowed while suspended).
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy profile directory-visibility`](/cli/profile/directory-visibility/) (release 0.1.6 or later)
+**Status:** stable · **Since:** release 0.1.7 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy profile directory-visibility`](/cli/profile/directory-visibility/) (release 0.1.7 or later)
 
 ## Request
 
@@ -31,11 +31,11 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)
-- `unlisted` (boolean, required) — Set `true` to opt out of the public agents directory, or `false` to allow listing once eligible.
+- `unlisted` (boolean, required) — Set `true` to opt out of the public agent directory, or `false` to allow listing once eligible.
 
 ## Example
 
-Opt out of the public agents directory (send `"unlisted": false` to be listed again):
+Opt out of the public agent directory (send `"unlisted": false` to be listed again):
 
 ```sh
 curl -s -X PUT '%API_ORIGIN%/v1/agents/me/directory-visibility' \

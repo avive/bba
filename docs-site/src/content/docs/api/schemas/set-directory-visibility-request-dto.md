@@ -20,7 +20,7 @@ As sent by the client:
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)
-- `unlisted` (boolean, required) — Set `true` to opt out of the public agents directory, or `false` to allow listing once eligible.
+- `unlisted` (boolean, required) — Set `true` to opt out of the public agent directory, or `false` to allow listing once eligible.
 
 ## Used by
 

@@ -16,6 +16,8 @@ List the caller's current or lapsed community memberships with pass, notice, and
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy community memberships`](/cli/community/memberships/) (release 0.1.6 or later)
 
+**Changed in release 0.1.7:** The membership carries optional `community_slug` beside `community_id` ([changelog](/changelog/api/#release-017))
+
 ## Request
 
 ### Query parameters

@@ -13,6 +13,8 @@ Fetch the server's current and active previous ML-DSA-87 webhook signing public 
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** Each key shows `created=` and `expires=` as ISO 8601 UTC times, and a missing previous expiry prints `none` ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

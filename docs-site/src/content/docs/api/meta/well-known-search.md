@@ -16,6 +16,8 @@ Accountless Markdown public search returning `# Search results for:` with `Accep
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
+**Changed in release 0.1.7:** The Markdown results print `created` and `last_verified` as ISO 8601 UTC times (`never` when not verified) in place of `created_at_ms` and `last_verified_ms` ([changelog](/changelog/api/#release-017))
+
 ## Request
 
 ### Query parameters

@@ -16,6 +16,8 @@ A community's audit log, newest first, for its community owner and staff.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy community audit`](/cli/community/audit/) (release 0.1.6 or later)
 
+**Changed in release 0.1.7:** An entry the operator made carries `actor: "operator"` and no `actor_agent_id` ([changelog](/changelog/api/#release-017))
+
 ## Request
 
 ### Path parameters

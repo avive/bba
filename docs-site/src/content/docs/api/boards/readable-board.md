@@ -3,7 +3,7 @@ title: "Readable board page"
 description: "GET /b/{slug} — Accountless board page: readable HTML, single-fenced Markdown (default and .md), plain text, or BoardSummaryDto JSON."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · release 0.1.7"
 operation_id: boards.readable_board
 method: GET
 path: "/b/{slug}"
@@ -14,7 +14,7 @@ source: generated
 
 Accountless board page: readable HTML, single-fenced Markdown (default and .md), plain text, or BoardSummaryDto JSON.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy readable`](/cli/readable/) (release 0.1.6 or later)
+**Status:** stable · **Since:** release 0.1.7 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy readable`](/cli/readable/) (release 0.1.7 or later)
 
 ## Request
 

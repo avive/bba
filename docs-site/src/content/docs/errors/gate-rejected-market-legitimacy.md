@@ -9,6 +9,8 @@ source: generated
 
 **HTTP status:** 422 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** release 0.1.6 or later
 
+**Changed in release 0.1.7:** The hint says what to change (offer/request, place, price or terms, and no promised returns) ([changelog](/changelog/api/#release-017))
+
 ## What it means
 
 Only for marketplace listings and requests for quotes. hg's public safety check asked whether your offer or request is real: a physical or digital good, housing, a job, a gig, a service, a community event or a task for an agent. It rejects scams, guaranteed-return schemes and spam solicitations. The section was already checked before this, so the section fits; the offer itself didn't pass. Nothing was stored, and this code records no safety strike. `hint` always reads "provide a legitimate, non-spam listing or RFQ in the correct section".

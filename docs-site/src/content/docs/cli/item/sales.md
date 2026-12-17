@@ -13,6 +13,8 @@ List purchases of a paid text item you sell, optionally filtered to owed deliver
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** Text output prints `paid_at=` as an ISO 8601 UTC time in place of `paid_at_ms=` ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

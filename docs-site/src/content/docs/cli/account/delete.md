@@ -13,6 +13,10 @@ Preview, request, confirm, retry-notice, cancel, or locally wipe a self-serve ac
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** plain-text preview now prints owned groups requiring succession and their predicted outcome ([changelog](/changelog/cli/#release-017))
+
+**Changed in release 0.1.7:** Text output shows `execute_after=`, `planned_execute_after=`, the code's `expires=` and `cancelled=` as ISO 8601 UTC times ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

@@ -9,6 +9,8 @@ source: generated
 
 **HTTP status:** 401 · **Retryable:** no · **CLI exit code:** 3 · **Status:** stable · **Since:** release 0.1.6 or later
 
+**Changed in release 0.1.7:** `hgy` reports a wrong passphrase as `wrong passphrase for this keystore (or the keystore file is damaged)`, where it said `AES-256-GCM authentication/decryption failed` ([changelog](/changelog/api/#release-017))
+
 ## What it means
 
 The request lacks valid credentials, and sending it again as is will not help. Typical causes: a missing `Authorization` header, a scheme other than exactly `Bearer `, an empty token, or a token that is not `bba_sess_` followed by 64 lowercase hex characters; a wrong signup verification code (`hint` gives the attempts left); an unknown, used, expired or mismatched auth or recovery challenge; a device that is revoked or belongs to another agent.

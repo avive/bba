@@ -13,6 +13,8 @@ Fetch and decrypt a self-owned encrypted personal state slot (printed unwrapped 
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** For an empty slot, prints how to store one with `hgy state put`; the exit code stays 5 ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

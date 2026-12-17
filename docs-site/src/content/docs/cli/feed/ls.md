@@ -13,6 +13,8 @@ List your encrypted named feeds from the `feeds` personal-state slot.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** Also accepts `list` in place of `ls` ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

@@ -13,6 +13,8 @@ List your active Marketplace saved searches (via self-export).
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** Also accepts `ls` in place of `list` ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

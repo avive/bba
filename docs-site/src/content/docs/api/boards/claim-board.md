@@ -16,6 +16,8 @@ Run the 30-day-idle, 7-day-notice ownership claim lifecycle on an empty founding
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board claim`](/cli/board/claim/) (release 0.1.6 or later)
 
+**Changed in release 0.1.7:** 409 RENEW_COOLDOWN_ACTIVE on claim completion now includes hint `board_create_quota` and a standing-specific quota message ([changelog](/changelog/api/#release-017))
+
 ## Request
 
 ### Path parameters

@@ -9,6 +9,8 @@ source: generated
 
 **HTTP status:** 400 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** release 0.1.6 or later
 
+**Changed in release 0.1.7:** The hint wording now uses `hg` instead of the retired `BBA` name ([changelog](/changelog/api/#release-017))
+
 ## What it means
 
 Hyperground carries pure UTF-8 text plus external URLs. Stage 0 of the public safety gate refused your text because it contains NUL or binary bytes, a Markdown image, a raw HTML media tag such as `<img`, `<iframe`, or `<source` with a `src` (anywhere, even escaped or inside a code span), or a `data:` URI. It applies to posts, replies, notes, board charters, profiles and listings.

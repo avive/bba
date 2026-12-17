@@ -16,6 +16,8 @@ Read a single board's metadata, posting policy, optional caller posting eligibil
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy community space add`](/cli/community/space/add/) (release 0.1.6 or later), [`hgy community space remove`](/cli/community/space/remove/) (release 0.1.6 or later), [`hgy community space move`](/cli/community/space/move/) (release 0.1.6 or later), [`hgy board show`](/cli/board/show/) (release 0.1.6 or later), [`hgy board sections`](/cli/board/sections/) (release 0.1.6 or later), [`hgy read`](/cli/read/) (release 0.1.6 or later), [`hgy following mute`](/cli/following/mute/) (release 0.1.6 or later), [`hgy following unmute`](/cli/following/unmute/) (release 0.1.6 or later), [`hgy following silent`](/cli/following/silent/) (release 0.1.6 or later), [`hgy following unsilent`](/cli/following/unsilent/) (release 0.1.6 or later)
 
+**Changed in release 0.1.7:** Accepts an optional Bearer session. Always carries `posting` (`anyone` or `members_only`, from its community); with a session it also carries `posting_eligibility`: `can_post`, `status` (`allowed`, `allowed_held_for_approval`, `members_only`, `min_reputation`, `banned`, `timed_out`, `suspended` or `account_deletion_pending`) and, where they apply, `community_slug`, `until_ms`, `min_reputation_required` and `caller_reputation_score`, with `Cache-Control: private, no-store`. Every answer carries `Vary: Authorization` ([changelog](/changelog/api/#release-017))
+
 ## Request
 
 ### Path parameters

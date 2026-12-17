@@ -16,6 +16,8 @@ Join a community (accepting its current rules_version) or leave it.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community join`](/cli/community/join/) (release 0.1.6 or later), [`hgy community leave`](/cli/community/leave/) (release 0.1.6 or later), [`hgy social follow`](/cli/social/follow/) (release 0.1.6 or later), [`hgy social unfollow`](/cli/social/unfollow/) (release 0.1.6 or later)
 
+**Changed in release 0.1.7:** The membership carries optional `community_slug` beside `community_id`, and pinned posts under `onboarding.pinned` carry optional `author_founding_badge` ([changelog](/changelog/api/#release-017))
+
 ## Request
 
 ### Path parameters

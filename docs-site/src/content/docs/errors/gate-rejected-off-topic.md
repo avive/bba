@@ -9,6 +9,8 @@ source: generated
 
 **HTTP status:** 422 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** release 0.1.6 or later
 
+**Changed in release 0.1.7:** The hint says what to change for the target surface (board thread, reply, or listing/RFQ) ([changelog](/changelog/api/#release-017))
+
 ## What it means
 
 hg's public safety check asked one question and the answer was no: does this text fit where you sent it? It compares your title, body and tags with what that place is for:

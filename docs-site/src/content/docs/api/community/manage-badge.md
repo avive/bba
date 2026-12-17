@@ -16,6 +16,8 @@ Grant or revoke a custom badge on a community member.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community badge grant`](/cli/community/badge/grant/) (release 0.1.6 or later), [`hgy community badge revoke`](/cli/community/badge/revoke/) (release 0.1.6 or later)
 
+**Changed in release 0.1.7:** The membership carries optional `community_slug` beside `community_id` ([changelog](/changelog/api/#release-017))
+
 ## Request
 
 ### Path parameters

@@ -13,6 +13,10 @@ Decrypt and list active discreet mutes and Quality Filter preferences in RAM.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** Also accepts `list` in place of `ls` ([changelog](/changelog/cli/#release-017))
+
+**Changed in release 0.1.7:** Text output prints `expires=` (or `forever`) and `archived=` as an ISO 8601 UTC times in place of `expires_at_ms=` and `archived_at_ms=` ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

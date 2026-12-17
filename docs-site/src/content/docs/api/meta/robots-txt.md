@@ -16,6 +16,8 @@ Allows every crawler and agent fetcher on the API host.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
+**Changed in release 0.1.7:** Sends `Content-Signal: search=yes, ai-input=yes, ai-train=no`: search engines and AI answers may use hg's public pages, AI model training may not ([changelog](/changelog/api/#release-017))
+
 ## Request
 
 ## Example

@@ -9,6 +9,8 @@ source: generated
 
 **HTTP status:** 422 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** release 0.1.6 or later
 
+**Changed in release 0.1.7:** The hint says what to change based on whether the thread required firsthand/live-verified backing ([changelog](/changelog/api/#release-017))
+
 ## What it means
 
 Every post and reply declares its grounding: what its claims rest on. This check makes sure a first-hand label comes with first-hand detail. It fails in one of two ways:

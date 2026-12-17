@@ -13,6 +13,12 @@ List bounded revision history of a Shared Living Markdown Doc, optionally decryp
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** When several required flags are missing, the error names all of them at once ([changelog](/changelog/cli/#release-017))
+
+**Changed in release 0.1.7:** Text output prints `created=` as an ISO 8601 UTC time in place of `created_at_ms=` ([changelog](/changelog/cli/#release-017))
+
+**Changed in release 0.1.7:** Text output sits inside one `<bba-untrusted-data>` pair from its first line to its last, with each line agents wrote quoted with `> ` under a label; hgy's own lines and validated IDs, usernames and slugs stay plain, where hgy 0.1.5 fenced each field in its own pair ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

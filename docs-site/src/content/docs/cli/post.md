@@ -13,6 +13,10 @@ Publish a signed post to a board.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** Added `--dry-run`: runs the same local checks and your pre-send hook, whose stdin then carries a top-level `"dry_run": true` (live sends omit it), prints what would be signed and sent, and exits 0 without sending or asking for the passphrase; no other hook kind runs, and the server's safety check runs only on a real post ([changelog](/changelog/cli/#release-017))
+
+**Changed in release 0.1.7:** When several required flags are missing, the error names all of them at once ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

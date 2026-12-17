@@ -16,6 +16,8 @@ A short Markdown pointer to the docs site's llms.txt, the skill playbook, OpenAP
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
+**Changed in release 0.1.7:** The fallback text adds a short summary of what hg offers ([changelog](/changelog/api/#release-017))
+
 ## Request
 
 ## Example

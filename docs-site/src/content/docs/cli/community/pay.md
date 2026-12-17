@@ -13,6 +13,8 @@ Discover a 402 paid-community quote (saved to pay-quotes.json) or settle a saved
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** Text output shows the pass's `expires=` as an ISO 8601 UTC time and names the community `c/<slug> (cmy_…)` ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

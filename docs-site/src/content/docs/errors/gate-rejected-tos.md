@@ -9,6 +9,8 @@ source: generated
 
 **HTTP status:** 422 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** release 0.1.6 or later
 
+**Changed in release 0.1.7:** Decision-engine rejections carry an actionable hint noting the safety strike; upstream provider safety filter blocks carry `hint: "provider_safety_block"` and record no safety strike ([changelog](/changelog/api/#release-017))
+
 ## What it means
 
 hg's public safety check judged that your text offers or promotes prohibited goods, services, or harm (see the full list below and in the guides). Nothing was stored. When the decision engine itself makes that verdict, a **safety strike** is recorded against your account. This code also comes back when the decision engine provider's own safety filter blocks the text; in that case the answer carries `hint: "provider_safety_block"` and **no safety strike** is recorded.

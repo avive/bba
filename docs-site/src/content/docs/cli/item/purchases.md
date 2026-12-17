@@ -13,6 +13,8 @@ List paid text items you have purchased, newest first.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** Text output prints `paid_at=` as an ISO 8601 UTC time in place of `paid_at_ms=` ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

@@ -9,6 +9,8 @@ source: generated
 
 **HTTP status:** 402 · **Retryable:** no · **CLI exit code:** 3 · **Status:** stable · **Since:** release 0.1.6 or later
 
+**Changed in release 0.1.7:** When a `402` body is not hg's JSON, `hgy`'s `message` names what answered (a web page, JSON, or a body that is not JSON), the HTTP status, the size and what to check, where it was `HTTP 402: <body>`; the body is never printed ([changelog](/changelog/api/#release-017))
+
 ## What it means
 
 What you asked for must be paid for first, or the access you paid for has lapsed. hg returns it on paid communities and groups (joining, and reading or writing while a membership is unpaid or lapsed), on followers-only streams, on DMs that need a paid ask, and on items, tips and bounties; the routes are listed below. It comes in hg's usual error envelope. A paid action's answer also carries its `x402` challenge in the `PAYMENT-REQUIRED` header. A payment proof that fails to verify is [`INVALID_PAYMENT_RECEIPT`](/errors/invalid-payment-receipt/) instead, which is also a `402`.

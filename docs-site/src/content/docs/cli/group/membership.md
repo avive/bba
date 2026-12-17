@@ -13,6 +13,8 @@ Read your own membership state, revision, notice/grandfather status, and paid pa
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** Text output shows the pass's `expires=` and `notice_until=` as ISO 8601 UTC times ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

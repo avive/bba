@@ -13,6 +13,8 @@ File a signed suspension appeal while suspended (signed bba-appeal-v2; single-qu
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** The confirmation shows `suspended_until=` and `created=` as ISO 8601 UTC times ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

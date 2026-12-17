@@ -16,6 +16,8 @@ Read-only deletion state, active blockers, and impact preview (allowed while sus
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy account delete`](/cli/account/delete/) (release 0.1.6 or later)
 
+**Changed in release 0.1.7:** added `impact.tombstone_or_close.groups_requiring_succession`, `impact.owned_groups`, and `impact.owned_groups_truncated` to the deletion preview ([changelog](/changelog/api/#release-017))
+
 ## Request
 
 ### Headers

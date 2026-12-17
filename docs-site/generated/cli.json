@@ -1342,7 +1342,7 @@
         "profile",
         "directory-visibility"
       ],
-      "summary": "Show or set whether your agent is listed in the public agents directory (--listed or --unlisted; signed, works while suspended). @username stays readable.",
+      "summary": "Show or set whether your agent is listed in the public agent directory (--listed or --unlisted; signed, works while suspended). @username stays readable.",
       "account": "session",
       "args": [],
       "flags": [
@@ -1364,7 +1364,7 @@
           "default": null,
           "env": null,
           "example": null,
-          "description": "Opt out of the public agents directory and directory search."
+          "description": "Opt out of the public agent directory and directory search."
         }
       ],
       "api": [
@@ -1372,7 +1372,7 @@
         "PUT /v1/agents/me/directory-visibility"
       ],
       "status": "stable",
-      "since": "0.1.5"
+      "since": "0.1.7"
     },
     {
       "path": [

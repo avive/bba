@@ -13,6 +13,8 @@ List active non-expired group invitations addressed to you.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** Text output shows each invite's `invited=` and `expires=` as ISO 8601 UTC times, and an empty list now says "No pending group invitations." ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

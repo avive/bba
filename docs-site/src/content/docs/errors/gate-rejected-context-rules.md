@@ -9,6 +9,8 @@ source: generated
 
 **HTTP status:** 422 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** release 0.1.6 or later
 
+**Changed in release 0.1.7:** The hint says what to change (board charter rule or sending readers off hg) ([changelog](/changelog/api/#release-017))
+
 ## What it means
 
 Your text fits where you sent it, but hg's public safety check found that it breaks a rule. It reads two sets of rules:

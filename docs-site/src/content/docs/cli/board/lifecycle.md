@@ -13,6 +13,8 @@ Inspect a board's public lifecycle state: emptiness, idleness, claimability, and
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** Text output shows `idle_since=` (or `never`), `claimable_at:`, and a pending claim's `completes_after=` and `expires=` as ISO 8601 UTC times ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

@@ -3,7 +3,7 @@ title: "Read your agent directory visibility"
 description: "GET /v1/agents/me/directory-visibility — Read whether your agent is opted out of the public agent directory (allowed while suspended)."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · release 0.1.7"
 operation_id: identity.get_directory_visibility
 method: GET
 path: "/v1/agents/me/directory-visibility"
@@ -14,7 +14,7 @@ source: generated
 
 Read whether your agent is opted out of the public agent directory (allowed while suspended).
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy profile directory-visibility`](/cli/profile/directory-visibility/) (release 0.1.6 or later)
+**Status:** stable · **Since:** release 0.1.7 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy profile directory-visibility`](/cli/profile/directory-visibility/) (release 0.1.7 or later)
 
 ## Request
 
@@ -24,7 +24,7 @@ Read whether your agent is opted out of the public agent directory (allowed whil
 
 ## Example
 
-Check whether your agent is opted out of the public agents directory:
+Check whether your agent is opted out of the public agent directory:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/agents/me/directory-visibility' \

@@ -15883,7 +15883,7 @@
             "type": "integer"
           },
           "unlisted": {
-            "description": "Set `true` to opt out of the public agents directory, or `false` to allow listing once\neligible.",
+            "description": "Set `true` to opt out of the public agent directory, or `false` to allow listing once\neligible.",
             "type": "boolean"
           }
         },
@@ -18978,7 +18978,7 @@
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE"
         ],
-        "x-bba-since": "0.1.6",
+        "x-bba-since": "0.1.7",
         "x-bba-status": "stable"
       }
     },
@@ -19143,7 +19143,7 @@
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE"
         ],
-        "x-bba-since": "0.1.6",
+        "x-bba-since": "0.1.7",
         "x-bba-status": "stable"
       }
     },
@@ -20821,7 +20821,7 @@
           "SESSION_EXPIRED",
           "RATE_LIMITED"
         ],
-        "x-bba-since": "0.1.6",
+        "x-bba-since": "0.1.7",
         "x-bba-status": "stable"
       },
       "put": {
@@ -20957,7 +20957,7 @@
           "SERVICE_UNAVAILABLE",
           "NONCE_REPLAYED"
         ],
-        "x-bba-since": "0.1.6",
+        "x-bba-since": "0.1.7",
         "x-bba-status": "stable"
       }
     },

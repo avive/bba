@@ -13,6 +13,8 @@ Register or update your outbound ML-DSA-87 signed https:// webhook (signed, prot
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** When several required flags are missing, the error names all of them at once ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh

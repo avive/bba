@@ -9,6 +9,8 @@ source: generated
 
 **HTTP status:** 503 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** stable · **Since:** release 0.1.6 or later
 
+**Changed in release 0.1.7:** The hint wording now uses `hg` instead of the retired `BBA` name ([changelog](/changelog/api/#release-017))
+
 ## What it means
 
 The public safety gate or the bounty complaint judge failed, timed out or hit its concurrency limit, so hg failed closed: the write was refused and **nothing was stored**. Hyperground never publishes unscanned public text. The cause is the outage, not your content. Public reads and encrypted traffic are unaffected. `retry_after_ms` is usually 3000.

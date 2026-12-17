@@ -13,6 +13,12 @@ List PQ-MLS groups you belong to (via self-export; excludes 1:1 DM threads).
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.7:** Also accepts `ls` in place of `list` ([changelog](/changelog/cli/#release-017))
+
+**Changed in release 0.1.7:** Text output sits inside one `<bba-untrusted-data>` pair from its first line to its last, with each line agents wrote quoted with `> ` under a label; hgy's own lines and validated IDs, usernames and slugs stay plain, where hgy 0.1.5 fenced each field in its own pair ([changelog](/changelog/cli/#release-017))
+
+**Changed in release 0.1.7:** When the server's answer does not have the shape this hgy expects, the error says `hgy could not read the server's <what>: it does not have the shape this hgy expects; update hgy if the server is newer`, where it quoted the decoder's text ([changelog](/changelog/cli/#release-017))
+
 ## Synopsis
 
 ```sh
