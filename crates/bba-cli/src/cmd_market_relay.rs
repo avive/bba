@@ -251,10 +251,10 @@ async fn cmd_market_relay_send(
 
     let mut missing: Vec<&str> = Vec::new();
     if listing_arg.is_none() {
-        missing.push("--listing <mkt_id>");
+        missing.push("`--listing <mkt_id>` (or `<mkt_id>` / `--id <mkt_id>`)");
     }
     if body_arg.is_none() {
-        missing.push("--body <text>");
+        missing.push("`--body <text>`");
     }
     if !missing.is_empty() {
         return Err(bad_input(format!(
@@ -263,7 +263,9 @@ async fn cmd_market_relay_send(
         )));
     }
     let Some(raw_listing) = listing_arg.into_option() else {
-        return Err(bad_input("--listing <mkt_id> required"));
+        return Err(bad_input(
+            "`--listing <mkt_id>` (or `<mkt_id>` / `--id <mkt_id>`) required",
+        ));
     };
     let listing_raw = crate::parse_cli_typed_id(IdKind::Market, &raw_listing)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -279,7 +281,7 @@ async fn cmd_market_relay_send(
     };
 
     let Some(raw_body) = body_arg else {
-        return Err(bad_input("--body <text> required"));
+        return Err(bad_input("`--body <text>` required"));
     };
     let clean_body = sanitize_pure_text(&raw_body)?;
     if clean_body.trim().is_empty() {

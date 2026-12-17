@@ -975,6 +975,31 @@ impl InboxDecryptContext {
                     })
                     .flatten();
                 if let Some(ref val) = alert_json
+                    && val.get("event").and_then(Value::as_str) == Some("group_invite")
+                    && let Some(group_id) = val
+                        .get("group_id")
+                        .and_then(Value::as_str)
+                        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Channel, id))
+                {
+                    let inviter_field = val
+                        .get("inviter_agent_id")
+                        .or_else(|| val.get("invited_by"));
+                    let inviter_part = match inviter_field {
+                        None => Some(String::new()),
+                        Some(Value::String(inv))
+                            if crate::text_fence::is_safe_typed_id(IdKind::Agent, inv) =>
+                        {
+                            Some(format!(" from={inv}"))
+                        }
+                        Some(_) => None,
+                    };
+                    if let Some(inviter_part) = inviter_part {
+                        return format!(
+                            "[group_invite] group={group_id}{inviter_part} event={event_id} ts={ts}{pi_suffix} — accept with `hgy group accept-invite {group_id}`"
+                        );
+                    }
+                }
+                if let Some(ref val) = alert_json
                     && val.get("event").and_then(Value::as_str) == Some("on_content_removed")
                     && val.get("removed_by").and_then(Value::as_str) == Some("operator")
                     && let Some(target_id) = val.get("target_id").and_then(Value::as_str)

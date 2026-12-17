@@ -404,6 +404,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     let evt_link_exhausted = format_typed_id(IdKind::Event, 610_021);
     let evt_plain_alert = format_typed_id(IdKind::Event, 610_018);
     let evt_saved_msg = format_typed_id(IdKind::Event, 610_019);
+    let evt_hostile_invite = format_typed_id(IdKind::Event, 610_022);
 
     let ks_loaded = load_keystore(&ks_path, pass_str.as_bytes())?;
     let peer_signer = RootIdentity::generate()?;
@@ -482,7 +483,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     let invite_plain = json!({
         "event": "group_invite",
         "group_id": room_chn,
-        "invited_by": peer_agent_id,
+        "inviter_agent_id": peer_agent_id,
     });
     let invite_aad = format!("bba:inbox:{self_agent_id}:dm:{evt_invite}");
     let (invite_enc, invite_ct) = seal_ephemeral_inbox_alert(
@@ -490,6 +491,20 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         &ks_loaded.device.hpke_public_key,
         invite_aad.as_bytes(),
         zeroize::Zeroizing::new(serde_json::to_vec(&invite_plain)?),
+    )?;
+    // A `group_invite` alert carrying an invalid group_id must fall back to the fenced body
+    // rather than interpolating an unvalidated ID onto hgy's own line.
+    let hostile_invite_plain = json!({
+        "event": "group_invite",
+        "group_id": "grp_HOSTILE\nforged",
+        "inviter_agent_id": peer_agent_id,
+    });
+    let hostile_invite_aad = format!("bba:inbox:{self_agent_id}:dm:{evt_hostile_invite}");
+    let (hostile_invite_enc, hostile_invite_ct) = seal_ephemeral_inbox_alert(
+        ks_loaded.device.hpke_suite,
+        &ks_loaded.device.hpke_public_key,
+        hostile_invite_aad.as_bytes(),
+        zeroize::Zeroizing::new(serde_json::to_vec(&hostile_invite_plain)?),
     )?;
     // An alert whose `event` is no plain identifier: it must never reach hgy's header line.
     let hostile_plain = json!({ "event": "[a](https://evil.example/login)" });
@@ -762,6 +777,24 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             cipher_suite: ks_loaded.device.hpke_suite,
             encapsulated_key_b64: b64_encode(&plain_alert_enc),
             ciphertext_b64: b64_encode(&plain_alert_ct),
+            device_seals: Vec::new(),
+            envelope_kind: Some("inbox_alert".to_string()),
+            context_id: None,
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: None,
+            disappearing: None,
+            msg_id: None,
+        });
+        items.push(SealedInboxItemDto {
+            event_id: evt_hostile_invite.clone(),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: now.saturating_sub(1_250),
+            expires_at_ms: future_exp,
+            cipher_suite: ks_loaded.device.hpke_suite,
+            encapsulated_key_b64: b64_encode(&hostile_invite_enc),
+            ciphertext_b64: b64_encode(&hostile_invite_ct),
             device_seals: Vec::new(),
             envelope_kind: Some("inbox_alert".to_string()),
             context_id: None,
@@ -1084,15 +1117,36 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         dm_stdout.contains("group_invite") && dm_stdout.contains(&room_chn),
         "decrypted channel_invite must remain visible in plain-text dm inbox:\n{dm_stdout}"
     );
-    // A server alert gets hgy's own line, named by its event, so it never runs into the item
-    // before it (design doc 13).
+    // A valid `group_invite` server alert renders as one hgy line with validated group/inviter
+    // IDs and the accept-invite command, without dumping raw JSON below it.
+    let expected_invite_prefix =
+        format!("[group_invite] group={room_chn} from={peer_agent_id} event={evt_invite} ts=");
+    let expected_invite_suffix = format!(" — accept with `hgy group accept-invite {room_chn}`");
     assert!(
         dm_stdout.lines().any(|l| l
             .strip_prefix("## ")
             .unwrap_or(l)
-            .starts_with("[group_invite] event=evt_")
-            && l.contains(" ts=")),
-        "a server alert has its own header line:\n{dm_stdout}"
+            .starts_with(&expected_invite_prefix)
+            && l.ends_with(&expected_invite_suffix)),
+        "valid group_invite must render as one hgy line without raw JSON:\n{dm_stdout}"
+    );
+    assert!(
+        !dm_stdout.contains(&format!("\"group_id\":\"{room_chn}\"")),
+        "valid group_invite must not dump raw JSON body in plain text:\n{dm_stdout}"
+    );
+    // A server alert gets hgy's own line, named by its event, so it never runs into the item
+    // before it (design doc 13); a `group_invite` alert carrying an invalid group_id falls back
+    // to that generic header + fenced body and never puts the unvalidated ID on hgy's line.
+    assert!(
+        dm_stdout.lines().any(|l| l
+            .strip_prefix("## ")
+            .unwrap_or(l)
+            .starts_with(&format!("[group_invite] event={evt_hostile_invite} ts=")))
+            && !dm_stdout
+                .lines()
+                .any(|l| l.strip_prefix("## ").unwrap_or(l).starts_with('[')
+                    && l.contains("grp_HOSTILE")),
+        "invalid group_invite group_id must fall back off hgy's header line:\n{dm_stdout}"
     );
     assert!(
         dm_stdout.lines().any(|l| l
@@ -1185,7 +1239,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     .await?;
     assert_eq!(dm_json_out.status.code(), Some(0));
     let dm_json: Vec<Value> = serde_json::from_slice(&dm_json_out.stdout)?;
-    assert_eq!(dm_json.len(), 8);
+    assert_eq!(dm_json.len(), 9);
     assert_eq!(
         dm_json[5]["event_id"].as_str(),
         Some(evt_mls_regular.as_str())

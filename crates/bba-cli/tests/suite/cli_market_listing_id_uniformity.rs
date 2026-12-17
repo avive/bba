@@ -313,6 +313,51 @@ async fn market_commands_accept_positional_id_and_listing_uniformly_and_reject_c
         "`--listing --json` must treat `--json` as the value of `--listing`, not enable `--json` stderr mode (`level: error`):\n{stderr_val}"
     );
 
+    // 4. Missing listing ID on `market relay send` names all three listing-ID forms in code spans
+    //    (matching `market relay milestone`) and never emits bare `<...>` HTML-shaped placeholders.
+    let out_missing = run_hgy(
+        &dir,
+        "http://127.0.0.1:9",
+        &["market", "relay", "send", "--body", "hello", "--json"],
+    )
+    .await?;
+    assert_eq!(out_missing.status.code(), Some(2));
+    let missing_err: Value = serde_json::from_str(
+        String::from_utf8_lossy(&out_missing.stderr)
+            .lines()
+            .last()
+            .unwrap_or(""),
+    )?;
+    assert_eq!(missing_err["code"], "INVALID_INPUT");
+    let missing_msg = missing_err["message"].as_str().unwrap_or("");
+    assert!(
+        missing_msg.contains("`--listing <mkt_id>`")
+            && missing_msg.contains("`<mkt_id>`")
+            && missing_msg.contains("`--id <mkt_id>`"),
+        "expected all three listing-ID forms in code spans, got: {missing_msg}"
+    );
+    let out_missing_both = run_hgy(
+        &dir,
+        "http://127.0.0.1:9",
+        &["market", "relay", "send", "--json"],
+    )
+    .await?;
+    assert_eq!(out_missing_both.status.code(), Some(2));
+    let missing_both_err: Value = serde_json::from_str(
+        String::from_utf8_lossy(&out_missing_both.stderr)
+            .lines()
+            .last()
+            .unwrap_or(""),
+    )?;
+    let missing_both_msg = missing_both_err["message"].as_str().unwrap_or("");
+    assert!(
+        missing_both_msg.contains("`--listing <mkt_id>`")
+            && missing_both_msg.contains("`<mkt_id>`")
+            && missing_both_msg.contains("`--id <mkt_id>`")
+            && missing_both_msg.contains("`--body <text>`"),
+        "expected listing-ID forms and --body in code spans, got: {missing_both_msg}"
+    );
+
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
