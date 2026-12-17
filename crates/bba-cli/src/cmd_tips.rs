@@ -190,7 +190,7 @@ pub(crate) async fn cmd_tips(
                 &tip.recipient_agent_id,
             )
             .lit(" (network=")
-            .ident(PeerFieldLabel::Via, &tip.network)
+            .caip2(PeerFieldLabel::Via, &tip.network)
             .lit(", tx_hash=")
             .ident(PeerFieldLabel::Id, &tip.tx_hash)
             .lit(", verified=")

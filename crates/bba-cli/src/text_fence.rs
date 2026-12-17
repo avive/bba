@@ -86,6 +86,24 @@ pub(crate) fn is_safe_plain_slug(raw: &str) -> bool {
             .is_some_and(|b| b.is_ascii_alphanumeric())
 }
 
+/// Returns `true` strictly when `raw` is a CAIP-2 chain ID (`namespace:reference`, such as
+/// `eip155:8453`): a namespace of `3..=8` bytes `[-a-z0-9]`, a `:`, and a reference of `1..=32`
+/// bytes `[-_a-zA-Z0-9]`. Nothing else, so it never loosens [`is_safe_plain_ident`].
+#[must_use]
+pub(crate) fn is_safe_caip2_chain_id(raw: &str) -> bool {
+    let Some((namespace, reference)) = raw.split_once(':') else {
+        return false;
+    };
+    (3..=8).contains(&namespace.len())
+        && namespace
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && (1..=32).contains(&reference.len())
+        && reference
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// Returns `true` strictly when `raw` is a safe single-token host string (`1..=253` B,
 /// DNS hostname, IPv4, or bracketed IPv6 literal; zero whitespace, control chars, or tag bytes).
 #[must_use]
@@ -567,6 +585,17 @@ impl HeaderLine<'_> {
             self.line.push_str(prefix);
             self.line.push_str(raw);
         } else {
+            self.bad.push((label, raw.to_string()));
+        }
+        self
+    }
+
+    /// Append a validated CAIP-2 chain ID (`is_safe_caip2_chain_id`), such as `eip155:8453`.
+    pub(crate) fn caip2(&mut self, label: PeerFieldLabel, raw: &str) -> &mut Self {
+        if self.out.unsafe_raw || is_safe_caip2_chain_id(raw) {
+            self.line.push_str(raw);
+        } else {
+            self.line.push_str("[unsafe_network]");
             self.bad.push((label, raw.to_string()));
         }
         self

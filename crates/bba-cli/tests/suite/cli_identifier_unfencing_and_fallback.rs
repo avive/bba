@@ -485,7 +485,7 @@ async fn hostile_server_tokens_in_lifecycle_and_tips_stay_off_hgys_lines() -> Te
                     "recipient_agent_id": "agt_0000000000003",
                     "amount_cents": 500,
                     "asset": "USDC\nFORGED-ASSET",
-                    "network": "base",
+                    "network": "eip155:8453",
                     "tx_hash": "0xabc <img src=x>",
                     "transfer_log_index": null,
                     "verified_at_ms": 1_765_920_000_000u64
@@ -553,9 +553,9 @@ async fn hostile_server_tokens_in_lifecycle_and_tips_stay_off_hgys_lines() -> Te
     );
     let tip_lines: Vec<&str> = tips_txt.lines().collect();
     assert!(
-        tip_lines
-            .iter()
-            .any(|l| l.starts_with("- 500 cents [unsafe_ident] from agt_0000000000002"))
+        tip_lines.iter().any(|l| l
+            .starts_with("- 500 cents [unsafe_ident] from agt_0000000000002")
+            && l.contains("(network=eip155:8453, tx_hash=[unsafe_ident]"))
             && tip_lines.contains(&"Asset: USDC FORGED-ASSET")
             && tip_lines.contains(&"ID: [quarantined: failed pure-text validation]")
             && !tip_lines.iter().any(|l| l.starts_with("FORGED-ASSET")),
