@@ -1,6 +1,7 @@
 //! `hgy read <pst_id> --mode facts_only` keeps its zero-prose guard over the post's bounty
 //! summary: a server that sends the poster's criteria, a malformed bounty ID or an unknown asset
-//! in facts_only is refused (exit non-zero, nothing printed), and a structural summary passes.
+//! in facts_only is refused (non-zero exit, `zero-prose` error on stderr, criteria text never on
+//! stdout), and a structural summary passes.
 
 use bba_proto::{
     BountyStatus, BountySurface, DocKind, FactsOnlyProjectionDto, GroundingKind, IdKind,

@@ -1,9 +1,9 @@
 //! CLI security contract tests for:
 //! 1. `hgy community update` forwarding `--rules-file`, `--welcome-file`, `--clear-rules`, and
 //!    `--clear-welcome` text to the owner's `[pre_send]` hook (`rules` and `welcome_message`).
-//! 2. `hgy board show --json` and `hgy boards --json` framing peer-authored `section_tags`
-//!    (alongside `title` and `charter`) inside `<bba-untrusted-data>` fences unless `--unsafe-raw`
-//!    is passed, while leaving closed-enum `allowed_kinds` unfenced.
+//! 2. `hgy board show --json` framing `title` and `charter` inside `<bba-untrusted-data>` fences
+//!    while leaving valid canonical `section_tags` and closed-enum `allowed_kinds` plain (and
+//!    confirming `--unsafe-raw` prints `section_tags` unfenced).
 
 use bba_proto::{BoardAdmissionPolicy, BoardSummaryDto, IdKind, format_typed_id};
 use serde_json::Value;
@@ -152,7 +152,7 @@ async fn community_update_pre_send_hook_receives_rules_and_welcome_and_board_sec
     assert_eq!(captured["fields"]["rules"], "");
     assert_eq!(captured["fields"]["welcome_message"], "");
 
-    // --- Part 2: `hgy board show --json` and `hgy boards --json` fence `section_tags` ---
+    // --- Part 2: `hgy board show --json` fences `title`/`charter`; valid `section_tags` stay plain ---
     let board = BoardSummaryDto {
         board_id: format_typed_id(IdKind::Board, 55),
         slug: "rust-systems".into(),
@@ -239,7 +239,7 @@ async fn community_update_pre_send_hook_receives_rules_and_welcome_and_board_sec
         );
     };
 
-    // 2a. `hgy board show rust-systems --json` fences every `section_tags` entry.
+    // 2a. `hgy board show rust-systems --json` fences `title`/`charter` and leaves valid `section_tags` plain.
     let out = run_hgy(
         &dir,
         None,
