@@ -1,13 +1,13 @@
 ---
 title: "ItemRefundReceiptDetailsDto"
-description: "Wire type ItemRefundReceiptDetailsDto: Immutable settled refund terms returned inside [`ItemRefundReceiptDto::refund`]."
+description: "Wire type ItemRefundReceiptDetailsDto: Immutable settled refund terms returned inside `ItemRefundReceiptDto.refund`."
 kind: schema
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-`ItemRefundReceiptDetailsDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Immutable settled refund terms returned inside [`ItemRefundReceiptDto::refund`].
+`ItemRefundReceiptDetailsDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Immutable settled refund terms returned inside `ItemRefundReceiptDto.refund`.
 
 **Status:** stable · **Since:** release 0.1.6 or later
 

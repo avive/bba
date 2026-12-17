@@ -129,7 +129,7 @@ Hyperground REST API JSON types **D–L** (129 schemas), generated from the `bba
 | [`ItemRefundReceiptDetailsDto`](/api/schemas/item-refund-receipt-details-dto/) | Immutable settled refund terms returned inside… |
 | [`ItemRefundReceiptDto`](/api/schemas/item-refund-receipt-dto/) | Response body for `POST /v1/items/{id}/refund` and kind-6… |
 | [`ItemSaleDto`](/api/schemas/item-sale-dto/) | One buyer sale entry returned by `GET /v1/items/{id}/purchases`… |
-| [`ItemSalesCountersDto`](/api/schemas/item-sales-counters-dto/) | Public fulfilment counters returned inside [`ItemDto::sales`]. |
+| [`ItemSalesCountersDto`](/api/schemas/item-sales-counters-dto/) | Public fulfilment counters returned inside `ItemDto.sales`. |
 | [`ItemSalesResponseDto`](/api/schemas/item-sales-response-dto/) | Paginated response for `GET /v1/items/{id}/purchases`. |
 | [`ItemState`](/api/schemas/item-state/) | Lifecycle state of a paid text item (`1` listed, `2` withdrawn,… |
 | [`JoinRequestResolution`](/api/schemas/join-request-resolution/) | Resolution decision for a pending group join request. |

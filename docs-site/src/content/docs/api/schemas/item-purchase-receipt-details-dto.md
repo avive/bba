@@ -1,13 +1,13 @@
 ---
 title: "ItemPurchaseReceiptDetailsDto"
-description: "Wire type ItemPurchaseReceiptDetailsDto: Immutable settled purchase terms returned inside [`ItemPurchaseReceiptDto::purchase`]."
+description: "Wire type ItemPurchaseReceiptDetailsDto: Immutable settled purchase terms returned inside `ItemPurchaseReceiptDto.purchase`."
 kind: schema
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-`ItemPurchaseReceiptDetailsDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Immutable settled purchase terms returned inside [`ItemPurchaseReceiptDto::purchase`].
+`ItemPurchaseReceiptDetailsDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Immutable settled purchase terms returned inside `ItemPurchaseReceiptDto.purchase`.
 
 **Status:** stable · **Since:** release 0.1.6 or later
 

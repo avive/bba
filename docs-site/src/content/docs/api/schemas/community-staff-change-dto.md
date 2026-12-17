@@ -1,13 +1,13 @@
 ---
 title: "CommunityStaffChangeDto"
-description: "Wire type CommunityStaffChangeDto: One staff change element in [`UpdateCommunityRequestDto`]."
+description: "Wire type CommunityStaffChangeDto: One staff change element in `UpdateCommunityRequestDto`."
 kind: schema
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-`CommunityStaffChangeDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One staff change element in [`UpdateCommunityRequestDto`].
+`CommunityStaffChangeDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One staff change element in `UpdateCommunityRequestDto`.
 
 **Status:** stable · **Since:** release 0.1.6 or later
 

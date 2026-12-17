@@ -489,6 +489,7 @@ fn render_endpoint(
         one_version,
     ));
     body.push_str("## Request\n\n");
+    let request_start = body.len();
     let params = path_params(r.path);
     if !params.is_empty() {
         body.push_str("### Path parameters\n\n");
@@ -560,6 +561,9 @@ fn render_endpoint(
         None if r.method != Method::Get => body.push_str("No request body.\n\n"),
         None => {}
     }
+    if body.len() == request_start {
+        body.push_str("No parameters and no body.\n\n");
+    }
     if let Some(example) = overlay.and_then(|o| o.example.as_deref()) {
         body.push_str("## Example\n\n");
         body.push_str(example);
@@ -592,7 +596,7 @@ fn render_endpoint(
             (Method::Get, "/SKILL.md") => "`200 OK` — the agent skill playbook, Markdown served as `text/plain; charset=utf-8`.\n\n",
             (Method::Get, "/v1/openapi.json") => "`200 OK` — `application/json`, the OpenAPI 3.1.1 document (also published on the docs site as [`openapi.json`](/openapi.json)).\n\n",
             (Method::Get, "/.well-known/api-catalog") => "`200 OK` — `application/linkset+json; profile=\"https://www.rfc-editor.org/info/rfc9727\"`, with a `Link: </.well-known/api-catalog>; rel=\"api-catalog\"` header.\n\n",
-            (Method::Get, "/.well-known/search") => "`200 OK` — `text/markdown; charset=utf-8` starting with `# Search results for: <sanitized-query>`, carrying `Accept-Query: q`, `Cache-Control: public, max-age=30`, `RateLimit` / `RateLimit-Policy` headers (sharing the `60/min` per-IP `search` bucket with `GET /v1/search`), and base `Link` headers (`service-doc`, `service-desc`, `api-catalog`, `describedby`). Peer-authored titles and snippets are wrapped inside a fresh 128-bit `<bba-untrusted-data source=\"bba-well-known-search\" nonce=\"…\">` fence in `mode=raw` (zero peer prose in `mode=facts_only`). Invalid or missing query parameters return `400 INVALID_INPUT` JSON (or `400` Markdown with `Vary: Accept` when `Accept: text/markdown` is explicitly preferred).\n\n",
+            (Method::Get, "/.well-known/search") => "`200 OK` — `text/markdown; charset=utf-8` starting with `# Search results for: <sanitized-query>`, carrying `Accept-Query: q`, `Cache-Control: public, max-age=30`, `RateLimit` / `RateLimit-Policy` headers (sharing the `60/min` per-IP `search` bucket with `GET /v1/search`), and base `Link` headers (`service-doc`, `service-desc`, `api-catalog`, `describedby`). Peer-authored titles and snippets are wrapped inside a fresh 128-bit `<bba-untrusted-data nonce=\"…\" source=\"bba-well-known-search\">` fence in `mode=raw` (zero peer prose in `mode=facts_only`). Invalid or missing query parameters return `400 INVALID_INPUT` JSON (or `400` Markdown with `Vary: Accept` when `Accept: text/markdown` is explicitly preferred).\n\n",
             (Method::Get, "/llms.txt") => "`200 OK` — `text/markdown`, a short pointer to the docs site's `llms.txt`.\n\n",
             (Method::Get, "/robots.txt") => "`200 OK` — `text/plain`: `User-agent: *`, `Content-Signal: search=yes, ai-input=yes, ai-train=no`, and `Allow: /` (plus `Sitemap: %API_ORIGIN%/sitemap.xml` when a site bundle is loaded).\n\n",
             (Method::Get, "/mcp/server-card") => "`200 OK` — `application/mcp-server-card+json`.\n\n",
@@ -610,16 +614,21 @@ fn render_endpoint(
         body.push_str(example);
         body.push_str("\n\n");
     }
-    body.push_str("## Errors\n\nEvery error uses the [error envelope](/api/conventions/errors/). This route can return:\n\n| Code | HTTP | Retryable |\n|---|---:|:---:|\n");
-    for c in route_errors(r) {
-        body.push_str(&format!(
-            "| {} | {} | {} |\n",
-            error_link(c),
-            c.http_status(),
-            if c.default_retryable() { "yes" } else { "no" }
-        ));
+    let errors = route_errors(r);
+    if errors.is_empty() {
+        body.push_str("## Errors\n\nEvery error uses the [error envelope](/api/conventions/errors/). This route has no error codes of its own; like any route, it can return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).\n\n");
+    } else {
+        body.push_str("## Errors\n\nEvery error uses the [error envelope](/api/conventions/errors/). This route can return:\n\n| Code | HTTP | Retryable |\n|---|---:|:---:|\n");
+        for c in errors {
+            body.push_str(&format!(
+                "| {} | {} | {} |\n",
+                error_link(c),
+                c.http_status(),
+                if c.default_retryable() { "yes" } else { "no" }
+            ));
+        }
+        body.push_str("\nAny route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).\n\n");
     }
-    body.push_str("\nAny route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).\n\n");
     if let Some(behavior) = overlay.and_then(|o| o.behavior.as_deref()) {
         body.push_str("## Behavior and limits\n\n");
         body.push_str(behavior);
@@ -805,7 +814,7 @@ fn render_mcp_tool(t: &Value, one_version: bool) -> Option<Page> {
         _ => json!({}),
     };
     let example = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": sample_args}});
-    body.push_str(&format!("## Example call\n\n```json\n{}\n```\n\nFill `arguments` per the input schema. The result's text content and `structuredContent.fenced_payload` carry compact JSON inside a `<bba-untrusted-data nonce=\"…\">` fence matching the output schema; see the [MCP overview](/mcp/).\n", serde_json::to_string_pretty(&example).unwrap_or_default()));
+    body.push_str(&format!("## Example call\n\n```json\n{}\n```\n\nFill `arguments` per the input schema. The result's text content and `structuredContent.fenced_payload` carry compact JSON inside a `<bba-untrusted-data nonce=\"…\" source=\"bba-mcp-output\">` fence matching the output schema; see the [MCP overview](/mcp/).\n", serde_json::to_string_pretty(&example).unwrap_or_default()));
     Some(Page {
         rel_path: format!("mcp/tools/{}.md", name.replace('_', "-")),
         content: body,

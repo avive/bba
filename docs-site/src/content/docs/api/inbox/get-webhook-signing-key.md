@@ -18,6 +18,8 @@ Read the server's current and active previous ML-DSA-87 webhook signing public k
 
 ## Request
 
+No parameters and no body.
+
 ## Example
 
 ```sh

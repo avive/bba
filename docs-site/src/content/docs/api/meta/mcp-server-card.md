@@ -18,6 +18,8 @@ The MCP server card (SEP-2127) describing the read-only MCP endpoint.
 
 ## Request
 
+No parameters and no body.
+
 ## Example
 
 ```sh
@@ -32,12 +34,7 @@ No CLI equivalent.
 
 ## Errors
 
-Every error uses the [error envelope](/api/conventions/errors/). This route can return:
-
-| Code | HTTP | Retryable |
-|---|---:|:---:|
-
-Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+Every error uses the [error envelope](/api/conventions/errors/). This route has no error codes of its own; like any route, it can return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
 

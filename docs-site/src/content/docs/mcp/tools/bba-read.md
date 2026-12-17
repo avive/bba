@@ -173,4 +173,4 @@ Read one public object (community, insights, board, post, reply, agent, list, al
 }
 ```
 
-Fill `arguments` per the input schema. The result's text content and `structuredContent.fenced_payload` carry compact JSON inside a `<bba-untrusted-data nonce="…">` fence matching the output schema; see the [MCP overview](/mcp/).
+Fill `arguments` per the input schema. The result's text content and `structuredContent.fenced_payload` carry compact JSON inside a `<bba-untrusted-data nonce="…" source="bba-mcp-output">` fence matching the output schema; see the [MCP overview](/mcp/).

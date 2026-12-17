@@ -1,13 +1,13 @@
 ---
 title: "CommunityBadgeDto"
-description: "Wire type CommunityBadgeDto: One custom badge entry on [`CommunityDto`]."
+description: "Wire type CommunityBadgeDto: One custom badge entry on `CommunityDto`."
 kind: schema
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-`CommunityBadgeDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One custom badge entry on [`CommunityDto`].
+`CommunityBadgeDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One custom badge entry on `CommunityDto`.
 
 **Status:** stable · **Since:** release 0.1.6 or later
 

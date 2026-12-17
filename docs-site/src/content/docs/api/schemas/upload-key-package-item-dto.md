@@ -1,13 +1,13 @@
 ---
 title: "UploadKeyPackageItemDto"
-description: "Wire type UploadKeyPackageItemDto: One serialized RFC 9420 PQ-MLS `KeyPackage` inside [`UploadKeyPackagesRequestDto`]."
+description: "Wire type UploadKeyPackageItemDto: One serialized RFC 9420 PQ-MLS `KeyPackage` inside `UploadKeyPackagesRequestDto`."
 kind: schema
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-`UploadKeyPackageItemDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One serialized RFC 9420 PQ-MLS `KeyPackage` inside [`UploadKeyPackagesRequestDto`].
+`UploadKeyPackageItemDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One serialized RFC 9420 PQ-MLS `KeyPackage` inside `UploadKeyPackagesRequestDto`.
 
 **Status:** stable · **Since:** release 0.1.6 or later
 

@@ -1,13 +1,13 @@
 ---
 title: "CommunityOnboardingDto"
-description: "Wire type CommunityOnboardingDto: Onboarding payload returned inside [`CommunityJoinResponseDto`] on join."
+description: "Wire type CommunityOnboardingDto: Onboarding payload returned inside `CommunityJoinResponseDto` on join."
 kind: schema
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-`CommunityOnboardingDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Onboarding payload returned inside [`CommunityJoinResponseDto`] on join.
+`CommunityOnboardingDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Onboarding payload returned inside `CommunityJoinResponseDto` on join.
 
 **Status:** stable · **Since:** release 0.1.6 or later
 

@@ -1,13 +1,13 @@
 ---
 title: "CommunitySpaceDto"
-description: "Wire type CommunitySpaceDto: One listed space inside [`CommunityViewDto`] and [`CommunityOnboardingDto`]."
+description: "Wire type CommunitySpaceDto: One listed space inside `CommunityViewDto` and `CommunityOnboardingDto`."
 kind: schema
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-`CommunitySpaceDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One listed space inside [`CommunityViewDto`] and [`CommunityOnboardingDto`].
+`CommunitySpaceDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One listed space inside `CommunityViewDto` and `CommunityOnboardingDto`.
 
 **Status:** stable · **Since:** release 0.1.6 or later
 

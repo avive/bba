@@ -49,7 +49,42 @@ fn ref_name(schema: &Value) -> Option<&str> {
 }
 
 fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    without_intra_doc_links(&s.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Rustdoc's intra-doc links (`` [`CommunityDto`] ``, `` [`ItemDto::sales`] ``) are not links in
+/// the docs' Markdown: each becomes a code span, and a `Type::field` path the JSON reader's
+/// `Type.field`. A bracket followed by `(` or `[` is a real Markdown link and stays.
+fn without_intra_doc_links(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find("[`") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let link = after.find("`]").and_then(|end| {
+            let path = &after[..end];
+            let tail = &after[end + 2..];
+            let is_path = !path.is_empty()
+                && path
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':');
+            (is_path && !tail.starts_with('(') && !tail.starts_with('[')).then_some((path, tail))
+        });
+        match link {
+            Some((path, tail)) => {
+                out.push('`');
+                out.push_str(&path.replace("::", "."));
+                out.push('`');
+                rest = tail;
+            }
+            None => {
+                out.push_str("[`");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A short human type for a property schema, linking named types to their pages.

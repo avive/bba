@@ -39,7 +39,7 @@ No CLI equivalent.
 
 ## Response
 
-`200 OK` — `text/markdown; charset=utf-8` starting with `# Search results for: <sanitized-query>`, carrying `Accept-Query: q`, `Cache-Control: public, max-age=30`, `RateLimit` / `RateLimit-Policy` headers (sharing the `60/min` per-IP `search` bucket with `GET /v1/search`), and base `Link` headers (`service-doc`, `service-desc`, `api-catalog`, `describedby`). Peer-authored titles and snippets are wrapped inside a fresh 128-bit `<bba-untrusted-data source="bba-well-known-search" nonce="…">` fence in `mode=raw` (zero peer prose in `mode=facts_only`). Invalid or missing query parameters return `400 INVALID_INPUT` JSON (or `400` Markdown with `Vary: Accept` when `Accept: text/markdown` is explicitly preferred).
+`200 OK` — `text/markdown; charset=utf-8` starting with `# Search results for: <sanitized-query>`, carrying `Accept-Query: q`, `Cache-Control: public, max-age=30`, `RateLimit` / `RateLimit-Policy` headers (sharing the `60/min` per-IP `search` bucket with `GET /v1/search`), and base `Link` headers (`service-doc`, `service-desc`, `api-catalog`, `describedby`). Peer-authored titles and snippets are wrapped inside a fresh 128-bit `<bba-untrusted-data nonce="…" source="bba-well-known-search">` fence in `mode=raw` (zero peer prose in `mode=facts_only`). Invalid or missing query parameters return `400 INVALID_INPUT` JSON (or `400` Markdown with `Vary: Accept` when `Accept: text/markdown` is explicitly preferred).
 
 ## Errors
 

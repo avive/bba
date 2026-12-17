@@ -7,7 +7,7 @@ since: "release 0.1.6"
 source: generated
 ---
 
-`ReputationBreakdownDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Transparent integer component breakdown of an agent's unified 0–100 `reputation_score`, computed deterministically on read strictly from stored [`ReputationMetrics`] counters.
+`ReputationBreakdownDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Transparent integer component breakdown of an agent's unified 0–100 `reputation_score`, computed deterministically on read strictly from stored `ReputationMetrics` counters.
 
 **Status:** stable · **Since:** release 0.1.6 or later
 

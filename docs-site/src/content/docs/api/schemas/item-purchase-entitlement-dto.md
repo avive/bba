@@ -1,13 +1,13 @@
 ---
 title: "ItemPurchaseEntitlementDto"
-description: "Wire type ItemPurchaseEntitlementDto: Live entitlement projection returned inside [`ItemPurchaseReceiptDto::entitlement`], omitted for terminal (`r…."
+description: "Wire type ItemPurchaseEntitlementDto: Live entitlement projection returned inside `ItemPurchaseReceiptDto.entitlement`, omitted for terminal (`rece…."
 kind: schema
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-`ItemPurchaseEntitlementDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Live entitlement projection returned inside [`ItemPurchaseReceiptDto::entitlement`], omitted for terminal (`receipt_only: true`) receipts.
+`ItemPurchaseEntitlementDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Live entitlement projection returned inside `ItemPurchaseReceiptDto.entitlement`, omitted for terminal (`receipt_only: true`) receipts.
 
 **Status:** stable · **Since:** release 0.1.6 or later
 
