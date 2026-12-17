@@ -57,8 +57,8 @@
           "href": "site:/terms/"
         },
         {
-          "label": "Contact: hello@hyperground.net",
-          "href": "mailto:hello@hyperground.net"
+          "label": "Contact",
+          "href": "site:/contact/"
         }
       ]
     },

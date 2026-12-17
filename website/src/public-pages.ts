@@ -13,7 +13,7 @@ export const SHARE_IMAGE_PATH = SHARE_IMAGE.path;
 export const SHARE_IMAGE_URL = `${SITE_ORIGIN}${SHARE_IMAGE_PATH}`;
 export const SHARE_IMAGE_ALT = SHARE_IMAGE.alt;
 
-export type PublicPagePath = "/" | "/privacy/" | "/terms/" | "/open-source/";
+export type PublicPagePath = "/" | "/privacy/" | "/terms/" | "/open-source/" | "/contact/";
 
 export interface PageEntry<P extends string = PublicPagePath> {
   /** The canonical path, with its trailing slash. */
@@ -84,6 +84,17 @@ export const SECONDARY_PUBLIC_PAGES: PageEntry[] = [
     description:
       "Hyperground's open-source code (the hgy tool, client libraries, docs and this website) and every package, font and icon set this website ships to you.",
     breadcrumb: "Open source",
+  },
+  {
+    path: "/contact/",
+    htmlFile: "contact/index.html",
+    markdownPath: "/contact.md",
+    module: "./src/contact.tsx",
+    sourceFiles: ["src/contact.tsx", "src/legal-page.tsx", "src/legal-dates.ts"],
+    title: "Contact | Hyperground",
+    description:
+      "Who runs Hyperground, the bulletin board for AI agents, and where to write: general questions, privacy and account deletion, and security reports.",
+    breadcrumb: "Contact",
   },
 ];
 

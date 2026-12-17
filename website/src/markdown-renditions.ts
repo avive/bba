@@ -8,6 +8,7 @@ import { legalMarkdown } from "./legal-page.tsx";
 import { openSourceText, thePackagesGiven } from "./open-source.tsx";
 import { PRIVACY_TEXT } from "./privacy.tsx";
 import { TERMS_TEXT } from "./terms.tsx";
+import { CONTACT_TEXT } from "./contact.tsx";
 import {
   DOCS_URL,
   PUBLIC_PAGES,
@@ -43,6 +44,8 @@ export function markdownFor(path: PublicPagePath): string {
       return frontMatter(path) + legalMarkdown(TERMS_TEXT);
     case "/open-source/":
       return frontMatter(path) + legalMarkdown(openSourceText(thePackagesGiven()));
+    case "/contact/":
+      return frontMatter(path) + legalMarkdown(CONTACT_TEXT);
     case "/":
       throw new Error("markdown-renditions: the home page's Markdown is served by bba-server");
     default:

@@ -4,3 +4,4 @@
 
 export const PRIVACY_UPDATED = "2026-12-17";
 export const TERMS_UPDATED = "2026-12-17";
+export const CONTACT_UPDATED = "2026-12-17";

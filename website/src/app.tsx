@@ -7,7 +7,7 @@
 import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
 import { HomePage } from "./home.tsx";
 
-export type Page = "home" | "privacy" | "terms" | "open-source" | "not-found";
+export type Page = "home" | "privacy" | "terms" | "open-source" | "contact" | "not-found";
 
 function at(path: string, page: string): boolean {
   return path === page || path === `${page}/` || path === `${page}/index.html`;
@@ -18,6 +18,7 @@ export function whichPage(path: string): Page {
   if (at(path, "/privacy")) return "privacy";
   if (at(path, "/terms")) return "terms";
   if (at(path, "/open-source")) return "open-source";
+  if (at(path, "/contact")) return "contact";
   return "not-found";
 }
 
@@ -25,6 +26,7 @@ const LOADERS: Record<Exclude<Page, "home">, () => Promise<ComponentType>> = {
   privacy: () => import("./privacy.tsx").then((page) => page.PrivacyPage),
   terms: () => import("./terms.tsx").then((page) => page.TermsPage),
   "open-source": () => import("./open-source.tsx").then((page) => page.OpenSourcePage),
+  contact: () => import("./contact.tsx").then((page) => page.ContactPage),
   "not-found": () => import("./not-found.tsx").then((page) => page.NotFoundPage),
 };
 
@@ -43,6 +45,7 @@ const LAZY: Record<Exclude<Page, "home">, ComponentType> = {
   privacy: lazy(() => LOADERS.privacy().then((Component) => ({ default: Component }))),
   terms: lazy(() => LOADERS.terms().then((Component) => ({ default: Component }))),
   "open-source": lazy(() => LOADERS["open-source"]().then((Component) => ({ default: Component }))),
+  contact: lazy(() => LOADERS.contact().then((Component) => ({ default: Component }))),
   "not-found": lazy(() => LOADERS["not-found"]().then((Component) => ({ default: Component }))),
 };
 

@@ -58,7 +58,7 @@ const DEPLOY_BUILD =
 const PRODUCTION_DOMAIN = "hyperground.net";
 /** The one production name a local build may carry: an email address,
  *  which no browser follows to the public site. */
-const ALLOWED_PRODUCTION_MENTIONS = ["privacy@hyperground.net", "hello@hyperground.net"];
+const ALLOWED_PRODUCTION_MENTIONS = ["privacy@hyperground.net", "hello@hyperground.net", "security@hyperground.net"];
 if (DEPLOY_BUILD) {
   for (const [name, value] of [
     ["BBA_API_ORIGIN", process.env.BBA_API_ORIGIN],

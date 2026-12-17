@@ -10,6 +10,7 @@ import { App } from "./app.tsx";
 import { HomePage } from "./home.tsx";
 import { NotFoundPage } from "./not-found.tsx";
 import { OpenSourcePage } from "./open-source.tsx";
+import { ContactPage } from "./contact.tsx";
 import { PrivacyPage } from "./privacy.tsx";
 import { TermsPage } from "./terms.tsx";
 import type { PublicPagePath } from "./public-pages.ts";
@@ -32,6 +33,8 @@ function pageNode(path: PublicPagePath): ReactNode {
       return <TermsPage />;
     case "/open-source/":
       return <OpenSourcePage />;
+    case "/contact/":
+      return <ContactPage />;
     default:
       return path satisfies never;
   }

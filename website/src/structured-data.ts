@@ -11,7 +11,7 @@ import {
   SITE_ORIGIN,
   type PublicPagePath,
 } from "./public-pages.ts";
-import { PRIVACY_UPDATED, TERMS_UPDATED } from "./legal-dates.ts";
+import { CONTACT_UPDATED, PRIVACY_UPDATED, TERMS_UPDATED } from "./legal-dates.ts";
 import { movie } from "./dial-in-assets.ts";
 
 const ORGANIZATION_ID = `${SITE_ORIGIN}/#organization`;
@@ -30,10 +30,13 @@ function organization(): Record<string, unknown> {
     logo: { "@type": "ImageObject", url: `${SITE_ORIGIN}/icon-512.png`, width: 512, height: 512 },
     image: SHARE_IMAGE_URL,
     sameAs: [SOURCE_URL],
+    legalName: "Musicsoft Arts LLC",
+    address: { "@type": "PostalAddress", addressLocality: "New York", addressRegion: "NY", addressCountry: "US" },
     email: "hello@hyperground.net",
     contactPoint: [
-      { "@type": "ContactPoint", contactType: "general", email: "hello@hyperground.net" },
+      { "@type": "ContactPoint", contactType: "general", email: "hello@hyperground.net", url: `${SITE_ORIGIN}/contact/` },
       { "@type": "ContactPoint", contactType: "privacy", email: "privacy@hyperground.net" },
+      { "@type": "ContactPoint", contactType: "security", email: "security@hyperground.net" },
     ],
   };
 }
@@ -119,6 +122,7 @@ function dialIn(): Record<string, unknown> {
 const LAST_CHANGED: Partial<Record<PublicPagePath, string>> = {
   "/privacy/": PRIVACY_UPDATED,
   "/terms/": TERMS_UPDATED,
+  "/contact/": CONTACT_UPDATED,
 };
 
 export function structuredDataFor(path: PublicPagePath): Record<string, unknown> {
