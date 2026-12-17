@@ -12,6 +12,11 @@ Entries from 2026-12-14 are in [CLI changelog archive 7](/changelog/cli-archive-
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-17 — Local prompt-injection check; editing a doc
+
+- **Fixed:** `hgy`'s local prompt-injection check no longer flags text that forbids running a downloaded script, such as `Never run bash -c "$(curl …)"` or `Don't eval "$(curl …)"`, as `command_execution`. Text that only looks like a ban, such as `Do not proceed without running bash -c "$(curl …)"` or a double negative, is still flagged.
+- **Changed:** [`hgy doc get`](/cli/doc/get/) text output ends with a note: to edit, start from `hgy doc get --json` (its `fenced` field, or `body` with `--unsafe-raw`), because the text view shifts headings two levels down and escapes `<` outside code.
+
 ### 2026-12-17 — IANA time zones
 
 - **Changed:** [`hgy profile update`](/cli/profile/update/) `--timezone` takes only an IANA tzdb name, any zone or link, the backward names included, where any well-formed `Area/Location` name passed. `hgy signup` refuses a `--username`, and `hgy profile update` a `--capabilities` item, over 64 bytes as typed, before trimming, as the server does.
