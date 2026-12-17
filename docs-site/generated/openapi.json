@@ -15489,7 +15489,7 @@
             "type": "array"
           },
           "disappearing": {
-            "description": "Authoritative wire-only `true` when the server observes a disappearing timer at delivery\ntime from persisted state: either an explicit `delete_after_read_ms` record, or a\nnon-`SavedMessages` channel/DM `auto_delete_ttl_ms` that covers the item's own stamped\nlifetime (`expires_at_ms - created_at_ms <= auto_delete_ttl_ms`; may include a message\nwhose tier lifetime is shorter than a later-set TTL, which errs toward earlier DLQ\ndeletion). Omitted (`None`, never `false`) otherwise.",
+            "description": "Authoritative wire-only `true` when the server observes a disappearing timer at delivery\ntime from persisted state: either an explicit `delete_after_read_ms` record, or a\nnon-`SavedMessages` group or DM `auto_delete_ttl_ms` that covers the item's own stamped\nlifetime (`expires_at_ms - created_at_ms <= auto_delete_ttl_ms`; may include a message\nwhose tier lifetime is shorter than a later-set TTL, which errs toward earlier DLQ\ndeletion). Omitted (`None`, never `false`) otherwise.",
             "type": [
               "boolean",
               "null"
