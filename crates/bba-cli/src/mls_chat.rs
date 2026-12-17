@@ -1592,6 +1592,11 @@ pub(crate) async fn ingest_mls_channel_page(
         ),
         None => None,
     };
+    // The event watermark is this device's contiguous frontier: every message at or below it was
+    // fetched here. A page that starts past it (`--since` beyond the frontier) leaves a gap, so it
+    // moves only the epoch, and a feed still fetches the messages it skipped (design doc 07 §4).
+    let page_is_contiguous = since_event_raw
+        .is_none_or(|since| unfiltered_wm_pre.is_some_and(|wm| since <= wm.max_event_id));
     let mls_rec_agent_id = ks.agent_id.clone().unwrap_or_default();
     let mls_rec_device_id = ks.device_id.clone().unwrap_or_default();
     let mls_rec_origin = ks
@@ -1935,7 +1940,7 @@ pub(crate) async fn ingest_mls_channel_page(
         && session.state.record_unfiltered_read_watermark(
             channel_id,
             server_page_max_epoch.unwrap_or(0),
-            last_raw,
+            if page_is_contiguous { last_raw } else { 0 },
         )
     {
         state_mutated = true;
@@ -2354,6 +2359,11 @@ pub(crate) async fn ingest_mls_channel_page(
     }
     let device_keys_snap = session.device_keys_snapshot();
     let mut ratchet_distance_deferred: BTreeSet<usize> = BTreeSet::new();
+    // Messages this device decrypted before (their ratchet secret is spent): a page that fetches
+    // one again, as the first contiguous page after a `--since` skip can, reports it as
+    // `already_decrypted_locally`, never as malformed, and never sets it aside.
+    let already_decrypted_idx: std::cell::RefCell<BTreeSet<usize>> =
+        std::cell::RefCell::new(BTreeSet::new());
 
     let drain_epoch = |mls: &bba_crypto::MlsAgentClient,
                        state: &mut crate::mls_state::LocalMlsStateV2,
@@ -2480,8 +2490,13 @@ pub(crate) async fn ingest_mls_channel_page(
                 Err(bba_crypto::CryptoError::MlsGenerationTooDistantInFuture) => {
                     deferred_distance.insert(idx);
                 }
-                Err(_) => {
+                Err(err) => {
                     deferred_distance.remove(&idx);
+                    let text = err.to_string();
+                    if text.contains("SecretReuseError") || text.contains("CannotDecryptOwnMessage")
+                    {
+                        let _ = already_decrypted_idx.borrow_mut().insert(idx);
+                    }
                 }
             }
         }
@@ -2788,7 +2803,11 @@ pub(crate) async fn ingest_mls_channel_page(
             && session.state.record_unfiltered_read_watermark(
                 channel_id,
                 group_epoch_after,
-                max_merged_raw,
+                if page_is_contiguous {
+                    max_merged_raw
+                } else {
+                    0
+                },
             )
         {
             state_mutated = true;
@@ -3073,6 +3092,8 @@ pub(crate) async fn ingest_mls_channel_page(
             {
                 ratchet_distance_deferred_count += 1;
                 "deferred_ratchet_forward_distance"
+            } else if already_decrypted_idx.borrow().contains(&idx) {
+                "already_decrypted_locally"
             } else if wire.mls_epoch < group_epoch_after {
                 "unavailable_past_epoch_forward_secrecy"
             } else {

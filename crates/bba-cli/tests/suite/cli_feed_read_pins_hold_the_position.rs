@@ -6,12 +6,15 @@
 //! selects nothing new (H5). `feed mark-read` never passes a pinned row, and `feed remove` drops
 //! the removed source's pins (M9). From Codex's re-review (75fb797b): a pinned row muted later is
 //! consumed and its pin released; a source no feed has loses its pins after a read; and
-//! `mark-read`, which writes under the MLS state lock, gives that write at most 5 s. The fixture is
-//! the held-hook one: alice's group, bob's cache, and a mock server.
+//! `mark-read`, which writes under the MLS state lock, gives that write at most 5 s. A group read
+//! that skips messages with `--since` leaves the device's frontier where it was, so the next feed
+//! read still fetches and shows them (Codex's review of c7de8874). The fixture is the held-hook
+//! one: alice's group, bob's cache, and a mock server.
 
 use crate::cli_feed_read_failed_hook_keeps_message_for_retry::{
     FRESH_RAW, Fixture, HELD_RAW, ORPHAN_SID, Seed, item_message,
 };
+use bba_proto::{IdKind, format_typed_id};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -263,6 +266,62 @@ async fn mark_read_gives_up_its_locked_write_after_the_deadline() -> TestResult 
     assert!(
         elapsed < std::time::Duration::from_secs(8),
         "the write gave up after about 5 s, not the HTTP timeout: {elapsed:?}"
+    );
+
+    fx.stop().await;
+    Ok(())
+}
+
+/// Codex's HIGH 1 on c7de8874, the part an agent reaches in common use: `hgy group read --since
+/// evt_501` on a device whose frontier is 500 shows 502 but leaves the frontier at 500, since 501
+/// was never fetched. 502, decrypted once, then leaves the cache. The next feed read fetches from
+/// 500: it shows 501 once, takes 502 as already decrypted on this device (never set aside), and
+/// moves the position past both.
+#[tokio::test]
+async fn a_group_read_that_skips_messages_leaves_the_frontier_so_the_feed_shows_them() -> TestResult
+{
+    let fx = Fixture::start(
+        "since-gap",
+        Seed {
+            serve_fresh: true,
+            ..Seed::default()
+        },
+    )
+    .await?;
+
+    let skipped = format_typed_id(IdKind::Event, HELD_RAW);
+    let _ = fx
+        .run(&["group", "read", &fx.group_id(), "--since", &skipped])
+        .await?;
+    assert_eq!(
+        fx.frontier_and_set_aside(HELD_RAW)?,
+        (HELD_RAW - 1, false),
+        "a page past the frontier leaves it where it was"
+    );
+    fx.evict(FRESH_RAW)?;
+
+    let (_, val) = fx.read(&fx.passing_hooks.clone(), "4").await?;
+    let sources = &val["sources"];
+    assert!(
+        item_message(&val, HELD_RAW).is_some(),
+        "the skipped 501 shows: {val}"
+    );
+    assert!(
+        item_message(&val, FRESH_RAW).is_none(),
+        "502, shown by the group read, isn't shown again: {val}"
+    );
+    assert_eq!(
+        fx.frontier_and_set_aside(FRESH_RAW)?,
+        (FRESH_RAW, false),
+        "502, already decrypted here, isn't set aside"
+    );
+    assert_eq!(sources[0]["pos_after"], json!("502"), "{sources}");
+    assert_eq!(fx.saved_pos().await?, "502");
+
+    let (_, again) = fx.read(&fx.passing_hooks.clone(), "4").await?;
+    assert!(
+        item_message(&again, HELD_RAW).is_none(),
+        "501 shows once: {again}"
     );
 
     fx.stop().await;

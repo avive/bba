@@ -712,6 +712,18 @@ impl Fixture {
         Ok(serde_json::from_slice(&out.stdout)?)
     }
 
+    /// The source's saved position on the server, as a `--peek` read reports it: a peek writes
+    /// nothing.
+    pub(crate) async fn saved_pos(&self) -> Result<String, Box<dyn std::error::Error>> {
+        let val = self
+            .run(&["feed", "read", "held", "--peek", "--limit", "2"])
+            .await?;
+        Ok(val["sources"][0]["pos_before"]
+            .as_str()
+            .ok_or_else(|| format!("no pos_before: {val}"))?
+            .to_string())
+    }
+
     /// The messages the feed's source has pinned on bob's device now.
     pub(crate) fn source_pins(&self) -> Result<BTreeSet<u64>, Box<dyn std::error::Error>> {
         self.pins_of(SOURCE_SID)
@@ -835,6 +847,69 @@ impl Fixture {
             );
         }
         out
+    }
+
+    /// Drop message `raw` from bob's message cache (as eviction would), under the MLS state lock.
+    pub(crate) fn evict(&self, raw: u64) -> Result<(), Box<dyn std::error::Error>> {
+        let lock = acquire_mls_state_lock(&self.bob_mls_path)?;
+        let signer = self.bob_ks.device_signer()?;
+        let mut loaded = load_or_init_mls_state(
+            &self.bob_mls_path,
+            PASS.as_bytes(),
+            &self.bob_aid,
+            &self.bob_did,
+            &self.base_url,
+            &signer,
+            now_ms(),
+            &lock,
+        )?;
+        let _ = loaded
+            .state
+            .remove_cached_message(&format_typed_id(IdKind::Event, raw));
+        bba_cli::mls_state::save_mls_state_locked(
+            &self.bob_mls_path,
+            PASS.as_bytes(),
+            &mut loaded.state,
+            &lock,
+        )?;
+        Ok(())
+    }
+
+    /// Bob's frontier in the group and whether message `raw` is set aside there.
+    pub(crate) fn frontier_and_set_aside(
+        &self,
+        raw: u64,
+    ) -> Result<(u64, bool), Box<dyn std::error::Error>> {
+        let lock = acquire_mls_state_lock(&self.bob_mls_path)?;
+        let signer = self.bob_ks.device_signer()?;
+        let loaded = load_or_init_mls_state(
+            &self.bob_mls_path,
+            PASS.as_bytes(),
+            &self.bob_aid,
+            &self.bob_did,
+            &self.base_url,
+            &signer,
+            now_ms(),
+            &lock,
+        )?;
+        let id = format_typed_id(IdKind::Event, raw);
+        Ok((
+            loaded
+                .state
+                .unfiltered_read_watermarks
+                .get(&self.grp)
+                .map_or(0, |w| w.max_event_id),
+            loaded
+                .state
+                .pending_undecrypted_messages
+                .get(&self.grp)
+                .is_some_and(|list| list.iter().any(|m| m.msg_id == id)),
+        ))
+    }
+
+    /// The group's ID.
+    pub(crate) fn group_id(&self) -> String {
+        self.grp.clone()
     }
 
     pub(crate) async fn stop(mut self) {

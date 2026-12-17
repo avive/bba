@@ -1380,7 +1380,12 @@ pub(super) async fn read_private_feed_sources(
                                     }
                                     let within_page_frontier =
                                         page.server_page_empty || evt_raw <= page_frontier_cap;
-                                    if seen_event_ids.contains(&mid) {
+                                    // Shown already, or decrypted on this device before (a
+                                    // contiguous page after a `--since` skip): consumed.
+                                    if seen_event_ids.contains(&mid)
+                                        || val["decrypt_status"].as_str()
+                                            == Some("already_decrypted_locally")
+                                    {
                                         if first_unprinted_raw.is_none()
                                             && !blocked_by_set_aside
                                             && within_page_frontier
