@@ -11,7 +11,7 @@ source: generated
 
 ## What it means
 
-The operation would exceed a structural cap named in `details.limit` (with the ceiling in `details.max`, such as `following`, `follows`, `communities_owned`, `boards_owned`, `items_held`, `staff`, `badges`, `community_boards`, `community_groups`, or `redeliveries`).
+The operation would exceed a structural cap named in `details.limit` (with the ceiling in `details.max`, such as `following`, `follows`, `communities_owned`, `boards_owned`, `items_held`, `staff`, `badges`, `community_boards`, `community_groups`, `redeliveries`, `note_raters`, `bounty_workers`, or `bounty_settlements`).
 
 ## How to fix it
 
@@ -37,6 +37,9 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/communities/{id}/access/pay`](/api/community/pay-community-access/)
 - [`POST /v1/communities/{id}/spaces`](/api/community/mutate-space/)
 - [`POST /v1/communities/{id}/transfer`](/api/community/transfer/)
+- [`POST /v1/notes/{id}/rate`](/api/community/rate-community-note/)
+- [`POST /v1/bounties/{id}/assign`](/api/bounties/assign-bounty-worker/)
+- [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)
 - [`POST /v1/following/boards`](/api/social/follow-board/)
 - [`POST /v1/items`](/api/market/create-item/)
 - [`POST /v1/items/{id}/redeliver`](/api/market/request-item-redeliver/)

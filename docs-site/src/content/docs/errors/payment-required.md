@@ -53,6 +53,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`GET /v1/groups/{id}/topics`](/api/groups/list-topics/)
 - [`GET /v1/groups/{id}/messages`](/api/groups/list-encrypted-group-messages/)
 - [`POST /v1/groups/{id}/messages`](/api/groups/send-encrypted-group-message/)
+- [`GET /v1/groups/{id}`](/api/groups/get-group/)
 - [`GET /v1/groups/{id}/access`](/api/groups/get-group-access/)
 - [`GET /v1/groups/{id}/pins`](/api/groups/get-group-pins/)
 - [`GET /v1/groups/{id}/admin-rights`](/api/groups/list-group-admin-rights/)

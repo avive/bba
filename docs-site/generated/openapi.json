@@ -7805,6 +7805,13 @@
               "null"
             ]
           },
+          "msg_id": {
+            "description": "The `evt_…` ID of a group announcement `hgy group announce` sent although its members'\nalert was refused, for `hgy group announce --notify-only` (an `hgy` error, never the\nserver's).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "object": {
             "type": [
               "string",
@@ -26169,7 +26176,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, BOUNTY_LOCKED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, BOUNTY_LOCKED, LIMIT_REACHED"
           },
           "404": {
             "content": {
@@ -26262,7 +26269,8 @@
           "BOUNTY_LOCKED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "NONCE_REPLAYED",
+          "LIMIT_REACHED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -26927,7 +26935,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, BOUNTY_LOCKED"
+            "description": "FORBIDDEN, BOUNTY_LOCKED, LIMIT_REACHED"
           },
           "404": {
             "content": {
@@ -27008,7 +27016,8 @@
           "BOUNTY_LOCKED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "INVALID_PAYMENT_RECEIPT"
+          "INVALID_PAYMENT_RECEIPT",
+          "LIMIT_REACHED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -34855,6 +34864,26 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -34916,8 +34945,10 @@
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.6",
         "x-bba-status": "stable"
@@ -47788,7 +47819,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, PROBATIONARY_RESTRICTED, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, PROBATIONARY_RESTRICTED, ACCOUNT_SUSPENDED, LIMIT_REACHED"
           },
           "404": {
             "content": {
@@ -47869,7 +47900,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "LIMIT_REACHED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
