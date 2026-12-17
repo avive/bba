@@ -154,6 +154,21 @@ pub(crate) async fn cmd_channel_read(
         }
         None => None,
     };
+    if announcements {
+        if topic.is_some() {
+            return Err(bad_input(
+                "--announcements lists the whole group's announcements: drop --topic",
+            ));
+        }
+        if since.is_some() {
+            return Err(bad_input(
+                "--announcements lists this device's own history: drop --since",
+            ));
+        }
+    } else if let Some(ref cur) = since {
+        parse_typed_id(IdKind::Event, cur)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    }
     let limit = limit.resolve(MLS_READ_LIMIT);
     let target = MlsChatTarget::Channel {
         channel_id: channel_id.clone(),
@@ -168,16 +183,6 @@ pub(crate) async fn cmd_channel_read(
         opening_dm: None,
     };
     if announcements {
-        if read_args.topic.is_some() {
-            return Err(bad_input(
-                "--announcements lists the whole group's announcements: drop --topic",
-            ));
-        }
-        if read_args.since.is_some() {
-            return Err(bad_input(
-                "--announcements lists this device's own history: drop --since",
-            ));
-        }
         return crate::group_announcements::run_group_read_announcements(
             opts,
             &channel_id,

@@ -3224,6 +3224,8 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
     let srv_budget_set: std::collections::HashSet<String> = budget_groups.iter().cloned().collect();
     let srv_bob_aid = bob_aid_str.clone();
     let srv_alice_aid = alice_aid_str.clone();
+    let last_msg_limit = Arc::new(AtomicUsize::new(0));
+    let srv_last_msg_limit = Arc::clone(&last_msg_limit);
 
     let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
     let mut tasks = JoinSet::new();
@@ -3324,6 +3326,7 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
                 }
                 let since_raw = parse_since(&target);
                 let mut lim = parse_lim(&target);
+                srv_last_msg_limit.store(lim, Ordering::SeqCst);
                 if srv_budget_set.contains(grp_id) {
                     // Cap budget groups to 1 message/page so each exercises both pages (32 total).
                     lim = lim.min(1);
@@ -4128,10 +4131,11 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
             })
             .collect()
     };
-    for (raw, note) in [
-        ("500", "--limit 500 is above 200; using 200"),
-        ("0", "--limit 0 is below 1; using 1"),
+    for (raw, expected_wire_lim, note) in [
+        ("500", 200usize, "--limit 500 is above 200; using 200"),
+        ("0", 1usize, "--limit 0 is below 1; using 1"),
     ] {
+        last_msg_limit.store(0, Ordering::SeqCst);
         let out = run_bob(&["group", "read", &grp_c, "--limit", raw, "--json"])
             .output()
             .await?;
@@ -4139,6 +4143,11 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
             out.status.success(),
             "group read --limit {raw} must be clamped, not refused: {}",
             String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            last_msg_limit.load(Ordering::SeqCst),
+            expected_wire_lim,
+            "wire ?limit= sent for --limit {raw}"
         );
         let val: Value = serde_json::from_slice(&out.stdout)?;
         assert!(val["messages"].is_array(), "stdout must stay JSON: {val}");
@@ -4152,10 +4161,12 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         assert_eq!(notes[0]["message"], json!(note));
         assert_eq!(notes[0]["level"], json!("warn"));
     }
+    last_msg_limit.store(0, Ordering::SeqCst);
     let in_range = run_bob(&["group", "read", &grp_c, "--limit", "50", "--json"])
         .output()
         .await?;
     assert!(in_range.status.success());
+    assert_eq!(last_msg_limit.load(Ordering::SeqCst), 50);
     assert!(
         limit_notes(&in_range.stderr).is_empty(),
         "an in-range --limit prints no note"
@@ -4183,17 +4194,77 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         );
     }
 
-    // A usage error stands alone: no clamp note comes before it.
-    let usage = run_bob(&["group", "read", "--limit", "500", "--json"])
-        .output()
-        .await?;
-    assert_eq!(usage.status.code(), Some(2));
-    assert!(limit_notes(&usage.stderr).is_empty());
-    assert!(
-        String::from_utf8_lossy(&usage.stderr).contains("\"INVALID_INPUT\""),
-        "usage error expected: {}",
-        String::from_utf8_lossy(&usage.stderr)
-    );
+    // H-14: Usage/validation errors stand alone across all three MLS read commands — no clamp
+    // note comes before an exit-2 refusal (missing target, bad target ID/handle, bad `--since`,
+    // or invalid `--announcements` flag pairing).
+    let valid_evt = format_typed_id(IdKind::Event, 1);
+    for bad_args in [
+        &["group", "read", "--limit", "500", "--json"][..],
+        &[
+            "group",
+            "read",
+            &grp_c,
+            "--since",
+            "not-an-evt",
+            "--limit",
+            "500",
+            "--json",
+        ][..],
+        &[
+            "group",
+            "read",
+            &grp_c,
+            "--announcements",
+            "--since",
+            &valid_evt,
+            "--limit",
+            "500",
+            "--json",
+        ][..],
+        &["dm", "read", "not-a-dm", "--limit", "500", "--json"][..],
+        &[
+            "dm",
+            "read",
+            absent_dm.as_str(),
+            "--since",
+            "not-an-evt",
+            "--limit",
+            "500",
+            "--json",
+        ][..],
+        &[
+            "social",
+            "stream",
+            "read",
+            "@bad!handle",
+            "--limit",
+            "500",
+            "--json",
+        ][..],
+        &[
+            "social",
+            "stream",
+            "read",
+            "--since",
+            "not-an-evt",
+            "--limit",
+            "500",
+            "--json",
+        ][..],
+    ] {
+        let usage = run_bob(bad_args).output().await?;
+        assert_eq!(
+            usage.status.code(),
+            Some(2),
+            "H-14 {bad_args:?} must exit 2: {}",
+            String::from_utf8_lossy(&usage.stderr)
+        );
+        assert!(
+            limit_notes(&usage.stderr).is_empty(),
+            "H-14 {bad_args:?} must emit no clamp note before exit-2 refusal: {}",
+            String::from_utf8_lossy(&usage.stderr)
+        );
+    }
 
     let _ = stop_tx.send(());
     let _ = tasks.join_next().await;

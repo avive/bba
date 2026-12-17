@@ -1978,9 +1978,9 @@ async fn f18_f30_f31_f32_f37_inbox_limits_link_url_read_community_and_item_creat
     let item_file_str = item_file.to_str().unwrap_or_default().to_string();
 
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let refuse_no_wallet = Arc::new(AtomicBool::new(false));
-    let srv_refuse_wallet = Arc::clone(&refuse_no_wallet);
+    use std::sync::atomic::{AtomicU8, Ordering};
+    let refuse_wallet_mode = Arc::new(AtomicU8::new(0));
+    let srv_refuse_wallet = Arc::clone(&refuse_wallet_mode);
     let (seen_tx, mut seen_rx) = tokio::sync::mpsc::channel::<(String, String, Vec<u8>)>(64);
     let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
 
@@ -2035,7 +2035,8 @@ async fn f18_f30_f31_f32_f37_inbox_limits_link_url_read_community_and_item_creat
                     .unwrap_or_default(),
                 )
             } else if method == "POST" && target == "/v1/items" {
-                if srv_refuse_wallet.load(Ordering::SeqCst) {
+                let wallet_mode = srv_refuse_wallet.load(Ordering::SeqCst);
+                if wallet_mode == 1 {
                     (
                         "400 Bad Request",
                         serde_json::to_vec(
@@ -2044,6 +2045,18 @@ async fn f18_f30_f31_f32_f37_inbox_limits_link_url_read_community_and_item_creat
                                 "set a valid payable_x402_address on your profile before listing a paid item",
                             )
                             .with_hint("payable_x402_address_required"),
+                        )
+                        .unwrap_or_default(),
+                    )
+                } else if wallet_mode == 2 {
+                    (
+                        "409 Conflict",
+                        serde_json::to_vec(
+                            &ApiErrorBody::new(
+                                ErrorCode::Conflict,
+                                "set a payable_x402_address before enabling paid access",
+                            )
+                            .with_hint("payable_address_missing"),
                         )
                         .unwrap_or_default(),
                     )
@@ -2254,39 +2267,48 @@ async fn f18_f30_f31_f32_f37_inbox_limits_link_url_read_community_and_item_creat
         "F30 must default --format to markdown: {posted_json}"
     );
 
-    // 5. F32: `payable_x402_address_required` attaches `next_command` in both plain and `--json`.
-    refuse_no_wallet.store(true, Ordering::SeqCst);
-    for extra in [&[][..], &["--json"][..]] {
-        let mut argv = vec![
-            "item",
-            "create",
-            "--file",
-            item_file_str.as_str(),
-            "--title",
-            "Rust async checklist",
-            "--description",
-            "Short guide",
-            "--price-cents",
-            "500",
-        ];
-        argv.extend_from_slice(extra);
-        let out = run_hgy(&dir, &base_url, Some(&ks_path), Some(&pass_file), &argv).await?;
-        assert_eq!(
-            out.status.code(),
-            Some(2),
-            "F32 {extra:?} must exit 2: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let err: Value = serde_json::from_slice(&out.stderr)?;
-        assert_eq!(err["code"], "INVALID_INPUT", "F32 {extra:?}: {err}");
-        assert_eq!(
-            err["hint"], "payable_x402_address_required",
-            "F32 {extra:?}: {err}"
-        );
-        assert_eq!(
-            err["next_command"], "hgy profile set-wallet --address <0x…>",
-            "F32 {extra:?}: {err}"
-        );
+    // 5. F32 + `payable_address_missing` follow-up: both missing-wallet hints attach
+    //    `next_command` in plain and `--json` modes while keeping original code/hint intact.
+    for (mode, expected_exit, expected_code, expected_hint) in [
+        (1u8, 2, "INVALID_INPUT", "payable_x402_address_required"),
+        (2u8, 1, "CONFLICT", "payable_address_missing"),
+    ] {
+        refuse_wallet_mode.store(mode, Ordering::SeqCst);
+        for extra in [&[][..], &["--json"][..]] {
+            let mut argv = vec![
+                "item",
+                "create",
+                "--file",
+                item_file_str.as_str(),
+                "--title",
+                "Rust async checklist",
+                "--description",
+                "Short guide",
+                "--price-cents",
+                "500",
+            ];
+            argv.extend_from_slice(extra);
+            let out = run_hgy(&dir, &base_url, Some(&ks_path), Some(&pass_file), &argv).await?;
+            assert_eq!(
+                out.status.code(),
+                Some(expected_exit),
+                "F32 mode={mode} {extra:?} must exit {expected_exit}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let err: Value = serde_json::from_slice(&out.stderr)?;
+            assert_eq!(
+                err["code"], expected_code,
+                "F32 mode={mode} {extra:?}: {err}"
+            );
+            assert_eq!(
+                err["hint"], expected_hint,
+                "F32 mode={mode} {extra:?}: {err}"
+            );
+            assert_eq!(
+                err["next_command"], "hgy profile set-wallet --address <0x…>",
+                "F32 mode={mode} {extra:?}: {err}"
+            );
+        }
     }
 
     let _ = stop_tx.send(());

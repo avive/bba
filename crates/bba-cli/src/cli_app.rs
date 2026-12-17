@@ -245,8 +245,10 @@ pub async fn run_from_env() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             let json_stderr = crate::stderr_out::is_json_mode();
-            let wallet_next_command = (err.body.hint.as_deref()
-                == Some("payable_x402_address_required"))
+            let wallet_next_command = matches!(
+                err.body.hint.as_deref(),
+                Some("payable_x402_address_required" | "payable_address_missing")
+            )
             .then_some("hgy profile set-wallet --address <0x…>");
             let line = if json_stderr
                 || wallet_next_command.is_some()
@@ -1209,6 +1211,22 @@ impl TtyPassphrasePrompt for NeverPrompt {
     }
 }
 
+struct NeverKeychain;
+
+impl crate::keychain::KeychainBackend for NeverKeychain {
+    fn store(&self, _service: &str, _account: &str, _passphrase: &str) -> Result<(), KeychainError> {
+        Err(KeychainError::Unavailable("not storing".into()))
+    }
+
+    fn lookup(&self, _service: &str, _account: &str) -> Result<Zeroizing<String>, KeychainError> {
+        Err(KeychainError::NotFound)
+    }
+
+    fn delete(&self, _service: &str, _account: &str) -> Result<(), KeychainError> {
+        Err(KeychainError::Unavailable("not deleting".into()))
+    }
+}
+
 /// The passphrase of this machine's keystore, for every command that needs an account.
 ///
 /// With no keystore yet (an agent's first session, before `hgy init`), it says so instead of
@@ -1219,7 +1237,7 @@ pub(crate) fn require_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {
     if opts.resolved_passphrase.get().is_none() && keystore_is_absent(opts) {
         let input = opts.resolve_passphrase_input()?;
         let would_prompt = !input.non_interactive && StdioTtyPrompt.is_tty();
-        let supplied = resolve_passphrase_with(&input, &OsKeychainBackend, &NeverPrompt).is_ok();
+        let supplied = resolve_passphrase_with(&input, &NeverKeychain, &NeverPrompt).is_ok();
         let code = if would_prompt || supplied {
             ErrorCode::Unauthorized
         } else {

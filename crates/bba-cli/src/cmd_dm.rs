@@ -1189,6 +1189,11 @@ async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     }
     let dm_id = dm_id
         .ok_or_else(|| bad_input("usage: hgy dm read <dm_id> [--since <evt_id>] [--limit <n>]"))?;
+    let _ = parse_dm_or_channel_lookup(&dm_id)?;
+    if let Some(ref cur) = since {
+        parse_typed_id(IdKind::Event, cur)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    }
     let limit = limit.resolve(MLS_READ_LIMIT);
     match resolve_dm_for_read(opts, &dm_id).await? {
         ResolvedDmForRead::Active { target, dm } => {

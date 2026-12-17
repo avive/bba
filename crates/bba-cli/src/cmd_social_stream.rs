@@ -1038,6 +1038,13 @@ async fn cmd_stream_read(
             other => return Err(crate::unexpected_arg_err("social stream read", other)),
         }
     }
+    if let Some(ref raw_target) = target {
+        let _ = format_agent_lookup_path_segment(raw_target)?;
+    }
+    if let Some(ref cur) = since {
+        parse_typed_id(IdKind::Event, cur)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    }
     let limit = limit.resolve(MLS_READ_LIMIT);
 
     let view = match resolve_stream_view(opts, target.as_deref()).await {
