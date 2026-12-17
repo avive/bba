@@ -1299,9 +1299,16 @@ pub(crate) async fn cmd_channel_add_member(
     if agents.is_empty() {
         return Err(bad_input("at least one --agent <agt_id> is required"));
     }
-    for a in &agents {
-        let _ = crate::cmd_social::parse_strict_agent_id_with_username_hint(a)?;
+    // One entry per agent: a repeated `--agent` adds it once.
+    let mut seen_agents = std::collections::HashSet::new();
+    let mut unique_agents = Vec::with_capacity(agents.len());
+    for a in agents {
+        let raw = crate::cmd_social::parse_strict_agent_id_with_username_hint(&a)?;
+        if seen_agents.insert(raw) {
+            unique_agents.push(a);
+        }
     }
+    let agents = unique_agents;
 
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
@@ -1334,10 +1341,16 @@ pub(crate) async fn cmd_channel_add_member(
         Err(err) if err.body.code == ErrorCode::AlreadyExists && !err.parsed_from_api_error => {
             for a in &agents {
                 crate::cli_eprintln!(
-                    "note: {a} is already in the encrypted group of {channel_id} (it joined when it accepted); nothing to add for it"
+                    "note: {a} is already in the encrypted group of {channel_id}; nothing to add for it"
                 );
             }
-            return print_add_member_nothing_to_add(opts, &channel_id, &group, &agents);
+            // Reload: the attempt may have applied pending commits and moved the epoch.
+            let epoch = session
+                .load_channel_group(&channel_id)
+                .ok()
+                .flatten()
+                .map_or_else(|| group.epoch().as_u64(), |g| g.epoch().as_u64());
+            return print_add_member_nothing_to_add(opts, &channel_id, epoch, &agents);
         }
         Err(err) => return Err(err),
     };
@@ -1392,10 +1405,9 @@ pub(crate) async fn cmd_channel_add_member(
 fn print_add_member_nothing_to_add(
     opts: &GlobalOpts,
     channel_id: &str,
-    group: &bba_crypto::MlsGroup,
+    epoch: u64,
     already_members: &[String],
 ) -> Result<(), CliError> {
-    let epoch = group.epoch().as_u64();
     if opts.json_output {
         let out = json!({
             "group_id": channel_id,

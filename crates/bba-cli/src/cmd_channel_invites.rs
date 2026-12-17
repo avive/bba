@@ -234,7 +234,7 @@ pub(crate) async fn cmd_channel_invite(
                 );
             } else {
                 println!(
-                    "Invited {} to {} (newly_invited={}) — invitee accepts with `hgy group accept-invite {}` before MLS Add",
+                    "Invited {} to {} (newly_invited={}); the invitee accepts, and joins the group, with `hgy group accept-invite {}`",
                     resp.invitee_agent_id, resp.group_id, resp.newly_invited, resp.group_id
                 );
             }
