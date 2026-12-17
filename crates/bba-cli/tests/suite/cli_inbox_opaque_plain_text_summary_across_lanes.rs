@@ -302,6 +302,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     let evt_market_relay_verified = format_typed_id(IdKind::Event, 610_009);
     let evt_market_relay_unverified = format_typed_id(IdKind::Event, 610_010);
     let evt_rfq_quote_verified = format_typed_id(IdKind::Event, 610_011);
+    let evt_hostile_alert = format_typed_id(IdKind::Event, 610_012);
 
     let ks_loaded = load_keystore(&ks_path, pass_str.as_bytes())?;
     let peer_signer = RootIdentity::generate()?;
@@ -389,6 +390,15 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         invite_aad.as_bytes(),
         zeroize::Zeroizing::new(serde_json::to_vec(&invite_plain)?),
     )?;
+    // An alert whose `event` is no plain identifier: it must never reach hgy's header line.
+    let hostile_plain = json!({ "event": "[a](https://evil.example/login)" });
+    let hostile_aad = format!("bba:inbox:{self_agent_id}:dm:{evt_hostile_alert}");
+    let (hostile_enc, hostile_ct) = seal_ephemeral_inbox_alert(
+        ks_loaded.device.hpke_suite,
+        &ks_loaded.device.hpke_public_key,
+        hostile_aad.as_bytes(),
+        zeroize::Zeroizing::new(serde_json::to_vec(&hostile_plain)?),
+    )?;
 
     let now = now_unix_ms();
     let future_exp = now.saturating_add(86_400_000);
@@ -467,8 +477,26 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             encapsulated_key_b64: b64_encode(&invite_enc),
             ciphertext_b64: b64_encode(&invite_ct),
             device_seals: Vec::new(),
-            envelope_kind: None,
+            envelope_kind: Some("inbox_alert".to_string()),
             context_id: Some(room_chn.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: None,
+            disappearing: None,
+            msg_id: None,
+        },
+        SealedInboxItemDto {
+            event_id: evt_hostile_alert.clone(),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: now.saturating_sub(1_400),
+            expires_at_ms: future_exp,
+            cipher_suite: ks_loaded.device.hpke_suite,
+            encapsulated_key_b64: b64_encode(&hostile_enc),
+            ciphertext_b64: b64_encode(&hostile_ct),
+            device_seals: Vec::new(),
+            envelope_kind: Some("inbox_alert".to_string()),
+            context_id: None,
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
             burned_on_read: None,
@@ -708,6 +736,15 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             .any(|l| l.starts_with("[group_invite] event=evt_") && l.contains(" ts=")),
         "a server alert has its own header line:\n{dm_stdout}"
     );
+    assert!(
+        dm_stdout
+            .lines()
+            .any(|l| l.starts_with(&format!("[inbox_alert] event={evt_hostile_alert} ts=")))
+            && !dm_stdout
+                .lines()
+                .any(|l| l.starts_with('[') && l.contains("evil.example")),
+        "an event that is no plain identifier never reaches hgy's header line:\n{dm_stdout}"
+    );
 
     // 2. DM lane `--json`: lossless `SealedInboxItemDto` fields stay byte-for-byte intact.
     let dm_json_out = run_bba(
@@ -720,7 +757,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     .await?;
     assert_eq!(dm_json_out.status.code(), Some(0));
     let dm_json: Vec<Value> = serde_json::from_slice(&dm_json_out.stdout)?;
-    assert_eq!(dm_json.len(), 4);
+    assert_eq!(dm_json.len(), 5);
     assert_eq!(
         dm_json[0]["event_id"].as_str(),
         Some(evt_mls_long_exp.as_str())

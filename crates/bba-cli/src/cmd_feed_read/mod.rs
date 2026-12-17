@@ -219,9 +219,11 @@ async fn screen_selected_cached_items(
     failed
 }
 
-/// Hold each source's saved position below its earliest cached item whose hook failed, and
-/// keep a timed message among them out of the catch-up printed set, so the next read screens
-/// it again. Later items of that source may print again; none is lost.
+/// Hold each source's saved position below its earliest cached item whose hook failed, so a later
+/// read screens it again, and report that source as `held` with the hint `hook_failed`. Items
+/// are shown at least once: later items of that source may print again. (Only items rendered
+/// from the cache are screened here; a timed message printed during catch-up was screened when
+/// it was rendered, so the catch-up printed set only needs its settled position lowered.)
 fn hold_positions_below_failed_screens(
     failed: &[FailedCachedScreen],
     position_updates: &mut [(String, u64, u64)],
@@ -251,22 +253,21 @@ fn hold_positions_below_failed_screens(
         if held < *new_pos {
             *new_pos = held;
             if let Some(rep) = report {
+                // Not `behind`: reading again at once only runs the failing hook again. The
+                // source waits at this position until the owner's hook works.
+                rep.status = "held";
+                rep.hint = Some("hook_failed".to_string());
                 rep.pos_after = held.to_string();
             }
         }
     }
-    for (catchup_key, newly_printed, settled_pos) in catchup_printed_updates.iter_mut() {
+    for (catchup_key, _, settled_pos) in catchup_printed_updates.iter_mut() {
         let Some(sid) = catchup_key.rsplit('|').next() else {
             continue;
         };
         let Some(&raw) = earliest.get(sid) else {
             continue;
         };
-        newly_printed.retain(|id| {
-            !failed
-                .iter()
-                .any(|f| f.source_sid == sid && f.event_id_raw == *id)
-        });
         *settled_pos = (*settled_pos).min(raw.saturating_sub(1));
     }
 }

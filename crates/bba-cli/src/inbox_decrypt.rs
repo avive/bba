@@ -864,10 +864,15 @@ impl InboxDecryptContext {
                 format!("[{kind}] {target_part}event={event_id} ts={ts}{pi_suffix}")
             }
             _ => {
-                // Every other item still gets hgy's line, so items never run together: an
-                // alert with no peer sender is named by its `event`, anything else by its
-                // kind or route.
-                let alert_event = (!has_peer_sender)
+                // Every other item still gets hgy's line, so items never run together. A server
+                // alert (`inbox_alert`, no peer sender, decrypted and not quarantined) is named
+                // by its `event` when that is a plain identifier; anything else, and any event
+                // that isn't, by its kind or route. The event is decrypted text, so it reaches
+                // hgy's line only through that check.
+                let alert_event = (!has_peer_sender
+                    && item.envelope_kind.as_deref() == Some("inbox_alert")
+                    && !dec.quarantined_by_hook
+                    && !dec.decryption_failed)
                     .then(|| {
                         dec.sanitized_body
                             .as_deref()
@@ -877,8 +882,7 @@ impl InboxDecryptContext {
                             })
                     })
                     .flatten()
-                    .map(|e| sanitize_summary_token(&e))
-                    .filter(|e| !e.is_empty());
+                    .filter(|e| crate::text_fence::is_safe_plain_ident(e));
                 let kind = alert_event.unwrap_or_else(|| {
                     let raw_kind = item.envelope_kind.as_deref().unwrap_or(dec.route);
                     let kind = sanitize_summary_token(raw_kind);

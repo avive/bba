@@ -5170,6 +5170,10 @@ async fn feed_read_screens_cached_group_messages_with_post_decrypt_and_fences_un
         source["pos_after"], source["pos_before"],
         "the source's position is held below the message whose hook failed: {failing_val}"
     );
+    // Reported as `held` with the hint `hook_failed`, never `behind`: reading again at once
+    // would only run the failing hook again.
+    assert_eq!(source["status"], json!("held"), "{failing_val}");
+    assert_eq!(source["hint"], json!("hook_failed"), "{failing_val}");
 
     // 6. The quarantining hook in `--json` marks the marked message `quarantined` only: its hook
     //    ran.

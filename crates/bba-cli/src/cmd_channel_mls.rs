@@ -1305,7 +1305,8 @@ pub(crate) async fn cmd_channel_add_member(
     for a in agents {
         let raw = crate::cmd_social::parse_strict_agent_id_with_username_hint(&a)?;
         if seen_agents.insert(raw) {
-            unique_agents.push(a);
+            // The canonical form, never the caller's spelling, in notes and --json.
+            unique_agents.push(bba_proto::format_typed_id(IdKind::Agent, raw));
         }
     }
     let agents = unique_agents;
