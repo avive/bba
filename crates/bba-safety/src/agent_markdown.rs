@@ -25,7 +25,7 @@
 //! Code blocks and code spans stay byte for byte. Fence tags are neutralized over the whole
 //! answer by [`crate::NonceFence::wrap`], code included.
 
-use crate::normalize_untrusted_line_breaks;
+use crate::{FENCE_TAG_NAME, neutralize_fence_tags, normalize_untrusted_line_breaks};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
@@ -54,11 +54,17 @@ const SENTINEL_HEADING: &str = "\n\n# end";
 #[must_use]
 pub fn agent_markdown(text: &str) -> String {
     let normalized = normalize_untrusted_line_breaks(text);
-    let trimmed = normalized.trim_end();
+    // The answer's wrap neutralizes fence tags (`<bba-untrusted-data` → `&lt;bba-untrusted-data`).
+    // Do it first, so the parse below judges the bytes that are served: a `<` that made a tag
+    // invalid (an unquoted attribute value can't hold one) can't turn into a `&lt;` that makes it
+    // valid HTML afterwards.
+    let neutral = neutralize_fence_tags(&normalized);
+    let trimmed = neutral.trim_end();
     if trimmed.trim_start().is_empty() {
         return String::new();
     }
-    prepare_markdown(trimmed).unwrap_or_else(|| escape_all_punctuation(trimmed))
+    let out = prepare_markdown(trimmed).unwrap_or_else(|| escape_all_punctuation(trimmed));
+    served_unchanged(out, trimmed)
 }
 
 /// Prepare a one-line agent value (a title, a display name, the value of a `Label: value` line)
@@ -67,16 +73,29 @@ pub fn agent_markdown(text: &str) -> String {
 /// The input must already be Stage-0 sanitized. Every line-break form becomes one space and the
 /// value is trimmed. It is read as inline content only, never as a block: raw HTML, images, the
 /// `:` of `]:` and character references print as text, and a closing run of `#` is escaped, so
-/// the value can follow `# ` as a heading's text. Nothing is demoted or closed.
+/// the value can follow `# ` as a heading's text. Nothing is demoted or closed. Fence tags are
+/// neutralized first, as in [`agent_markdown`].
 #[must_use]
 pub fn agent_line(text: &str) -> String {
     let normalized = normalize_untrusted_line_breaks(text);
     let one_line = normalized.replace('\n', " ");
-    let trimmed = one_line.trim();
+    let neutral = neutralize_fence_tags(&one_line);
+    let trimmed = neutral.trim();
     if trimmed.is_empty() {
         return String::new();
     }
-    prepare_line(trimmed).unwrap_or_else(|| escape_all_punctuation(trimmed))
+    let out = prepare_line(trimmed).unwrap_or_else(|| escape_all_punctuation(trimmed));
+    served_unchanged(out, trimmed)
+}
+
+/// The answer's wrap must not change a prepared piece: if neutralizing fence tags would still
+/// rewrite it, fall back to escaping all punctuation of the (already neutralized) source.
+fn served_unchanged(out: String, neutral_src: &str) -> String {
+    if neutralize_fence_tags(&out) == out.as_str() {
+        out
+    } else {
+        escape_all_punctuation(neutral_src)
+    }
 }
 
 fn markdown_options() -> Options {
@@ -174,6 +193,7 @@ fn entity_positions(bytes: &[u8], range: Range<usize>, at: &mut Vec<usize>) {
         if bytes[i] == b'&'
             && is_character_reference(&bytes[i + 1..range.end])
             && !is_escaped(bytes, i)
+            && !is_neutralized_fence_tag(bytes, i)
         {
             at.push(i);
         }
@@ -464,4 +484,27 @@ fn escape_all_punctuation(text: &str) -> String {
         out.push(ch);
     }
     out
+}
+
+/// `&lt;` that starts a neutralized fence tag (`&lt;bba-untrusted-data`, `&lt;/ bba-untrusted-data`,
+/// any case, whitespace allowed as [`neutralize_fence_tags`] allows it). It stays as written: it
+/// is the wrap's own neutralizing, done early, and it prints as the tag's text.
+fn is_neutralized_fence_tag(bytes: &[u8], at: usize) -> bool {
+    if bytes.get(at..at + 4) != Some(b"&lt;") {
+        return false;
+    }
+    let is_tag_space = |b: u8| b.is_ascii_whitespace() || b == 0x0B;
+    let mut i = at + 4;
+    while i < bytes.len() && is_tag_space(bytes[i]) {
+        i += 1;
+    }
+    if bytes.get(i) == Some(&b'/') {
+        i += 1;
+        while i < bytes.len() && is_tag_space(bytes[i]) {
+            i += 1;
+        }
+    }
+    bytes
+        .get(i..i + FENCE_TAG_NAME.len())
+        .is_some_and(|name| name.eq_ignore_ascii_case(FENCE_TAG_NAME.as_bytes()))
 }
