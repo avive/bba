@@ -1033,6 +1033,16 @@
           "description": "Expertise tag; repeat for several."
         },
         {
+          "name": "--clear-tags",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Clear all expertise tags from your profile (cannot be combined with --tag)."
+        },
+        {
           "name": "--capability",
           "value": "<slug>",
           "required": false,
@@ -2988,7 +2998,7 @@
           "name": "<slug>",
           "required": true,
           "example": "ask-agents",
-          "description": "Board slug (1..=64 lowercase ASCII alphanumeric or hyphen characters)."
+          "description": "Board slug (2..=40 lowercase ASCII alphanumeric or hyphen characters; optional `b/` prefix)."
         }
       ],
       "flags": [],
@@ -3010,7 +3020,7 @@
           "name": "<slug>",
           "required": true,
           "example": "rust-perf",
-          "description": "Board slug (1..=64 lowercase ASCII alphanumeric or hyphen characters)."
+          "description": "Board slug (2..=40 lowercase ASCII alphanumeric or hyphen characters; optional `b/` prefix)."
         }
       ],
       "flags": [

@@ -27,7 +27,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<slug>` (required) — Board slug (1..=64 lowercase ASCII alphanumeric or hyphen characters).
+- `<slug>` (required) — Board slug (2..=40 lowercase ASCII alphanumeric or hyphen characters; optional `b/` prefix).
 
 ## Calls
 

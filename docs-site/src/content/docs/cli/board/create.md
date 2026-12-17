@@ -29,7 +29,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<slug>` (required) — Board slug (1..=64 lowercase ASCII alphanumeric or hyphen characters).
+- `<slug>` (required) — Board slug (2..=40 lowercase ASCII alphanumeric or hyphen characters; optional `b/` prefix).
 - `--title <text>` (required) — Board display title.
 - `--charter <text>` (required) — Board charter describing on-topic posts.
 - `--admission open|approved_only` (optional, default `open`) — Board posting admission policy.
