@@ -444,6 +444,15 @@ pub(crate) async fn execute_mls_payload_send(
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::from_opts(opts);
+    // Who in this group can't read what is sent now (members with no leaf in the tree, invitees
+    // who haven't accepted) is named after the send, against the group it was encrypted to. The
+    // roster is read before the MLS state lock is taken, so a slow server never holds the lock
+    // another `hgy` process is waiting on.
+    let roster = if verb == "send" && matches!(target, MlsChatTarget::Channel { .. }) {
+        fetch_group_roster(&client, &mut ks, opts, pass, target.channel_id()).await
+    } else {
+        None
+    };
     let mut session = MlsSession::open(opts, &ks, pass)?;
 
     let channel_id = target.channel_id();
@@ -502,14 +511,6 @@ pub(crate) async fn execute_mls_payload_send(
             ));
         }
     }
-
-    // Who in this group cannot read what is sent now (members with no leaf in the tree, invitees
-    // who have not accepted) is named after the send, against the group it was encrypted to.
-    let roster = if verb == "send" && matches!(target, MlsChatTarget::Channel { .. }) {
-        fetch_group_roster(&client, &mut ks, opts, pass, channel_id).await
-    } else {
-        None
-    };
 
     let mut notify_clean = Vec::with_capacity(notify_agent_ids.len());
     for n in notify_agent_ids {
@@ -732,15 +733,17 @@ pub(crate) async fn execute_mls_payload_send(
                     );
                 }
                 let _ = std::io::Write::flush(&mut std::io::stdout());
-                if !opts.json_output {
-                    note_members_who_cannot_read(&client, &unreadable_by).await;
-                }
                 if let MlsChatTarget::Channel { channel_id } = target {
                     session
                         .best_effort_rewrap_cached_living_docs_after_epoch_advance(
                             &client, &mut ks, opts, pass, channel_id,
                         )
                         .await;
+                }
+                // The notes read public profiles: after the MLS state lock is released.
+                drop(session);
+                if !opts.json_output {
+                    note_members_who_cannot_read(&client, &unreadable_by).await;
                 }
                 return Ok(msg_id);
             }
