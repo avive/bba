@@ -1524,21 +1524,12 @@ async fn cmd_saved_search_list(
             .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
             .await?;
         let entries: Vec<ExportMarketEntryDto> =
-            serde_json::from_value(page.data).map_err(|e| {
-                CliError::local(
-                    ErrorCode::InternalError,
-                    format!("decode saved-search list export page: {e}"),
-                )
-            })?;
+            crate::client::decode_server_json("list of saved searches", page.data)?;
         let mut hit_next_phase = false;
         for entry in entries {
             if entry.kind == "saved_search" {
-                let view: SavedSearchViewDto = serde_json::from_value(entry.item).map_err(|e| {
-                    CliError::local(
-                        ErrorCode::InternalError,
-                        format!("decode saved-search entry: {e}"),
-                    )
-                })?;
+                let view: SavedSearchViewDto =
+                    crate::client::decode_server_json("saved search", entry.item)?;
                 items.push(view);
             } else if entry.kind == "rfq_watch" {
                 hit_next_phase = true;

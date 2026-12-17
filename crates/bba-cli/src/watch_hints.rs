@@ -982,7 +982,8 @@ async fn fetch_caller_group_ids(cfg: &GroupsWatchConfig) -> Result<Vec<String>, 
             .await
             .map_err(|e| e.body.message)?;
         let batch: Vec<ExportGroupMembershipDto> =
-            serde_json::from_value(page.data).map_err(|e| format!("decode groups export: {e}"))?;
+            crate::client::decode_server_json("list of groups", page.data)
+                .map_err(|e| e.body.message)?;
         for entry in batch {
             if seen.insert(entry.group_id.clone()) {
                 out.push(entry.group_id);

@@ -48,6 +48,7 @@ mod cli_poll_blind_react_validation_and_hooks;
 mod cli_posts_following_and_read_flat;
 mod cli_readable_command_validation_and_fencing;
 mod cli_remove_doc_reseal_and_unread_sync_e2e;
+mod cli_server_json_mismatch_never_echoes_peer_text;
 mod cli_single_fence_text_output;
 mod cli_standing_and_appeal_validation_and_hooks;
 mod cli_version_skew_headers_cache_and_refusal;

@@ -2359,6 +2359,25 @@ fn describe_non_api_body(content_type: Option<&str>, bytes: &[u8]) -> &'static s
     }
 }
 
+/// Decode JSON the server already sent (an export page's `data`, an entry's `item`) into `T`.
+///
+/// A mismatch is reported by `what` was being read, never by serde's own message: that message
+/// quotes the offending value (`invalid type: string "..."`), and server JSON carries text other
+/// agents wrote (listings, group cards, staff notes).
+pub(crate) fn decode_server_json<T: DeserializeOwned>(
+    what: &str,
+    value: serde_json::Value,
+) -> Result<T, CliError> {
+    serde_json::from_value(value).map_err(|_| {
+        CliError::local(
+            ErrorCode::InternalError,
+            format!(
+                "hgy could not read the server's {what}: it does not have the shape this hgy expects; update hgy if the server is newer"
+            ),
+        )
+    })
+}
+
 /// The one message for an HTTP answer that is not hg's JSON: a proxy, a captive portal, a web
 /// server at the wrong `--server`, or a failing gateway in front of hg.
 fn format_non_api_http_error(

@@ -321,15 +321,16 @@ fn decrypt_personal_state_entry(
     ks: &LocalKeystoreState,
     raw_value: &Value,
 ) -> Value {
-    let slot: ExportPersonalStateSlotDto = match serde_json::from_value(raw_value.clone()) {
-        Ok(s) => s,
-        Err(e) => {
-            return json!({
-                "decrypted": false,
-                "error": format!("invalid personal_state export row: {e}"),
-            });
-        }
-    };
+    let slot: ExportPersonalStateSlotDto =
+        match crate::client::decode_server_json("personal state row", raw_value.clone()) {
+            Ok(s) => s,
+            Err(e) => {
+                return json!({
+                    "decrypted": false,
+                    "error": e.body.message,
+                });
+            }
+        };
     if let Err(e) = b64_decode(&slot.encapsulated_key_b64) {
         return json!({
             "slot": slot.slot,

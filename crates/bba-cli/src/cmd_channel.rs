@@ -423,12 +423,7 @@ async fn cmd_channel_list(
             .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
             .await?;
         let batch: Vec<ExportGroupMembershipDto> =
-            serde_json::from_value(page.data).map_err(|e| {
-                CliError::local(
-                    ErrorCode::InternalError,
-                    format!("decode group list export page: {e}"),
-                )
-            })?;
+            crate::client::decode_server_json("list of groups", page.data)?;
         channels.extend(batch);
         next_cursor = page.next_cursor;
         if channels.len() >= target_limit {

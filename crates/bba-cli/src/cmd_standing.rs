@@ -230,12 +230,8 @@ pub(crate) async fn cmd_standing(
         )
         .await?;
 
-    let manifest: StandingManifestPayload = serde_json::from_value(page.data).map_err(|e| {
-        CliError::local(
-            ErrorCode::InternalError,
-            format!("parse account standing manifest: {e}"),
-        )
-    })?;
+    let manifest: StandingManifestPayload =
+        crate::client::decode_server_json("account standing", page.data)?;
 
     let eval_now_ms = if manifest.exported_at_ms > 0 {
         manifest.exported_at_ms
