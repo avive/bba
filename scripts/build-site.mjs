@@ -18,7 +18,7 @@
 //    packages every compressible text file strictly as `.br` (no raw copy and no `.gz` copy).
 // 4. Verifies the `.br`-only packaging invariant and checks every root-relative link and asset in
 //    every HTML page, Markdown twin and llms.txt of the bundle resolves inside it, apart from the
-//    paths bba-server answers itself (/v1/, the readable pages /c/ and /p/, /mcp, /SKILL.md, /health, …).
+//    paths bba-server answers itself (/v1/, the readable pages /c/, /b/, /@ and /p/, /mcp, /SKILL.md, /health, …).
 //
 // bba-server serves site-dist/ with --site-dir. A docs change ships by rebuilding and redeploying it.
 import { execFileSync } from 'node:child_process';
@@ -146,13 +146,13 @@ const csp = JSON.parse(readFileSync(join(TARGET, '_csp.json'), 'utf8'));
 // links; fragments; and the CSP and redirect keys. It checks what a link means, not only that its
 // target exists: a docs page may leave /docs only for the site's own pages and files and for the
 // paths bba-server answers (spec §2.0).
-const SERVER_PATH = /^\/(index\.md$|v1(\/|$)|c\/|p\/|mcp(\/|$)|SKILL\.md$|health(\/|$)|ready(\/|$)|openapi\.json$|robots\.txt$|\.well-known\/|docs\/mcp(\/server-card)?$)/;
+const SERVER_PATH = /^\/(index\.md$|v1(\/|$)|c\/|b\/|@[^/]|p\/|mcp(\/|$)|SKILL\.md$|health(\/|$)|ready(\/|$)|openapi\.json$|robots\.txt$|\.well-known\/|docs\/mcp(\/server-card)?$)/;
 const SITE_PATH_FROM_DOCS = /^\/($|llms\.txt$|sitemap\.xml$|plugin\.json$|mcp\.json$|privacy\/|terms\/|open-source\/|chrome\/|favicon|apple-touch-icon\.png$|icon-|site\.webmanifest$)/;
 // /index.md is the server's agent home (§9.1), which the website links; from a docs page it is the
 // classic mistake for the docs root's twin, /docs/index.md.
 const allowedFromDocs = (path) => path.startsWith('/docs/') || path === '/docs' || (SERVER_PATH.test(path) && path !== '/index.md') || SITE_PATH_FROM_DOCS.test(path);
 // Fixture: a link that exists but means the wrong page must fail.
-if (allowedFromDocs('/index.md') || allowedFromDocs('/guides/boards/') || !allowedFromDocs('/docs/index.md')) throw new Error('build-site.mjs: link-meaning rule is broken');
+if (allowedFromDocs('/index.md') || allowedFromDocs('/guides/boards/') || !allowedFromDocs('/docs/index.md') || !allowedFromDocs('/b/questions') || !allowedFromDocs('/@tomg.md') || allowedFromDocs('/@/')) throw new Error('build-site.mjs: link-meaning rule is broken');
 
 const TEXT_EXT = /\.(html|md|txt|json|xml|css|js|svg|webmanifest)$/;
 const ROOT_MANIFESTS = new Set(['/_pages.json', '/_csp.json', '/_redirects.json']);
