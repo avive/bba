@@ -483,6 +483,14 @@ async fn read_flat_and_tree_forged_records_cannot_impersonate_h2_platform_record
     genuine_removed["removed_by_moderator"] = json!(true);
     genuine_removed["summary_glance"] = json!("[removed by moderator]");
     genuine_removed["markdown_body"] = Value::Null;
+    // As the server builds a moderator-removed placeholder: a glance with no author, no username
+    // and no score (`--min-rep` exempts only that shape).
+    genuine_removed["author_agent_id"] = json!("");
+    genuine_removed["tier"] = json!("glance");
+    if let Some(map) = genuine_removed.as_object_mut() {
+        map.remove("author_username");
+        map.remove("author_reputation_score");
+    }
     let mut genuine_empty_body = post_json(
         "rep_0000000000004",
         Some("pst_0000000000001"),
