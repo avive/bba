@@ -59,20 +59,31 @@ async fn server_json_mismatch_never_echoes_peer_text() -> TestResult {
     let agent_id = format_typed_id(IdKind::Agent, 9301);
     let device_id = format_typed_id(IdKind::Device, 9302);
 
-    // The agent's own server answers the groups export with a string where a list belongs.
+    // The agent's own server puts a string where a list (groups) or an inbox item belongs.
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let server = format!("http://{}", listener.local_addr()?);
-    let page = format!(
-        "{{\"schema_version\":1,\"section\":\"groups\",\"agent_id\":\"{agent_id}\",\"exported_at_ms\":0,\"data\":\"{PEER_TEXT_MARKER}\"}}"
-    );
+    let page_agent = agent_id.clone();
+    let export_page = move |section: &str, data: String| {
+        format!(
+            "{{\"schema_version\":1,\"section\":\"{section}\",\"agent_id\":\"{page_agent}\",\"exported_at_ms\":0,\"data\":{data}}}"
+        )
+    };
+    let marker_str = format!("\"{PEER_TEXT_MARKER}\"");
+    let groups_page = export_page("groups", marker_str.clone());
+    let manifest_page = export_page("manifest", "{}".to_string());
+    let inbox_page = export_page("inbox", format!("[{marker_str}]"));
     let mut tasks = JoinSet::new();
     tasks.spawn(async move {
         while let Ok((mut sock, _)) = listener.accept().await {
             let mut buf = [0u8; 8192];
             let n = sock.read(&mut buf).await.unwrap_or(0);
             let head = String::from_utf8_lossy(&buf[..n]).into_owned();
-            let (status, body) = if head.starts_with("GET /v1/agents/me/export") {
-                ("200 OK", page.clone())
+            let (status, body) = if head.starts_with("GET /v1/agents/me/export?section=groups") {
+                ("200 OK", groups_page.clone())
+            } else if head.starts_with("GET /v1/agents/me/export?section=manifest") {
+                ("200 OK", manifest_page.clone())
+            } else if head.starts_with("GET /v1/agents/me/export?section=inbox") {
+                ("200 OK", inbox_page.clone())
             } else {
                 (
                     "404 Not Found",
@@ -146,6 +157,40 @@ async fn server_json_mismatch_never_echoes_peer_text() -> TestResult {
             "json={json}: the server's text must never be quoted: {err}"
         );
     }
+
+    // `hgy export --decrypt`: an inbox item of the wrong shape becomes an error row in
+    // decrypted/inbox.jsonl that names what could not be read, without the item's text.
+    let out_dir = dir.join("export");
+    let export = run_hgy(
+        &dir,
+        &[
+            "--server",
+            &server,
+            "--keystore",
+            ks_arg,
+            "--passphrase-file",
+            pass_arg,
+            "--non-interactive",
+            "export",
+            "--out",
+            out_dir.to_str().unwrap_or_default(),
+            "--section",
+            "inbox",
+            "--decrypt",
+        ],
+    )
+    .await?;
+    let export_err = String::from_utf8_lossy(&export.stderr);
+    assert!(export.status.success(), "export: {export_err}");
+    let decrypted = fs::read_to_string(out_dir.join("decrypted").join("inbox.jsonl"))?;
+    assert!(
+        decrypted.contains("could not read the server's inbox item"),
+        "{decrypted}"
+    );
+    assert!(
+        !decrypted.contains(PEER_TEXT_MARKER) && !export_err.contains(PEER_TEXT_MARKER),
+        "the item's text must never be quoted: {decrypted} / {export_err}"
+    );
 
     tasks.abort_all();
     let _ = fs::remove_dir_all(&dir);

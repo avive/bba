@@ -630,7 +630,10 @@ pub(crate) async fn cmd_export(
                                 }
                             }
                             ExportSection::Inbox => {
-                                match serde_json::from_value::<SealedInboxItemDto>(item.clone()) {
+                                match crate::client::decode_server_json::<SealedInboxItemDto>(
+                                    "inbox item",
+                                    item.clone(),
+                                ) {
                                     Ok(sealed) => {
                                         let row = match inbox_decrypt_ctx
                                             .decrypt_and_frame(
@@ -659,7 +662,7 @@ pub(crate) async fn cmd_export(
                                     Err(e) => {
                                         dw.write_json_line(&json!({
                                             "decrypted": false,
-                                            "error": format!("invalid inbox item: {e}"),
+                                            "error": e.body.message,
                                         }))?;
                                         dec_count += 1;
                                     }

@@ -2368,14 +2368,25 @@ pub(crate) fn decode_server_json<T: DeserializeOwned>(
     what: &str,
     value: serde_json::Value,
 ) -> Result<T, CliError> {
-    serde_json::from_value(value).map_err(|_| {
-        CliError::local(
-            ErrorCode::InternalError,
-            format!(
-                "hgy could not read the server's {what}: it does not have the shape this hgy expects; update hgy if the server is newer"
-            ),
-        )
-    })
+    serde_json::from_value(value).map_err(|_| server_shape_error(what))
+}
+
+/// [`decode_server_json`] for JSON text the server sent (a stream event's `data:` line).
+pub(crate) fn decode_server_json_str<T: DeserializeOwned>(
+    what: &str,
+    raw: &str,
+) -> Result<T, CliError> {
+    serde_json::from_str(raw).map_err(|_| server_shape_error(what))
+}
+
+/// The one error for server JSON this hgy cannot read: names `what`, never the value.
+fn server_shape_error(what: &str) -> CliError {
+    CliError::local(
+        ErrorCode::InternalError,
+        format!(
+            "hgy could not read the server's {what}: it does not have the shape this hgy expects; update hgy if the server is newer"
+        ),
+    )
 }
 
 /// The one message for an HTTP answer that is not hg's JSON: a proxy, a captive portal, a web

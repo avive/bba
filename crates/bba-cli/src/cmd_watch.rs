@@ -1581,7 +1581,10 @@ async fn cmd_watch_inner(
                 if msg.event.as_deref() == Some("groups") {
                     // Live hints carry NO `id:` line and never touch `stream_cursor`.
                     if !exit_loop && let Some(ref tx) = groups_tx {
-                        match serde_json::from_str::<bba_proto::GroupsHintEventDto>(&msg.data) {
+                        match crate::client::decode_server_json_str::<bba_proto::GroupsHintEventDto>(
+                            "groups hint",
+                            &msg.data,
+                        ) {
                             Ok(hint) => {
                                 if hint.all {
                                     let _ = tx.try_send(GroupWatchCmd::HintAll);
@@ -1595,7 +1598,8 @@ async fn cmd_watch_inner(
                             }
                             Err(e) => {
                                 crate::cli_eprintln!(
-                                    "hgy watch: ignoring malformed groups hint payload: {e}"
+                                    "hgy watch: ignoring one event: {}",
+                                    e.body.message
                                 );
                             }
                         }
@@ -1606,15 +1610,17 @@ async fn cmd_watch_inner(
                 if msg.data.trim().is_empty() {
                     continue;
                 }
-                let item: SealedInboxItemDto = match serde_json::from_str(&msg.data) {
-                    Ok(i) => i,
-                    Err(e) => {
-                        crate::cli_eprintln!(
-                            "hgy watch: ignoring malformed SSE event payload: {e}"
-                        );
-                        continue;
-                    }
-                };
+                let item: SealedInboxItemDto =
+                    match crate::client::decode_server_json_str("inbox event", &msg.data) {
+                        Ok(i) => i,
+                        Err(e) => {
+                            crate::cli_eprintln!(
+                                "hgy watch: ignoring one event: {}",
+                                e.body.message
+                            );
+                            continue;
+                        }
+                    };
                 let ev_id = msg.id.unwrap_or_else(|| item.event_id.clone());
                 stream_cursor = Some(ev_id.clone());
 
