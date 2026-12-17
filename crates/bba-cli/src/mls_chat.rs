@@ -1171,12 +1171,23 @@ impl DeferredMlsReadCommit {
     /// Keep for Step 4 only the retried messages (earlier `[post_decrypt]` failures) this reader
     /// actually emitted: `hgy feed read` may leave part of a page unshown, and an unshown retry
     /// must stay kept for the next read. Timer messages keep Step 4 as it was.
-    pub(crate) fn retain_emitted(&mut self, emitted: &std::collections::HashSet<u64>) {
+    pub(crate) fn retain_emitted(
+        &mut self,
+        emitted: &std::collections::HashSet<u64>,
+        consumed_up_to: Option<u64>,
+    ) {
         let retried = &self.retried_hook_deferred_ids;
         self.printed_timer_msg_ids.retain(|id| {
             !retried.contains(id)
-                || parse_typed_id(IdKind::Event, id).is_ok_and(|raw| emitted.contains(&raw))
+                || parse_typed_id(IdKind::Event, id).is_ok_and(|raw| {
+                    emitted.contains(&raw) || consumed_up_to.is_some_and(|pos| raw <= pos)
+                })
         });
+    }
+
+    /// The group this commit belongs to.
+    pub(crate) fn channel_id(&self) -> &str {
+        &self.channel_id
     }
 
     pub(crate) async fn finish(
@@ -2811,11 +2822,12 @@ pub(crate) async fn ingest_mls_channel_page(
         if row.plaintext.is_some() {
             // Non-timer decrypted rows leave the kept set now; timer rows (delete-after-read or
             // explicit `expires_in_ms`) stay in the kept set with plaintext until Step 4 (or are
-            // removed in Step 2 once confirmed in the muted store, or on verdict quarantine).
+            // removed in Step 2 once confirmed in the muted store, or on verdict quarantine), and
+            // so does every row already kept with plaintext (a retry of a failed hook, or one an
+            // earlier read left unshown): the screen below decides, and Step 4 drops it once a
+            // reader emits it.
             if !is_timer_mls_message(&row.wire)
-                && !kept_decrypted_by_id
-                    .get(&row.wire.msg_id)
-                    .is_some_and(|(_, _, hook_def)| *hook_def)
+                && !kept_decrypted_by_id.contains_key(&row.wire.msg_id)
                 && session
                     .state
                     .remove_pending_undecrypted_message(channel_id, &row.wire.msg_id)

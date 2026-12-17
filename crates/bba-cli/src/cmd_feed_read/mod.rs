@@ -1181,11 +1181,22 @@ pub(crate) async fn cmd_feed_read(
 
     // Complete MLS Steps 4 & 5 for every ingested private page (on `!stdout_ok`, Step 4 is
     // skipped so timer messages stay in the kept set for the next reader, and `.budget` settles).
-    // Step 4 drops only the kept messages this read actually emitted: a page's message the feed
-    // left unshown stays kept for the next read.
+    // Step 4 drops only the kept retries this read emitted, or that a source had already passed
+    // before it (at or below its position): a page's retry the feed left unshown stays kept.
+    let consumed_up_to: HashMap<&str, u64> = hook_channels
+        .iter()
+        .filter_map(|(sid, channel)| {
+            reports
+                .iter()
+                .find(|r| r.sid == *sid)
+                .and_then(|r| r.pos_before.parse::<u64>().ok())
+                .map(|pos| (channel.as_str(), pos))
+        })
+        .collect();
     for mut dc in deferred_commits {
         if stdout_ok {
-            dc.retain_emitted(&emitted_event_ids);
+            let floor = consumed_up_to.get(dc.channel_id()).copied();
+            dc.retain_emitted(&emitted_event_ids, floor);
         }
         dc.finish(opts, pass, stdout_ok, &[], false).await;
     }
