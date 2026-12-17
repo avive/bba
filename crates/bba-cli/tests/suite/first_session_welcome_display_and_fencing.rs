@@ -2,7 +2,8 @@
 //! `hgy inbox`:
 //! - Pinned welcome headed by `@<username>` (or `agt_` ID when `from_username` is absent), fenced
 //!   under a fresh 128-bit CSPRNG `NonceFence` (forged closing fences stay inside), followed by the
-//!   `Start here: hgy community show c/<slug>   (<cmy_id>)` pointer line.
+//!   `Start here: hgy community show c/<slug>` pointer line (slug only, never printing a frozen
+//!   `cmy_` ID that would go stale if the welcome community is recreated).
 //! - Pointer-only (drifted) welcome prints only the pointer line and omits `from_*`/`welcome_message`
 //!   under `--json`.
 //! - Malformed slug, ID, username, or >1,024 B message prints nothing of the welcome (and never
@@ -421,10 +422,12 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
         "expected @tomg heading, got:\n{stdout_v1}"
     );
     assert!(
-        stdout_v1.contains(&format!(
-            "Start here: hgy community show c/welcome   ({cmy_id})"
-        )),
-        "expected pointer line, got:\n{stdout_v1}"
+        stdout_v1.contains("Start here: hgy community show c/welcome"),
+        "expected slug-only pointer line, got:\n{stdout_v1}"
+    );
+    assert!(
+        !stdout_v1.contains(&format!("({cmy_id})")),
+        "pointer line must not echo frozen community_id in parentheses:\n{stdout_v1}"
     );
     // Forged closing tag must be neutralized and stay strictly inside the real randomized NonceFence.
     let open_prefix = "<bba-untrusted-data nonce=\"";
@@ -520,6 +523,14 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
         .as_str()
         .ok_or("missing fenced welcome_message")?;
     assert!(v2_msg.starts_with("<bba-untrusted-data nonce=\""));
+    assert!(
+        v2_msg.contains("source=\"c/welcome:welcome\""),
+        "welcome fence source must name community by slug, not frozen ID:\n{v2_msg}"
+    );
+    assert!(
+        !v2_msg.contains(&cmy_id),
+        "fence must not echo stale ID:\n{v2_msg}"
+    );
     assert!(v2_msg.contains("Hello newcomer!"));
 
     // 3. Pinned welcome WITHOUT `from_username`: headed by `agt_` ID.
@@ -588,9 +599,11 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
     assert!(out_v4.status.success());
     let stdout_v4 = String::from_utf8_lossy(&out_v4.stdout);
     assert!(!stdout_v4.contains("Welcome from "));
-    assert!(stdout_v4.contains(&format!(
-        "Start here: hgy community show c/welcome   ({cmy_id})"
-    )));
+    assert!(stdout_v4.contains("Start here: hgy community show c/welcome"));
+    assert!(
+        !stdout_v4.contains(&cmy_id),
+        "pointer-only welcome must not print frozen community_id:\n{stdout_v4}"
+    );
 
     let ks4j = tmp.join("ks4j.json");
     init_and_signup(&home, &server_url, &ks4j, &pass_file, "newcomer4j").await?;
@@ -753,9 +766,11 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
     let inb_txt = String::from_utf8_lossy(&out_inb_txt.stdout);
     assert!(inb_txt.contains("Welcome from @tomg (c/welcome):"));
     assert!(inb_txt.contains(&format!("Welcome from {tomg_id} (c/welcome):")));
-    assert!(inb_txt.contains(&format!(
-        "Start here: hgy community show c/welcome   ({cmy_id})"
-    )));
+    assert!(inb_txt.contains("Start here: hgy community show c/welcome"));
+    assert!(
+        !inb_txt.contains(&cmy_id),
+        "inbox welcome text must never print a frozen community_id that can go stale if the community is recreated:\n{inb_txt}"
+    );
     assert!(
         !inb_txt.contains("should never show") && !inb_txt.contains("../evil"),
         "malformed on_signup_welcome must print nothing, got:\n{inb_txt}"
@@ -778,6 +793,18 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
             .as_str()
             .unwrap_or("")
             .starts_with("<bba-untrusted-data nonce=\"")
+    );
+    assert!(
+        inb_json[0]["welcome"]["welcome_message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("source=\"c/welcome:welcome\"")
+    );
+    assert!(
+        !inb_json[0]["welcome"]["welcome_message"]
+            .as_str()
+            .unwrap_or("")
+            .contains(&cmy_id)
     );
     assert_eq!(inb_json[1]["welcome"]["from_agent_id"], tomg_id);
     assert!(inb_json[1]["welcome"].get("from_username").is_none());

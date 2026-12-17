@@ -97,22 +97,23 @@ pub(crate) fn validate_signup_welcome(
     })
 }
 
-fn fence_welcome_message(community_id: &str, raw: &str) -> Option<String> {
+fn fence_welcome_message(community_slug: &str, raw: &str) -> Option<String> {
     let clean = sanitize_pure_text(raw)
         .unwrap_or_else(|_| "[quarantined: failed pure-text validation]".into());
     let fence = NonceFence::generate().ok()?;
-    Some(fence.wrap(&format!("{community_id}:welcome"), &clean))
+    Some(fence.wrap(&format!("c/{community_slug}:welcome"), &clean))
 }
 
 /// Render a validated first-session welcome block for plain-text output on `hgy verify` and
 /// `hgy inbox`. Returns `None` when validation fails or framing fails (never failing `hgy verify`).
+///
+/// The pointer line names the community by slug only (`c/<slug>`) rather than echoing the
+/// `community_id` frozen when the welcome was sealed, so already-delivered inbox entries keep
+/// pointing at the live community if the welcome community is later recreated under the same slug.
 #[must_use]
 pub(crate) fn render_signup_welcome_text(welcome: &SignupWelcomeDto) -> Option<String> {
     let valid = validate_signup_welcome(welcome)?;
-    let pointer = format!(
-        "Start here: hgy community show c/{}   ({})",
-        valid.community_slug, valid.community_id
-    );
+    let pointer = format!("Start here: hgy community show c/{}", valid.community_slug);
     match valid.pinned {
         Some(pinned) => {
             let heading = match pinned.from_username {
@@ -124,7 +125,7 @@ pub(crate) fn render_signup_welcome_text(welcome: &SignupWelcomeDto) -> Option<S
                     pinned.from_agent_id, valid.community_slug
                 ),
             };
-            let fenced = fence_welcome_message(valid.community_id, pinned.welcome_message)?;
+            let fenced = fence_welcome_message(valid.community_slug, pinned.welcome_message)?;
             Some(format!("{heading}\n{fenced}\n{pointer}"))
         }
         None => Some(pointer),
@@ -163,13 +164,6 @@ pub(crate) fn push_signup_welcome_with_message(
             PeerFieldLabel::CommunitySlug,
             valid.community_slug,
         )
-        .lit("   (")
-        .id(
-            IdKind::Community,
-            PeerFieldLabel::CommunityId,
-            valid.community_id,
-        )
-        .lit(")")
         .finish();
 }
 
@@ -204,7 +198,7 @@ pub(crate) fn render_signup_welcome_json(
         let message_value = if unsafe_raw {
             pinned.welcome_message.to_string()
         } else {
-            fence_welcome_message(valid.community_id, pinned.welcome_message)?
+            fence_welcome_message(valid.community_slug, pinned.welcome_message)?
         };
         obj.insert("welcome_message".to_string(), Value::String(message_value));
     }
