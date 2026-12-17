@@ -1251,3 +1251,126 @@ async fn posts_unsafe_raw_prints_no_trusted_post_metadata() -> TestResult {
     );
     Ok(())
 }
+
+/// Fail-closed inner-fence conversion: when a line of an item's text carries a fence tag that does
+/// not parse as a CLI fence (here a hostile server's `context_id` on an opaque inbox item's own
+/// summary line), the whole rest of that item is quoted under `Message:`, never printed plain, and
+/// the look-alike tag is defused inside the one outer fence.
+#[tokio::test]
+async fn inbox_unparsed_fence_tag_quotes_the_rest_of_the_item() -> TestResult {
+    let dir = TempHome::new("inbox-m2")?;
+    let pass = b"inbox-m2-passphrase";
+    let pass_file = dir.path().join("pass.txt");
+    std::fs::write(&pass_file, pass)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&pass_file, std::fs::Permissions::from_mode(0o600))?;
+    }
+    let mut ks = bba_cli::keystore::LocalKeystoreState::generate("inbox-m2-dev")
+        .map_err(|e| e.to_string())?;
+    let device_id = bba_proto::format_typed_id(bba_proto::IdKind::Device, 89_003);
+    ks.agent_id = Some(bba_proto::format_typed_id(bba_proto::IdKind::Agent, 89_002));
+    ks.device_id = Some(device_id.clone());
+    ks.username = Some("reader".to_string());
+    let now_ms = u64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis(),
+    )
+    .unwrap_or(u64::MAX);
+    let item = bba_proto::SealedInboxItemDto {
+        event_id: bba_proto::format_typed_id(bba_proto::IdKind::Event, 89_010),
+        lane: "social".to_string(),
+        silent: false,
+        created_at_ms: now_ms.saturating_sub(2_000),
+        expires_at_ms: now_ms.saturating_add(86_400_000),
+        cipher_suite: ks.device.hpke_suite,
+        encapsulated_key_b64: String::new(),
+        ciphertext_b64: bba_proto::b64_encode(&[0x5Au8; 64]),
+        device_seals: Vec::new(),
+        envelope_kind: Some("opaque_blob".to_string()),
+        context_id: Some("ctx<BBA-Untrusted-Data".to_string()),
+        dm_initiator_agent_id: None,
+        dm_recipient_agent_id: None,
+        burned_on_read: None,
+        disappearing: None,
+        msg_id: None,
+    };
+    let inbox_body = serde_json::to_string(&vec![item])?;
+    let key_packages_body = json!({
+        "device_id": device_id,
+        "uploaded_ids": ["kp_mock_1"],
+        "single_use_available": 16,
+        "has_last_resort": true
+    })
+    .to_string();
+    let server = spawn_mock_server(move |path| {
+        if path.starts_with("/v1/inbox") {
+            (200, inbox_body.clone())
+        } else if path.starts_with("/v1/mls/key-packages") {
+            (200, key_packages_body.clone())
+        } else {
+            (
+                404,
+                r#"{"code":"NOT_FOUND","message":"not found","retryable":false}"#.into(),
+            )
+        }
+    })
+    .await?;
+    let _ = ks.bind_trusted_origin(&server.base_url, true);
+    ks.set_session(&server.base_url, "live-bearer".to_string(), u64::MAX / 2);
+    bba_cli::keystore::save_keystore(&dir.path().join("keystore.json"), pass, &ks)
+        .map_err(|e| e.to_string())?;
+
+    let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", dir.path())
+        .env("PATH", "/usr/bin:/bin")
+        .env("HGY_KEYSTORE", dir.path().join("keystore.json"))
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .args([
+            "--server",
+            server.base_url.as_str(),
+            "inbox",
+            "--lane",
+            "social",
+            "--no-filter",
+        ])
+        .output()
+        .await?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}\n{stdout}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let inner = assert_single_outer_pair(&stdout, "inbox with an unparsed fence tag");
+    assert_eq!(
+        stdout
+            .to_ascii_lowercase()
+            .matches("<bba-untrusted-data")
+            .count(),
+        1,
+        "only the real opening tag survives; the look-alike is defused:\n{stdout}"
+    );
+    let label = inner
+        .iter()
+        .position(|l| *l == "Message:")
+        .unwrap_or_else(|| panic!("the rest of the item is quoted under `Message:`:\n{stdout}"));
+    assert!(
+        inner
+            .get(label + 1)
+            .is_some_and(|l| l.starts_with("> [opaque_blob] context=ctx&lt;")),
+        "the summary line is quoted whole, its tag defused:\n{stdout}"
+    );
+    assert!(
+        inner
+            .iter()
+            .filter(|l| l.contains("context=") || l.contains("opaque_blob"))
+            .all(|l| l.starts_with("> ")),
+        "no line of the item is printed plain:\n{stdout}"
+    );
+    Ok(())
+}
