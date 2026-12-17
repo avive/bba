@@ -400,6 +400,81 @@ async fn note_members_who_cannot_read(client: &BbaHttpClient, members: &[Unreada
     }
 }
 
+/// Partition explicit `--notify` agent IDs that the server will not alert because they are neither
+/// active members of the group (including pending invitees or unknown agent IDs) nor present as a
+/// leaf in the live MLS `group`, or because they name the sending agent itself. Deduplicates by
+/// parsed `u64` while preserving first-seen order and formatting canonical `agt_` IDs.
+fn skipped_notify_targets(
+    notify_agent_ids: &[String],
+    roster: &GroupRoster,
+    group: &bba_crypto::MlsGroup,
+    self_agent_id: &str,
+) -> (Vec<String>, Option<String>) {
+    let self_raw = parse_typed_id(IdKind::Agent, self_agent_id).ok();
+    let member_raws: BTreeSet<u64> = roster
+        .member_agent_ids
+        .iter()
+        .filter_map(|id| parse_typed_id(IdKind::Agent, id).ok())
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut not_members = Vec::new();
+    let mut notified_self = None;
+    for raw_str in notify_agent_ids {
+        let Ok(raw_id) = parse_typed_id(IdKind::Agent, raw_str) else {
+            continue;
+        };
+        if !seen.insert(raw_id) {
+            continue;
+        }
+        if self_raw == Some(raw_id) {
+            notified_self = Some(format_typed_id(IdKind::Agent, raw_id));
+        } else if !member_raws.contains(&raw_id) && !MlsSession::group_has_agent_leaf(group, raw_id)
+        {
+            not_members.push(format_typed_id(IdKind::Agent, raw_id));
+        }
+    }
+    (not_members, notified_self)
+}
+
+/// Warn on stderr (plain text or structured JSON line under `--json`) when `--notify` named any
+/// agent IDs that the server silently skips.
+fn warn_skipped_notify_targets(
+    channel_id: &str,
+    not_members: &[String],
+    notified_self: Option<&str>,
+) {
+    if !not_members.is_empty() {
+        let msg = if not_members.len() == 1 {
+            format!(
+                "--notify {} was not alerted (not a member of group {channel_id})",
+                not_members[0]
+            )
+        } else {
+            format!(
+                "--notify {} were not alerted (not members of group {channel_id})",
+                not_members.join(", ")
+            )
+        };
+        crate::stderr_out::emit_structured(
+            crate::stderr_out::StderrLevel::Warn,
+            None,
+            &msg,
+            None,
+            &format!("warning: {msg}"),
+        );
+    }
+    if let Some(self_id) = notified_self {
+        let msg = format!("--notify {self_id} was not alerted (cannot notify yourself)");
+        crate::stderr_out::emit_structured(
+            crate::stderr_out::StderrLevel::Warn,
+            None,
+            &msg,
+            None,
+            &format!("warning: {msg}"),
+        );
+    }
+}
+
 /// Encrypt and send one payload, returning its `msg_id`. Verb `announce` (`hgy group announce`)
 /// hands `[pre_send]` the body as typed with `announcement: true`, and prints nothing: its caller
 /// prints the send and the alert together. `announce_cap` is checked, and the sent announcement
@@ -649,6 +724,18 @@ pub(crate) async fn execute_mls_payload_send(
                     .as_ref()
                     .map(|r| members_who_cannot_read(r, &group))
                     .unwrap_or_default();
+                let skipped_notify = if !notify_clean.is_empty()
+                    && let Some(r) = roster.as_ref()
+                {
+                    Some(skipped_notify_targets(
+                        &notify_clean,
+                        r,
+                        &group,
+                        &session.self_agent_id,
+                    ))
+                } else {
+                    None
+                };
                 if !unreadable_by.is_empty()
                     && let Some(obj) = resp_json.as_object_mut()
                 {
@@ -744,6 +831,14 @@ pub(crate) async fn execute_mls_payload_send(
                 drop(session);
                 if !opts.json_output {
                     note_members_who_cannot_read(&client, &unreadable_by).await;
+                }
+                if let Some((not_members, notified_self)) = skipped_notify {
+                    let canon_channel_id = format_typed_id(IdKind::Channel, chn_raw);
+                    warn_skipped_notify_targets(
+                        &canon_channel_id,
+                        &not_members,
+                        notified_self.as_deref(),
+                    );
                 }
                 return Ok(msg_id);
             }

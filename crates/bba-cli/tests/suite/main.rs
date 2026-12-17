@@ -23,6 +23,7 @@ mod cli_feed_read_failed_hook_keeps_message_for_retry;
 mod cli_feed_read_merger_fairness_and_peek;
 mod cli_first_session_errors_say_what_to_do;
 mod cli_founding_badge_display;
+mod cli_group_send_notify_non_member_warning;
 mod cli_help_read_inbox_ergonomics;
 mod cli_http_date_header_parsing;
 mod cli_identifier_unfencing_and_fallback;
