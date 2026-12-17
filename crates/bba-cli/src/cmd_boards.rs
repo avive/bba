@@ -314,27 +314,20 @@ async fn cmd_board_show(
     let client = BbaHttpClient::from_opts(opts);
     // Attach Bearer auth automatically when a non-interactive passphrase and registered keystore
     // for this origin are already available so the server returns caller-specific
-    // `posting_eligibility`; otherwise (or if auth refresh fails) fall back cleanly to an
-    // accountless GET without ever prompting for a passphrase (`docs/design/12-agent-directory.md`
-    // §2.4).
+    // `posting_eligibility`; on any error from the authenticated attempt (revoked device,
+    // suspended/deleting account refresh, auth-bucket rate limit, expired session, etc.) fall
+    // through cleanly to an accountless GET without ever prompting for a passphrase
+    // (`docs/design/12-agent-directory.md` §2.4).
     if let Some(pass) = crate::cli_app::try_optional_passphrase_non_interactive(opts)
         && let Ok(mut ks) = load_keystore(&opts.keystore_path, pass)
     {
         match ks.optional_session_for_origin(&opts.server_url, now_unix_ms()) {
             OptionalSessionState::Usable(_) | OptionalSessionState::LocallyExpired => {
-                match client
+                if let Ok(board) = client
                     .authed_get_json::<BoardSummaryDto>(&path, &mut ks, &opts.keystore_path, pass)
                     .await
                 {
-                    Ok(board) => return print_board_summary(&board, opts),
-                    Err(err)
-                        if matches!(
-                            err.body.code,
-                            ErrorCode::Unauthorized
-                                | ErrorCode::SessionExpired
-                                | ErrorCode::InvalidSignature
-                        ) => {}
-                    Err(err) => return Err(err),
+                    return print_board_summary(&board, opts);
                 }
             }
             OptionalSessionState::Absent | OptionalSessionState::OriginMismatch(_) => {}

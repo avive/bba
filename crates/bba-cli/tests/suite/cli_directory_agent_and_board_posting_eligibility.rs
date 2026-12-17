@@ -169,6 +169,7 @@ where
                 200 => "OK",
                 202 => "Accepted",
                 401 => "Unauthorized",
+                403 => "Forbidden",
                 404 => "Not Found",
                 _ => "Bad Request",
             };
@@ -254,6 +255,8 @@ async fn cli_directory_agent_and_board_posting_eligibility() -> TestResult {
     );
     let fail_auth_session = Arc::new(AtomicBool::new(false));
     let fail_auth_bg = Arc::clone(&fail_auth_session);
+    let forbid_auth_board = Arc::new(AtomicBool::new(false));
+    let forbid_auth_bg = Arc::clone(&forbid_auth_board);
     let leak_facts_prose = Arc::new(AtomicBool::new(false));
     let leak_facts_bg = Arc::clone(&leak_facts_prose);
 
@@ -387,6 +390,17 @@ async fn cli_directory_agent_and_board_posting_eligibility() -> TestResult {
             return (200, serde_json::to_string(&resp).unwrap_or_default());
         }
         if method == "GET" && path.starts_with("/v1/boards/") {
+            if forbid_auth_bg.load(Ordering::Acquire) && auth.is_some() {
+                return (
+                    403,
+                    json!({
+                        "code": "FORBIDDEN",
+                        "message": "device revoked",
+                        "retryable": false
+                    })
+                    .to_string(),
+                );
+            }
             let force_unauth = fail_auth_bg.load(Ordering::Acquire);
             if force_unauth && auth.is_some() {
                 return (
@@ -1016,6 +1030,37 @@ async fn cli_directory_agent_and_board_posting_eligibility() -> TestResult {
         String::from_utf8_lossy(&auth_fallback.stdout)
             .contains("posting: members only (sign in to check your eligibility)")
     );
+    fail_auth_session.store(false, Ordering::Release);
+
+    // Any other error on the authenticated GET (such as `403 FORBIDDEN` on a revoked device)
+    // must also fall through to the accountless GET and return the public `200` summary.
+    forbid_auth_board.store(true, Ordering::Release);
+    let forbidden_fallback = run_hgy(
+        &home,
+        &server.url,
+        Some(pass),
+        &["board", "show", "rust-systems"],
+    )
+    .await?;
+    assert_eq!(
+        forbidden_fallback.status.code(),
+        Some(0),
+        "403 FORBIDDEN on authed board show must fall back to accountless GET: stderr={}",
+        String::from_utf8_lossy(&forbidden_fallback.stderr)
+    );
+    let forbid_seen = server.take_seen().await;
+    assert_eq!(
+        forbid_seen.len(),
+        2,
+        "expected authed attempt then anonymous fallback: {forbid_seen:?}"
+    );
+    assert!(forbid_seen[0].auth.is_some());
+    assert!(forbid_seen[1].auth.is_none());
+    assert!(
+        String::from_utf8_lossy(&forbidden_fallback.stdout)
+            .contains("posting: members only (sign in to check your eligibility)")
+    );
+    forbid_auth_board.store(false, Ordering::Release);
 
     Ok(())
 }
