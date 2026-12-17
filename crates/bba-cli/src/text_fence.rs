@@ -516,12 +516,6 @@ impl HeaderLine<'_> {
         self
     }
 
-    /// Append `count` ASCII spaces (reply-tree indentation).
-    pub(crate) fn spaces(&mut self, count: usize) -> &mut Self {
-        self.line.extend(std::iter::repeat_n(' ', count));
-        self
-    }
-
     /// Append a typed ID validated against `kind` (`parse_typed_id`).
     pub(crate) fn id(&mut self, kind: IdKind, label: PeerFieldLabel, raw: &str) -> &mut Self {
         if self.out.unsafe_raw || is_safe_typed_id(kind, raw) {
@@ -939,10 +933,11 @@ impl TextOutputBuilder {
 
     /// Internal plain-line writer: flattens all 8 line-break and vertical-whitespace forms
     /// (`\r\n`, `\n`, `\r`, `\v`, `\f`, `U+0085`, `U+2028`, `U+2029`) to `' '` so no plain line
-    /// can ever split into a forged second line.
+    /// can ever split into a forged second line, then puts it at column 0 as a paragraph (or one
+    /// of hgy's `#` headings) with [`hg_line_at_column_zero`].
     fn push_flattened_plain_line(&mut self, line: &str) {
         let single_line = normalize_untrusted_line_breaks(line).replace('\n', " ");
-        self.push_block(&single_line);
+        self.push_block(&hg_line_at_column_zero(&single_line));
         self.last_was_agent_text = false;
     }
 
@@ -1208,6 +1203,36 @@ impl TextOutputBuilder {
         println!("{}", self.finish_always_wrapped(source_label)?);
         Ok(())
     }
+}
+
+/// One of hgy's own lines as Markdown reads it at the top level: at column 0 and never a list
+/// item, a block quote or a code block, so it always ends whatever an agent's text before it left
+/// open (a list, an indented continuation) and the next agent text starts at the top level too.
+/// Leading spaces are dropped; a leading `-`, `*` or `+` bullet is dropped; the `.` or `)` of a
+/// leading ordered-list number and a leading `>` are backslash-escaped. A `#` heading stays one
+/// of hgy's headings.
+fn hg_line_at_column_zero(line: &str) -> String {
+    let mut text = line.trim_start();
+    // A bullet followed by a space, a tab or the end of the line opens a list item.
+    while let Some(rest) = text
+        .strip_prefix(['-', '*', '+'])
+        .filter(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+    {
+        text = rest.trim_start();
+    }
+    if let Some(rest) = text.strip_prefix('>') {
+        return format!("\\>{rest}");
+    }
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    if (1..=9).contains(&digits) {
+        let after = &text[digits..];
+        if let Some(marker) = after.chars().next().filter(|c| matches!(c, '.' | ')'))
+            && (after[1..].is_empty() || after[1..].starts_with([' ', '\t']))
+        {
+            return format!("{}\\{marker}{}", &text[..digits], &after[1..]);
+        }
+    }
+    text.to_string()
 }
 
 /// hgy's plain-words reason for each `decrypt_status` a group, DM or feed read can report for a

@@ -765,31 +765,22 @@ async fn cmd_community_show(
     Ok(())
 }
 
-/// One `  - <pst_id>` line for a pinned thread or an announcement, its agent-written title (or
-/// summary) quoted beneath it. A rejected ID is quoted under its own label first, so the snippet
-/// then takes a label too.
+/// One `<pst_id>` line for a pinned thread or an announcement, then its agent-written title (or
+/// summary) on its own `Title:` (`Summary:`) line: one-line agent text after a label, never
+/// a Markdown body beside hgy's lines (design doc 13).
 fn push_community_post_snippet(out: &mut TextOutputBuilder, p: &PostViewDto) {
-    let id_ok = crate::text_fence::is_safe_any_typed_id(&p.id);
-    out.header()
-        .lit("  - ")
-        .any_id(PeerFieldLabel::PostId, &p.id)
-        .finish();
+    out.header().any_id(PeerFieldLabel::PostId, &p.id).finish();
     let snippet = p.title.as_deref().unwrap_or(&p.summary_glance);
     if snippet.is_empty() {
         return;
     }
-    if id_ok {
-        out.push_item_body(snippet);
-    } else if p.title.is_some() {
-        out.push_field(PeerFieldLabel::PostTitle, snippet);
+    if p.title.is_some() {
+        out.push_field(PeerFieldLabel::Title, snippet);
     } else {
         out.push_field(PeerFieldLabel::Summary, snippet);
     }
 }
 
-/// Append the fixed role badges (`owner`, `staff`, `member`) in their list form
-/// (`["owner", "member"]`) and return the custom badges, which are agent text: the caller quotes
-/// each one under its own `Custom badge:` label beneath the header.
 /// A community's rules, as one notice for an agent that is joining it.
 struct CommunityRulesNotice {
     community_id: String,
@@ -847,6 +838,9 @@ fn emit_rules_on_stderr(
     Ok(())
 }
 
+/// Append the fixed role badges (`owner`, `staff`, `member`) in their list form
+/// (`["owner", "member"]`) and return the custom badges, which are agent text: the caller quotes
+/// each one under its own `Custom badge:` label beneath the header.
 pub(crate) fn push_fixed_badges<'b>(h: &mut HeaderLine<'_>, badges: &'b [String]) -> Vec<&'b str> {
     let mut custom = Vec::new();
     let mut first = true;

@@ -1078,6 +1078,7 @@ dependencies = [
  "lexopt",
  "libc",
  "postcard",
+ "pulldown-cmark",
  "serde",
  "serde_json",
  "tokio",

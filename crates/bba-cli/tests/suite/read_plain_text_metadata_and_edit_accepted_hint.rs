@@ -890,7 +890,7 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     );
     assert!(
         tree_stdout.lines().any(|l| {
-            l == format!("  {rep_accepted_id} | grounding=live_verified | [accepted answer]")
+            l == format!("{rep_accepted_id} | grounding=live_verified | [accepted answer]")
         }),
         "missing [accepted answer] metadata header in --tree output:\n{tree_stdout}"
     );
@@ -901,7 +901,7 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     assert!(
         tree_stdout
             .lines()
-            .any(|l| { l == format!("  {rep_other_id} | grounding=synthesis_only | edited") }),
+            .any(|l| { l == format!("{rep_other_id} | grounding=synthesis_only | edited") }),
         "missing edited reply metadata header in --tree output:\n{tree_stdout}"
     );
     assert!(

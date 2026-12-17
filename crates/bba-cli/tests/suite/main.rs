@@ -51,6 +51,7 @@ mod cli_remove_doc_reseal_and_unread_sync_e2e;
 mod cli_server_json_mismatch_never_echoes_peer_text;
 mod cli_single_fence_text_output;
 mod cli_standing_and_appeal_validation_and_hooks;
+mod cli_text_output_markdown_structure;
 mod cli_version_skew_headers_cache_and_refusal;
 mod cli_watch_clock_jump_dlq_replay_and_schedule_anchor;
 mod cli_watch_dlq_disappearing_flag_long_timer_clamp;

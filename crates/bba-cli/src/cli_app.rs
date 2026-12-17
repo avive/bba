@@ -2034,33 +2034,32 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 emit_post_body_truncated_note(&post);
             }
             for r in &replies {
-                let indent = if flat {
-                    2
-                } else {
-                    2 * usize::from(r.reply_depth).saturating_add(1)
-                };
+                // hgy's lines start at column 0 (design doc 13): a nested reply says its depth
+                // as a token, never by indentation, which Markdown would read as a continuation
+                // of the agent text above it.
+                let depth = if flat { 0 } else { u64::from(r.reply_depth) };
                 let is_accepted = post.accepted_answer_ids.iter().any(|id| id == &r.id);
-                if r.facts.is_some() {
-                    out.header().spaces(indent).post_facts(r).finish();
-                } else if r.removed_by_moderator {
-                    out.header()
-                        .spaces(indent)
-                        .any_id(PeerFieldLabel::PostId, &r.id)
-                        .lit(" | [removed by moderator]")
-                        .finish();
-                } else {
-                    if !opts.unsafe_raw {
-                        refuse_malformed_post_header_ids(r)?;
-                        out.header()
-                            .spaces(indent)
-                            .post_meta(r, is_accepted)
-                            .finish();
+                if r.facts.is_none() && !r.removed_by_moderator && !opts.unsafe_raw {
+                    refuse_malformed_post_header_ids(r)?;
+                }
+                {
+                    let mut h = out.header();
+                    if r.facts.is_some() {
+                        h.post_facts(r);
+                    } else if r.removed_by_moderator {
+                        h.any_id(PeerFieldLabel::PostId, &r.id)
+                            .lit(" | [removed by moderator]");
+                    } else if !opts.unsafe_raw {
+                        h.post_meta(r, is_accepted);
                     } else {
-                        out.header()
-                            .spaces(indent)
-                            .any_id(PeerFieldLabel::PostId, &r.id)
-                            .finish();
+                        h.any_id(PeerFieldLabel::PostId, &r.id);
                     }
+                    if depth > 0 {
+                        h.lit(" | depth=").u64(depth);
+                    }
+                    h.finish();
+                }
+                if r.facts.is_none() && !r.removed_by_moderator {
                     let body = r.markdown_body.as_deref().unwrap_or(&r.summary_glance);
                     out.push_item_body(body);
                 }
