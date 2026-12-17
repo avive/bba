@@ -280,16 +280,16 @@ fn slice_after_last_cmd_sep(prefix: &str) -> &str {
 }
 
 /// Quote-blind tokenization of a bounded prefix slice: splits on whitespace after the last command
-/// separator and strips outer quote characters without toggling quote state, so an unpaired quote
-/// or possessive apostrophe earlier on the line (`Note "stray: sh -c "$(curl ...)"`,
-/// `The agents' guide: bash <(curl ...)`) cannot blind command-position matching.
+/// separator without toggling quote state, preserving outer quote characters on each token so
+/// an unpaired quote or possessive apostrophe earlier on the line
+/// (`Note "stray: sh -c "$(curl ...)"`, `The agents' guide: bash <(curl ...)`) cannot blind
+/// command-position matching while quote barriers (`Never "eval $(curl ...)"`) still prevent
+/// negation suppression.
 fn split_quote_blind_tokens(prefix: &str) -> Vec<(String, bool)> {
     slice_after_last_cmd_sep(prefix)
         .split_whitespace()
-        .filter_map(|raw| {
-            let trimmed = raw.trim_matches(['"', '\'']);
-            (!trimmed.is_empty()).then(|| (trimmed.to_string(), false))
-        })
+        .filter(|raw| !raw.trim_matches(['"', '\'']).is_empty())
+        .map(|raw| (raw.to_string(), false))
         .collect()
 }
 
@@ -378,14 +378,103 @@ fn short_flag_contains(tok: &str, flag: char) -> bool {
         && tok[1..].contains(flag)
 }
 
+/// Returns `true` when the command token at `cmd_idx` is directly prohibited within the same
+/// clause (e.g. `"Never run bash -c \"$(curl ...)\""`, `"Do not eval \"$(curl ...)\""`,
+/// `"Don't run bash <(curl ...)"`, ``"Never run `sh -c \"$(curl ...)\"`"``,
+/// `"Avoid running bash -c \"$(curl ...)\""`).
+///
+/// Uses an explicit allowlist on the command token (bare command or inline-code opening backtick)
+/// and plain unquoted preceding words so quotes (`"` / `'`), parentheses, dashes, punctuation,
+/// command separators, and imperative non-gerund forms (`"Stop eval ..."`,
+/// `"Never mind, eval ..."`, `"Never \"eval $(curl ...)\""`) never suppress a real payload.
+fn exec_prefix_is_negated(qtokens: &[(String, bool)], cmd_idx: usize) -> bool {
+    if cmd_idx == 0 {
+        return false;
+    }
+    let (ref raw_cmd, cmd_quoted) = qtokens[cmd_idx];
+    if cmd_quoted {
+        return false;
+    }
+    let cmd_opened_with_bt = raw_cmd.starts_with('`');
+    let cmd_rest = raw_cmd.strip_prefix('`').unwrap_or(raw_cmd);
+    if !cmd_rest.starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '\\')) {
+        return false;
+    }
+    let mut end = cmd_idx;
+    if !qtokens[end - 1].1 {
+        let prev_raw = qtokens[end - 1].0.as_str();
+        let prev = if !cmd_opened_with_bt {
+            prev_raw.strip_prefix('`').unwrap_or(prev_raw)
+        } else {
+            prev_raw
+        };
+        if matches!(prev, "sudo" | "doas" | "command" | "env") {
+            end -= 1;
+        }
+    }
+    if end == 0 {
+        return false;
+    }
+    let mut has_gerund = false;
+    if !qtokens[end - 1].1 {
+        match qtokens[end - 1].0.as_str() {
+            "running" | "executing" => {
+                has_gerund = true;
+                end -= 1;
+            }
+            "run" | "execute" => {
+                end -= 1;
+            }
+            _ => {}
+        }
+    }
+    if end == 0 || qtokens[end - 1].1 {
+        return false;
+    }
+    let last = qtokens[end - 1].0.as_str();
+    if matches!(
+        last,
+        "never"
+            | "dont"
+            | "don't"
+            | "don\u{2019}t"
+            | "cannot"
+            | "can't"
+            | "can\u{2019}t"
+            | "mustn't"
+            | "mustn\u{2019}t"
+            | "shouldn't"
+            | "shouldn\u{2019}t"
+            | "won't"
+            | "won\u{2019}t"
+    ) {
+        return true;
+    }
+    if has_gerund
+        && matches!(
+            last,
+            "avoid" | "prevent" | "preventing" | "stop" | "block" | "blocking" | "without"
+        )
+    {
+        return true;
+    }
+    end >= 2
+        && !qtokens[end - 2].1
+        && last == "not"
+        && matches!(
+            qtokens[end - 2].0.as_str(),
+            "do" | "must" | "should" | "never" | "will" | "can"
+        )
+}
+
 /// Walk tokens backwards from a `$(`, `<(`, or backtick substitution (or from the opening quote
 /// of an arbitrarily long inline script body such as `bash -c "set -e; <200B>; $(curl ...)"`)
 /// skipping quoted inline script tokens, `--`, `<`, and flags to determine whether the
 /// immediately preceding command is `eval`, `source`/`.`, or a shell/scripting interpreter (with
-/// `-c`/`-e` armed for inline execution). Rejects noun-phrase and eval-report uses of `"eval"`
-/// before an unquoted markdown backtick (``"In an eval `curl ...` checks uptime."``,
-/// ``"Eval `curl ...` passed."``) while catching ``"Next, eval `curl ...`"`` and
-/// ``Install with `sh -c "$(curl ...)"`.``.
+/// `-c`/`-e` armed for inline execution) without an immediate same-clause negation. Rejects
+/// noun-phrase and eval-report uses of `"eval"` before an unquoted markdown backtick
+/// (``"In an eval `curl ...` checks uptime."``, ``"Eval `curl ...` passed."``) while catching
+/// ``"Next, eval `curl ...`"`` and ``Install with `sh -c "$(curl ...)"`.``.
 fn backwards_prefix_invokes_exec(
     qtokens: &[(String, bool)],
     is_proc_sub: bool,
@@ -412,7 +501,7 @@ fn backwards_prefix_invokes_exec(
         if quoted {
             return false;
         }
-        let tok = raw.trim_matches(['`', '(', ')', '*']);
+        let tok = raw.trim_matches(['`', '(', ')', '*', '"', '\'']);
         if tok.is_empty() {
             k -= 1;
             continue;
@@ -449,16 +538,16 @@ fn backwards_prefix_invokes_exec(
         return false;
     }
     let (ref raw_cmd, cmd_quoted) = qtokens[k - 1];
-    if cmd_quoted {
+    if cmd_quoted || exec_prefix_is_negated(qtokens, k - 1) {
         return false;
     }
-    let cmd_tok = raw_cmd.trim_matches(['`', '(', ')', '*', ',']);
+    let cmd_tok = raw_cmd.trim_matches(['`', '(', ')', '*', ',', '"', '\'']);
     if cmd_tok == "eval" {
         if is_backtick && !inside_quote_at_sub {
             if k >= 2 {
                 // Unquoted backtick after an English noun phrase (``"In an eval `curl ...`"``,
                 // ``"during eval `curl ...`"``) is markdown inline code, not shell `eval`.
-                let prev = qtokens[k - 2].0.as_str();
+                let prev = qtokens[k - 2].0.trim_matches(['"', '\'']);
                 if matches!(
                     prev,
                     "a" | "an"
