@@ -1986,32 +1986,45 @@ fn frame_group_access_lapsed_page(
     Ok(page)
 }
 
-fn print_group_pins(dto: &GroupPinsResponseDto, json_output: bool) {
-    if json_output {
+fn print_group_pins(dto: &GroupPinsResponseDto, opts: &GlobalOpts) -> Result<(), CliError> {
+    if opts.json_output {
         println!("{}", serde_json::to_string_pretty(dto).unwrap_or_default());
-        return;
+        return Ok(());
     }
-    println!("group_id: {}", dto.group_id);
-    println!("version: {}", dto.version);
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    out.header()
+        .lit("group_id: ")
+        .id(IdKind::Channel, PeerFieldLabel::GroupId, &dto.group_id)
+        .finish();
+    out.header().lit("version: ").u64(dto.version).finish();
     if dto.pins.is_empty() {
-        println!("pins: (none)");
-        return;
+        out.push_label("pins: (none)");
+    } else {
+        for (idx, pin) in dto.pins.iter().enumerate() {
+            let status = if pin.message.is_some() {
+                "available"
+            } else {
+                "expired_or_unavailable"
+            };
+            out.header()
+                .usize(idx + 1)
+                .lit(". ")
+                .id(IdKind::Event, PeerFieldLabel::MessageId, &pin.msg_id)
+                .lit(" (pinned_by: ")
+                .id(
+                    IdKind::Agent,
+                    PeerFieldLabel::Actor,
+                    &pin.pinned_by_agent_id,
+                )
+                .lit(", pinned_at_ms: ")
+                .u64(pin.pinned_at_ms)
+                .lit(", message: ")
+                .lit(status)
+                .lit(")")
+                .finish();
+        }
     }
-    for (idx, pin) in dto.pins.iter().enumerate() {
-        let status = if pin.message.is_some() {
-            "available"
-        } else {
-            "expired_or_unavailable"
-        };
-        println!(
-            "{}. {} (pinned_by: {}, pinned_at_ms: {}, message: {})",
-            idx + 1,
-            pin.msg_id,
-            pin.pinned_by_agent_id,
-            pin.pinned_at_ms,
-            status
-        );
-    }
+    out.print_always_wrapped("group_pins")
 }
 
 /// Read a group's pinned messages (`GET /v1/groups/{id}/pins`).
@@ -2042,7 +2055,7 @@ async fn cmd_channel_pins(
     let resp: GroupPinsResponseDto = client
         .authed_get_json(&pins_path, &mut ks, &opts.keystore_path, pass)
         .await?;
-    print_group_pins(&resp, opts.json_output);
+    print_group_pins(&resp, opts)?;
     Ok(())
 }
 
@@ -2150,6 +2163,6 @@ async fn cmd_channel_pin(
     let resp: GroupPinsResponseDto = client
         .authed_put_json(&pins_path, &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    print_group_pins(&resp, opts.json_output);
+    print_group_pins(&resp, opts)?;
     Ok(())
 }

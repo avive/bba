@@ -587,22 +587,33 @@ pub(crate) async fn cmd_group_removals(
             serde_json::to_string_pretty(&page).unwrap_or_default()
         );
     } else {
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if page.items.is_empty() {
-            println!("No pending MLS removals in {group_id_str}.");
+            out.header()
+                .lit("No pending MLS removals in ")
+                .id(IdKind::Channel, PeerFieldLabel::GroupId, &group_id_str)
+                .lit(".")
+                .finish();
         }
         for item in &page.items {
-            println!(
-                "{} community={} marked_at={}",
-                item.agent_id,
-                item.community_id,
-                crate::http_date::format_iso8601_utc_ms_or_never(item.marked_at_ms)
-            );
+            out.header()
+                .id(IdKind::Agent, PeerFieldLabel::AgentId, &item.agent_id)
+                .lit(" community=")
+                .id(
+                    IdKind::Community,
+                    PeerFieldLabel::CommunityId,
+                    &item.community_id,
+                )
+                .lit(" marked_at=")
+                .ts_or_never(item.marked_at_ms)
+                .finish();
         }
         if page.has_more
             && let Some(cur) = page.next_cursor.as_deref()
         {
-            println!("next_cursor: {cur}");
+            out.push_cursor("next_cursor: ", cur);
         }
+        out.print_always_wrapped(&format!("group_removals:{group_id_str}"))?;
     }
     Ok(())
 }

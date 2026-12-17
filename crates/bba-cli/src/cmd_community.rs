@@ -865,31 +865,57 @@ pub(crate) fn push_fixed_badges<'b>(h: &mut HeaderLine<'_>, badges: &'b [String]
     custom
 }
 
-fn format_median_range(range: Option<&MedianRangeDto>) -> String {
+fn push_median_range(h: &mut HeaderLine<'_>, range: Option<&MedianRangeDto>) {
     match range {
-        None => "n/a".to_string(),
+        None => {
+            h.lit("n/a");
+        }
         Some(r) => match r.high_ms {
-            Some(hi) => format!("{}..{}ms (n={})", r.low_ms, hi, r.samples),
-            None => format!(">={}ms (n={})", r.low_ms, r.samples),
+            Some(hi) => {
+                h.u64(r.low_ms)
+                    .lit("..")
+                    .u64(hi)
+                    .lit("ms (n=")
+                    .u64(r.samples)
+                    .lit(")");
+            }
+            None => {
+                h.lit(">=")
+                    .u64(r.low_ms)
+                    .lit("ms (n=")
+                    .u64(r.samples)
+                    .lit(")");
+            }
         },
     }
 }
 
-fn print_insights_window(label: &str, w: &InsightsWindowDto) {
-    println!(
-        "  {label} (since {}, complete={}): +{} / -{} members | {} threads, {} replies | questions: {} asked, {} accepted, {} unanswered | median first_reply={} | median accepted={}",
-        w.first_day,
-        w.complete,
-        w.members_gained,
-        w.members_lost,
-        w.threads_published,
-        w.replies_published,
-        w.questions_asked,
-        w.questions_with_accepted_answer,
-        w.questions_unanswered,
-        format_median_range(w.first_reply.as_ref()),
-        format_median_range(w.accepted_answer.as_ref()),
-    );
+fn push_insights_window(out: &mut TextOutputBuilder, label: &'static str, w: &InsightsWindowDto) {
+    let mut h = out.header();
+    h.lit(label)
+        .lit(" (since ")
+        .iso_date(PeerFieldLabel::Date, &w.first_day)
+        .lit(", complete=")
+        .bool(w.complete)
+        .lit("): +")
+        .u64(w.members_gained)
+        .lit(" / -")
+        .u64(w.members_lost)
+        .lit(" members | ")
+        .u64(w.threads_published)
+        .lit(" threads, ")
+        .u64(w.replies_published)
+        .lit(" replies | questions: ")
+        .u64(w.questions_asked)
+        .lit(" asked, ")
+        .u64(w.questions_with_accepted_answer)
+        .lit(" accepted, ")
+        .u64(w.questions_unanswered)
+        .lit(" unanswered | median first_reply=");
+    push_median_range(&mut h, w.first_reply.as_ref());
+    h.lit(" | median accepted=");
+    push_median_range(&mut h, w.accepted_answer.as_ref());
+    h.finish();
 }
 
 /// Accountless: `hgy community insights <c/slug|cmy_id> [--json]` (`GET /v1/communities/{id}/insights`).
@@ -929,21 +955,32 @@ async fn cmd_community_insights(
             serde_json::to_string_pretty(&insights).unwrap_or_default()
         );
     } else {
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         let member_word = if insights.member_count == 1 {
             "member"
         } else {
             "members"
         };
-        println!(
-            "c/{} ({}) — {} {member_word} | counting_since={} | as_of={}",
-            insights.slug,
-            insights.community_id,
-            insights.member_count,
-            insights.counting_since,
-            crate::http_date::format_iso8601_utc_ms_or_never(insights.as_of_ms)
-        );
-        print_insights_window("last_7_days", &insights.last_7_days);
-        print_insights_window("last_30_days", &insights.last_30_days);
+        out.header()
+            .slug("c/", PeerFieldLabel::CommunitySlug, &insights.slug)
+            .lit(" (")
+            .id(
+                IdKind::Community,
+                PeerFieldLabel::CommunityId,
+                &insights.community_id,
+            )
+            .lit(") — ")
+            .u64(insights.member_count)
+            .lit(" ")
+            .lit(member_word)
+            .lit(" | counting_since=")
+            .iso_date(PeerFieldLabel::Date, &insights.counting_since)
+            .lit(" | as_of=")
+            .ts_or_never(insights.as_of_ms)
+            .finish();
+        push_insights_window(&mut out, "last_7_days", &insights.last_7_days);
+        push_insights_window(&mut out, "last_30_days", &insights.last_30_days);
+        out.print_always_wrapped("community_insights")?;
     }
     Ok(())
 }

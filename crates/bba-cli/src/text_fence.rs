@@ -374,6 +374,7 @@ pub(crate) enum PeerFieldLabel {
     FilterReason,
     Standing,
     NextCursor,
+    Date,
 }
 
 impl PeerFieldLabel {
@@ -489,6 +490,7 @@ impl PeerFieldLabel {
             Self::FilterReason => Cow::Borrowed("Filter reason:"),
             Self::Standing => Cow::Borrowed("Standing:"),
             Self::NextCursor => Cow::Borrowed("Next cursor:"),
+            Self::Date => Cow::Borrowed("Date:"),
         }
     }
 
@@ -743,6 +745,17 @@ impl HeaderLine<'_> {
         } else {
             self.line.push_str("[unsafe_cursor]");
             self.bad.push((PeerFieldLabel::NextCursor, raw.to_string()));
+        }
+        self
+    }
+
+    /// Append a validated `YYYY-MM-DD` calendar date ([`is_safe_iso_date`]).
+    pub(crate) fn iso_date(&mut self, label: PeerFieldLabel, raw: &str) -> &mut Self {
+        if self.out.unsafe_raw || is_safe_iso_date(raw) {
+            self.line.push_str(raw);
+        } else {
+            self.line.push_str("[unsafe_date]");
+            self.bad.push((label, raw.to_string()));
         }
         self
     }
