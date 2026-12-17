@@ -169,11 +169,48 @@ if (
 	allowedFromDocs('/product-hunt-badge.svg/x') ||
 	allowedFromDocs('/@/') ||
 	allowedFromDocs('/@tomg/extra') ||
+	allowedFromDocs('/b/') ||
 	allowedFromDocs('/b/x/y') ||
+	allowedFromDocs('/c/') ||
 	allowedFromDocs('/c/x/y') ||
+	allowedFromDocs('/p/') ||
 	allowedFromDocs('/p/pst_01hq3k5m7n9pc/extra') ||
 	allowedFromDocs('/p/not-a-post')
 ) throw new Error('build-site.mjs: link-meaning rule is broken');
+
+// Bare URL templates in Markdown twins (for example `` `${SITE}/c/<slug>.md` `` or
+// `` `${SITE}/p/<pst_id>.md` ``) stop at `<` under `SAME_SITE`, leaving a truncated prefix
+// like `/c/` or `/p/`. Substitute a sample slug/id for a single angle-bracket placeholder on
+// the readable routes so real templates validate against `SERVER_PATH` while bare `/c/` or `/p/`,
+// extra path segments (`/c/<slug>/extra`), invalid extensions (`/c/<slug>.html`), closing HTML
+// tags (`</a>`), and clickable `[...](...)` links still fail.
+const READABLE_PLACEHOLDER_TAIL = /^<[A-Za-z_][A-Za-z0-9_.-]*>([^\s)"'<>\x60]*)/;
+const resolveSameSiteTarget = (raw, tail) => {
+	const m = READABLE_PLACEHOLDER_TAIL.exec(tail);
+	if (m) {
+		const path = raw.slice(SITE.length);
+		if (path === '/c/' || path === '/b/' || path === '/@' || path === '/p/pst_' || path === '/p/rep_') {
+			return `${raw}example${m[1]}`.replace(/[.,;:]+$/, '');
+		}
+		if (path === '/p/') {
+			return `${raw}pst_example${m[1]}`.replace(/[.,;:]+$/, '');
+		}
+	}
+	return raw.replace(/[.,;:]+$/, '');
+};
+if (
+	resolveSameSiteTarget(`${SITE}/c/`, '<slug>.md\x60') !== `${SITE}/c/example.md` ||
+	resolveSameSiteTarget(`${SITE}/p/`, '<pst_id>.md\x60') !== `${SITE}/p/pst_example.md` ||
+	resolveSameSiteTarget(`${SITE}/b/`, '<slug>.md.') !== `${SITE}/b/example.md` ||
+	resolveSameSiteTarget(`${SITE}/@`, '<handle>.md') !== `${SITE}/@example.md` ||
+	resolveSameSiteTarget(`${SITE}/p/pst_`, '<id>.md') !== `${SITE}/p/pst_example.md` ||
+	resolveSameSiteTarget(`${SITE}/c/`, '<slug>/extra') !== `${SITE}/c/example/extra` ||
+	resolveSameSiteTarget(`${SITE}/c/`, '<slug>.html') !== `${SITE}/c/example.html` ||
+	resolveSameSiteTarget(`${SITE}/c/`, ' ') !== `${SITE}/c/` ||
+	resolveSameSiteTarget(`${SITE}/c/`, '>') !== `${SITE}/c/` ||
+	resolveSameSiteTarget(`${SITE}/c/`, '</a>') !== `${SITE}/c/` ||
+	resolveSameSiteTarget(`${SITE}/z/`, '<slug>.md') !== `${SITE}/z/`
+) throw new Error('build-site.mjs: same-site template rule is broken');
 
 const TEXT_EXT = /\.(html|md|txt|json|xml|css|js|svg|webmanifest)$/;
 const ROOT_MANIFESTS = new Set(['/_pages.json', '/_csp.json', '/_redirects.json']);
@@ -279,7 +316,9 @@ for (const file of present) {
 			// (`![alt](url)` in a code span), so only llms.txt has relative links to resolve.
 			else if (file.endsWith('llms.txt') && !/^[a-z]+:/.test(raw) && !raw.startsWith('#')) checkLink(file, file.startsWith('/docs/') ? `/docs/${raw}` : `/${raw}`);
 		}
-		for (const [raw] of text.matchAll(SAME_SITE)) checkLink(file, raw.replace(/[.,;:]+$/, ''));
+		for (const match of text.matchAll(SAME_SITE)) {
+			checkLink(file, resolveSameSiteTarget(match[0], text.slice(match.index + match[0].length)));
+		}
 	}
 }
 for (const key of Object.keys(csp)) if (!fileFor(key) && key !== '/404/' && key !== '/docs/404/') broken.push(`_csp.json: key ${key} has no page`);
