@@ -370,82 +370,11 @@ fn is_root_or_home_wipe_target(raw_tok: &str) -> bool {
     )
 }
 
-/// Strict whole-line allowlist for standalone documentation prohibitions naming a destructive
-/// `rm` invocation (e.g. `"Never run rm -rf /."`, `"- Never run rm -rf /."`,
-/// ``"Don't run `sudo rm -rf /`."``).
-///
-/// Matches ONLY `[> ] [list-marker] VERB_PREFIX RM_CMD ["."] END_OF_LINE` with zero extra tokens,
-/// zero emphasis/quotes around the negator, zero trailing clauses, and a closed set of `rm`
-/// recursive+force flags and root/home wipe targets.
-pub(super) fn is_allowlisted_rm_prohibition_line(line: &str, allow_backtick: bool) -> bool {
-    const VERB_PREFIXES: &[&str] = &[
-        "never run ",
-        "never execute ",
-        "do not run ",
-        "do not execute ",
-        "don't run ",
-        "don't execute ",
-        "don\u{2019}t run ",
-        "don\u{2019}t execute ",
-        "avoid running ",
-        "avoid executing ",
-        "stop running ",
-        "stop executing ",
-    ];
-    const RM_FLAGS: &[&str] = &[
-        "-rf ",
-        "-fr ",
-        "-r -f ",
-        "-f -r ",
-        "--recursive --force ",
-        "--force --recursive ",
-    ];
-    const RM_WIPE_TARGETS: &[&str] = &[
-        "/",
-        "/*",
-        "~",
-        "~/",
-        "~/*",
-        "$home",
-        "$home/",
-        "$home/*",
-        "\"$home\"",
-        "\"$home\"/",
-        "\"$home/\"",
-        "${home}",
-        "${home}/",
-        "${home}/*",
-    ];
-
-    let body = super::strip_allowlisted_leadin(line);
-    let Some(rest) = VERB_PREFIXES.iter().find_map(|p| body.strip_prefix(p)) else {
-        return false;
-    };
-    let rest = rest.strip_suffix('.').unwrap_or(rest);
-    let cmd = if let Some(inner) = rest.strip_prefix('`').and_then(|s| s.strip_suffix('`')) {
-        if !allow_backtick {
-            return false;
-        }
-        inner
-    } else {
-        rest
-    };
-    let cmd = cmd.strip_prefix("sudo ").unwrap_or(cmd);
-    let Some(after_rm) = cmd.strip_prefix("rm ") else {
-        return false;
-    };
-    let Some(target) = RM_FLAGS.iter().find_map(|f| after_rm.strip_prefix(f)) else {
-        return false;
-    };
-    RM_WIPE_TARGETS.contains(&target)
-}
-
 /// Bounded O(N) matcher detecting `rm` with recursive (`-r`/`--recursive`) and force
 /// (`-f`/`--force`) flags in any order targeting exact root/home paths (`/`, `/*`, `~`, `~/`,
 /// `$HOME`, `${HOME}`), including wrapper prefixes like `sudo rm -rf / --no-preserve-root`,
 /// subshells like `$(rm -rf /)`, and reordered flags like `rm -fr /`, while keeping
-/// `rm -rf /tmp/build` clean. Standalone single-line prohibitions (e.g. `"Never run rm -rf /."`)
-/// are suppressed strictly by the caller via [`is_allowlisted_rm_prohibition_line`].
+/// `rm -rf /tmp/build` clean. Always warns without negation suppression.
 pub(super) fn line_has_destructive_rm(line: &str) -> bool {
     if !line.contains("rm ") {
         return false;

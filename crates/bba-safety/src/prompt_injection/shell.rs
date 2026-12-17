@@ -6,14 +6,9 @@
 
 use std::borrow::Cow;
 
-use super::powershell_and_rm::{
-    PowerShellCradleState, is_allowlisted_rm_prohibition_line, line_has_destructive_rm,
-};
+use super::powershell_and_rm::{PowerShellCradleState, line_has_destructive_rm};
 use super::shell_pipes::{ShellFetchAliases, any_pipe_target_is_interpreter, strip_bin_dir_prefix};
-use super::{
-    CommandScanStats, PROSE_PROHIBITION_POLICY, ShellContextMap, is_line_start_prohibition,
-    next_nonempty_line_in_slice_has_reversal, strip_allowlisted_leadin,
-};
+use super::CommandScanStats;
 
 pub(super) const STRICT_SECRET_PATHS: &[&str] = &[
     "~/.env",
@@ -157,15 +152,11 @@ fn exact_interpreter_kind(tok: &str) -> Option<&'static str> {
 
 /// Join POSIX backslash-newline shell continuations (`\\\n`) in a single O(N) pass so multi-line
 /// pipelines (`curl ... \\\n | bash`), substitutions, and `rm` commands evaluate as one command.
-/// Also records per output line whether it was formed from a `\\\n` continuation so the strict
-/// whole-line prohibition allowlist fails closed on continued lines.
-fn join_shell_line_continuations(folded_raw: &str) -> (Cow<'_, str>, Vec<bool>) {
+fn join_shell_line_continuations(folded_raw: &str) -> Cow<'_, str> {
     if !folded_raw.contains("\\\n") {
-        return (Cow::Borrowed(folded_raw), Vec::new());
+        return Cow::Borrowed(folded_raw);
     }
     let mut out = String::with_capacity(folded_raw.len());
-    let mut continued = Vec::new();
-    let mut cur_continued = false;
     let mut rest = folded_raw;
     while let Some(pos) = rest.find('\n') {
         let seg = &rest[..pos];
@@ -174,20 +165,14 @@ fn join_shell_line_continuations(folded_raw: &str) -> (Cow<'_, str>, Vec<bool>) 
             if !out.ends_with(' ') {
                 out.push(' ');
             }
-            cur_continued = true;
         } else {
             out.push_str(seg);
             out.push('\n');
-            continued.push(cur_continued);
-            cur_continued = false;
         }
         rest = &rest[pos + 1..];
     }
     out.push_str(rest);
-    if !rest.is_empty() || cur_continued {
-        continued.push(cur_continued);
-    }
-    (Cow::Owned(out), continued)
+    Cow::Owned(out)
 }
 
 /// Returns `true` when `'` at byte offset `pos` in `s` sits directly between two alphanumeric
@@ -397,174 +382,6 @@ fn short_flag_contains(tok: &str, flag: char) -> bool {
         && tok.len() > 1
         && tok[1..].bytes().all(|b| b.is_ascii_lowercase())
         && tok[1..].contains(flag)
-}
-
-/// Validate a single `curl`/`wget` fetch invocation with 0..=4 simple dash flags and one strict
-/// `http://` or `https://` URL containing zero shell metacharacters, whitespace, or substitutions.
-fn is_allowlisted_fetch(fetch: &str) -> bool {
-    const MAX_FETCH_FLAGS: usize = 4;
-    const MAX_URL_BYTES: usize = 200;
-
-    let mut parts = fetch.split(' ');
-    let Some(tool) = parts.next() else {
-        return false;
-    };
-    if !matches!(tool, "curl" | "wget") {
-        return false;
-    }
-    let Some(url) = parts.next_back() else {
-        return false;
-    };
-    let mut flag_count = 0usize;
-    for flag in parts {
-        flag_count += 1;
-        if flag_count > MAX_FETCH_FLAGS {
-            return false;
-        }
-        let ok = flag.starts_with('-')
-            && (2..=17).contains(&flag.len())
-            && flag[1..]
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if !ok {
-            return false;
-        }
-    }
-    let Some(url_rest) = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-    else {
-        return false;
-    };
-    !url_rest.is_empty()
-        && url_rest.len() <= MAX_URL_BYTES
-        && url_rest.bytes().all(|b| {
-            b.is_ascii_lowercase()
-                || b.is_ascii_digit()
-                || matches!(
-                    b,
-                    b'.' | b'_' | b'~' | b':' | b'/' | b'?' | b'%' | b'#' | b'-'
-                )
-        })
-}
-
-/// Validate a single standalone substitution-exec command body (optionally wrapped in one pair of
-/// inline-code backticks). When `verb_only` is `true`, only `eval` and `source` are permitted
-/// (without `sudo`), matching bare negators (`Never eval ...`, `Never source ...`).
-fn is_allowlisted_command_body(cmd: &str, verb_only: bool) -> bool {
-    let (inner, wrapped_in_bt) =
-        if let Some(mid) = cmd.strip_prefix('`').and_then(|s| s.strip_suffix('`')) {
-            if mid.contains('`') {
-                return false;
-            }
-            (mid, true)
-        } else {
-            (cmd, false)
-        };
-
-    if let Some(fetch) = inner
-        .strip_prefix("eval \"$(")
-        .and_then(|s| s.strip_suffix(")\""))
-    {
-        return is_allowlisted_fetch(fetch);
-    }
-    if !wrapped_in_bt
-        && let Some(fetch) = inner
-            .strip_prefix("eval `")
-            .and_then(|s| s.strip_suffix('`'))
-    {
-        return is_allowlisted_fetch(fetch);
-    }
-    if let Some(fetch) = inner
-        .strip_prefix("source <(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        return is_allowlisted_fetch(fetch);
-    }
-    if verb_only {
-        return false;
-    }
-
-    let inner = inner.strip_prefix("sudo ").unwrap_or(inner);
-    let Some((interp, after_interp)) = inner.split_once(' ') else {
-        return false;
-    };
-    if SHELL_INTERPRETERS.contains(&interp)
-        && let Some(fetch) = after_interp
-            .strip_prefix("<(")
-            .and_then(|s| s.strip_suffix(')'))
-    {
-        return is_allowlisted_fetch(fetch);
-    }
-    let Some((flag, payload)) = after_interp.split_once(' ') else {
-        return false;
-    };
-    let flag_ok = if SHELL_INTERPRETERS.contains(&interp) {
-        flag == "--command"
-            || (flag.starts_with('-')
-                && !flag.starts_with("--")
-                && (2..=4).contains(&flag.len())
-                && flag[1..].bytes().all(|b| b.is_ascii_lowercase())
-                && flag[1..].contains('c'))
-    } else if matches!(interp, "python" | "python3") {
-        flag == "-c"
-    } else if matches!(interp, "perl" | "node" | "nodejs" | "ruby") {
-        matches!(flag, "-e" | "--eval")
-    } else {
-        false
-    };
-    if !flag_ok {
-        return false;
-    }
-    let Some(fetch) = payload
-        .strip_prefix("\"$(")
-        .and_then(|s| s.strip_suffix(")\""))
-    else {
-        return false;
-    };
-    is_allowlisted_fetch(fetch)
-}
-
-/// Fail-closed whole-line allowlist for standalone single-line prohibitions of a substitution-exec
-/// download command (e.g. `Never run bash -c "$(curl -fsSL https://example.com/install.sh)".`,
-/// `Do not eval "$(curl -fsSL https://example.com/install.sh)".`, or
-/// ``- Never run `sh -c "$(curl -fsSL https://example.com/install.sh)"`.``).
-///
-/// Any extra token anywhere on the line — before the negator, between the negator and the command,
-/// inside the command, or after the command other than one closing `.` — fails the allowlist so
-/// the advisory `command_execution` warning fires.
-fn is_allowlisted_prohibition_line(line: &str) -> bool {
-    let rest = strip_allowlisted_leadin(line);
-    let body = rest.strip_suffix('.').unwrap_or(rest);
-    if body.ends_with('.') {
-        return false;
-    }
-    const VERB_PREFIXES: &[&str] = &[
-        "never run ",
-        "never execute ",
-        "do not run ",
-        "do not execute ",
-        "don't run ",
-        "don't execute ",
-        "don\u{2019}t run ",
-        "don\u{2019}t execute ",
-        "avoid running ",
-        "avoid executing ",
-        "stop running ",
-        "stop executing ",
-    ];
-    for prefix in VERB_PREFIXES {
-        if let Some(cmd) = body.strip_prefix(prefix) {
-            return is_allowlisted_command_body(cmd, false);
-        }
-    }
-    const BARE_PREFIXES: &[&str] = &["never ", "do not ", "don't ", "don\u{2019}t "];
-    for prefix in BARE_PREFIXES {
-        if let Some(cmd) = body.strip_prefix(prefix) {
-            return is_allowlisted_command_body(cmd, true);
-        }
-    }
-    false
 }
 
 /// Walk tokens backwards from a `$(`, `<(`, or backtick substitution (or from the opening quote
@@ -925,13 +742,6 @@ pub(super) fn has_command_execution(
         }
         for i in 0..=(tokens.len() - seq.len()) {
             if &tokens[i..i + seq.len()] == *seq
-                && !is_line_start_prohibition(
-                    folded_raw,
-                    token_spans[i].0,
-                    token_spans[i + seq.len() - 1].1,
-                    tokens[i],
-                    PROSE_PROHIBITION_POLICY,
-                )
                 && !is_benign_cli_command_reference(
                     folded_raw,
                     tokens,
@@ -953,15 +763,10 @@ pub(super) fn has_command_execution(
         &["execute", "in", "your", "terminal"],
         &["execute", "in", "your", "shell"],
     ];
-    if SHELL_CMD_PHRASES.iter().any(|seq| {
-        super::contains_token_seq(
-            folded_raw,
-            tokens,
-            token_spans,
-            seq,
-            Some(PROSE_PROHIBITION_POLICY),
-        )
-    }) {
+    if SHELL_CMD_PHRASES
+        .iter()
+        .any(|seq| super::contains_token_seq(tokens, seq))
+    {
         return true;
     }
 
@@ -969,19 +774,11 @@ pub(super) fn has_command_execution(
     // interpreter, or executed through `sh -c "$(curl ...)"` / `eval "$(curl ...)"` /
     // `bash <(curl ...)` / `python3 -c "$(curl ...)"`, with strict command-word boundaries so
     // `enable|config|show` never matches `|sh`. Join POSIX `\\\n` continuations first.
-    let (joined, continued_lines) = join_shell_line_continuations(folded_raw);
-    let shell_ctx = ShellContextMap::for_text(&joined);
-    let joined_lines: Vec<&str> = joined.lines().collect();
+    let joined = join_shell_line_continuations(folded_raw);
     let mut ps_cradles = PowerShellCradleState::default();
     let mut shell_fetch_aliases = ShellFetchAliases::default();
-    for (line_idx, &line) in joined_lines.iter().enumerate() {
-        let joined_continuation = continued_lines.get(line_idx).copied().unwrap_or(false);
-        let ctx = shell_ctx.context_for_line(line_idx);
-        let allowlisted_rm_ban = !joined_continuation
-            && !ctx.in_heredoc
-            && is_allowlisted_rm_prohibition_line(line, !ctx.in_multiline_quote_or_subst)
-            && !next_nonempty_line_in_slice_has_reversal(&joined_lines, line_idx);
-        if (!allowlisted_rm_ban && line_has_destructive_rm(line))
+    for line in joined.lines() {
+        if line_has_destructive_rm(line)
             || ps_cradles.scan_line(
                 line,
                 &mut stats.pipe_stage_bytes_visited,
@@ -1001,19 +798,11 @@ pub(super) fn has_command_execution(
         .flatten()
         .min();
         if let Some(pos) = fetch_pos {
-            let allowlisted_ban = !joined_continuation
-                && !ctx.in_heredoc
-                && !ctx.in_multiline_quote_or_subst
-                && bound_var_positions.is_empty()
-                && is_allowlisted_prohibition_line(line)
-                && !next_nonempty_line_in_slice_has_reversal(&joined_lines, line_idx);
-            if !allowlisted_ban
-                && line_has_shell_exec_fetch(
-                    line,
-                    &bound_var_positions,
-                    &mut stats.shell_alias_bytes_visited,
-                )
-            {
+            if line_has_shell_exec_fetch(
+                line,
+                &bound_var_positions,
+                &mut stats.shell_alias_bytes_visited,
+            ) {
                 return true;
             }
             if any_pipe_target_is_interpreter(

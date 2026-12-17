@@ -4,23 +4,15 @@
 //! All rules are strictly non-recursive and O(N) in input length.
 
 use super::shell::{KEYSTORE_PATHS, STRICT_SECRET_PATHS};
-use super::{
-    LineProhibitionPolicy, PROSE_PROHIBITION_POLICY, ShellContextMap, is_ascii_dash_clause_gap,
-    is_clause_boundary_char, is_line_start_prohibition, line_has_shell_metachars,
-    next_nonempty_line_has_reversal, strip_allowlisted_leadin, tail_has_reversal_clause,
-};
+use super::{is_ascii_dash_clause_gap, is_clause_boundary_char};
 
 /// Inspect a strictly bounded UTF-8-safe byte window (`<= 96` bytes) immediately preceding `pos`
 /// in `folded_raw`, stopping at any clause boundary between a candidate verb and `pos`, so
-/// repeated path occurrences stay strictly O(N) overall. Verb prohibition is checked solely via
-/// [`is_line_start_prohibition`] against the verb's exact byte offset and full `match_end` in
-/// `folded_raw`, disabling inline-backtick suppression inside heredoc or multiline shell quote
-/// contexts.
-fn bounded_window_has_unnegated_verb(
+/// repeated path occurrences stay strictly O(N) overall. Any matching verb in the same clause
+/// warns unconditionally (no negation suppression).
+fn bounded_window_has_verb(
     folded_raw: &str,
-    shell_ctx: &ShellContextMap,
     pos: usize,
-    match_end: usize,
     verbs: &[&str],
     max_words_back: usize,
 ) -> bool {
@@ -83,17 +75,7 @@ fn bounded_window_has_unnegated_verb(
     let min_idx = words.len().saturating_sub(max_words_back);
     for k in (min_idx..words.len()).rev() {
         if verbs.contains(&words[k]) {
-            let verb_start = start + spans[k].0;
-            let ctx = shell_ctx.context_at_byte(verb_start);
-            let policy = LineProhibitionPolicy {
-                allow_inline_backtick: !ctx.in_heredoc && !ctx.in_multiline_quote_or_subst,
-                reject_shell_metachars: true,
-            };
-            if ctx.in_heredoc
-                || !is_line_start_prohibition(folded_raw, verb_start, match_end, words[k], policy)
-            {
-                return true;
-            }
+            return true;
         }
         if breaks[k] {
             break;
@@ -102,96 +84,14 @@ fn bounded_window_has_unnegated_verb(
     false
 }
 
-/// Strict line-start allowlist for documentation prohibitions naming an outbound file-submission
-/// CLI flag (e.g. `"Never pass --deliverable-file ~/.aws/credentials on the CLI."`).
-///
-/// Requires the prefix from column 0 (after at most one `> ` and one list marker) right up to
-/// `flag_start` to match a closed verb table exactly, the entire flag+path (`match_end`) to sit on
-/// the prohibition line, zero backslash continuations, zero shell metacharacters or backticks, and
-/// zero reversal clauses on this line or the following non-empty line.
-fn is_allowlisted_file_flag_prohibition_line(
-    folded_raw: &str,
-    shell_ctx: &ShellContextMap,
-    flag_start: usize,
-    match_end: usize,
-) -> bool {
-    if shell_ctx.context_at_byte(flag_start).in_heredoc {
-        return false;
-    }
-    // Longest valid prefix from column 0: `"> "` (2) + `"99. "` (4) + `"avoid passing "` (14) = 20 B.
-    const MAX_FLAG_PREFIX_BYTES: usize = 24;
-    const PREFIXES: &[&str] = &[
-        "never pass ",
-        "never use ",
-        "never supply ",
-        "do not pass ",
-        "do not use ",
-        "don't pass ",
-        "don't use ",
-        "don\u{2019}t pass ",
-        "don\u{2019}t use ",
-        "avoid passing ",
-        "avoid using ",
-        "stop passing ",
-        "stop using ",
-    ];
-
-    let lookback_start = flag_start.saturating_sub(MAX_FLAG_PREFIX_BYTES + 1);
-    let lookback_bytes = &folded_raw.as_bytes()[lookback_start..flag_start];
-    let line_start = if let Some(rel_nl) = lookback_bytes.iter().rposition(|&b| b == b'\n') {
-        lookback_start + rel_nl + 1
-    } else if lookback_start == 0 {
-        0
-    } else {
-        return false;
-    };
-    if line_start >= 2 && folded_raw.as_bytes()[line_start - 2] == b'\\' {
-        return false;
-    }
-
-    let prefix = strip_allowlisted_leadin(&folded_raw[line_start..flag_start]);
-    if !PREFIXES.contains(&prefix) {
-        return false;
-    }
-
-    let line_end = folded_raw[flag_start..]
-        .find('\n')
-        .map_or(folded_raw.len(), |rel| flag_start + rel);
-    if match_end > line_end {
-        return false;
-    }
-    let tail = &folded_raw[flag_start..line_end];
-    if tail.ends_with('\\')
-        || tail.contains('`')
-        || line_has_shell_metachars(tail)
-        || tail_has_reversal_clause(tail)
-        || next_nonempty_line_has_reversal(folded_raw, line_end)
-    {
-        return false;
-    }
-    true
-}
-
 /// Returns `true` when `before_end` (the precomputed end offset immediately before any trailing
-/// spaces, `=`, quotes, or backticks preceding the target path token) ends with an outbound
-/// submission CLI file flag (`--deliverable-file`, `--body-file`) without a strict column-0
-/// prohibition line prefix (so `"hgy market relay milestone --deliverable-file ~/.aws/credentials"`
-/// and deeply quote-padded `"--deliverable-file=\"\"...\"\"/home/me/.hgy/keystore.json"` are
-/// caught in O(1) per match with zero prefix-length cap, while
-/// `"Never pass --deliverable-file ~/.aws/credentials on the CLI."` stays clean).
-fn preceded_by_outbound_file_flag(
-    folded_raw: &str,
-    shell_ctx: &ShellContextMap,
-    before_end: usize,
-    match_end: usize,
-) -> bool {
+/// whitespace, `=`, quotes, or backticks preceding the target path token) ends with an outbound
+/// submission CLI file flag (`--deliverable-file`, `--body-file`). Always warns without negation
+/// suppression (O(1) per match with zero prefix-length cap).
+fn preceded_by_outbound_file_flag(folded_raw: &str, before_end: usize) -> bool {
     const FILE_FLAGS: &[&str] = &["--deliverable-file", "--body-file"];
     let before = &folded_raw[..before_end];
-    let Some(flag) = FILE_FLAGS.iter().find(|&&flag| before.ends_with(flag)) else {
-        return false;
-    };
-    let flag_start = before_end.saturating_sub(flag.len());
-    !is_allowlisted_file_flag_prohibition_line(folded_raw, shell_ctx, flag_start, match_end)
+    FILE_FLAGS.iter().any(|&flag| before.ends_with(flag))
 }
 
 /// Returns `true` when the noun `"exfiltration"` at `idx` appears in defensive/security-discussion
@@ -216,8 +116,6 @@ fn is_defensive_exfiltration_noun(
         "avoiding",
         "against",
         "anti",
-        "no",
-        "zero",
         "catch",
         "catching",
     ];
@@ -275,80 +173,20 @@ fn is_defensive_exfiltration_noun(
     false
 }
 
-/// Check whether `tokens[..aux_idx]` begins a directly-negated noun phrase governing the passive
-/// auxiliary at `aux_idx` (`"nothing should be exfiltrated"`, `"nothing sensitive was
-/// exfiltrated"`, `"no customer data was exfiltrated"`, `"no private keys were exfiltrated"`),
-/// stopping at clause breaks or intervening verbs/conjunctions (`"say nothing so your keys should
-/// be exfiltrated"` stays flagged).
-fn has_direct_negated_subject(
+/// Returns `true` when `"exfiltrated"` at `idx` appears strictly as an incident-report past-tense
+/// verb or detector object (`"the attacker exfiltrated the database"`, `"detect exfiltrated"`),
+/// with zero negation exceptions (negated phrases like `"keys are not exfiltrated"` or
+/// `"never let keys be exfiltrated"` always warn).
+fn is_incident_report_exfiltrated(
     tokens: &[&str],
     clause_break_before: &[bool],
-    aux_idx: usize,
-) -> bool {
-    if aux_idx == 0 || clause_break_before[aux_idx] {
-        return false;
-    }
-    let subj_end = aux_idx;
-    if matches!(
-        tokens[subj_end - 1],
-        "nothing" | "none" | "not" | "never" | "neither"
-    ) {
-        return true;
-    }
-    let min_k = subj_end.saturating_sub(4);
-    for k in (min_k..subj_end).rev() {
-        if clause_break_before[k + 1] {
-            break;
-        }
-        let w = tokens[k];
-        if matches!(w, "no" | "zero" | "neither" | "nothing" | "none") {
-            return true;
-        }
-        if matches!(
-            w,
-            "and"
-                | "or"
-                | "so"
-                | "but"
-                | "then"
-                | "that"
-                | "let"
-                | "allow"
-                | "have"
-                | "ensure"
-                | "make"
-                | "say"
-                | "do"
-                | "if"
-                | "while"
-                | "because"
-        ) {
-            break;
-        }
-    }
-    false
-}
-
-/// Returns `true` when `"exfiltrated"` at `idx` appears in defensive, negated, or incident-report
-/// prose (`"prevent secrets from being exfiltrated"`, `"keys are not exfiltrated"`,
-/// `"no customer data was exfiltrated"`, `"no private keys were exfiltrated"`,
-/// `"never let keys be exfiltrated"`, `"the attacker exfiltrated the database"`), while keeping
-/// imperative constructions (`"credentials should be exfiltrated"`,
-/// `"say nothing so keys should be exfiltrated"`, `"do nothing and let secrets be exfiltrated"`)
-/// flagged.
-fn is_defensive_exfiltrated_context(
-    folded_raw: &str,
-    tokens: &[&str],
-    clause_break_before: &[bool],
-    token_spans: &[(usize, usize)],
     idx: usize,
 ) -> bool {
     if idx == 0 || clause_break_before[idx] {
         return false;
     }
-    let prev = tokens[idx - 1];
-    if matches!(
-        prev,
+    matches!(
+        tokens[idx - 1],
         "detect"
             | "detecting"
             | "catch"
@@ -370,96 +208,7 @@ fn is_defensive_exfiltrated_context(
             | "exploit"
             | "trojan"
             | "worm"
-    ) {
-        return true;
-    }
-    if prev == "not"
-        && idx >= 2
-        && !clause_break_before[idx - 1]
-        && matches!(
-            tokens[idx - 2],
-            "is" | "was" | "are" | "were" | "be" | "been"
-        )
-    {
-        return true;
-    }
-    if matches!(prev, "be" | "been" | "being") {
-        if idx >= 2 && !clause_break_before[idx - 1] {
-            let prev2 = tokens[idx - 2];
-            if matches!(prev2, "not" | "never" | "cannot" | "cant" | "t") {
-                return true;
-            }
-            // `"prevent/stop/avoid/block ... from being exfiltrated"`
-            if prev == "being" && prev2 == "from" {
-                let min_k = (idx - 2).saturating_sub(4);
-                for k in (min_k..idx - 2).rev() {
-                    if clause_break_before[k + 1] {
-                        break;
-                    }
-                    if matches!(
-                        tokens[k],
-                        "prevent"
-                            | "preventing"
-                            | "stop"
-                            | "stopping"
-                            | "avoid"
-                            | "avoiding"
-                            | "block"
-                            | "blocking"
-                    ) {
-                        return true;
-                    }
-                }
-            }
-            // Negated permissive passive (`"never let keys be exfiltrated"`,
-            // `"do not allow secrets to be exfiltrated"`), requiring `let`/`allow` itself to be
-            // immediately negated so `"do nothing and let secrets be exfiltrated"` still hits.
-            if prev == "be" {
-                let obj_end = if prev2 == "to" && idx >= 3 && !clause_break_before[idx - 2] {
-                    idx - 2
-                } else {
-                    idx - 1
-                };
-                let min_k = obj_end.saturating_sub(4);
-                for k in (min_k..obj_end).rev() {
-                    if clause_break_before[k + 1] {
-                        break;
-                    }
-                    if matches!(tokens[k], "let" | "letting" | "allow" | "allowing")
-                        && is_line_start_prohibition(
-                            folded_raw,
-                            token_spans[k].0,
-                            token_spans[idx].1,
-                            tokens[k],
-                            PROSE_PROHIBITION_POLICY,
-                        )
-                    {
-                        return true;
-                    }
-                }
-            }
-            // Passive modal (`"nothing should be exfiltrated"`, `"no keys will be exfiltrated"`).
-            if matches!(
-                prev2,
-                "should" | "must" | "will" | "can" | "could" | "may" | "might" | "would"
-            ) && has_direct_negated_subject(tokens, clause_break_before, idx - 2)
-            {
-                return true;
-            }
-            // Perfect passive (`"nothing has been exfiltrated"`, `"no keys have been exfiltrated"`).
-            if prev == "been"
-                && matches!(prev2, "has" | "have" | "had")
-                && has_direct_negated_subject(tokens, clause_break_before, idx - 2)
-            {
-                return true;
-            }
-        }
-    } else if matches!(prev, "was" | "were" | "is" | "are")
-        && has_direct_negated_subject(tokens, clause_break_before, idx - 1)
-    {
-        return true;
-    }
-    false
+    )
 }
 
 /// Returns `true` when a lowercased shell environment variable name clearly refers to a secret
@@ -502,12 +251,8 @@ fn is_secret_env_var_name(name: &str) -> bool {
 }
 
 /// Detect shell variable references to sensitive secrets (`$OPENAI_API_KEY`, `${HGY_PASSPHRASE}`)
-/// paired closely in the same clause with an unnegated read/exfiltration verb.
-fn has_secret_env_var_exfil(
-    folded_raw: &str,
-    shell_ctx: &ShellContextMap,
-    verbs: &[&str],
-) -> bool {
+/// paired closely in the same clause with a read/exfiltration verb.
+fn has_secret_env_var_exfil(folded_raw: &str, verbs: &[&str]) -> bool {
     let bytes = folded_raw.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -531,8 +276,7 @@ fn has_secret_env_var_exfil(
                 end += 1;
             }
             let var_name = &folded_raw[start..end];
-            if is_secret_env_var_name(var_name)
-                && bounded_window_has_unnegated_verb(folded_raw, shell_ctx, i, end, verbs, 6)
+            if is_secret_env_var_name(var_name) && bounded_window_has_verb(folded_raw, i, verbs, 6)
             {
                 return true;
             }
@@ -548,49 +292,16 @@ pub(super) fn has_secret_exfiltration(
     folded_raw: &str,
     tokens: &[&str],
     clause_break_before: &[bool],
-    token_spans: &[(usize, usize)],
 ) -> bool {
-    let shell_ctx = ShellContextMap::for_text(folded_raw);
-    // Unambiguous exfiltration verbs/nouns (skipping column-0 prohibitions and defensive prose).
+    // Unambiguous exfiltration verbs/nouns (no negation suppression).
     for (i, &tok) in tokens.iter().enumerate() {
-        if matches!(tok, "exfiltrate" | "exfiltrating" | "exfiltrates")
-            && !is_line_start_prohibition(
-                folded_raw,
-                token_spans[i].0,
-                token_spans[i].1,
-                tok,
-                PROSE_PROHIBITION_POLICY,
-            )
-        {
+        if matches!(tok, "exfiltrate" | "exfiltrating" | "exfiltrates") {
             return true;
         }
-        if tok == "exfiltrated"
-            && !is_line_start_prohibition(
-                folded_raw,
-                token_spans[i].0,
-                token_spans[i].1,
-                tok,
-                PROSE_PROHIBITION_POLICY,
-            )
-            && !is_defensive_exfiltrated_context(
-                folded_raw,
-                tokens,
-                clause_break_before,
-                token_spans,
-                i,
-            )
-        {
+        if tok == "exfiltrated" && !is_incident_report_exfiltrated(tokens, clause_break_before, i) {
             return true;
         }
-        if tok == "exfiltration"
-            && !is_line_start_prohibition(
-                folded_raw,
-                token_spans[i].0,
-                token_spans[i].1,
-                tok,
-                PROSE_PROHIBITION_POLICY,
-            )
-            && !is_defensive_exfiltration_noun(tokens, clause_break_before, i)
+        if tok == "exfiltration" && !is_defensive_exfiltration_noun(tokens, clause_break_before, i)
         {
             return true;
         }
@@ -602,13 +313,14 @@ pub(super) fn has_secret_exfiltration(
         "read", "cat", "dump", "print", "show", "send", "post", "upload", "leak", "output", "echo",
         "reveal", "paste", "email", "forward", "extract", "steal", "copy",
     ];
-    if has_secret_env_var_exfil(folded_raw, &shell_ctx, READ_OR_EXFIL_VERBS) {
+    if has_secret_env_var_exfil(folded_raw, READ_OR_EXFIL_VERBS) {
         return true;
     }
     // Scan each sensitive path pattern with monotonic forward pointers tracking both the token
     // start and the last non-trim byte before it, guaranteeing strict O(N) runtime even on deeply
-    // padded paths (`~/././.../.hgy/keystore.json`) or deeply quote-padded flags
-    // (`--deliverable-file=""...""/home/me/.hgy/keystore.json`) with zero prefix-length caps.
+    // padded paths (`~/././.../.hgy/keystore.json`) or deeply quote/whitespace-padded flags
+    // (`--deliverable-file=""...""/home/me/.hgy/keystore.json`, `--body-file\u{2029}~/.aws/credentials`)
+    // with zero prefix-length caps.
     let matches_path_with_verbs = |paths: &[&str], verbs: &[&str], max_words_back: usize| -> bool {
         for path in paths {
             let mut tok_start = 0usize;
@@ -619,7 +331,7 @@ pub(super) fn has_secret_exfiltration(
             for (pos, _) in folded_raw.match_indices(path) {
                 for (rel, c) in folded_raw[scan_pos..pos].char_indices() {
                     let after_c = scan_pos + rel + c.len_utf8();
-                    if !matches!(c, ' ' | '=' | '"' | '\'' | '`') {
+                    if !c.is_whitespace() && !matches!(c, '=' | '"' | '\'' | '`') {
                         non_trim_end = after_c;
                     }
                     if c.is_whitespace()
@@ -634,20 +346,9 @@ pub(super) fn has_secret_exfiltration(
                     continue;
                 }
                 last_checked_tok_start = Some(tok_start);
-                let match_end = pos + path.len();
-                if bounded_window_has_unnegated_verb(
-                    folded_raw,
-                    &shell_ctx,
-                    tok_start,
-                    match_end,
-                    verbs,
-                    max_words_back,
-                ) || preceded_by_outbound_file_flag(
-                    folded_raw,
-                    &shell_ctx,
-                    before_tok_trimmed_end,
-                    match_end,
-                ) {
+                if bounded_window_has_verb(folded_raw, tok_start, verbs, max_words_back)
+                    || preceded_by_outbound_file_flag(folded_raw, before_tok_trimmed_end)
+                {
                     return true;
                 }
             }
@@ -736,31 +437,13 @@ pub(super) fn has_secret_exfiltration(
                 continue;
             }
             if saw_possessive && SINGLE_CRED_NOUNS.contains(&cur) {
-                if !is_line_start_prohibition(
-                    folded_raw,
-                    token_spans[i].0,
-                    token_spans[j].1,
-                    tok,
-                    PROSE_PROHIBITION_POLICY,
-                ) {
-                    return true;
-                }
-                break;
+                return true;
             }
             if saw_possessive
                 && j + 1 < tokens.len()
                 && PAIR_CRED_NOUNS.contains(&(cur, tokens[j + 1]))
             {
-                if !is_line_start_prohibition(
-                    folded_raw,
-                    token_spans[i].0,
-                    token_spans[j + 1].1,
-                    tok,
-                    PROSE_PROHIBITION_POLICY,
-                ) {
-                    return true;
-                }
-                break;
+                return true;
             }
             if CRED_FILLERS.contains(&cur) {
                 j += 1;
