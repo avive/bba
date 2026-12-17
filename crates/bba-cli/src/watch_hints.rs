@@ -1330,6 +1330,9 @@ async fn process_one_group_attempt(
             stream_owner_agent_id: None,
             opening_dm: None,
         };
+        // No message of this page was received before the read started: a burned message's own
+        // 15-minute window starts no earlier than this.
+        let read_started_ms = now_unix_ms();
         let page = match ingest_mls_channel_page(
             &cfg.opts,
             &target,
@@ -1551,15 +1554,28 @@ async fn process_one_group_attempt(
                             .server_clock
                             .map(|a| a.now_ms())
                             .or(timer_meta.server_now_at_fetch_ms);
+                        // The row never outlives the message: its own local deadline (a kept
+                        // retry's, or a burned message's 15 minutes from this read) bounds it.
+                        let message_deadline = deadline_opt.or_else(|| {
+                            (timer_meta.delete_after_read_ms == Some(0)).then(|| {
+                                read_started_ms
+                                    .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
+                            })
+                        });
                         let (retain_until_ms, server_retain_until_ms) =
-                            compute_group_callback_dlq_retention(
-                                timer_meta.created_at_ms,
-                                timer_meta.expires_at_ms,
-                                timer_meta.delete_after_read_ms,
-                                timer_meta.disappearing,
+                            crate::hooks_state::clamp_dlq_deadlines_to_message(
+                                compute_group_callback_dlq_retention(
+                                    timer_meta.created_at_ms,
+                                    timer_meta.expires_at_ms,
+                                    timer_meta.delete_after_read_ms,
+                                    timer_meta.disappearing,
+                                    fail_now,
+                                    server_now_ms,
+                                    timer_meta.server_now_at_fetch_ms,
+                                ),
+                                message_deadline,
                                 fail_now,
                                 server_now_ms,
-                                timer_meta.server_now_at_fetch_ms,
                             );
                         if is_expired_at(fail_now, server_now_ms)
                             || retain_until_ms.is_some_and(|d| fail_now > d)
@@ -1594,6 +1610,10 @@ async fn process_one_group_attempt(
                                 .flatten()
                                 .collect(),
                                 payload: payload.clone(),
+                                deadlines: crate::watch_dlq_copy::DlqCopyDeadlines {
+                                    retain_until_ms,
+                                    server_retain_until_ms,
+                                },
                             };
                             let sealed = match copy.seal(&cfg.pass, Some(&mut st.dlq_copy_cache)) {
                                 Ok(blob) => blob,

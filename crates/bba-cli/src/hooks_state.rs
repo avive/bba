@@ -1167,6 +1167,37 @@ pub fn callback_failure_retain_deadlines_for_item_at_server_time(
     }
 }
 
+/// Clamp a callback-failure row's `(local, server)` retention deadlines to its message's own local
+/// deadline (first receipt + 15 minutes for a burned message, the local delete-after-read or
+/// expiry deadline), so a row never outlives the message: its clock starts when the message
+/// arrived, not when the callback failed. With a server clock reading taken at `local_now_ms`, the
+/// message's deadline is carried to the server clock too (with the `Date` truncation slack). An
+/// untimed row (an ordinary message, whose own deadline is its long relay retention) stays
+/// untimed, so it replays at once.
+#[must_use]
+pub fn clamp_dlq_deadlines_to_message(
+    deadlines: (Option<u64>, Option<u64>),
+    message_local_deadline_ms: Option<u64>,
+    local_now_ms: u64,
+    server_now_ms: Option<u64>,
+) -> (Option<u64>, Option<u64>) {
+    let (local, server) = deadlines;
+    let (Some(message_dl), Some(_)) = (message_local_deadline_ms, local) else {
+        return (local, server);
+    };
+    let local = Some(local.map_or(message_dl, |dl| dl.min(message_dl)));
+    let server = match server_now_ms {
+        Some(srv_now) => {
+            let message_srv_dl = srv_now
+                .saturating_add(message_dl.saturating_sub(local_now_ms))
+                .saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS);
+            Some(server.map_or(message_srv_dl, |dl| dl.min(message_srv_dl)))
+        }
+        None => server,
+    };
+    (local, server)
+}
+
 /// Effective local wall-clock retention deadline for a DLQ entry, taking the **earlier** of its
 /// local `retain_until_ms` (additionally capped at `failed_at_ms + INBOX_RECOVERY_TTL_MS` for
 /// legacy timed `CallbackFailure` rows lacking `server_retain_until_ms`) and its translated

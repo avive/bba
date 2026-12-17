@@ -444,6 +444,8 @@ enum RowDropReason {
     Muted,
     /// The row's deadline passed after the claim, before the send.
     ExpiredAtSend,
+    /// A sealed copy's own deadline had passed (the row's plain one may have been edited).
+    Expired,
 }
 
 async fn run_replay_dlq(
@@ -571,6 +573,8 @@ async fn run_replay_dlq(
             );
             continue;
         };
+        // A sealed copy's row, with the earlier of its plain and its sealed deadlines.
+        let mut sealed_checked: Option<WatchDlqEntry> = None;
         let outcome = if entry.mls_replay.is_some() {
             replay_mls_row(
                 &entry,
@@ -580,6 +584,8 @@ async fn run_replay_dlq(
                 &mut mls_batch,
                 &mut copy_cache,
                 &replay_post_decrypt,
+                replay_server_clock,
+                &mut sealed_checked,
             )
             .await
         } else {
@@ -602,7 +608,7 @@ async fn run_replay_dlq(
         let outcome = match outcome {
             RowReplay::Send(_)
                 if crate::hooks_state::is_expired_dlq_entry_at_server_time(
-                    &entry,
+                    sealed_checked.as_ref().unwrap_or(&entry),
                     now_unix_ms(),
                     replay_server_clock.map(|a| a.now_ms()),
                 ) =>
@@ -617,6 +623,7 @@ async fn run_replay_dlq(
                 match reason {
                     RowDropReason::Muted => dropped_muted += 1,
                     RowDropReason::ExpiredAtSend => dropped_expired_at_send += 1,
+                    RowDropReason::Expired => expired_before_dispatch += 1,
                 }
                 removed_ids.insert(entry.entry_id);
                 continue;
@@ -718,8 +725,13 @@ async fn run_replay_dlq(
 ///   discreet mutes, `[post_decrypt]` and the fence. A message this device already read or can no
 ///   longer decrypt sends hg's pointer line, never the envelope.
 ///
+/// A sealed copy is judged by the deadlines sealed with it first: past them the row is dropped; a
+/// plain deadline removed or moved past them, or one that can't be checked against the server's
+/// clock now, keeps the row and sends nothing. `sealed_checked` gets the row with the earlier of
+/// its plain and its sealed deadlines, for the check right before the send.
+///
 /// A mute this replay can't confirm, a failed hook, an unopened copy or unavailable MLS state keep
-/// the row and send nothing; only a confirmed mute drops it.
+/// the row and send nothing; only a confirmed mute or a passed deadline drops it.
 #[allow(
     clippy::too_many_arguments,
     reason = "a replay row needs the keystore, the client for mutes, the batch, the copy cache and the hook"
@@ -732,6 +744,8 @@ async fn replay_mls_row(
     batch: &mut crate::inbox_decrypt::MlsReadOnlyBatch,
     copy_cache: &mut bba_crypto::InboxRecoveryKeyCache,
     post_decrypt: &Result<Option<crate::hooks_config::PostDecryptHookConfig>, CliError>,
+    server_clock: Option<crate::client::ServerClockAnchor>,
+    sealed_checked: &mut Option<WatchDlqEntry>,
 ) -> RowReplay {
     use crate::hooks_state::DlqMlsReplay;
     use crate::inbox_decrypt::MlsReplayRead;
@@ -750,6 +764,29 @@ async fn replay_mls_row(
                 Ok(copy) => copy,
                 Err(reason) => return RowReplay::Keep(reason),
             };
+            match copy
+                .deadlines
+                .judge(entry, now_unix_ms(), server_clock.map(|a| a.now_ms()))
+            {
+                crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Live(checked) => {
+                    *sealed_checked = Some(*checked);
+                }
+                crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Expired => {
+                    return RowReplay::Drop(RowDropReason::Expired);
+                }
+                crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Refused => {
+                    return RowReplay::Keep(
+                        "the row's retention deadline was removed or moved past its sealed copy's"
+                            .to_string(),
+                    );
+                }
+                crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Withheld => {
+                    return RowReplay::Keep(
+                        "the sealed copy's deadline needs a fresh server clock to check"
+                            .to_string(),
+                    );
+                }
+            }
             if let Some(engine) = engine.as_deref_mut() {
                 match engine
                     .dm_thread_mute(
@@ -1982,6 +2019,8 @@ async fn cmd_watch_inner(
                     };
                 let ev_id = msg.id.unwrap_or_else(|| item.event_id.clone());
                 stream_cursor = Some(ev_id.clone());
+                // A burned item's 15-minute window runs from its receipt here.
+                let received_at_ms = now_unix_ms();
 
                 if dedup.contains(&item.event_id) {
                     tracker.record_immediate(&ev_id);
@@ -2488,20 +2527,39 @@ async fn cmd_watch_inner(
                             dec.event_id
                         );
                     } else {
+                        let template_server_now = (!clock_resync_pending)
+                            .then_some(sse_server_clock)
+                            .flatten()
+                            .and_then(|a| {
+                                let w = wall_now_ms();
+                                (!a.has_sleep_or_wall_jump(w)).then(|| a.now_ms_at_wall(w))
+                            });
                         let mut template = dlq_entry_for_item(
                             &dec,
                             &opts.server_url,
                             &agent_id,
                             &device_id,
                             String::new(),
-                            (!clock_resync_pending)
-                                .then_some(sse_server_clock)
-                                .flatten()
-                                .and_then(|a| {
-                                    let w = wall_now_ms();
-                                    (!a.has_sleep_or_wall_jump(w)).then(|| a.now_ms_at_wall(w))
-                                }),
+                            template_server_now,
                         );
+                        // The row never outlives the message: a targeted group copy's own local
+                        // deadline, or a burned item's 15 minutes from its receipt, bounds it.
+                        let message_deadline = targeted_group_expiry
+                            .and_then(|ctx| ctx.local_deadline)
+                            .or_else(|| {
+                                (dec.burned_on_read == Some(true)).then(|| {
+                                    received_at_ms.saturating_add(
+                                        crate::inbox_recovery::INBOX_RECOVERY_TTL_MS,
+                                    )
+                                })
+                            });
+                        (template.retain_until_ms, template.server_retain_until_ms) =
+                            crate::hooks_state::clamp_dlq_deadlines_to_message(
+                                (template.retain_until_ms, template.server_retain_until_ms),
+                                message_deadline,
+                                template.failed_at_ms,
+                                template_server_now,
+                            );
                         // A decrypted MLS message's row keeps a sealed copy of what is sent now:
                         // its ratchet may be gone, and the cached copy may not last.
                         if let Some(parts) = shown_mls_text_parts.take() {
@@ -2520,6 +2578,7 @@ async fn cmd_watch_inner(
                                 sender_agent_id: dec.sender_agent_id.clone(),
                                 text_parts: parts,
                                 payload: payload.clone(),
+                                deadlines: crate::watch_dlq_copy::DlqCopyDeadlines::of(&template),
                             };
                             let pass_z = Zeroizing::new(pass.clone());
                             let mut cache = std::mem::take(&mut dlq_copy_cache);

@@ -7,10 +7,15 @@
 //! sealed locally (Argon2id + AES-256-GCM, domain `bba-watch-dlq-mls-v1`, its own salt and a
 //! fresh nonce per blob). The copy names the row it belongs to (origin, agent, device, event,
 //! route, lane); a replay refuses a copy whose names don't match its row, so an edited route or
-//! lane never sends a message to another callback.
+//! lane never sends a message to another callback. It also holds the row's retention deadlines:
+//! a row whose plain deadline was removed or moved later is refused, and every replay check uses
+//! the earlier of the row's and the sealed deadline.
 
 use crate::client::CliError;
-use crate::hooks_state::{WatchDlqEntry, normalize_origin_key};
+use crate::hooks_state::{
+    WatchDlqEntry, is_expired_dlq_entry_at_server_time, is_withheld_dlq_entry_for_clock_step,
+    normalize_origin_key,
+};
 use bba_crypto::{
     InboxRecoveryKeyCache, SealedKeystore, open_watch_dlq_copy_cached, seal_watch_dlq_copy_cached,
 };
@@ -39,6 +44,82 @@ pub struct DlqMlsCopy {
     pub text_parts: Vec<String>,
     /// The callback payload exactly as live watch sent it.
     pub payload: Value,
+    /// The row's retention deadlines when the copy was sealed. Required: a copy without them
+    /// doesn't open, so its row is kept and never sent.
+    pub deadlines: DlqCopyDeadlines,
+}
+
+/// The retention deadlines a dead-letter row had when its copy was sealed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DlqCopyDeadlines {
+    pub retain_until_ms: Option<u64>,
+    pub server_retain_until_ms: Option<u64>,
+}
+
+/// What a replay may do with a sealed-copy row, judged against its sealed deadlines.
+#[derive(Debug)]
+pub enum DlqCopyDeadlineVerdict {
+    /// Live: the row with the earlier of its plain and its sealed deadlines, for every later check.
+    Live(Box<WatchDlqEntry>),
+    /// Past its deadline: the row is dropped.
+    Expired,
+    /// The row's plain deadline was removed or moved past the sealed one: kept, nothing sent.
+    Refused,
+    /// Its deadline can't be checked against the server's clock now: kept, nothing sent.
+    Withheld,
+}
+
+impl DlqCopyDeadlines {
+    /// The deadlines `entry` carries now.
+    #[must_use]
+    pub const fn of(entry: &WatchDlqEntry) -> Self {
+        Self {
+            retain_until_ms: entry.retain_until_ms,
+            server_retain_until_ms: entry.server_retain_until_ms,
+        }
+    }
+
+    /// Judge `entry` by these sealed deadlines. The earlier of each plain and sealed deadline
+    /// counts, so a row a person tightened is honored; a plain deadline missing or later than the
+    /// sealed one is refused, unless the sealed deadline already passed (then the row is dropped).
+    #[must_use]
+    pub fn judge(
+        self,
+        entry: &WatchDlqEntry,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+    ) -> DlqCopyDeadlineVerdict {
+        const fn earlier(plain: Option<u64>, sealed: Option<u64>) -> Option<u64> {
+            match (plain, sealed) {
+                (Some(p), Some(s)) => Some(if p < s { p } else { s }),
+                (Some(p), None) => Some(p),
+                (None, s) => s,
+            }
+        }
+        const fn within(plain: Option<u64>, sealed: Option<u64>) -> bool {
+            match (plain, sealed) {
+                (_, None) => true,
+                (None, Some(_)) => false,
+                (Some(p), Some(s)) => p <= s,
+            }
+        }
+        let mut checked = entry.clone();
+        checked.retain_until_ms = earlier(entry.retain_until_ms, self.retain_until_ms);
+        checked.server_retain_until_ms =
+            earlier(entry.server_retain_until_ms, self.server_retain_until_ms);
+        if is_expired_dlq_entry_at_server_time(&checked, now_ms, server_now_ms) {
+            return DlqCopyDeadlineVerdict::Expired;
+        }
+        if !(within(entry.retain_until_ms, self.retain_until_ms)
+            && within(entry.server_retain_until_ms, self.server_retain_until_ms))
+        {
+            return DlqCopyDeadlineVerdict::Refused;
+        }
+        if is_withheld_dlq_entry_for_clock_step(&checked, now_ms, server_now_ms) {
+            return DlqCopyDeadlineVerdict::Withheld;
+        }
+        DlqCopyDeadlineVerdict::Live(Box::new(checked))
+    }
 }
 
 impl DlqMlsCopy {

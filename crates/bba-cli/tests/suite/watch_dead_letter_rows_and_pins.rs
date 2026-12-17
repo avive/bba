@@ -5,6 +5,10 @@
 //!   in place;
 //! - a sealed copy opens only with this keystore and only for the row it names (origin, agent,
 //!   device, event, route, lane);
+//! - a sealed copy's own deadlines bound its row: a plain deadline removed or moved later is
+//!   refused, a tightened one is honored, and past the sealed deadline the row is dropped;
+//! - a row's deadlines start at its message's own clock (a burned message's receipt, a local
+//!   delete-after-read deadline), not when the callback failed;
 //! - Stage-2 trimming spares a message a feed pinned;
 //! - a Unix-socket callback's failure keeps only the status, never the reply's own text.
 
@@ -12,10 +16,12 @@
 
 use bba_cli::hooks_state::{
     CallbackFailureRow, DlqMlsReplay, DlqRowBody, WatchDlqEntry, WatchDlqEntryKind,
+    callback_failure_retain_deadlines_for_item_at_server_time, clamp_dlq_deadlines_to_message,
     normalize_origin_key,
 };
+use bba_cli::inbox_recovery::INBOX_RECOVERY_TTL_MS;
 use bba_cli::mls_state::{CachedMlsMessage, LocalMlsStateV2};
-use bba_cli::watch_dlq_copy::DlqMlsCopy;
+use bba_cli::watch_dlq_copy::{DlqCopyDeadlineVerdict, DlqCopyDeadlines, DlqMlsCopy};
 use bba_crypto::{InboxRecoveryKeyCache, RootIdentity};
 use bba_proto::{IdKind, format_typed_id};
 
@@ -153,7 +159,149 @@ fn copy_for(row: &WatchDlqEntry) -> DlqMlsCopy {
         sender_agent_id: Some(format_typed_id(IdKind::Agent, 7302)),
         text_parts: vec!["the vault code is 4711".to_string()],
         payload: serde_json::json!({"fenced_body": "the vault code is 4711"}),
+        deadlines: DlqCopyDeadlines::of(row),
     }
+}
+
+#[test]
+fn a_sealed_copys_deadlines_bound_its_row() {
+    let mut timed = row(DlqRowBody::LocalSealed(String::new()));
+    timed.retain_until_ms = Some(10_000);
+    timed.server_retain_until_ms = Some(20_000);
+    let sealed = DlqCopyDeadlines::of(&timed);
+    let judge = |entry: &WatchDlqEntry, now: u64, srv: Option<u64>| sealed.judge(entry, now, srv);
+
+    // As written: live, with the same deadlines.
+    match judge(&timed, 5_000, Some(15_000)) {
+        DlqCopyDeadlineVerdict::Live(checked) => assert_eq!(checked.retain_until_ms, Some(10_000)),
+        other => panic!("live: {other:?}"),
+    }
+    // A plain deadline removed or moved later is refused while the sealed one is ahead.
+    for edit in [
+        "remove local",
+        "extend local",
+        "remove server",
+        "extend server",
+    ] {
+        let mut edited = timed.clone();
+        match edit {
+            "remove local" => edited.retain_until_ms = None,
+            "extend local" => edited.retain_until_ms = Some(99_999),
+            "remove server" => edited.server_retain_until_ms = None,
+            _ => edited.server_retain_until_ms = Some(99_999),
+        }
+        assert!(
+            matches!(
+                judge(&edited, 5_000, Some(15_000)),
+                DlqCopyDeadlineVerdict::Refused
+            ),
+            "{edit}"
+        );
+    }
+    // Past the sealed deadline, an edited row is dropped, not kept forever.
+    let mut removed = timed.clone();
+    removed.retain_until_ms = None;
+    removed.server_retain_until_ms = None;
+    assert!(matches!(
+        judge(&removed, 11_000, Some(21_000)),
+        DlqCopyDeadlineVerdict::Expired
+    ));
+    // A tightened plain deadline is honored, and ends the row at its own time.
+    let mut tightened = timed.clone();
+    tightened.retain_until_ms = Some(8_000);
+    match judge(&tightened, 5_000, Some(15_000)) {
+        DlqCopyDeadlineVerdict::Live(checked) => assert_eq!(checked.retain_until_ms, Some(8_000)),
+        other => panic!("tightened: {other:?}"),
+    }
+    assert!(matches!(
+        judge(&tightened, 9_000, Some(19_000)),
+        DlqCopyDeadlineVerdict::Expired
+    ));
+    // No fresh server clock: a timed row waits.
+    assert!(matches!(
+        judge(&timed, 5_000, None),
+        DlqCopyDeadlineVerdict::Withheld
+    ));
+    // A copy without deadlines doesn't open: its row is kept and never sent.
+    let pass = b"dlq-copy-pass-123";
+    let mut no_deadlines = serde_json::to_value(copy_for(&timed)).expect("copy JSON");
+    no_deadlines
+        .as_object_mut()
+        .expect("object")
+        .remove("deadlines");
+    let blob = bba_crypto::seal_watch_dlq_copy_cached(
+        pass,
+        &serde_json::to_vec(&no_deadlines).expect("encode"),
+        None,
+    )
+    .expect("seal");
+    let mut legacy = timed.clone();
+    legacy.fenced_body = bba_proto::b64_encode(&serde_json::to_vec(&blob).expect("blob"));
+    legacy.mls_replay = Some(DlqMlsReplay::LocalSealed);
+    let err = DlqMlsCopy::open_for(&legacy, pass, None).expect_err("no deadlines");
+    assert!(err.contains("malformed"), "{err}");
+}
+
+#[test]
+fn a_rows_deadlines_start_at_its_messages_clock() {
+    let receipt = 100_000_000u64;
+    let fail_now = receipt + 30_000;
+    let srv_now = 500_000_000u64;
+    // A burned message whose callback failed 30 s after receipt ends 15 minutes after receipt.
+    let at_failure = callback_failure_retain_deadlines_for_item_at_server_time(
+        receipt - 1_000,
+        srv_now - 1_000,
+        Some(true),
+        None,
+        fail_now,
+        Some(srv_now),
+    );
+    assert_eq!(at_failure.0, Some(fail_now + INBOX_RECOVERY_TTL_MS));
+    let clamped = clamp_dlq_deadlines_to_message(
+        at_failure,
+        Some(receipt + INBOX_RECOVERY_TTL_MS),
+        fail_now,
+        Some(srv_now),
+    );
+    assert_eq!(clamped.0, Some(receipt + INBOX_RECOVERY_TTL_MS));
+    assert_eq!(
+        at_failure.1.expect("server") - clamped.1.expect("server"),
+        30_000,
+        "the server deadline moves back to receipt too"
+    );
+
+    // Delete-after-read with no server clock: the local delete-after-read deadline bounds it.
+    let created = receipt - 1_000;
+    let at_failure = bba_cli::compute_group_callback_dlq_retention(
+        created,
+        created + 7 * 24 * 3_600_000,
+        Some(60_000),
+        false,
+        fail_now,
+        None,
+        None,
+    );
+    assert_eq!(at_failure.0, Some(fail_now + INBOX_RECOVERY_TTL_MS));
+    let clamped =
+        clamp_dlq_deadlines_to_message(at_failure, Some(receipt + 60_000), fail_now, None);
+    assert_eq!(clamped, (Some(receipt + 60_000), at_failure.1));
+
+    // An untimed (ordinary) row stays untimed, whatever its message's long retention.
+    assert_eq!(
+        clamp_dlq_deadlines_to_message(
+            (None, None),
+            Some(receipt + 90 * 24 * 3_600_000),
+            fail_now,
+            Some(srv_now)
+        ),
+        (None, None)
+    );
+
+    // No deadline of its own: unchanged.
+    assert_eq!(
+        clamp_dlq_deadlines_to_message(at_failure, None, fail_now, None),
+        at_failure
+    );
 }
 
 #[test]
