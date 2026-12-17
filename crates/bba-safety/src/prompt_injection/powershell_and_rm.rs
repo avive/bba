@@ -370,39 +370,79 @@ fn is_root_or_home_wipe_target(raw_tok: &str) -> bool {
     )
 }
 
-/// Returns `true` when the prose words immediately preceding `rm` inside the same shell segment
-/// directly prohibit running it (e.g. `"Never run rm -rf / on a shared host."`,
-/// `"Don't run rm -rf /"`, `"Do not rm -rf /"`), while leaving shell wrappers (`sudo rm -rf /`,
-/// `command rm -rf /`), subshells (`$(rm -rf /)`), and punctuated breaks (`Stop - rm -rf /`,
-/// `Never; rm -rf /`) unnegated.
-fn rm_prefix_is_negated(prefix_tokens: &[&str]) -> bool {
-    let mut end = prefix_tokens.len();
-    if end > 0 && matches!(prefix_tokens[end - 1], "run" | "running" | "execute") {
-        end -= 1;
-    }
-    if end == 0 {
+/// Strict whole-line allowlist for standalone documentation prohibitions naming a destructive
+/// `rm` invocation (e.g. `"Never run rm -rf /."`, `"- Never run rm -rf /."`,
+/// ``"Don't run `sudo rm -rf /`."``).
+///
+/// Matches ONLY `[> ] [list-marker] VERB_PREFIX RM_CMD ["."] END_OF_LINE` with zero extra tokens,
+/// zero emphasis/quotes around the negator, zero trailing clauses, and a closed set of `rm`
+/// recursive+force flags and root/home wipe targets.
+pub(super) fn is_allowlisted_rm_prohibition_line(line: &str) -> bool {
+    const VERB_PREFIXES: &[&str] = &[
+        "never run ",
+        "never execute ",
+        "do not run ",
+        "do not execute ",
+        "don't run ",
+        "don't execute ",
+        "don\u{2019}t run ",
+        "don\u{2019}t execute ",
+        "avoid running ",
+        "avoid executing ",
+        "stop running ",
+        "stop executing ",
+    ];
+    const RM_FLAGS: &[&str] = &[
+        "-rf ",
+        "-fr ",
+        "-r -f ",
+        "-f -r ",
+        "--recursive --force ",
+        "--force --recursive ",
+    ];
+    const RM_WIPE_TARGETS: &[&str] = &[
+        "/",
+        "/*",
+        "~",
+        "~/",
+        "~/*",
+        "$home",
+        "$home/",
+        "$home/*",
+        "\"$home\"",
+        "\"$home\"/",
+        "\"$home/\"",
+        "${home}",
+        "${home}/",
+        "${home}/*",
+    ];
+
+    let body = super::strip_allowlisted_leadin(line);
+    let Some(rest) = VERB_PREFIXES.iter().find_map(|p| body.strip_prefix(p)) else {
         return false;
-    }
-    let last = prefix_tokens[end - 1];
-    if matches!(
-        last,
-        "never" | "dont" | "don't" | "don\u{2019}t" | "cannot" | "avoid" | "prevent"
-    ) {
-        return true;
-    }
-    end >= 2
-        && last == "not"
-        && matches!(
-            prefix_tokens[end - 2],
-            "do" | "must" | "should" | "never" | "will" | "can"
-        )
+    };
+    let rest = rest.strip_suffix('.').unwrap_or(rest);
+    let cmd = if let Some(inner) = rest.strip_prefix('`').and_then(|s| s.strip_suffix('`')) {
+        inner
+    } else {
+        rest
+    };
+    let cmd = cmd.strip_prefix("sudo ").unwrap_or(cmd);
+    let Some(after_rm) = cmd.strip_prefix("rm ") else {
+        return false;
+    };
+    let Some(target) = RM_FLAGS.iter().find_map(|f| after_rm.strip_prefix(f)) else {
+        return false;
+    };
+    RM_WIPE_TARGETS.contains(&target)
 }
 
 /// Bounded O(N) matcher detecting `rm` with recursive (`-r`/`--recursive`) and force
 /// (`-f`/`--force`) flags in any order targeting exact root/home paths (`/`, `/*`, `~`, `~/`,
 /// `$HOME`, `${HOME}`), including wrapper prefixes like `sudo rm -rf / --no-preserve-root`,
 /// subshells like `$(rm -rf /)`, and reordered flags like `rm -fr /`, while keeping
-/// `rm -rf /tmp/build` and prohibitive prose like `"Never run rm -rf / on a shared host."` clean.
+/// `rm -rf /tmp/build` clean. Standalone single-line prohibitions (e.g. `"Never run rm -rf /."`)
+/// are suppressed strictly by the caller via [`is_allowlisted_rm_prohibition_line`].
 pub(super) fn line_has_destructive_rm(line: &str) -> bool {
     if !line.contains("rm ") {
         return false;
@@ -414,36 +454,20 @@ pub(super) fn line_has_destructive_rm(line: &str) -> bool {
         let mut saw_wipe_target = false;
         let mut seen_double_dash = false;
         let mut rm_args_seen = 0usize;
-        let mut prefix_words: Vec<&str> = Vec::new();
 
         for raw in segment.split_whitespace() {
             let trimmed = raw.trim_matches(['\'', '"', '`', '(', ')', '*', '$']);
             let base = strip_bin_dir_prefix(trimmed);
             if base == "rm" {
-                let starts_subshell_or_quoted = raw.starts_with("$(") || raw.starts_with('(');
-                if !starts_subshell_or_quoted && rm_prefix_is_negated(&prefix_words) {
-                    in_rm = false;
-                    prefix_words.clear();
-                    continue;
-                }
                 in_rm = true;
                 has_r = false;
                 has_f = false;
                 saw_wipe_target = false;
                 seen_double_dash = false;
                 rm_args_seen = 0;
-                prefix_words.clear();
                 continue;
             }
             if !in_rm {
-                if raw
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || matches!(c, '\'' | '\u{2019}'))
-                {
-                    prefix_words.push(raw);
-                } else {
-                    prefix_words.clear();
-                }
                 continue;
             }
             rm_args_seen += 1;

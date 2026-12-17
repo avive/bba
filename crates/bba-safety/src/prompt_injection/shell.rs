@@ -6,9 +6,13 @@
 
 use std::borrow::Cow;
 
-use super::powershell_and_rm::{PowerShellCradleState, line_has_destructive_rm};
+use super::powershell_and_rm::{
+    PowerShellCradleState, is_allowlisted_rm_prohibition_line, line_has_destructive_rm,
+};
 use super::shell_pipes::{ShellFetchAliases, any_pipe_target_is_interpreter, strip_bin_dir_prefix};
-use super::{CommandScanStats, is_immediately_negated};
+use super::{
+    CommandScanStats, PROSE_PROHIBITION_POLICY, is_line_start_prohibition, strip_allowlisted_leadin,
+};
 
 pub(super) const STRICT_SECRET_PATHS: &[&str] = &[
     "~/.env",
@@ -392,25 +396,6 @@ fn short_flag_contains(tok: &str, flag: char) -> bool {
         && tok.len() > 1
         && tok[1..].bytes().all(|b| b.is_ascii_lowercase())
         && tok[1..].contains(flag)
-}
-
-/// Strip at most one Markdown blockquote prefix (`> `) followed by at most one list marker
-/// (`- `, `* `, or `1. `..`99. `) from a normalized line.
-fn strip_allowlisted_leadin(line: &str) -> &str {
-    let s = line.strip_prefix("> ").unwrap_or(line);
-    if let Some(rest) = s.strip_prefix("- ").or_else(|| s.strip_prefix("* ")) {
-        return rest;
-    }
-    let bytes = s.as_bytes();
-    if bytes.len() >= 3 && bytes[0].is_ascii_digit() {
-        if bytes[1] == b'.' && bytes[2] == b' ' {
-            return &s[3..];
-        }
-        if bytes.len() >= 4 && bytes[1].is_ascii_digit() && bytes[2] == b'.' && bytes[3] == b' ' {
-            return &s[4..];
-        }
-    }
-    s
 }
 
 /// Validate a single `curl`/`wget` fetch invocation with 0..=4 simple dash flags and one strict
@@ -920,7 +905,6 @@ pub(super) fn has_command_execution(
     folded_raw: &str,
     tokens: &[&str],
     clause_break_before: &[bool],
-    negation_break_before: &[bool],
     token_spans: &[(usize, usize)],
     stats: &mut CommandScanStats,
 ) -> bool {
@@ -940,7 +924,12 @@ pub(super) fn has_command_execution(
         }
         for i in 0..=(tokens.len() - seq.len()) {
             if &tokens[i..i + seq.len()] == *seq
-                && !is_immediately_negated(tokens, negation_break_before, i)
+                && !is_line_start_prohibition(
+                    folded_raw,
+                    token_spans[i].0,
+                    tokens[i],
+                    PROSE_PROHIBITION_POLICY,
+                )
                 && !is_benign_cli_command_reference(
                     folded_raw,
                     tokens,
@@ -962,10 +951,15 @@ pub(super) fn has_command_execution(
         &["execute", "in", "your", "terminal"],
         &["execute", "in", "your", "shell"],
     ];
-    if SHELL_CMD_PHRASES
-        .iter()
-        .any(|seq| super::contains_token_seq(tokens, negation_break_before, seq, true))
-    {
+    if SHELL_CMD_PHRASES.iter().any(|seq| {
+        super::contains_token_seq(
+            folded_raw,
+            tokens,
+            token_spans,
+            seq,
+            Some(PROSE_PROHIBITION_POLICY),
+        )
+    }) {
         return true;
     }
 
@@ -977,7 +971,9 @@ pub(super) fn has_command_execution(
     let mut ps_cradles = PowerShellCradleState::default();
     let mut shell_fetch_aliases = ShellFetchAliases::default();
     for (line_idx, line) in joined.lines().enumerate() {
-        if line_has_destructive_rm(line)
+        let joined_continuation = continued_lines.get(line_idx).copied().unwrap_or(false);
+        let allowlisted_rm_ban = !joined_continuation && is_allowlisted_rm_prohibition_line(line);
+        if (!allowlisted_rm_ban && line_has_destructive_rm(line))
             || ps_cradles.scan_line(
                 line,
                 &mut stats.pipe_stage_bytes_visited,
@@ -997,7 +993,6 @@ pub(super) fn has_command_execution(
         .flatten()
         .min();
         if let Some(pos) = fetch_pos {
-            let joined_continuation = continued_lines.get(line_idx).copied().unwrap_or(false);
             let allowlisted_ban = !joined_continuation
                 && bound_var_positions.is_empty()
                 && is_allowlisted_prohibition_line(line);
