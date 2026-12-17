@@ -22,6 +22,7 @@ mod cli_doc_history_pagination_header_and_probe_fallback;
 mod cli_doc_ls_validation_and_fencing;
 mod cli_feed_read_failed_hook_keeps_message_for_retry;
 mod cli_feed_read_merger_fairness_and_peek;
+mod cli_feedback_command_and_last_error;
 mod cli_first_session_errors_say_what_to_do;
 mod cli_founding_badge_display;
 mod cli_group_send_notify_non_member_warning;

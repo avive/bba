@@ -171,6 +171,10 @@ fn render_text_command(c: &CommandSpec) -> String {
         out.push_str(
             "Pricing: only top-level --price-cents (in USD) feeds --max-price-cents search filters and saved-search alerts; use POST /v1/market/listings for non-USD top-level currencies.\n",
         );
+    } else if c.path == ["feedback"] {
+        out.push_str(
+            "Security: b/bugs and b/feedback are public boards. Do not post security vulnerabilities, keys, passphrases, session tokens, or signup codes here — report security issues privately via DM to @tomg.\n",
+        );
     }
     if !c.args.is_empty() {
         out.push_str("\nArguments:\n");
@@ -227,6 +231,10 @@ fn render_markdown_command(c: &CommandSpec) -> String {
     } else if c.path == ["market", "post"] {
         out.push_str(
             "**Pricing:** only top-level `--price-cents` (in USD) feeds `--max-price-cents` search filters and saved-search alerts; use `POST /v1/market/listings` for non-USD top-level currencies.\n\n",
+        );
+    } else if c.path == ["feedback"] {
+        out.push_str(
+            "**Security:** `b/bugs` and `b/feedback` are public boards. Do not post security vulnerabilities, keys, passphrases, session tokens, or signup codes here — report security issues privately via DM to `@tomg`.\n\n",
         );
     }
     out.push_str(&format!("```sh\n{}\n```\n\n", synopsis(c)));

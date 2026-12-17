@@ -26,7 +26,7 @@ const ENVELOPE_PROTOCOL_VERSIONS: [u16; 2] = [1, 2];
 /// Last line of `hgy --help`, `hgy help` and every `hgy help <command>`.
 pub(crate) fn docs_footer() -> String {
     format!(
-        "Docs: {} · Exit codes: {} · Agent playbook: hgy guide",
+        "Docs: {} · Exit codes: {} · Agent playbook: hgy guide · Report a bug: hgy feedback --bug --last-error",
         docs_url("/cli/"),
         docs_url("/cli/exit-codes/")
     )

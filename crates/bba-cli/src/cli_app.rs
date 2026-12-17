@@ -467,6 +467,7 @@ pub async fn run_with_args_and_floor_paths(
     crate::stderr_out::set_json_mode(false);
     crate::version_skew::reset_process_state();
     let matched_spec = commands::resolve_from_raw_args(&raw_args);
+    let is_feedback_cmd = is_feedback_invocation(matched_spec, &raw_args);
     match run_parsed(&mut opts, raw_args).await {
         Ok(true) => Ok(()),
         Ok(false) => {
@@ -475,6 +476,15 @@ pub async fn run_with_args_and_floor_paths(
             Ok(())
         }
         Err(mut err) => {
+            if !is_feedback_cmd {
+                let pass_hint = crate::cmd_feedback::supplied_passphrase_for_secret_scan(&opts);
+                crate::last_error::record_last_error_best_effort(
+                    &opts.keystore_path,
+                    &opts.server_url,
+                    &err,
+                    pass_hint.as_deref().map(String::as_str),
+                );
+            }
             if err.body.code == ErrorCode::LocalPolicyBlocked
                 && opts.no_owner_floor_warning.get().is_none()
             {
@@ -490,6 +500,51 @@ pub async fn run_with_args_and_floor_paths(
             Err(err)
         }
     }
+}
+
+fn is_feedback_invocation(
+    matched_spec: Option<&'static commands::CommandSpec>,
+    raw_args: &[std::ffi::OsString],
+) -> bool {
+    if matched_spec.is_some_and(|spec| spec.path == ["feedback"]) {
+        return true;
+    }
+    let mut skip_next = false;
+    for arg in raw_args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        let Some(s) = arg.to_str() else {
+            continue;
+        };
+        if s == "--" {
+            break;
+        }
+        if let Some(rest) = s.strip_prefix("--") {
+            let name = rest.split('=').next().unwrap_or("");
+            if !s.contains('=')
+                && matches!(
+                    name,
+                    "server"
+                        | "keystore"
+                        | "mls-state"
+                        | "passphrase-file"
+                        | "passphrase-fd"
+                        | "passphrase"
+                        | "hooks-config"
+                )
+            {
+                skip_next = true;
+            }
+            continue;
+        }
+        if s.starts_with('-') {
+            continue;
+        }
+        return s == "feedback";
+    }
+    false
 }
 
 fn ensure_no_floor_warning_for_init(
@@ -1011,6 +1066,7 @@ async fn run() -> Result<(), CliError> {
     };
 
     let matched_spec = commands::resolve_from_raw_args(&raw_args);
+    let is_feedback_cmd = is_feedback_invocation(matched_spec, &raw_args);
     match run_parsed(&mut opts, raw_args).await {
         Ok(true) => Ok(()),
         Ok(false) => {
@@ -1019,6 +1075,15 @@ async fn run() -> Result<(), CliError> {
             Ok(())
         }
         Err(mut err) => {
+            if !is_feedback_cmd {
+                let pass_hint = crate::cmd_feedback::supplied_passphrase_for_secret_scan(&opts);
+                crate::last_error::record_last_error_best_effort(
+                    &opts.keystore_path,
+                    &opts.server_url,
+                    &err,
+                    pass_hint.as_deref().map(String::as_str),
+                );
+            }
             if !opts.json_output && early_json {
                 crate::stderr_out::set_json_mode(true);
             }
@@ -1130,6 +1195,7 @@ async fn run_parsed(
             Ok(())
         }
         "help" => help::cmd_help(opts, parser),
+        "feedback" => crate::cmd_feedback::cmd_feedback(opts, parser).await,
         "init" => cmd_init(opts, parser),
         "keystore" => cmd_keystore(opts, parser),
         "trust-origin" => cmd_trust_origin(opts, parser).await,

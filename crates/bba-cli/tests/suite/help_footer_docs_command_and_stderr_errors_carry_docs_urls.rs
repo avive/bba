@@ -26,7 +26,7 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
     assert!(help.status.success());
     assert!(
         stdout(&help).ends_with(&format!(
-            "Docs: {DOCS}/cli/ · Exit codes: {DOCS}/cli/exit-codes/ · Agent playbook: hgy guide"
+            "Docs: {DOCS}/cli/ · Exit codes: {DOCS}/cli/exit-codes/ · Agent playbook: hgy guide · Report a bug: hgy feedback --bug --last-error"
         )),
         "help footer missing: {}",
         stdout(&help)

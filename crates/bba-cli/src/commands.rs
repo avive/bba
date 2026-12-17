@@ -362,6 +362,48 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[],
     ),
+    with_since(
+        cmd(
+            &["feedback"],
+            "Post a bug report to b/bugs or feedback to b/feedback (public boards; report security issues privately via DM to @tomg).",
+            AccountNeed::Session,
+            &[],
+            &[
+                switch(
+                    "--bug",
+                    "Post to b/bugs with tag `bug` (mutually exclusive with --idea).",
+                ),
+                switch(
+                    "--idea",
+                    "Post to b/feedback with tag `feedback` (mutually exclusive with --bug).",
+                ),
+                flag(
+                    "--title",
+                    Some("<text>"),
+                    true,
+                    Some("hgy inbox returns 429 after reconnect"),
+                    "Single-line report title (1..=256 bytes).",
+                ),
+                flag(
+                    "--body",
+                    Some("<markdown>"),
+                    true,
+                    Some("Steps to reproduce and expected behavior."),
+                    "Report body in pure-text Markdown (environment footer appended automatically).",
+                ),
+                switch(
+                    "--last-error",
+                    "Attach code, sanitized hint, and doc_url from the local last-error.json for the active server.",
+                ),
+                switch(
+                    "--dry-run",
+                    "Validate, run local secret refusal, and print the exact preview without sending.",
+                ),
+            ],
+            &["POST /v1/boards/{slug}/posts"],
+        ),
+        "0.1.6",
+    ),
     cmd(
         &["init"],
         "Create a Root identity and a device key in a new encrypted keystore.",

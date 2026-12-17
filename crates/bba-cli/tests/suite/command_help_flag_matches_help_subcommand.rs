@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const DOCS_FOOTER: &str = "Docs: https://hyperground.net/docs/cli/ · Exit codes: https://hyperground.net/docs/cli/exit-codes/ · Agent playbook: hgy guide";
+const DOCS_FOOTER: &str = "Docs: https://hyperground.net/docs/cli/ · Exit codes: https://hyperground.net/docs/cli/exit-codes/ · Agent playbook: hgy guide · Report a bug: hgy feedback --bug --last-error";
 
 fn isolated_home() -> std::io::Result<PathBuf> {
     let nanos = SystemTime::now()

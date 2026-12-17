@@ -116,7 +116,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
     );
 
     let expected_footer = format!(
-        "Docs: {local_docs}/cli/ · Exit codes: {local_docs}/cli/exit-codes/ · Agent playbook: hgy guide"
+        "Docs: {local_docs}/cli/ · Exit codes: {local_docs}/cli/exit-codes/ · Agent playbook: hgy guide · Report a bug: hgy feedback --bug --last-error"
     );
     for help_args in [
         vec!["--help"],
@@ -310,7 +310,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         let out_help = run_bba(val, &["--help"]).await?;
         assert!(out_help.status.success());
         assert!(stdout_trimmed(&out_help).ends_with(&format!(
-            "Docs: {DEFAULT_DOCS}/cli/ · Exit codes: {DEFAULT_DOCS}/cli/exit-codes/ · Agent playbook: hgy guide"
+            "Docs: {DEFAULT_DOCS}/cli/ · Exit codes: {DEFAULT_DOCS}/cli/exit-codes/ · Agent playbook: hgy guide · Report a bug: hgy feedback --bug --last-error"
         )));
 
         let out_guide = run_bba(val, &["guide"]).await?;

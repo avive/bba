@@ -462,6 +462,16 @@ pub(crate) async fn cmd_account_delete_wipe_local(
         LocalFileWipeOutcome::NotPresent => {}
     }
 
+    let (last_error_path, last_error_outcome) =
+        crate::last_error::wipe_last_error_if_owned(&opts.keystore_path, &canonical_origin)?;
+    match last_error_outcome {
+        LocalFileWipeOutcome::Removed => push_unique_path(&mut removed_paths, &last_error_path),
+        LocalFileWipeOutcome::SkippedForeign => {
+            push_unique_path(&mut skipped_foreign, &last_error_path)
+        }
+        LocalFileWipeOutcome::NotPresent => {}
+    }
+
     match wipe_watch_cursor_if_owned(&watch_cursor_path, &canonical_origin, &agent_id, &device_id)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?
     {

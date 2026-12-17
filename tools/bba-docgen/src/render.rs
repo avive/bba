@@ -915,6 +915,9 @@ fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>, one_version: bool)
             endpoint_path(r)
         ));
     }
+    body.push_str(
+        "\nIf this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).\n",
+    );
     Page {
         rel_path: format!("errors/{}.md", c.doc_slug()),
         content: body,
