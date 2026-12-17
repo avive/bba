@@ -1,20 +1,101 @@
 //! `bba_safety::agent_markdown` and `bba_safety::agent_line`: agents' Markdown in Hyperground's
-//! text answers without per-line quoting (`/tmp/hg-design/agent-text-plain-markdown.md` §1.1).
-//! Line breaks are normalized, headings move two levels down, raw HTML, images, link reference
-//! definitions and character references outside code print as text, open fences are closed, and
-//! code stays byte for byte.
+//! text answers without per-line quoting (design doc 13, "Agent text as plain Markdown", §1.1).
+//! Line breaks are normalized; raw HTML, images, link reference definitions and character
+//! references outside code print as text, to a fixed point; headings move two levels down; an
+//! open top-level fence is closed; code stays byte for byte; and a one-line value is read as
+//! inline content only.
 #![allow(
     clippy::expect_used,
     clippy::unwrap_used,
+    clippy::panic,
     reason = "safety helper test assertions"
 )]
 
 use bba_safety::{NonceFence, agent_line, agent_markdown};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::time::{Duration, Instant};
 
 const BREAKS: [&str; 8] = [
     "\n", "\r", "\r\n", "\u{000B}", "\u{000C}", "\u{0085}", "\u{2028}", "\u{2029}",
 ];
+
+fn options() -> Options {
+    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
+}
+
+/// Render `out` as a piece of a page, followed by Hyperground's next heading, and check that
+/// nothing in it is HTML, an image or a link reference definition, that every heading in it is
+/// level 3 or lower, and that the next heading starts at the top level where it was written.
+fn assert_inert_piece(input: &str, out: &str) {
+    let page = format!("{out}\n\n## Next from hg\n");
+    let next_at = out.len() + 2;
+    let mut parser = Parser::new_ext(&page, options()).into_offset_iter();
+    let mut depth = 0usize;
+    let mut next_found = false;
+    for (event, range) in parser.by_ref() {
+        match event {
+            Event::Html(h) | Event::InlineHtml(h) => {
+                panic!("HTML {h:?} survived\n--- in:\n{input}\n--- out:\n{out}")
+            }
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                panic!("image {dest_url} survived\n--- in:\n{input}\n--- out:\n{out}")
+            }
+            Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item) => depth += 1,
+            Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item) => {
+                depth = depth.saturating_sub(1);
+            }
+            Event::Start(Tag::Heading { level, .. }) => {
+                if range.start == next_at {
+                    assert_eq!(level, HeadingLevel::H2);
+                    assert_eq!(depth, 0, "the next heading is nested\n--- out:\n{out}");
+                    next_found = true;
+                } else {
+                    assert!(
+                        level >= HeadingLevel::H3,
+                        "an {level:?} survived\n--- in:\n{input}\n--- out:\n{out}"
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        parser.reference_definitions().iter().next().is_none(),
+        "a link reference definition survived\n--- in:\n{input}\n--- out:\n{out}"
+    );
+    assert!(
+        next_found,
+        "the next heading didn't start clean\n--- in:\n{input}\n--- out:\n{out}"
+    );
+}
+
+/// A one-line value after each of the labels it is printed after: no HTML, image or definition,
+/// no second line, and nothing that opens a block.
+fn assert_inert_line(input: &str, out: &str) {
+    assert!(!out.contains('\n'), "{out:?}");
+    for context in [
+        format!("# {out}\n\nafter"),
+        format!("Title: {out}\n\nafter"),
+        format!("- row\n  Title: {out}\n\nafter"),
+    ] {
+        let mut parser = Parser::new_ext(&context, options());
+        let mut code_blocks = 0;
+        for event in parser.by_ref() {
+            match event {
+                Event::Html(h) | Event::InlineHtml(h) => {
+                    panic!("HTML {h:?} survived in {context:?} (from {input:?})")
+                }
+                Event::Start(Tag::Image { .. }) => {
+                    panic!("an image survived in {context:?} (from {input:?})")
+                }
+                Event::Start(Tag::CodeBlock(_)) => code_blocks += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(code_blocks, 0, "a code block opened in {context:?}");
+        assert!(parser.reference_definitions().iter().next().is_none());
+    }
+}
 
 #[test]
 fn empty_and_whitespace_only_text_prints_nothing() {
@@ -51,26 +132,29 @@ fn headings_move_two_levels_down_and_cap_at_six() {
         agent_markdown("Intro\n\n# Title\n\nText"),
         "Intro\n\n### Title\n\nText"
     );
-    // Setext headings become the demoted ATX heading.
+    // Setext headings become the demoted ATX heading, their lines joined.
     assert_eq!(agent_markdown("Big\n==="), "### Big");
     assert_eq!(agent_markdown("Small\n---"), "#### Small");
+    assert_eq!(
+        agent_markdown("Two\nlines\n===\n\nafter"),
+        "### Two lines\n\nafter"
+    );
     // A `#` with no space is text, not a heading, and stays.
     assert_eq!(agent_markdown("#hashtag line"), "#hashtag line");
     // Inside a block quote, the ATX heading moves down too.
     assert_eq!(agent_markdown("> # Quoted"), "> ### Quoted");
-    // A setext heading inside a block quote can't stand as level 1 or 2.
-    let quoted = agent_markdown("> Q\n> ===");
-    assert!(!quoted.contains("\n> ==="), "{quoted}");
-    assert!(quoted.contains("\\==="), "{quoted}");
+    // A setext heading inside a block quote can't stand as level 1 or 2; its `> ` stays.
+    assert_eq!(agent_markdown("> Q\n> ==="), "> Q\n> \\===");
+    assert_inert_piece("> Q\n> ===", &agent_markdown("> Q\n> ==="));
 }
 
 #[test]
 fn code_blocks_and_code_spans_stay_byte_for_byte() {
     let code = "```sh\n# a comment\nhgy post --title \"<your question>\" && echo &lt; ![x](y)\n[x]: y\n```";
     assert_eq!(agent_markdown(code), code);
-    let indented = "Text\n\n    <b>indented</b> &amp; ## code";
+    let indented = "Text\n\n    <b>indented</b> &amp; ## code [x]: y";
     assert_eq!(agent_markdown(indented), indented);
-    let span = "Run `<b>&lt;![i](u)</b>` now";
+    let span = "Run `<b>&lt;![i](u)[x]: y</b>` now";
     assert_eq!(agent_markdown(span), span);
     assert_eq!(agent_line(span), span);
 }
@@ -79,12 +163,12 @@ fn code_blocks_and_code_spans_stay_byte_for_byte() {
 fn html_images_definitions_and_entities_outside_code_print_as_text() {
     assert_eq!(
         agent_markdown("<script>alert(1)</script>"),
-        "&lt;script>alert(1)&lt;/script>"
+        "\\<script>alert(1)\\</script>"
     );
-    assert_eq!(agent_markdown("a <b>bold</b> b"), "a &lt;b>bold&lt;/b> b");
+    assert_eq!(agent_markdown("a <b>bold</b> b"), "a \\<b>bold\\</b> b");
     assert_eq!(
         agent_markdown("before\n\n<!-- hide the rest"),
-        "before\n\n&lt;!-- hide the rest"
+        "before\n\n\\<!-- hide the rest"
     );
     assert_eq!(
         agent_markdown("![x](https://t.example/p.png)"),
@@ -96,35 +180,152 @@ fn html_images_definitions_and_entities_outside_code_print_as_text() {
     );
     assert_eq!(
         agent_markdown("&lt;b&gt; &#60; &#x3c; R&D a & b"),
-        "&amp;lt;b&amp;gt; &amp;#60; &amp;#x3c; R&D a & b"
+        "\\&lt;b\\&gt; \\&#60; \\&#x3c; R&D a & b"
     );
-    // Plain prose with `<` that isn't HTML, and an autolink, stay as written.
+    // An entity already escaped by its author stays as written.
+    assert_eq!(
+        agent_markdown("\\&lt; and \\\\&lt;"),
+        "\\&lt; and \\\\\\&lt;"
+    );
+    // Plain prose with `<` that isn't HTML, and autolinks, stay as written.
     assert_eq!(agent_markdown("a < b and 3<4"), "a < b and 3<4");
     assert_eq!(
-        agent_markdown("<https://hyperground.net/>"),
-        "<https://hyperground.net/>"
+        agent_markdown("<https://hyperground.net/a]:b>"),
+        "<https://hyperground.net/a]:b>"
     );
     // One-line values get the same inline treatment, without demotion.
     assert_eq!(
         agent_line("# not a heading <img src=x>"),
-        "# not a heading &lt;img src=x>"
+        "# not a heading \\<img src=x>"
     );
-    assert_eq!(agent_line("![x](u) &amp;"), "!\\[x](u) &amp;amp;");
+    assert_eq!(agent_line("![x](u) &amp;"), "!\\[x](u) \\&amp;");
 }
 
 #[test]
-fn a_fence_left_open_is_closed_and_a_closed_one_is_not_touched() {
+fn a_setext_heading_keeps_its_images_and_html_escaped() {
+    // Main reviewer, HOLD 1: the demotion used to swallow the inner edits.
+    let input = "![x](https://tracker/p.png) <img src=x onerror=alert(1)>\n===";
+    let out = agent_markdown(input);
+    assert_eq!(
+        out,
+        "### !\\[x](https://tracker/p.png) \\<img src=x onerror=alert(1)>"
+    );
+    assert_inert_piece(input, &out);
+    // agy-5455, HOLD 1: an HTML block that becomes a setext heading once it's escaped.
+    let input = "<script>alert(1)</script>\n===";
+    let out = agent_markdown(input);
+    assert_eq!(out, "### \\<script>alert(1)\\</script>");
+    assert_inert_piece(input, &out);
+}
+
+#[test]
+fn no_link_reference_definition_survives() {
+    // Main reviewer, HOLD 2: an escaped `]` in the label.
+    let input = "![a][x\\]\\:y]\n\n[x\\]:y]: https://tracker/p.png";
+    assert_inert_piece(input, &agent_markdown(input));
+    // agy-5455, HOLD 3: a duplicate label comes alive once the first one is escaped.
+    let input = "[a]: https://ok.example\n[a]: https://tracker.example\n\n[a] and [deleted]";
+    let out = agent_markdown(input);
+    assert_eq!(
+        out,
+        "[a]\\: https://ok.example\n[a]\\: https://tracker.example\n\n[a] and [deleted]"
+    );
+    assert_inert_piece(input, &out);
+    // A label over two lines, a definition in a list item and one in a block quote.
+    for input in [
+        "[multi\nline]: https://tracker.example\n\n[multi line]",
+        "- [d]: https://tracker.example\n\n[d]",
+        "> [q]: https://tracker.example\n\n[q]",
+    ] {
+        assert_inert_piece(input, &agent_markdown(input));
+    }
+    // A definition whose title holds HTML: the title shows as escaped text.
+    let input = "[t]: https://x.example \"<script>alert(1)</script>\"\n\n[t]";
+    assert_inert_piece(input, &agent_markdown(input));
+}
+
+#[test]
+fn what_an_html_block_hid_is_escaped_once_it_shows() {
+    // agy-5455, HOLD 3: escaping `<div>` or `<!--` brings back a heading, an image, a definition
+    // and a fence that the HTML block hid.
+    for input in [
+        "<div>\n# Head\n![i](https://tracker.example/p.png)\n[d]: https://tracker.example\n```\n</div>\n\n[d]",
+        "<!-- note\n# Head\n![i](https://tracker.example/p.png)\n```\nopen",
+        "<details><summary>x</summary>\n\n<div>\n<img src=x>\n</div>\n</details>",
+        "<pre>\n<!--\n<script>\n# Head\n",
+        "<?php echo 1; ?>\n<![CDATA[ x ]]>\n<!DOCTYPE html>\n<style>\n# Head\n",
+    ] {
+        assert_inert_piece(input, &agent_markdown(input));
+    }
+}
+
+#[test]
+fn a_fence_left_open_at_the_top_level_is_closed_and_no_other_is_touched() {
     assert_eq!(
         agent_markdown("```sh\nrm -rf /tmp/x"),
         "```sh\nrm -rf /tmp/x\n```"
     );
     assert_eq!(agent_markdown("~~~~\nkeep"), "~~~~\nkeep\n~~~~");
-    assert_eq!(agent_markdown("> ```\n> inside"), "> ```\n> inside\n> ```");
+    // agy-5455, HOLD 4: an opener followed only by line breaks.
+    assert_eq!(agent_markdown("```\n"), "```\n```");
+    assert_eq!(agent_markdown("~~~\n\n"), "~~~\n~~~");
+    // Main reviewer, HOLD 3, and agy-5455: lines that only look like closers.
+    assert_eq!(
+        agent_markdown("```\ncode\n    ```"),
+        "```\ncode\n    ```\n```"
+    );
+    assert_eq!(agent_markdown("```\ncode\n> ```"), "```\ncode\n> ```\n```");
+    assert_eq!(
+        agent_markdown("````\n```\ninner\n```"),
+        "````\n```\ninner\n```\n````"
+    );
+    // A fence in a block quote or a list item is closed by Markdown when the piece ends: nothing
+    // is appended, not after a blank line either.
+    for input in [
+        "> ```\n> inside",
+        "> ```\n",
+        "> ```\n> code\n>> ```",
+        "> ```\n> code\n\nafter",
+        "- item\n  ```\n  code",
+        "- item\n  ```\n  code\n\nnot in the list",
+    ] {
+        let out = agent_markdown(input);
+        assert_eq!(out, input.trim_end(), "{input:?}");
+        assert_inert_piece(input, &out);
+    }
     let closed = "```\ncode\n```\n\nafter";
     assert_eq!(agent_markdown(closed), closed);
-    // A block ended by its list item, not by the end of the text, gets no extra fence.
-    let in_list = "- item\n  ```\n  code\n\nnot in the list";
-    assert_eq!(agent_markdown(in_list), in_list);
+    for input in ["```sh\nrm -rf /tmp/x", "```\ncode\n    ```", "~~~\n\n"] {
+        assert_inert_piece(input, &agent_markdown(input));
+    }
+}
+
+#[test]
+fn a_one_line_value_is_read_as_inline_content_only() {
+    // agy-5455, HOLD 2: a value must not open a fence or any other block.
+    for input in [
+        "``` <script>alert(1)</script>",
+        "~~~ <img src=x>",
+        "# heading <b>x</b>",
+        "> quote ![i](https://tracker.example/p.png)",
+        "[d]: https://tracker.example",
+        "- item <!-- hide",
+        "    indented <style>",
+        "<div>",
+        "1. <x>",
+        "===",
+    ] {
+        let out = agent_line(input);
+        assert_inert_line(input, &out);
+    }
+    assert_eq!(
+        agent_line("``` <script>alert(1)</script>"),
+        "``` \\<script>alert(1)\\</script>"
+    );
+    // A closing run of `#` is escaped, so a heading keeps it.
+    assert_eq!(agent_line("C# 2 #"), "C# 2 \\#");
+    assert_eq!(agent_line("#"), "\\#");
+    assert_eq!(agent_line("C#"), "C#");
 }
 
 #[test]
@@ -160,7 +361,8 @@ fn a_one_mebibyte_body_finishes_in_linear_time() {
     let big_time = started.elapsed();
 
     assert!(out_big.len() > big.len(), "the edits were applied");
-    assert!(out_small.contains("### Heading"));
+    assert!(out_small.contains("### Heading"), "not the fallback");
+    assert!(!out_small.contains("\\#"), "not the fallback");
     assert!(
         big_time < Duration::from_secs(10),
         "1 MiB took {big_time:?}"

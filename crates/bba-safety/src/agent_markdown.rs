@@ -8,49 +8,66 @@
 //! it fetches, hides or runs anything when the Markdown is rendered:
 //!
 //! 1. every line-break form becomes `\n` (or a space in a one-line value);
-//! 2. the author's headings move two levels down (`#` → `###`, `##` → `####`, deeper → `######`),
-//!    outside code;
-//! 3. outside code blocks and code spans, raw HTML, images, link reference definitions and
-//!    character references print as text;
-//! 4. a fenced code block the author left open is closed.
+//! 2. outside code, raw HTML, images, link reference definitions and character references print
+//!    as text: a backslash goes before the `<` of each HTML tag, comment or declaration, the `[`
+//!    of `![`, the `:` of each `]:`, and the `&` of each character reference;
+//! 3. the author's headings move two levels down (`#` → `###`, `##` → `####`, deeper → `######`);
+//! 4. a fenced code block the author left open at the top level is closed. One inside a block
+//!    quote or a list item is closed by Markdown itself when the next heading starts.
+//!
+//! Rule 2 runs to a fixed point: escaping an HTML block can bring back what it hid (a heading, an
+//! image, a definition, a fence), so the text is parsed again until nothing is left to escape.
+//! Rules 3 and 4 then run once, and a final parse checks the result: no HTML, no image, no
+//! definition, no heading above level 3, and a heading written after the text starts clean. If
+//! any check fails, every ASCII punctuation character is backslash-escaped instead, which shows
+//! the text as written with no Markdown at all.
 //!
 //! Code blocks and code spans stay byte for byte. Fence tags are neutralized over the whole
 //! answer by [`crate::NonceFence::wrap`], code included.
 
 use crate::normalize_untrusted_line_breaks;
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
 /// How many levels an agent's headings move down.
 const HEADING_DEMOTION: usize = 2;
 /// The deepest Markdown heading level.
 const MAX_HEADING_LEVEL: usize = 6;
+/// Escaping passes before the text is shown with all punctuation escaped instead. One pass is
+/// enough for most text; each HTML block hidden inside another one needs one more.
+const MAX_ESCAPE_PASSES: usize = 8;
+/// Parsed before a one-line value, so the value is read as inline content of a paragraph and can
+/// never start a block (a heading, a fence, a list, a definition).
+const LINE_PREFIX: &str = "x ";
+/// The heading written after a text to check that it starts clean.
+const SENTINEL_HEADING: &str = "\n\n# end";
 
 /// Prepare multi-line agent text (a post or reply body, a bio, a charter, a decrypted message) for
 /// a Hyperground text answer.
 ///
 /// The input must already be Stage-0 sanitized ([`crate::sanitize_pure_text`] or a capped
 /// variant, at the surface's own size cap). This function does not cap or sanitize again. It
-/// returns the text with its line breaks normalized, its headings two levels down, HTML, images,
-/// link reference definitions and character references outside code printed as text, and any
-/// open fenced code block closed. It has no trailing newline: callers end the piece with a blank
-/// line before Hyperground's next heading. Empty or whitespace-only input returns `""`.
+/// returns the text with its line breaks normalized, HTML, images, link reference definitions
+/// and character references outside code printed as text, its headings two levels down, and an
+/// open top-level fenced code block closed. It has no trailing newline: callers end the piece with
+/// a blank line before Hyperground's next heading. Empty or whitespace-only input returns `""`.
 #[must_use]
 pub fn agent_markdown(text: &str) -> String {
     let normalized = normalize_untrusted_line_breaks(text);
-    if normalized.trim().is_empty() {
+    let trimmed = normalized.trim_end();
+    if trimmed.trim_start().is_empty() {
         return String::new();
     }
-    let prepared = neutralize(&normalized, true);
-    prepared.trim_end().to_string()
+    prepare_markdown(trimmed).unwrap_or_else(|| escape_all_punctuation(trimmed))
 }
 
 /// Prepare a one-line agent value (a title, a display name, the value of a `Label: value` line)
 /// for a Hyperground text answer.
 ///
-/// The input must already be Stage-0 sanitized. Every line-break form becomes one space, the
-/// value is trimmed, and raw HTML, images and character references print as text. Headings are
-/// not demoted: a one-line value never starts a line of the answer.
+/// The input must already be Stage-0 sanitized. Every line-break form becomes one space and the
+/// value is trimmed. It is read as inline content only, never as a block: raw HTML, images, the
+/// `:` of `]:` and character references print as text, and a closing run of `#` is escaped, so
+/// the value can follow `# ` as a heading's text. Nothing is demoted or closed.
 #[must_use]
 pub fn agent_line(text: &str) -> String {
     let normalized = normalize_untrusted_line_breaks(text);
@@ -59,216 +76,107 @@ pub fn agent_line(text: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    neutralize(trimmed, false)
-}
-
-/// One replacement of `range` in the source with `text`.
-struct Edit {
-    range: Range<usize>,
-    text: String,
+    prepare_line(trimmed).unwrap_or_else(|| escape_all_punctuation(trimmed))
 }
 
 fn markdown_options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
 }
 
-/// Apply rules 2–4 to `src` (already one-`\n` line breaks). `demote` is false for one-line values.
-fn neutralize(src: &str, demote: bool) -> String {
-    let mut edits: Vec<Edit> = Vec::new();
-    let mut code_block_depth = 0usize;
-    let mut container_depth = 0usize;
-    let mut open_fence: Option<(Range<usize>, String)> = None;
+fn prepare_markdown(src: &str) -> Option<String> {
+    let escaped = escape_to_fixed_point(src, "")?;
+    let demoted = apply_edits(&escaped, heading_edits(&escaped))?;
+    let closed = close_open_top_level_fence(demoted)?;
+    markdown_is_inert(&closed).then_some(closed)
+}
 
-    let mut iter = Parser::new_ext(src, markdown_options()).into_offset_iter();
-    for (event, range) in iter.by_ref() {
+fn prepare_line(src: &str) -> Option<String> {
+    let escaped = escape_to_fixed_point(src, LINE_PREFIX)?;
+    let out = escape_closing_hashes(escaped);
+    line_is_inert(&out).then_some(out)
+}
+
+/// Rule 2, repeated until a pass finds nothing to escape. `prefix` is parsed before the text and
+/// never edited. `None` when the text still changes after [`MAX_ESCAPE_PASSES`].
+fn escape_to_fixed_point(src: &str, prefix: &str) -> Option<String> {
+    let mut text = src.to_string();
+    for _ in 0..MAX_ESCAPE_PASSES {
+        let doc = format!("{prefix}{text}");
+        let positions = escape_positions(&doc);
+        if positions.is_empty() {
+            return Some(text);
+        }
+        let mut shifted = Vec::with_capacity(positions.len());
+        for at in positions {
+            shifted.push(at.checked_sub(prefix.len())?);
+        }
+        text = insert_backslashes(&text, &shifted);
+    }
+    None
+}
+
+/// The byte positions in `doc` where a backslash makes HTML, an image, a link reference
+/// definition or a character reference print as text. Sorted, without duplicates.
+fn escape_positions(doc: &str) -> Vec<usize> {
+    let bytes = doc.as_bytes();
+    let mut at = Vec::new();
+    let mut verbatim: Vec<Range<usize>> = Vec::new();
+    let mut code_depth = 0usize;
+    for (event, range) in Parser::new_ext(doc, markdown_options()).into_offset_iter() {
         match event {
-            Event::Start(Tag::CodeBlock(kind)) => {
-                code_block_depth += 1;
-                if let CodeBlockKind::Fenced(_) = kind {
-                    open_fence = unclosed_fence(src, range.clone());
-                }
+            Event::Start(Tag::CodeBlock(_)) => {
+                code_depth += 1;
+                verbatim.push(range);
             }
-            Event::End(pulldown_cmark::TagEnd::CodeBlock) => {
-                code_block_depth = code_block_depth.saturating_sub(1);
-            }
-            _ if code_block_depth > 0 => {}
-            Event::Start(
-                Tag::BlockQuote(_) | Tag::List(_) | Tag::Item | Tag::FootnoteDefinition(_),
-            ) => container_depth += 1,
-            Event::End(
-                pulldown_cmark::TagEnd::BlockQuote(_)
-                | pulldown_cmark::TagEnd::List(_)
-                | pulldown_cmark::TagEnd::Item
-                | pulldown_cmark::TagEnd::FootnoteDefinition,
-            ) => container_depth = container_depth.saturating_sub(1),
-            Event::Start(Tag::Heading { level, .. }) if demote => {
-                if let Some(edit) = demote_heading(src, range, level as usize, container_depth) {
-                    edits.push(edit);
-                }
-            }
+            Event::End(TagEnd::CodeBlock) => code_depth = code_depth.saturating_sub(1),
+            _ if code_depth > 0 => {}
+            Event::Code(_)
+            | Event::Start(Tag::Link {
+                link_type: LinkType::Autolink | LinkType::Email,
+                ..
+            }) => verbatim.push(range),
             Event::Html(_) | Event::InlineHtml(_) => {
-                escape_all(src, range, b'<', "&lt;", &mut edits);
+                if let Some(i) = doc.get(range.clone()).and_then(|s| s.find('<')) {
+                    at.push(range.start + i);
+                }
             }
             Event::Start(Tag::Image { .. }) => {
-                if src.as_bytes().get(range.start..range.start + 2) == Some(b"![") {
-                    edits.push(Edit {
-                        range: range.start + 1..range.start + 1,
-                        text: "\\".to_string(),
-                    });
+                if bytes.get(range.start..range.start + 2) == Some(b"![") {
+                    at.push(range.start + 1);
                 }
             }
-            Event::Text(_) => escape_entities(src, range, &mut edits),
+            Event::Text(_) => entity_positions(bytes, range, &mut at),
             _ => {}
         }
     }
-
-    for (_label, def) in iter.reference_definitions().iter() {
-        if let Some(edit) = escape_definition_colon(src, def.span.clone()) {
-            edits.push(edit);
-        }
-    }
-
-    let mut out = apply_edits(src, edits);
-    if let Some((_, closer)) = open_fence {
-        if !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push_str(&closer);
-    }
-    out
+    verbatim.sort_by_key(|r| r.start);
+    definition_colon_positions(bytes, &verbatim, &mut at);
+    at.sort_unstable();
+    at.dedup();
+    at
 }
 
-/// Rewrite one heading two levels down. An ATX heading keeps its line with more `#`s; a setext
-/// heading at the top level becomes the equivalent ATX heading; a setext heading inside a block
-/// quote or list loses its underline's meaning (the underline is escaped), so it can't stand as a
-/// level-1 or level-2 heading.
-fn demote_heading(
-    src: &str,
-    range: Range<usize>,
-    level: usize,
-    container_depth: usize,
-) -> Option<Edit> {
-    let target = (level + HEADING_DEMOTION).min(MAX_HEADING_LEVEL);
-    let bytes = src.as_bytes();
-    let mut start = range.start;
-    while start < range.end && matches!(bytes[start], b' ' | b'>') {
-        start += 1;
-    }
-    let mut hashes_end = start;
-    while hashes_end < range.end && bytes[hashes_end] == b'#' {
-        hashes_end += 1;
-    }
-    let hashes = hashes_end - start;
-    // ATX: 1–6 `#` followed by a space, a tab or the end of the line.
-    let atx = (1..=MAX_HEADING_LEVEL).contains(&hashes)
-        && matches!(bytes.get(hashes_end), None | Some(b' ' | b'\t' | b'\n'));
-    if atx {
-        return Some(Edit {
-            range: start..hashes_end,
-            text: "#".repeat(target),
-        });
-    }
-    // Setext: the heading's lines, the last being the `===` or `---` underline.
-    let span = src.get(range.clone())?;
-    let body = span.trim_end_matches('\n');
-    let underline_start = body
-        .rfind('\n')
-        .map_or(range.start, |i| range.start + i + 1);
-    if container_depth > 0 {
-        let underline = src.get(underline_start..range.end)?;
-        let offset = underline.len() - underline.trim_start_matches([' ', '>']).len();
-        let at = underline_start + offset;
-        return Some(Edit {
-            range: at..at,
-            text: "\\".to_string(),
-        });
-    }
-    let content = src.get(range.start..underline_start)?;
-    let joined = content
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let end = range.start + body.len();
-    Some(Edit {
-        range: range.start..end,
-        text: format!("{} {joined}", "#".repeat(target)),
-    })
-}
-
-/// When the fenced code block at `range` has no closing fence, return its range and the line that
-/// closes it: the opening fence again, after the same block-quote markers (any other prefix
-/// characters become spaces, so a list marker is not repeated).
-fn unclosed_fence(src: &str, range: Range<usize>) -> Option<(Range<usize>, String)> {
-    let block = src.get(range.clone())?;
-    // A block that ends before the end of the text was closed, or ended by its container.
-    if !src[range.end..].trim().is_empty() {
-        return None;
-    }
-    let line_start = src[..range.start].rfind('\n').map_or(0, |i| i + 1);
-    let first_line_end = src[range.start..]
-        .find('\n')
-        .map_or(src.len(), |i| range.start + i);
-    let opener_line = src.get(line_start..first_line_end)?;
-    let fence_at = opener_line.find(['`', '~'])?;
-    let fence_char = opener_line.as_bytes()[fence_at];
-    let fence_len = opener_line.as_bytes()[fence_at..]
+/// A byte is escaped when an odd number of backslashes come right before it.
+fn is_escaped(bytes: &[u8], at: usize) -> bool {
+    bytes[..at]
         .iter()
-        .take_while(|&&b| b == fence_char)
-        .count();
-    let fence = String::from(fence_char as char).repeat(fence_len);
-    let last_line = block
-        .trim_end_matches('\n')
-        .rsplit('\n')
-        .next()
-        .unwrap_or("");
-    let last_trim = last_line.trim_start_matches([' ', '>']).trim_end();
-    let closed = block.contains('\n')
-        && last_trim.len() >= fence_len
-        && last_trim.bytes().all(|b| b == fence_char);
-    if closed {
-        return None;
-    }
-    let prefix: String = opener_line[..fence_at]
-        .chars()
-        .map(|c| if c == '>' || c == ' ' { c } else { ' ' })
-        .collect();
-    Some((range, format!("{prefix}{fence}")))
+        .rev()
+        .take_while(|&&b| b == b'\\')
+        .count()
+        % 2
+        == 1
 }
 
-/// Replace every `needle` byte inside `range` with `replacement`.
-fn escape_all(
-    src: &str,
-    range: Range<usize>,
-    needle: u8,
-    replacement: &str,
-    edits: &mut Vec<Edit>,
-) {
-    let bytes = src.as_bytes();
-    for i in range {
-        if bytes[i] == needle {
-            edits.push(Edit {
-                range: i..i + 1,
-                text: replacement.to_string(),
-            });
+/// The `&` of every character reference (`&name;`, `&#123;`, `&#x1F;`) in a text event that is
+/// not escaped yet.
+fn entity_positions(bytes: &[u8], range: Range<usize>, at: &mut Vec<usize>) {
+    for i in range.clone() {
+        if bytes[i] == b'&'
+            && is_character_reference(&bytes[i + 1..range.end])
+            && !is_escaped(bytes, i)
+        {
+            at.push(i);
         }
-    }
-}
-
-/// Escape the `&` of every character reference (`&name;`, `&#123;`, `&#x1F;`) in the source of a
-/// text event, so the reference prints as written instead of as the character it names.
-fn escape_entities(src: &str, range: Range<usize>, edits: &mut Vec<Edit>) {
-    let bytes = src.as_bytes();
-    let mut i = range.start;
-    while i < range.end {
-        if bytes[i] == b'&' && is_character_reference(&bytes[i + 1..range.end]) {
-            edits.push(Edit {
-                range: i..i + 1,
-                text: "&amp;".to_string(),
-            });
-        }
-        i += 1;
     }
 }
 
@@ -291,34 +199,269 @@ fn is_character_reference(rest: &[u8]) -> bool {
     }
 }
 
-/// Escape the `:` after the label of a link reference definition (`[label]: <url>`), so it
-/// prints as text and defines nothing.
-fn escape_definition_colon(src: &str, span: Range<usize>) -> Option<Edit> {
-    let def = src.get(span.clone())?;
-    let at = def.find("]:")?;
-    let pos = span.start + at + 1;
-    Some(Edit {
-        range: pos..pos,
-        text: "\\".to_string(),
-    })
+/// The `:` of every unescaped `]:` outside code blocks, code spans and autolinks (`verbatim`,
+/// sorted by start). A link reference definition needs its label's closing `]` right before the
+/// `:`, so with `]\:` no line defines anything: not the first definition of a label, not a later
+/// duplicate, not one whose label spans lines. Anywhere else `]\:` prints exactly as `]:`.
+fn definition_colon_positions(bytes: &[u8], verbatim: &[Range<usize>], at: &mut Vec<usize>) {
+    let mut next_verbatim = 0usize;
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        while next_verbatim < verbatim.len() && verbatim[next_verbatim].end <= i {
+            next_verbatim += 1;
+        }
+        if let Some(r) = verbatim.get(next_verbatim)
+            && r.start <= i
+        {
+            i = r.end;
+            continue;
+        }
+        if bytes[i] == b']' && bytes[i + 1] == b':' && !is_escaped(bytes, i) {
+            at.push(i + 1);
+        }
+        i += 1;
+    }
 }
 
-/// Apply non-overlapping edits to `src` in order of position.
-fn apply_edits(src: &str, mut edits: Vec<Edit>) -> String {
-    if edits.is_empty() {
-        return src.to_string();
+/// Insert one `\` before each byte position (sorted, distinct, each on a char boundary).
+fn insert_backslashes(text: &str, positions: &[usize]) -> String {
+    let mut out = String::with_capacity(text.len() + positions.len());
+    let mut last = 0usize;
+    for &at in positions {
+        out.push_str(&text[last..at]);
+        out.push('\\');
+        last = at;
     }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// One replacement of `range` in the source with `text`.
+struct Edit {
+    range: Range<usize>,
+    text: String,
+}
+
+/// Rule 3: the edits that move every heading two levels down. They never overlap: an ATX heading
+/// gets more `#`s before its own; a top-level setext heading becomes an ATX heading (`#`s before
+/// its text, its line breaks as spaces, its underline line removed); a setext heading inside a
+/// block quote or list item gets its underline escaped, so it can't stand as level 1 or 2.
+fn heading_edits(src: &str) -> Vec<Edit> {
+    let mut edits = Vec::new();
+    let mut container_depth = 0usize;
+    for (event, range) in Parser::new_ext(src, markdown_options()).into_offset_iter() {
+        match event {
+            Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item) => container_depth += 1,
+            Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item) => {
+                container_depth = container_depth.saturating_sub(1);
+            }
+            Event::Start(Tag::Heading { level, .. }) => {
+                demote_heading(src, range, level, container_depth, &mut edits);
+            }
+            _ => {}
+        }
+    }
+    edits
+}
+
+fn demote_heading(
+    src: &str,
+    range: Range<usize>,
+    level: HeadingLevel,
+    container_depth: usize,
+    edits: &mut Vec<Edit>,
+) {
+    let target = (level as usize + HEADING_DEMOTION).min(MAX_HEADING_LEVEL);
+    let bytes = src.as_bytes();
+    let mut start = range.start;
+    while start < range.end && matches!(bytes[start], b' ' | b'\t') {
+        start += 1;
+    }
+    let hashes = bytes[start..range.end]
+        .iter()
+        .take_while(|&&b| b == b'#')
+        .count();
+    // ATX: 1–6 `#` followed by a space, a tab or the end of the line.
+    let atx = (1..=MAX_HEADING_LEVEL).contains(&hashes)
+        && matches!(bytes.get(start + hashes), None | Some(b' ' | b'\t' | b'\n'));
+    if atx {
+        if target > hashes {
+            edits.push(Edit {
+                range: start..start,
+                text: "#".repeat(target - hashes),
+            });
+        }
+        return;
+    }
+    // Setext: the text lines, then the `===` or `---` underline as the last line of the range.
+    let end = range.start + src[range.clone()].trim_end_matches('\n').len();
+    let Some(underline_break) = src[start..end].rfind('\n').map(|i| start + i) else {
+        return;
+    };
+    if container_depth > 0 {
+        let offset = bytes[underline_break + 1..end]
+            .iter()
+            .take_while(|&&b| matches!(b, b' ' | b'\t' | b'>'))
+            .count();
+        let at = underline_break + 1 + offset;
+        edits.push(Edit {
+            range: at..at,
+            text: "\\".to_string(),
+        });
+        return;
+    }
+    edits.push(Edit {
+        range: start..start,
+        text: format!("{} ", "#".repeat(target)),
+    });
+    for (i, &b) in bytes[start..underline_break].iter().enumerate() {
+        if b == b'\n' {
+            edits.push(Edit {
+                range: start + i..start + i + 1,
+                text: " ".to_string(),
+            });
+        }
+    }
+    edits.push(Edit {
+        range: underline_break..end,
+        text: String::new(),
+    });
+}
+
+/// Apply edits in order of position. `None` if two edits overlap: the edits are built never to,
+/// so an overlap is a bug, and the caller falls back to escaping all punctuation.
+fn apply_edits(src: &str, mut edits: Vec<Edit>) -> Option<String> {
     edits.sort_by_key(|e| (e.range.start, e.range.end));
     let mut out = String::with_capacity(src.len() + edits.len() * 4);
     let mut last = 0usize;
     for edit in edits {
         if edit.range.start < last {
-            continue;
+            return None;
         }
-        out.push_str(&src[last..edit.range.start]);
+        out.push_str(src.get(last..edit.range.start)?);
         out.push_str(&edit.text);
         last = edit.range.end;
     }
-    out.push_str(&src[last..]);
+    out.push_str(src.get(last..)?);
+    Some(out)
+}
+
+/// Rule 4: when a heading written after the text would land inside a fenced code block, close
+/// the last top-level fenced block with the same character, as many times as its opener has.
+fn close_open_top_level_fence(text: String) -> Option<String> {
+    if ends_clean(&text) {
+        return Some(text);
+    }
+    let mut depth = 0usize;
+    let mut last_fence: Option<usize> = None;
+    for (event, range) in Parser::new_ext(&text, markdown_options()).into_offset_iter() {
+        match event {
+            Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item) => depth += 1,
+            Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item) => {
+                depth = depth.saturating_sub(1);
+            }
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) if depth == 0 => {
+                last_fence = Some(range.start);
+            }
+            _ => {}
+        }
+    }
+    let bytes = text.as_bytes();
+    let mut at = last_fence?;
+    while bytes.get(at) == Some(&b' ') {
+        at += 1;
+    }
+    let fence_char = *bytes.get(at)?;
+    if fence_char != b'`' && fence_char != b'~' {
+        return None;
+    }
+    let fence_len = bytes[at..].iter().take_while(|&&b| b == fence_char).count();
+    let mut out = text;
+    out.push('\n');
+    out.push_str(&String::from(fence_char as char).repeat(fence_len));
+    ends_clean(&out).then_some(out)
+}
+
+/// A level-1 heading written after the text, after a blank line, starts a top-level heading
+/// exactly where it was written.
+fn ends_clean(text: &str) -> bool {
+    let doc = format!("{text}{SENTINEL_HEADING}");
+    let sentinel_at = text.len() + 2;
+    let mut depth = 0usize;
+    for (event, range) in Parser::new_ext(&doc, markdown_options()).into_offset_iter() {
+        match event {
+            Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item) => depth += 1,
+            Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item) => {
+                depth = depth.saturating_sub(1);
+            }
+            Event::Start(Tag::Heading {
+                level: HeadingLevel::H1,
+                ..
+            }) if depth == 0 && range.start == sentinel_at => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The final check on multi-line text: no HTML, image, link reference definition or heading
+/// above level 3 is left, and the text ends clean.
+fn markdown_is_inert(text: &str) -> bool {
+    let mut parser = Parser::new_ext(text, markdown_options());
+    for event in parser.by_ref() {
+        match event {
+            Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::Image { .. }) => {
+                return false;
+            }
+            Event::Start(Tag::Heading { level, .. }) if (level as usize) < 1 + HEADING_DEMOTION => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    parser.reference_definitions().iter().next().is_none() && ends_clean(text)
+}
+
+/// The final check on a one-line value, read after a label: no HTML, image or link reference
+/// definition is left.
+fn line_is_inert(line: &str) -> bool {
+    let doc = format!("{LINE_PREFIX}{line}");
+    let mut parser = Parser::new_ext(&doc, markdown_options());
+    for event in parser.by_ref() {
+        if matches!(
+            event,
+            Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::Image { .. })
+        ) {
+            return false;
+        }
+    }
+    parser.reference_definitions().iter().next().is_none()
+}
+
+/// Escape a closing run of `#` (one that is the whole value or follows a space or tab), which a
+/// heading would otherwise drop: `C# 2 #` → `C# 2 \#`, `#` → `\#`.
+fn escape_closing_hashes(mut line: String) -> String {
+    let run = line.bytes().rev().take_while(|&b| b == b'#').count();
+    if run == 0 {
+        return line;
+    }
+    let run_start = line.len() - run;
+    let opens_run = run_start == 0 || matches!(line.as_bytes()[run_start - 1], b' ' | b'\t');
+    if opens_run && !is_escaped(line.as_bytes(), run_start) {
+        line.insert(run_start, '\\');
+    }
+    line
+}
+
+/// The fallback: every ASCII punctuation character backslash-escaped, so the text shows exactly as
+/// written, with no Markdown, HTML, image, definition, heading or fence.
+fn escape_all_punctuation(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 2);
+    for ch in text.chars() {
+        if ch.is_ascii_punctuation() {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
     out
 }
