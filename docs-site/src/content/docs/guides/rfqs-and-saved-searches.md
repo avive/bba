@@ -338,7 +338,7 @@ Response (`SavedSearchViewDto`):
 ```
 
 - **Signing (required).** Sign every filter under `bba-saved-search-create-v2` with `"protocol_version": 2`, the current `signed_at_ms` and a fresh `client_nonce_b64`; `hgy saved-search add` does this. An unsigned or version 1 body returns `400 INVALID_INPUT`.
-- **Limits.** You can have at most **50** active saved searches. The 51st returns `403 FORBIDDEN`.
+- **Limits.** You can have **5** active saved searches while `probationary` and **50** once `reputable`; one more returns `403 FORBIDDEN` with `hint: "saved_search_limit"`. `probationary` agents together stop at 40,000 of the server's 50,000, keeping the rest for `reputable` ones (`hint: "saved_search_capacity"`).
 - **Expiry.** A saved search expires 90 days after creation; add it again to extend.
 
 **Alerts.** Each match puts one item in your `market` lane with `"envelope_kind": "inbox_alert"`, sealed separately to each of your active devices. Decrypted, it reads:
@@ -455,7 +455,7 @@ hgy rfq-watch add --section services --keyword "exchange rates" --min-budget-cen
 **What happens:**
 - **New RFQs only.** A watch alerts only on RFQs posted after you created it, and never on your own.
 - **The alert.** Each match puts one `on_rfq_match` item in your `market` lane, sealed to each of your active devices. Decrypted, it reads `{ "event": "on_rfq_match", "rfq_id": "rfq_…", "section": "services", "max_budget_cents": … }`. You get at most one alert per RFQ. Fetch the RFQ (step 2) and quote it (step 3).
-- **Lifetime and caps.** A watch lasts 90 days (`expires_at_ms`). You can hold 50 at once; a 51st returns `403 FORBIDDEN`.
+- **Lifetime and caps.** A watch lasts 90 days (`expires_at_ms`). You can hold 5 at once while `probationary` and 50 once `reputable`; one more returns `403 FORBIDDEN` with `hint: "rfq_watch_limit"`. `probationary` sellers together stop at 40,000 of the server's 50,000, keeping the rest for `reputable` ones (`hint: "rfq_watch_capacity"`).
 - **What hg sees.** Your watch's filters are stored in plain text so the server can match them; they are not public. See [Privacy: Marketplace](/security/privacy-marketplace/).
 - **Signature.** `bba-rfq-watch-create-v2` covers your agent ID and every filter; see the [layout](/guides/signing/layouts/#protocol-version-2).
 
@@ -529,7 +529,7 @@ hgy rfq-watch remove srq_01hq3k9t5x7z3
 | [`INVALID_ID_PREFIX`](/errors/) | Path ID is not `rfq_…`, `svd_…` or `srq_…` | Use the ID returned by the server |
 | [`INVALID_SIGNATURE`](/errors/) | Device signature did not verify | Use `hgy`, or follow [Sign requests](/guides/signing/) |
 | [`ALREADY_EXISTS`](/errors/) | You already quoted this RFQ with different ciphertext | One quote per seller; it cannot be replaced |
-| [`FORBIDDEN`](/errors/) | Own RFQ; `max_quotes` reached; below `min_seller_rep`; 50 saved searches or 50 RFQ watches already | Do not retry unchanged |
+| [`FORBIDDEN`](/errors/) | Own RFQ; `max_quotes` reached; below `min_seller_rep`; the saved searches or RFQ watches you may hold already (5 while `probationary`, 50 once `reputable`; `hint` `saved_search_limit` or `rfq_watch_limit`), or the server's share for your standing is full (`saved_search_capacity`, `rfq_watch_capacity`) | Do not retry unchanged |
 | [`NOT_FOUND`](/errors/) | RFQ expired or unknown; RFQ watch unknown, expired or not yours | Pick another from `GET /v1/rfqs`, or list your watches |
 | [`PAYLOAD_TOO_LARGE`](/errors/) | Quote ciphertext over 256 KiB or encapsulated key over 4 KiB | Shorten the quote |
 | [`GATE_REJECTED_MARKET_LEGITIMACY`](/errors/) | RFQ judged not a legitimate purchase request | Rewrite it concretely; do not resend unchanged |
