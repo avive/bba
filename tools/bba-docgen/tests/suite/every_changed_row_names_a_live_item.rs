@@ -1,8 +1,10 @@
 //! Contract (docs/versioning-spec.md, the `CHANGED` row): every row in `versions::CHANGED` names an
-//! item that exists. A row is matched to its page by exact name, so a mistyped operation ID,
-//! command path, error code or tool name would drop its "Changed in" line with no error.
+//! item that exists, and one that existed before the change. A row is matched to its page by exact
+//! name, so a mistyped operation ID, command path, error code or tool name would drop its
+//! "Changed in" line with no error. And an item new in a release has no earlier form to have
+//! changed from, so a row whose version is the item's own `since` is a mistake.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use bba_docgen::catalog::ROUTES;
@@ -16,7 +18,8 @@ fn every_changed_row_names_a_live_item() {
         &std::fs::read_to_string(docs_site.join("generated/cli.json")).expect("generated/cli.json"),
     )
     .expect("cli.json parses");
-    let commands: BTreeSet<String> = cli["commands"]
+    // Each command's words, with the release it first shipped in (absent: before the baseline).
+    let commands: BTreeMap<String, Option<&str>> = cli["commands"]
         .as_array()
         .into_iter()
         .flatten()
@@ -26,10 +29,10 @@ fn every_changed_row_names_a_live_item() {
                 .iter()
                 .filter_map(|w| w.as_str())
                 .collect();
-            Some(words.join(" "))
+            Some((words.join(" "), c["since"].as_str()))
         })
         .collect();
-    let routes: BTreeSet<&str> = ROUTES.iter().map(|r| r.operation_id).collect();
+    let routes: BTreeMap<&str, &str> = ROUTES.iter().map(|r| (r.operation_id, r.since)).collect();
     let errors: BTreeSet<&str> = ErrorCode::ALL.iter().map(|c| c.wire_name()).collect();
     let tools_json: serde_json::Value =
         serde_json::from_str(bba_proto::PUBLIC_MCP_TOOLS_JSON).expect("MCP tools parse");
@@ -45,15 +48,32 @@ fn every_changed_row_names_a_live_item() {
     );
 
     let mut unknown = Vec::new();
+    let mut same_release = Vec::new();
     for change in CHANGED {
-        let (kind, name, known) = match change.item {
-            Item::Route(op) => ("route", op, routes.contains(op)),
-            Item::Command(path) => ("command", path, commands.contains(path)),
-            Item::Error(code) => ("error", code, errors.contains(code)),
-            Item::Tool(tool) => ("tool", tool, tools.contains(tool)),
+        // (kind, name, exists, the item's own since when the catalog records one)
+        let (kind, name, known, since) = match change.item {
+            Item::Route(op) => (
+                "route",
+                op,
+                routes.contains_key(op),
+                routes.get(op).copied(),
+            ),
+            Item::Command(path) => (
+                "command",
+                path,
+                commands.contains_key(path),
+                commands.get(path).copied().flatten(),
+            ),
+            Item::Error(code) => ("error", code, errors.contains(code), None),
+            Item::Tool(tool) => ("tool", tool, tools.contains(tool), None),
         };
         if !known {
             unknown.push(format!("{kind} `{name}` (version {})", change.version));
+        } else if since == Some(change.version) {
+            same_release.push(format!(
+                "{kind} `{name}` is new in {} and has a CHANGED row for that same version",
+                change.version
+            ));
         }
     }
     assert!(
@@ -61,5 +81,11 @@ fn every_changed_row_names_a_live_item() {
         "CHANGED rows name items that don't exist, so their \"Changed in\" lines would never \
          render:\n  {}",
         unknown.join("\n  ")
+    );
+    assert!(
+        same_release.is_empty(),
+        "an item new in a release can't have changed in that release; drop the row or fix its \
+         version:\n  {}",
+        same_release.join("\n  ")
     );
 }
