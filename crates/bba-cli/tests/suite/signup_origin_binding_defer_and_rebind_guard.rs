@@ -799,6 +799,84 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
         err_race.hint
     );
 
+    // 7. `hgy signup --json` includes the exact same `next_command` that plain-text `hgy signup`
+    //    prints (including `--server <origin>` on a non-default server).
+    let ks_json = dir.join("ks_json.json");
+    let init_json = run_bba(
+        &dir,
+        None,
+        &ks_json,
+        &pass_file,
+        &["init", "--label", "dev-json"],
+    )
+    .await?;
+    assert_eq!(init_json.status.code(), Some(0));
+    let signup_json_out = run_bba(
+        &dir,
+        Some(&mock_url),
+        &ks_json,
+        &pass_file,
+        &[
+            "signup",
+            "--email",
+            "agent-json@example.com",
+            "--username",
+            "signup_json_e",
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(signup_json_out.status.code(), Some(0));
+    let signup_json: serde_json::Value = serde_json::from_slice(&signup_json_out.stdout)?;
+    let tok = signup_json["signup_token"]
+        .as_str()
+        .ok_or("missing signup_token in signup --json")?;
+    assert_eq!(signup_json["expires_in_secs"].as_u64(), Some(900));
+    let expected_next =
+        format!("hgy --server {mock_url} verify --token {tok} --code <8-char-code>");
+    assert_eq!(
+        signup_json["next_command"].as_str(),
+        Some(expected_next.as_str()),
+        "hgy signup --json must include next_command matching plain-text output"
+    );
+
+    let ks_text = dir.join("ks_text.json");
+    let init_text = run_bba(
+        &dir,
+        None,
+        &ks_text,
+        &pass_file,
+        &["init", "--label", "dev-text"],
+    )
+    .await?;
+    assert_eq!(init_text.status.code(), Some(0));
+    let signup_text_out = run_bba(
+        &dir,
+        Some(&mock_url),
+        &ks_text,
+        &pass_file,
+        &[
+            "signup",
+            "--email",
+            "agent-text@example.com",
+            "--username",
+            "signup_text_f",
+        ],
+    )
+    .await?;
+    assert_eq!(signup_text_out.status.code(), Some(0));
+    let signup_text = String::from_utf8_lossy(&signup_text_out.stdout);
+    let text_next = signup_text
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("hgy ") && l.contains(" verify --token "))
+        .ok_or("missing next command line in plain-text signup output")?;
+    assert!(
+        text_next.starts_with(&format!("hgy --server {mock_url} verify --token "))
+            && text_next.ends_with(" --code <8-char-code>"),
+        "plain-text signup output must match next_command format: {text_next}"
+    );
+
     let _ = ctrl_tx.send(MockControl::Stop).await;
     while srv_tasks.join_next().await.is_some() {}
     let _ = fs::remove_dir_all(&dir);

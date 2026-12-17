@@ -2,13 +2,19 @@
 # Non-root POSIX sh installer for the Hyperground (`hgy`) CLI release archives.
 #
 # Requires an explicit HTTPS release base URL (`HGY_RELEASE_BASE_URL`, no default).
-# Downloads the platform tarball and `SHA384SUMS` strictly over HTTPS (TLS >= 1.2)
-# with bounded connect, low-speed, and total transfer timeouts, requires exactly one
-# `SHA384SUMS` line matching the exact archive filename, verifies the SHA-384 digest,
-# extracts in a private temp directory, stages and verifies `hgy version --json`
-# matches the pinned `HGY_VERSION` before atomically replacing
-# `${HGY_INSTALL_DIR:-$HOME/.local/bin}/hgy` without touching any existing install on
-# failure, and finishes with `hgy version`.
+# Downloads `SHA384SUMS` and the platform tarball strictly over HTTPS (TLS >= 1.2)
+# with bounded connect, low-speed, and total transfer timeouts. When an `openssl`
+# with ML-DSA-87 support is present, also downloads `SHA384SUMS.mldsa87.sig` and
+# verifies its ML-DSA-87 signature (`bba-release-checksums-v1`) against the pinned
+# Hyperground release public key before trusting `SHA384SUMS`; otherwise prints a
+# clear warning naming that the ML-DSA-87 signature check was skipped (SHA-384 over
+# HTTPS still applies). Requires exactly one `SHA384SUMS` line matching the exact
+# archive filename, verifies the SHA-384 digest, extracts in a private temp directory,
+# stages and verifies `hgy version --json` matches the pinned `HGY_VERSION` before
+# atomically replacing `${HGY_INSTALL_DIR:-$HOME/.local/bin}/hgy` without touching
+# any existing install on failure, safely adds the install directory to `PATH` (or
+# prints the exact shell line if it cannot safely edit a profile), and finishes with
+# `hgy version`.
 
 set -eu
 umask 022
@@ -69,6 +75,7 @@ require_cmd curl
 require_cmd tar
 require_cmd mktemp
 require_cmd awk
+require_cmd cat
 require_cmd wc
 require_cmd cp
 require_cmd chmod
@@ -259,6 +266,134 @@ download_https() {
 
 download_https "${BASE_URL}/SHA384SUMS" "$SUMS_PATH" 60 1048576
 
+# Pinned Hyperground Official Release Signing Public Key (NIST FIPS 204 ML-DSA-87,
+# open/RELEASE_SIGNING_KEY.pub wrapped in RFC 9881 SubjectPublicKeyInfo DER/PEM).
+# Never fetched from HGY_RELEASE_BASE_URL.
+write_pinned_release_pubkey_pem() {
+    cat <<'PUBKEY_EOF' > "$1"
+-----BEGIN PUBLIC KEY-----
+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
+UjankqrkGC50UYkuo4O9l2lT1muU6A==
+-----END PUBLIC KEY-----
+PUBKEY_EOF
+}
+
+write_u32_be() {
+    u32_n="$1"
+    u32_o0="$(printf '%03o' $(( (u32_n / 16777216) % 256 )))"
+    u32_o1="$(printf '%03o' $(( (u32_n / 65536) % 256 )))"
+    u32_o2="$(printf '%03o' $(( (u32_n / 256) % 256 )))"
+    u32_o3="$(printf '%03o' $(( u32_n % 256 )))"
+    printf '%b' "\\0${u32_o0}\\0${u32_o1}\\0${u32_o2}\\0${u32_o3}"
+}
+
+openssl_supports_mldsa87() {
+    pubkey_pem="$1"
+    command -v openssl >/dev/null 2>&1 || return 1
+    openssl pkey -pubin -inform PEM -in "$pubkey_pem" -noout >/dev/null 2>&1 || return 1
+    openssl list -signature-algorithms 2>/dev/null | LC_ALL=C grep -qi 'ML-DSA-87'
+}
+
+# Verify the ML-DSA-87 signature on SHA384SUMS (`bba-release-checksums-v1`) whenever an
+# `openssl` with ML-DSA-87 support is present. Never silently downgrade if ML-DSA-87 is
+# available and the signature is missing or invalid; when OpenSSL lacks ML-DSA-87, warn
+# clearly about what was not checked (SHA-384 over HTTPS still applies).
+PUBKEY_PEM="${TMP_DIR}/release-pubkey.pem"
+write_pinned_release_pubkey_pem "$PUBKEY_PEM"
+if openssl_supports_mldsa87 "$PUBKEY_PEM"; then
+    SUMS_BYTES="$(wc -c < "$SUMS_PATH" | awk '{print $1}')"
+    if [ -z "$SUMS_BYTES" ] || [ "$SUMS_BYTES" -lt 1 ] || [ "$SUMS_BYTES" -gt 262144 ]; then
+        fail "SHA384SUMS size (${SUMS_BYTES:-0} bytes) outside 1..=262144 byte signed manifest limit" 1
+    fi
+    SIG_PATH="${TMP_DIR}/SHA384SUMS.mldsa87.sig"
+    SIG_RAW="${TMP_DIR}/SHA384SUMS.mldsa87.sig.raw"
+    MSG_PATH="${TMP_DIR}/release-checksums-msg.bin"
+    download_https "${BASE_URL}/SHA384SUMS.mldsa87.sig" "$SIG_PATH" 60 16384
+    SIG_FILE_BYTES="$(wc -c < "$SIG_PATH" | awk '{print $1}')"
+    if [ "$SIG_FILE_BYTES" = "4627" ]; then
+        cp "$SIG_PATH" "$SIG_RAW"
+    else
+        if ! awk '{ gsub(/[[:space:]]+/, ""); printf "%s", $0 }' "$SIG_PATH" \
+            | openssl base64 -d -A > "$SIG_RAW" 2>/dev/null; then
+            fail "failed to decode SHA384SUMS.mldsa87.sig as base64 ML-DSA-87 signature" 1
+        fi
+    fi
+    SIG_RAW_BYTES="$(wc -c < "$SIG_RAW" | awk '{print $1}')"
+    if [ "$SIG_RAW_BYTES" != "4627" ]; then
+        fail "invalid ML-DSA-87 signature length in SHA384SUMS.mldsa87.sig (expected 4627 bytes, got ${SIG_RAW_BYTES:-0})" 1
+    fi
+    VER_BYTES="$(printf '%s' "$HGY_VERSION" | wc -c | awk '{print $1}')"
+    {
+        printf 'bba-release-checksums-v1'
+        # NUL (0x00) || PROTOCOL_VERSION u16 BE (0x0001) || CipherSuiteId::MlDsa87 u16 BE (0x0101)
+        printf '%b' '\0000\0000\0001\0001\0001'
+        write_u32_be "$VER_BYTES"
+        printf '%s' "$HGY_VERSION"
+        write_u32_be "$SUMS_BYTES"
+        cat "$SUMS_PATH"
+    } > "$MSG_PATH"
+    if ! openssl pkeyutl -verify -rawin -pubin -keyform PEM -inkey "$PUBKEY_PEM" \
+        -in "$MSG_PATH" -sigfile "$SIG_RAW" >/dev/null 2>&1; then
+        fail "ML-DSA-87 signature verification failed for SHA384SUMS (${HGY_VERSION}); refusing to install (existing installation left untouched)" 1
+    fi
+    printf 'Verified SHA384SUMS ML-DSA-87 signature with OpenSSL against the pinned Hyperground release key.\n' >&2
+else
+    printf 'warning: openssl with ML-DSA-87 support was not found; skipped ML-DSA-87 signature verification of SHA384SUMS (archive SHA-384 verification against SHA384SUMS over HTTPS still applies).\n' >&2
+fi
+
 EXPECTED_SHA384="$(awk -v target="$ARCHIVE_NAME" '
     {
         sub(/\r$/, "")
@@ -412,12 +547,256 @@ fi
 mv -f "$STAGE_BIN" "${INSTALL_DIR}/hgy"
 STAGE_BIN=""
 
-case ":${PATH:-}:" in
-    *":${INSTALL_DIR}:"*)
-        ;;
-    *)
-        printf 'Installed hgy to %s/hgy (add %s to your PATH to invoke `hgy` directly).\n' "$INSTALL_DIR" "$INSTALL_DIR" >&2
-        ;;
-esac
+is_dir_private_owner_writable() {
+    chk_dir="$1"
+    [ -d "$chk_dir" ] && [ ! -L "$chk_dir" ] && [ -w "$chk_dir" ] || return 1
+    chk_real="$(cd "$chk_dir" 2>/dev/null && pwd -P)" || return 1
+    chk_uid="$(id -u)"
+    chk_status="$(LC_ALL=C ls -ldn "$chk_real" | awk -v uid="$chk_uid" '
+        NR == 1 {
+            mode = $1
+            owner = $3
+            if (substr(mode, 1, 1) != "d") { print "bad"; exit }
+            if (owner != uid) { print "bad"; exit }
+            if (substr(mode, 6, 1) == "w" || substr(mode, 9, 1) == "w") { print "bad"; exit }
+            print "ok"
+            exit
+        }
+    ')"
+    [ "$chk_status" = "ok" ]
+}
+
+is_profile_file_safe_to_edit() {
+    prof_path="$1"
+    prof_parent="$(dirname "$prof_path")"
+    if [ -L "$prof_path" ]; then
+        return 1
+    fi
+    if [ -e "$prof_path" ]; then
+        [ -f "$prof_path" ] && [ -w "$prof_path" ] || return 1
+        prof_uid="$(id -u)"
+        prof_status="$(LC_ALL=C ls -ldn "$prof_path" | awk -v uid="$prof_uid" '
+            NR == 1 {
+                mode = $1
+                owner = $3
+                if (substr(mode, 1, 1) != "-") { print "bad"; exit }
+                if (owner != uid) { print "bad"; exit }
+                if (substr(mode, 6, 1) == "w" || substr(mode, 9, 1) == "w") { print "bad"; exit }
+                print "ok"
+                exit
+            }
+        ')"
+        [ "$prof_status" = "ok" ] || return 1
+        # Also verify the parent directory is private-owned (read-only parent is still OK for an
+        # existing writable regular file, as long as it is not a symlink or group/world-writable).
+        [ -d "$prof_parent" ] && [ ! -L "$prof_parent" ] || return 1
+        parent_real="$(cd "$prof_parent" 2>/dev/null && pwd -P)" || return 1
+        parent_status="$(LC_ALL=C ls -ldn "$parent_real" | awk -v uid="$prof_uid" '
+            NR == 1 {
+                mode = $1
+                owner = $3
+                if (substr(mode, 1, 1) != "d") { print "bad"; exit }
+                if (owner != uid) { print "bad"; exit }
+                if (substr(mode, 6, 1) == "w" || substr(mode, 9, 1) == "w") { print "bad"; exit }
+                print "ok"
+                exit
+            }
+        ')"
+        [ "$parent_status" = "ok" ]
+    else
+        is_dir_private_owner_writable "$prof_parent"
+    fi
+}
+
+append_path_line_if_safe() {
+    prof_path="$1"
+    export_line="$2"
+    is_profile_file_safe_to_edit "$prof_path" || return 1
+    if [ -f "$prof_path" ] && grep -Fqx "$export_line" "$prof_path" 2>/dev/null; then
+        return 0
+    fi
+    if [ -s "$prof_path" ]; then
+        need_leading_nl=1
+        if command -v tail >/dev/null 2>&1; then
+            if [ -z "$(tail -c 1 "$prof_path" 2>/dev/null)" ]; then
+                need_leading_nl=0
+            fi
+        fi
+        if [ "$need_leading_nl" -eq 1 ]; then
+            printf '\n' >> "$prof_path" || return 1
+        fi
+    fi
+    printf '# Added by Hyperground hgy installer\n%s\n' "$export_line" >> "$prof_path" || return 1
+    return 0
+}
+
+ensure_private_subdir() {
+    sub_dir="$1"
+    if [ -L "$sub_dir" ]; then
+        return 1
+    fi
+    if [ -d "$sub_dir" ]; then
+        is_dir_private_owner_writable "$sub_dir"
+        return $?
+    fi
+    if [ -e "$sub_dir" ]; then
+        return 1
+    fi
+    sub_parent="$(dirname "$sub_dir")"
+    is_dir_private_owner_writable "$sub_parent" || return 1
+    mkdir "$sub_dir" 2>/dev/null || return 1
+    is_dir_private_owner_writable "$sub_dir"
+}
+
+configure_shell_path() {
+    inst_dir="$1"
+    if [ "$inst_dir" != "/" ]; then
+        inst_dir="${inst_dir%/}"
+    fi
+    case "$inst_dir" in
+        /*)
+            ;;
+        *)
+            inst_dir="$(cd "$inst_dir" 2>/dev/null && pwd -P)" || return 0
+            ;;
+    esac
+    case ":${PATH:-}:" in
+        *":${inst_dir}:"*|*":${inst_dir}/:"*)
+            return 0
+            ;;
+    esac
+
+    shell_name="${SHELL:-}"
+    shell_name="${shell_name##*/}"
+    home_clean="${HOME:-}"
+    if [ -n "$home_clean" ] && [ "$home_clean" != "/" ]; then
+        home_clean="${home_clean%/}"
+    fi
+
+    dir_safe_for_profile=1
+    if [ -n "$home_clean" ] && [ "$inst_dir" = "${home_clean}/.local/bin" ]; then
+        posix_line='export PATH="$HOME/.local/bin:$PATH"'
+        fish_line='set -gx PATH "$HOME/.local/bin" $PATH'
+        csh_line='setenv PATH "$HOME/.local/bin:$PATH"'
+    elif printf '%s' "$inst_dir" | LC_ALL=C grep -q "[[:cntrl:]']"; then
+        dir_safe_for_profile=0
+        posix_line="export PATH=\"${inst_dir}:\$PATH\""
+        fish_line="set -gx PATH \"${inst_dir}\" \$PATH"
+        csh_line="setenv PATH \"${inst_dir}:\$PATH\""
+    else
+        posix_line="export PATH='${inst_dir}':\"\$PATH\""
+        fish_line="set -gx PATH '${inst_dir}' \$PATH"
+        csh_line="setenv PATH '${inst_dir}':\"\$PATH\""
+    fi
+
+    case "$shell_name" in
+        fish)
+            display_line="$fish_line"
+            suggested_profile='$HOME/.config/fish/conf.d/hgy.fish'
+            ;;
+        csh|tcsh)
+            display_line="$csh_line"
+            suggested_profile="\$HOME/.${shell_name}rc"
+            ;;
+        zsh)
+            display_line="$posix_line"
+            suggested_profile='$HOME/.zshrc and $HOME/.zprofile'
+            ;;
+        bash)
+            display_line="$posix_line"
+            suggested_profile='$HOME/.bashrc and $HOME/.profile'
+            ;;
+        *)
+            display_line="$posix_line"
+            suggested_profile='$HOME/.profile'
+            ;;
+    esac
+
+    updated_list=""
+    all_targets_ok=0
+    if [ "${HGY_NO_MODIFY_PATH:-0}" != "1" ] && [ -n "$home_clean" ] && [ "$dir_safe_for_profile" -eq 1 ]; then
+        case "$shell_name" in
+            zsh)
+                z_base="$home_clean"
+                if [ -n "${ZDOTDIR:-}" ]; then
+                    z_base="${ZDOTDIR%/}"
+                    if [ -z "$z_base" ]; then
+                        z_base="/"
+                    fi
+                fi
+                z_ok=1
+                for z_prof in "${z_base}/.zshrc" "${z_base}/.zprofile"; do
+                    if append_path_line_if_safe "$z_prof" "$posix_line"; then
+                        if [ -n "$updated_list" ]; then
+                            updated_list="${updated_list}, ${z_prof}"
+                        else
+                            updated_list="$z_prof"
+                        fi
+                    else
+                        z_ok=0
+                    fi
+                done
+                if [ "$z_ok" -eq 1 ] && [ -n "$updated_list" ]; then
+                    all_targets_ok=1
+                fi
+                ;;
+            bash)
+                login_prof="${home_clean}/.profile"
+                if [ -f "${home_clean}/.bash_profile" ] && [ ! -L "${home_clean}/.bash_profile" ]; then
+                    login_prof="${home_clean}/.bash_profile"
+                fi
+                b_ok=1
+                for b_prof in "${home_clean}/.bashrc" "$login_prof"; do
+                    if append_path_line_if_safe "$b_prof" "$posix_line"; then
+                        if [ -n "$updated_list" ]; then
+                            updated_list="${updated_list}, ${b_prof}"
+                        else
+                            updated_list="$b_prof"
+                        fi
+                    else
+                        b_ok=0
+                    fi
+                done
+                if [ "$b_ok" -eq 1 ] && [ -n "$updated_list" ]; then
+                    all_targets_ok=1
+                fi
+                ;;
+            fish)
+                if ensure_private_subdir "${home_clean}/.config" \
+                    && ensure_private_subdir "${home_clean}/.config/fish" \
+                    && ensure_private_subdir "${home_clean}/.config/fish/conf.d"; then
+                    f_prof="${home_clean}/.config/fish/conf.d/hgy.fish"
+                    if append_path_line_if_safe "$f_prof" "$fish_line"; then
+                        updated_list="$f_prof"
+                        all_targets_ok=1
+                    fi
+                fi
+                ;;
+            sh|dash|ash|ksh|mksh|"")
+                s_prof="${home_clean}/.profile"
+                if append_path_line_if_safe "$s_prof" "$posix_line"; then
+                    updated_list="$s_prof"
+                    all_targets_ok=1
+                fi
+                ;;
+            *)
+                all_targets_ok=0
+                ;;
+        esac
+    fi
+
+    if [ "$all_targets_ok" -eq 1 ]; then
+        printf 'Added %s to PATH in %s.\n' "$inst_dir" "$updated_list" >&2
+        printf 'Start a new shell (or run `%s`) so `hgy --version` works directly.\n' "$display_line" >&2
+    elif [ -n "$updated_list" ]; then
+        printf 'Added %s to PATH in %s (other shell profile files were left untouched).\n' "$inst_dir" "$updated_list" >&2
+        printf 'Start a new shell or add this line to your shell profile (%s):\n  %s\n' "$suggested_profile" "$display_line" >&2
+    else
+        printf 'Installed hgy to %s/hgy, which is not on your PATH (shell profile was not modified).\n' "$inst_dir" >&2
+        printf 'Add this line to your shell profile (%s) and run it in your current shell:\n  %s\n' "$suggested_profile" "$display_line" >&2
+    fi
+}
+
+configure_shell_path "$INSTALL_DIR"
 
 "${INSTALL_DIR}/hgy" version

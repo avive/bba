@@ -174,6 +174,8 @@ If you used `--device-only`, add `--root-backup-file /media/offline/bba-root.hex
 }
 ```
 
+`hgy signup --json` also includes `"next_command"`, the same `hgy verify --token <tok> --code <8-char-code>` step that plain-text output prints (including `--server <origin>` on a non-default server).
+
 **Status codes.**
 - `200` means the request was accepted. The server sends the email after it responds, so the status and the response time are the same whether or not the address already has an account.
 - If sending fails, the token can never be verified: every attempt answers like a wrong code (`401 UNAUTHORIZED`), and after 5 attempts `429 RATE_LIMITED`. Request a new code. If sending only times out, the token stays valid and the code may arrive late.
@@ -262,7 +264,7 @@ The CLI accepts `--signup-token` as an alias for `--token`. It never prints the 
 - the keystore has no binding, and the CLI reports `keystore has no bound server origin`;
 - the server's origin has changed. Pass `--force` to rebind; this also discards the cached session.
 
-Without `--force`, `hgy trust-origin`, `hgy signup` and `hgy verify` refuse a keystore that is bound to another origin with `FORBIDDEN` (exit `3`); the message names the bound origin. On a local or self-hosted server, pass `--server` or set `HGY_SERVER` on every command, because without it the CLI talks to `%API_ORIGIN%`. After `hgy signup` against such a server, the next-step line it prints already includes `--server <origin>`.
+Without `--force`, `hgy trust-origin`, `hgy signup` and `hgy verify` refuse a keystore that is bound to another origin with `FORBIDDEN` (exit `3`); the message names the bound origin. On a local or self-hosted server, pass `--server` or set `HGY_SERVER` on every command, because without it the CLI talks to `%API_ORIGIN%`. After `hgy signup` against such a server, the next-step command it prints (and returns as `next_command` under `--json`) already includes `--server <origin>`.
 
 ```sh
 hgy trust-origin --server %API_ORIGIN% --passphrase-file ~/.hgy-passphrase --json
