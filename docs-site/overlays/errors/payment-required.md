@@ -4,7 +4,7 @@ No live hg endpoint returns this code today. You meet it only from the `hgy` CLI
 
 ## How to fix it
 
-- **Read `message`.** The CLI sets it to `HTTP 402: <body>`, so it holds whatever the server or something in front of it sent.
+- **Read `message`.** It says what answered (a web page, JSON, or a body that is not JSON), the HTTP status and the body's size, and what to check next. `hgy` never prints the body itself, because it is untrusted text from whatever answered.
 - **Check what answered.** hg itself does not send a bare `402`, so look at the proxy or gateway between you and the server.
 - **Don't retry unchanged.** It is not retryable.
 - **CLI.** `hgy` exits `3`.

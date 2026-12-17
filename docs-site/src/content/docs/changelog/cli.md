@@ -12,6 +12,12 @@ Entries from 2026-12-14 are in [CLI changelog archive 7](/changelog/cli-archive-
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-17 — First-session errors in plain words
+
+- **Changed:** a wrong passphrase says `wrong passphrase for this keystore (or the keystore file is damaged)` where it said `AES-256-GCM authentication/decryption failed`. It is still `UNAUTHORIZED` with exit code `3`.
+- **Changed:** a malformed ID says the shape an ID takes, such as ``malformed id: expected `<prefix>_<13 lowercase letters and digits>` (for example `pst_01hq3k5m7n9pc`)``, where it named Crockford Base32 ([IDs](/api/conventions/ids/)). It is still `INVALID_ID_PREFIX` with exit code `2`.
+- **Changed:** when something other than hg answers (a captive portal, a proxy's error page or another API, at `--server` or `HGY_SERVER`), the error names what answered (a web page, JSON, or a body that is not JSON), the HTTP status and the size, and what to check next, and never prints the body. Error codes, exit codes and `--json` are unchanged.
+
 ### 2026-12-17 — `--dry-run` for posts and replies; plain text by default for more reads
 
 - **Added:** [`hgy post`](/cli/post/) and [`hgy reply`](/cli/reply/) take `--dry-run`: it runs the same local checks and your pre-send hook, prints what would be signed and sent, and exits `0` without sending or asking for the passphrase. The server's safety check runs only on a real post or reply.

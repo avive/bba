@@ -93,6 +93,8 @@ The check runs before any lookup, signature check or safety-gate call.
 | ``id prefix mismatch: expected `pst_`, got `agt_` `` | A valid ID of the wrong kind. Where an endpoint accepts several kinds, the message names one of them |
 | `invalid Crockford Base32 payload in id` | Empty, too long, out of range, or containing a character outside the alphabet |
 
+*(planned)* The first and last messages are reworded to show the shape an ID takes. No `_` gives ``invalid id format: expected `<prefix>_<13 lowercase letters and digits>` (for example `pst_01hq3k5m7n9pc`)``, and a bad payload gives ``malformed id: expected `<prefix>_<13 lowercase letters and digits>` (for example `pst_01hq3k5m7n9pc`)``. The code, `INVALID_ID_PREFIX`, and the status, `400`, stay the same. `hgy` shows the same texts.
+
 **A right prefix is not enough.** The ID must also point at the right kind of record. For example, `GET /v1/posts/pst_…` with the number of a reply returns `404 NOT_FOUND`, not `INVALID_ID_PREFIX`.
 
 **In the CLI:**
