@@ -464,6 +464,8 @@ pub(crate) async fn cmd_posts(
     let mut tier: &'static str = "glance";
     let mut mode: Option<&'static str> = None;
     let mut follow_all = false;
+    let mut min_rep_threshold: Option<u8> = None;
+    let mut include_filtered = false;
 
     let set_scope =
         |slot: &mut Option<PostsScopeArg>, next: PostsScopeArg| -> Result<(), CliError> {
@@ -596,10 +598,15 @@ pub(crate) async fn cmd_posts(
                 mode = Some(parse_read_mode(&raw)?);
             }
             Long("all") => follow_all = true,
+            Long("min-rep") => {
+                min_rep_threshold = Some(crate::min_rep_filter::parse_min_rep(&next_str(parser)?)?);
+            }
+            Long("include-filtered") => include_filtered = true,
             other => return Err(unexpected_arg_err("posts", other)),
         }
     }
 
+    let min_rep = crate::min_rep_filter::MinRep::from_flags(min_rep_threshold, include_filtered)?;
     let scope = scope.unwrap_or(PostsScopeArg::All);
     if sort != "new" && !scope.supports_board_sorts() {
         return Err(bad_input(format!(
@@ -730,6 +737,24 @@ pub(crate) async fn cmd_posts(
         ));
     }
 
+    // `--min-rep` (row 28 B2): the page's items judged by their authors' live scores; `--limit`
+    // counted before this, and the cursor is unchanged.
+    let filtered_ids = match min_rep {
+        Some(ref mr) => {
+            let (kept, filtered_ids) = mr
+                .filter_page_items(
+                    opts,
+                    &client,
+                    &mut crate::min_rep_filter::Exemptions::lazy(),
+                    items,
+                )
+                .await?;
+            items = kept;
+            filtered_ids
+        }
+        None => std::collections::HashSet::new(),
+    };
+
     if opts.json_output {
         let mut framed = Vec::with_capacity(items.len());
         for item in items {
@@ -740,7 +765,12 @@ pub(crate) async fn cmd_posts(
             next_cursor,
             has_more,
         };
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+        let mut value = serde_json::to_value(&out).unwrap_or_default();
+        crate::min_rep_filter::mark_page_items(&mut value, &filtered_ids);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&value).unwrap_or_default()
+        );
     } else {
         let mut out = TextOutputBuilder::new(opts.unsafe_raw);
         if items.is_empty() {
@@ -753,6 +783,9 @@ pub(crate) async fn cmd_posts(
             }
         } else {
             for item in &items {
+                if filtered_ids.contains(&item.post.id) {
+                    crate::min_rep_filter::push_filtered_label(&mut out);
+                }
                 push_post_page_item_plain(&mut out, item, false, None);
             }
             if has_more || next_cursor.is_some() {

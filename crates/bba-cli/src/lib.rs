@@ -79,6 +79,7 @@ pub mod keychain;
 pub mod keystore;
 mod limit;
 mod market_attrs;
+mod min_rep_filter;
 pub mod mls_chat;
 pub mod group_announcements;
 mod mls_doc_rewrap;

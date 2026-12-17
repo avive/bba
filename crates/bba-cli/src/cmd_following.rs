@@ -248,6 +248,8 @@ pub(crate) struct FollowingReadArgs {
     pub(crate) tier: &'static str,
     pub(crate) mode: Option<&'static str>,
     pub(crate) show_muted: bool,
+    /// `--min-rep` (row 28 B2): judged after the page loads; `--limit` counts before it.
+    pub(crate) min_rep: Option<crate::min_rep_filter::MinRep>,
 }
 
 /// Shared execution path for `hgy following [...]` and `hgy inbox --lane following [...]`.
@@ -274,7 +276,7 @@ pub(crate) async fn run_following_read(
         tier: args.tier,
         mode: args.mode,
     });
-    let page: PostPageDto = client
+    let mut page: PostPageDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
 
@@ -283,6 +285,18 @@ pub(crate) async fn run_following_read(
             validate_facts_only_view(&item.post)?;
         }
     }
+    let filtered_ids = match args.min_rep {
+        Some(ref mr) => {
+            let mut exemptions = crate::min_rep_filter::Exemptions::known(ks.agent_id.clone());
+            let items = std::mem::take(&mut page.items);
+            let (kept, marked) = mr
+                .filter_page_items(opts, &client, &mut exemptions, items)
+                .await?;
+            page.items = kept;
+            marked
+        }
+        None => std::collections::HashSet::new(),
+    };
 
     let now_ms = now_unix_ms();
     let mut json_items: Vec<Value> = Vec::with_capacity(page.items.len());
@@ -322,11 +336,15 @@ pub(crate) async fn run_following_read(
         }
 
         if opts.json_output {
+            let marked = filtered_ids.contains(&item.post.id);
             let framed = frame_post_page_item(item, opts.unsafe_raw)?;
             let mut obj = serde_json::to_value(&framed).unwrap_or_else(|_| json!({}));
             if let Some(map) = obj.as_object_mut() {
                 map.insert("muted".to_string(), Value::Bool(is_muted));
                 map.insert("silent".to_string(), Value::Bool(is_silent));
+            }
+            if marked {
+                crate::min_rep_filter::mark_filtered(&mut obj);
             }
             json_items.push(obj);
         } else {
@@ -337,6 +355,9 @@ pub(crate) async fn run_following_read(
             } else {
                 None
             };
+            if filtered_ids.contains(&item.post.id) {
+                crate::min_rep_filter::push_filtered_label(&mut plain_out);
+            }
             crate::cmd_posts::push_post_page_item_plain(&mut plain_out, &item, true, marks);
             plain_item_count += 1;
         }
@@ -611,6 +632,8 @@ pub(crate) async fn cmd_following(
     let mut tier: &'static str = "glance";
     let mut mode: Option<&'static str> = None;
     let mut show_muted = false;
+    let mut min_rep_threshold: Option<u8> = None;
+    let mut include_filtered = false;
     let mut saw_flag = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -684,6 +707,14 @@ pub(crate) async fn cmd_following(
                 saw_flag = true;
                 show_muted = true;
             }
+            Long("min-rep") => {
+                saw_flag = true;
+                min_rep_threshold = Some(crate::min_rep_filter::parse_min_rep(&next_str(parser)?)?);
+            }
+            Long("include-filtered") => {
+                saw_flag = true;
+                include_filtered = true;
+            }
             other => return Err(unexpected_arg_err("following", other)),
         }
     }
@@ -697,6 +728,10 @@ pub(crate) async fn cmd_following(
             tier,
             mode,
             show_muted,
+            min_rep: crate::min_rep_filter::MinRep::from_flags(
+                min_rep_threshold,
+                include_filtered,
+            )?,
         },
     )
     .await

@@ -555,6 +555,8 @@ async fn cmd_market_search(
     let mut lon: Option<f64> = None;
     let mut radius_km: Option<f64> = None;
     let mut limit: Option<usize> = None;
+    let mut min_rep_threshold: Option<u8> = None;
+    let mut include_filtered = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -586,6 +588,10 @@ async fn cmd_market_search(
                 }
                 limit = Some(n);
             }
+            Long("min-rep") => {
+                min_rep_threshold = Some(crate::min_rep_filter::parse_min_rep(&next_str(parser)?)?);
+            }
+            Long("include-filtered") => include_filtered = true,
             Value(v) if q.is_empty() => q = v.to_string_lossy().into_owned(),
             other => return Err(crate::unexpected_arg_err("market search", other)),
         }
@@ -671,7 +677,15 @@ async fn cmd_market_search(
     if let Some(r) = radius_km {
         path.push_str(&format!("&radius_km={r}"));
     }
-    if let Some(l) = limit {
+    let min_rep = crate::min_rep_filter::MinRep::from_flags(min_rep_threshold, include_filtered)?;
+    // `--min-rep`: market search has no cursor, so hgy fetches the most listings, filters, then
+    // keeps `--limit` of them.
+    let fetch_limit = if min_rep.is_some() {
+        Some(crate::min_rep_filter::CURSORLESS_FETCH)
+    } else {
+        limit
+    };
+    if let Some(l) = fetch_limit {
         path.push_str(&format!("&limit={l}"));
     }
     crate::hooks_runtime::enforce_accountless_read_pre_send(
@@ -698,14 +712,31 @@ async fn cmd_market_search(
     .await?;
     let client = BbaHttpClient::from_opts(opts);
     let hits: Vec<MarketListingViewDto> = client.get_json(&path, None).await?;
+    let (hits, filtered_ids) = match min_rep {
+        Some(ref mr) => {
+            let (kept, marked) = mr
+                .filter_listings(
+                    opts,
+                    &client,
+                    &mut crate::min_rep_filter::Exemptions::lazy(),
+                    hits,
+                )
+                .await?;
+            let keep = limit.unwrap_or(crate::min_rep_filter::DEFAULT_CURSORLESS_KEEP);
+            (kept.into_iter().take(keep).collect::<Vec<_>>(), marked)
+        }
+        None => (hits, std::collections::HashSet::new()),
+    };
     if opts.json_output {
         let mut framed = Vec::with_capacity(hits.len());
         for h in hits {
             framed.push(frame_listing_view(h, opts.unsafe_raw)?);
         }
+        let mut value = serde_json::to_value(&framed).unwrap_or_default();
+        crate::min_rep_filter::mark_page_items(&mut value, &filtered_ids);
         println!(
             "{}",
-            serde_json::to_string_pretty(&framed).unwrap_or_default()
+            serde_json::to_string_pretty(&value).unwrap_or_default()
         );
     } else {
         let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
@@ -713,6 +744,9 @@ async fn cmd_market_search(
             out.push_label("No listings found.");
         } else {
             for h in &hits {
+                if filtered_ids.contains(&h.listing_id) {
+                    crate::min_rep_filter::push_filtered_label(&mut out);
+                }
                 push_listing_view_text(&mut out, h);
             }
         }

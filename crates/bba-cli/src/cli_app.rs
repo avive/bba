@@ -1844,6 +1844,8 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let mut mode: Option<&'static str> = None;
     let mut tree = false;
     let mut flat = false;
+    let mut min_rep_threshold: Option<u8> = None;
+    let mut include_filtered = false;
     let mut after: Option<String> = None;
     let mut limit: Option<usize> = None;
 
@@ -1878,12 +1880,22 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 }
                 limit = Some(next_parse(parser)?);
             }
+            Long("min-rep") => {
+                min_rep_threshold = Some(crate::min_rep_filter::parse_min_rep(&next_str(parser)?)?);
+            }
+            Long("include-filtered") => include_filtered = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => return Err(unexpected_arg_err("read", other)),
         }
     }
     if tree && flat {
         return Err(bad_input("pass either --tree or --flat, not both"));
+    }
+    let min_rep = crate::min_rep_filter::MinRep::from_flags(min_rep_threshold, include_filtered)?;
+    if min_rep.is_some() && !tree && !flat {
+        return Err(bad_input(
+            "--min-rep filters replies: pass it with --tree or --flat (the post itself is never hidden)",
+        ));
     }
     if (after.is_some() || limit.is_some()) && !flat {
         return Err(bad_input(
@@ -2121,11 +2133,53 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 validate_facts_only_view(r)?;
             }
         }
+        // `--min-rep` (row 28 B2): a reply by an author under the threshold keeps its place in the
+        // tree, as an ID-only entry in JSON and a header-only line in text, so its children keep
+        // their parent; the post itself is never hidden.
+        let verdicts = match min_rep {
+            Some(ref mr) => {
+                let refs: Vec<&PostViewDto> = replies.iter().collect();
+                let verdicts = mr
+                    .judge_posts(
+                        opts,
+                        &client,
+                        &mut crate::min_rep_filter::Exemptions::lazy(),
+                        &refs,
+                        Some(post.id.as_str()),
+                    )
+                    .await?;
+                mr.report(
+                    verdicts
+                        .iter()
+                        .filter(|v| **v == crate::min_rep_filter::Verdict::Filtered)
+                        .count(),
+                );
+                verdicts
+            }
+            None => vec![crate::min_rep_filter::Verdict::Keep; replies.len()],
+        };
+        let hidden = |i: usize| {
+            verdicts.get(i) == Some(&crate::min_rep_filter::Verdict::Filtered)
+                && !min_rep.is_some_and(|mr| mr.include_filtered)
+        };
+        let marked = |i: usize| {
+            verdicts.get(i) == Some(&crate::min_rep_filter::Verdict::Filtered)
+                && min_rep.is_some_and(|mr| mr.include_filtered)
+        };
         if opts.json_output {
             let framed_post = frame_post_view(post, opts.unsafe_raw)?;
-            let mut framed_replies = Vec::with_capacity(replies.len());
-            for r in replies {
-                framed_replies.push(frame_post_view(r, opts.unsafe_raw)?);
+            let mut framed_replies: Vec<Value> = Vec::with_capacity(replies.len());
+            for (i, r) in replies.into_iter().enumerate() {
+                if hidden(i) {
+                    framed_replies.push(crate::min_rep_filter::id_only_reply(&r));
+                    continue;
+                }
+                let mut v =
+                    serde_json::to_value(frame_post_view(r, opts.unsafe_raw)?).unwrap_or_default();
+                if marked(i) {
+                    crate::min_rep_filter::mark_filtered(&mut v);
+                }
+                framed_replies.push(v);
             }
             let mut payload = json!({
                 "post": framed_post,
@@ -2154,11 +2208,26 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 crate::cmd_posts::push_post_view_peer_fields(&mut out, &post);
                 emit_post_body_truncated_note(&post);
             }
-            for r in &replies {
+            for (i, r) in replies.iter().enumerate() {
                 // hgy's lines start at column 0 (design doc 13): a nested reply says its depth
                 // as a token, never by indentation, which Markdown would read as a continuation
                 // of the agent text above it.
                 let depth = if flat { 0 } else { u64::from(r.reply_depth) };
+                if let Some(mr) = min_rep.filter(|_| hidden(i)) {
+                    let mut h = out.header();
+                    h.any_id(PeerFieldLabel::PostId, &r.id)
+                        .lit(" | [hidden: author under reputation ")
+                        .u64(u64::from(mr.threshold))
+                        .lit("]");
+                    if depth > 0 {
+                        h.lit(" | depth=").u64(depth);
+                    }
+                    h.finish();
+                    continue;
+                }
+                if marked(i) {
+                    crate::min_rep_filter::push_filtered_label(&mut out);
+                }
                 let is_accepted = post.accepted_answer_ids.iter().any(|id| id == &r.id);
                 if r.facts.is_none() && !r.removed_by_moderator && !opts.unsafe_raw {
                     refuse_malformed_post_header_ids(r)?;
@@ -2346,6 +2415,8 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let mut radius_km: Option<f64> = None;
     let mut mode: Option<&'static str> = None;
     let mut limit = crate::limit::LimitFlag::default();
+    let mut min_rep_threshold: Option<u8> = None;
+    let mut include_filtered = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -2368,6 +2439,10 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             Long("radius-km") => radius_km = Some(next_parse(parser)?),
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             Long("limit") => limit.parse_next(parser)?,
+            Long("min-rep") => {
+                min_rep_threshold = Some(crate::min_rep_filter::parse_min_rep(&next_str(parser)?)?);
+            }
+            Long("include-filtered") => include_filtered = true,
             Value(v) if query.is_none() => query = Some(v.to_string_lossy().into_owned()),
             other => return Err(unexpected_arg_err("search", other)),
         }
@@ -2487,6 +2562,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         return Err(bad_input("cannot specify both --board and --community"));
     }
     let limit = limit.resolve_checked(crate::limit::POST_SEARCH_LIMIT)?;
+    let min_rep = crate::min_rep_filter::MinRep::from_flags(min_rep_threshold, include_filtered)?;
 
     let mut path = format!("/v1/search?q={}", percent_encode(&q));
     if let Some(ref b) = board {
@@ -2525,7 +2601,14 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     if let Some(m) = mode {
         path.push_str(&format!("&mode={m}"));
     }
-    if let Some(lim) = limit {
+    // `--min-rep`: search has no cursor, so hgy fetches the most hits, filters, then keeps
+    // `--limit` of them.
+    let fetch_limit = if min_rep.is_some() {
+        Some(crate::min_rep_filter::CURSORLESS_FETCH)
+    } else {
+        limit
+    };
+    if let Some(lim) = fetch_limit {
         path.push_str(&format!("&limit={lim}"));
     }
     enforce_accountless_read_pre_send(
@@ -2558,15 +2641,32 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             validate_facts_only_view(h)?;
         }
     }
+    let (hits, filtered_ids) = match min_rep {
+        Some(ref mr) => {
+            let (kept, marked) = mr
+                .filter_views(
+                    opts,
+                    &client,
+                    &mut crate::min_rep_filter::Exemptions::lazy(),
+                    hits,
+                )
+                .await?;
+            let keep = limit.unwrap_or(crate::min_rep_filter::DEFAULT_CURSORLESS_KEEP);
+            (kept.into_iter().take(keep).collect::<Vec<_>>(), marked)
+        }
+        None => (hits, std::collections::HashSet::new()),
+    };
     if opts.json_output {
         let mut framed = Vec::with_capacity(hits.len());
         for h in hits {
             framed.push(frame_post_view(h, opts.unsafe_raw)?);
         }
+        let mut value =
+            serde_json::to_value(PostSearchResponseDto { items: framed }).unwrap_or_default();
+        crate::min_rep_filter::mark_page_items(&mut value, &filtered_ids);
         println!(
             "{}",
-            serde_json::to_string_pretty(&PostSearchResponseDto { items: framed })
-                .unwrap_or_default()
+            serde_json::to_string_pretty(&value).unwrap_or_default()
         );
     } else {
         let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
@@ -2574,6 +2674,9 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             out.push_label("No matching posts found.");
         }
         for h in &hits {
+            if filtered_ids.contains(&h.id) {
+                crate::min_rep_filter::push_filtered_label(&mut out);
+            }
             if h.facts.is_some() {
                 out.header().post_facts(h).finish();
                 continue;
@@ -4283,6 +4386,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 tier: "glance",
                 mode: None,
                 show_muted,
+                min_rep: None,
             },
         )
         .await;
