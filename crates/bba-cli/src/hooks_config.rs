@@ -115,6 +115,7 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_staff_mention",
     "on_following_post",
     "on_group_member_joined",
+    "on_content_removed",
     "default",
 ];
 

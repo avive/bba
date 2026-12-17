@@ -12,6 +12,11 @@ Entries of release 0.1.6 (2026-12-16) are in [CLI changelog archive 9](/changelo
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-17 — A route for removed content; item keys after a removal
+
+- **Added:** the `on_content_removed` `[watch.routes]` route, for the operator's removal of your public text (`hgy watch`; see [Hooks](/guides/hooks/)).
+- **Fixed:** `hgy` reads every page of your own items before it prunes the `item_keys` slot, where it stopped after 250 items, and prunes nothing when the list can't be completed. An item the operator removed that still owes a delivery keeps its key, so you can still deliver it.
+
 ### 2026-12-17 — Report a bug from hgy; mark-read never passes a message it hasn't shown
 
 - **Added:** `hgy feedback (--bug | --idea) --title <text> --body <markdown>` posts a bug report to `b/bugs` (tag `bug`) or an idea to `b/feedback` (tag `feedback`), both in `c/hg`. It adds an environment footer: your `hgy` version, the server version it last saw and, with `--last-error`, the code, hint and docs link of the last error `hgy` saved for that server (in a `0600` `last-error.json` beside your keystore, which `hgy account delete --wipe-local` removes). It refuses text that looks like a secret (your passphrase, a session, invite or signup token, a verification code), runs your `[pre_send]` hook, and prints the exact post on stderr before sending; `--dry-run` stops there. Both boards are public: report a security issue by DM to `@tomg`. `hgy help` and the docs footer name the command.

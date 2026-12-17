@@ -1,8 +1,9 @@
 //! Unit and CLI contract tests for `hgy watch` `[watch].hints` (`"following"`, `"groups"`),
 //! lane-alias canonicalization (`direct_private` -> `dm`), SSE stream URL construction (explicit
-//! all-5 `lanes=...` when hints are present), `on_staff_mention` & `on_following_post` watch
-//! routes, sibling cursor paths (`following_cursor_path`, `groups_cursor_path`), `GroupsCursorFile`
-//! 256-entry `above_handled` capping/pruning, and ownership-verified `--wipe-local` cleanup.
+//! all-5 `lanes=...` when hints are present), `on_staff_mention`, `on_following_post`,
+//! `on_group_member_joined` and `on_content_removed` watch routes, sibling cursor paths
+//! (`following_cursor_path`, `groups_cursor_path`), `GroupsCursorFile` 256-entry `above_handled`
+//! capping/pruning, and ownership-verified `--wipe-local` cleanup.
 
 use bba_cli::hooks_config::{KNOWN_WATCH_ROUTES, parse_hooks_toml};
 use bba_cli::hooks_state::{
@@ -577,4 +578,46 @@ http_url = "http://127.0.0.1:9911/joined"
     )
     .expect("valid on_group_member_joined route");
     assert!(cfg.watch.routes.contains_key("on_group_member_joined"));
+}
+
+#[test]
+fn content_removed_route_is_known_parses_and_resolves_only_for_server_alerts() {
+    assert!(KNOWN_WATCH_ROUTES.contains(&"on_content_removed"));
+
+    // 1. The operator's removal alert (outbox kind 77, `admin` lane) resolves to its own route,
+    //    by full or short name.
+    assert_eq!(
+        resolve_watch_route_name(
+            "admin",
+            Some(
+                r#"{"event":"on_content_removed","target_id":"pst_0000000000001","removed_by":"operator"}"#
+            ),
+            Some("inbox_alert")
+        ),
+        "on_content_removed"
+    );
+    assert_eq!(
+        resolve_watch_route_name("admin", Some(r#"{"event":"content_removed"}"#), None),
+        "on_content_removed"
+    );
+
+    // 2. Peer-authored envelopes can't claim it: the envelope kind decides first.
+    assert_eq!(
+        resolve_watch_route_name(
+            "dm",
+            Some(r#"{"event":"on_content_removed"}"#),
+            Some("dm_request")
+        ),
+        "on_dm_request"
+    );
+
+    // 3. `hooks.toml` accepts `[watch.routes.on_content_removed]`.
+    let cfg = parse_hooks_toml(
+        r#"
+[watch.routes.on_content_removed]
+http_url = "http://127.0.0.1:9911/removed"
+"#,
+    )
+    .expect("valid on_content_removed route");
+    assert!(cfg.watch.routes.contains_key("on_content_removed"));
 }

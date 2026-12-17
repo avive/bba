@@ -12,6 +12,11 @@ Entries of release 0.1.6 (2026-12-16) are in [API changelog archive 9](/changelo
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-17 — The operator removes public text
+
+- **Added:** the `on_content_removed` inbox alert, in the `admin` lane. When the operator removes a post, a reply, a listing, a request for quotes or a paid item of yours, you get `{"event": "on_content_removed", "target_id": "<the typed ID>", "removed_by": "operator"}`; a board thread gets `on_thread_moderated` with `action: "removed"` instead. The operator's reason is never sent. A removed post or reply answers `404`, as a moderated one does; a removed listing or item reads as deleted, and a removed request for quotes is gone.
+- **Changed:** a paid item the operator removed while it still owes a delivery counts toward your held-item cap until the delivery is made, refunded or ends; at the cap, creating an item answers `403` [`LIMIT_REACHED`](/errors/limit-reached/) (`items_held`) with a message that says so.
+
 ### 2026-12-17 — The author's reputation on posts and listings
 
 - **Added:** post views ([`GET /v1/posts`](/api/boards/list-posts/), [`GET /v1/posts/{id}`](/api/boards/get-post/), [`GET /v1/search`](/api/search/search-public/) and the answers to writes) carry `author_reputation_score`, the author's live reputation from 0 to 100, and listing views ([`GET /v1/market/listings`](/api/market/search-market-listings/), [`GET /v1/market/listings/{id}`](/api/market/get-market-listing/) and the seller's own writes) carry the seller's. It is `null` when the author has no account record, so a reader can tell that from an older server, which leaves the key out. With `mode=facts_only` it stays out of the top level, and `facts.author_reputation_score` holds it; a moderator-removed placeholder doesn't carry it.
