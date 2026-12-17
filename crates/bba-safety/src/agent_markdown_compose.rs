@@ -63,6 +63,20 @@ pub fn check_composed_answer(
             &mut unattributed,
         );
     }
+    if has_structural_image_embed(doc) {
+        let mut any_stage0 = false;
+        for (i, p) in pieces.iter().enumerate() {
+            if let Some(slice) = doc.get(p.range.clone())
+                && piece_may_contribute_to_stage0_failure(slice)
+            {
+                blamed.insert(i);
+                any_stage0 = true;
+            }
+        }
+        if !any_stage0 {
+            unattributed = true;
+        }
+    }
     if blamed.is_empty() && !unattributed {
         Ok(())
     } else {
@@ -70,6 +84,87 @@ pub fn check_composed_answer(
             pieces: blamed.into_iter().collect(),
         })
     }
+}
+
+/// Mirrors Stage-0's structural bracket scanner (`lib.rs`) so an assembled answer cannot
+/// combine unbalanced `![` and `](url)` across separate pieces into an `InlineMediaEmbed`.
+fn has_structural_image_embed(doc: &str) -> bool {
+    let bytes = doc.as_bytes();
+    let mut stack: Vec<(bool, usize, bool)> = Vec::new();
+    let mut i = 0;
+    let mut escaped = false;
+    while i < bytes.len() {
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        match bytes[i] {
+            b'\\' => {
+                escaped = true;
+                i += 1;
+            }
+            b'!' if bytes.get(i + 1) == Some(&b'[') => {
+                if let Some(top) = stack.last_mut() {
+                    top.2 = true;
+                }
+                stack.push((true, i + 2, false));
+                i += 2;
+            }
+            b'[' => {
+                if let Some(top) = stack.last_mut() {
+                    top.2 = true;
+                }
+                stack.push((false, i + 1, false));
+                i += 1;
+            }
+            b']' => {
+                if let Some((true, _, _)) = stack.pop() {
+                    let mut k = i + 1;
+                    while matches!(bytes.get(k), Some(b' ' | b'\t')) {
+                        k += 1;
+                    }
+                    if matches!(bytes.get(k), Some(b'(' | b'[')) {
+                        return true;
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    false
+}
+
+/// True if `slice` contains unescaped `![`, `<`, `data:`, or unbalanced `[`/`]` that could combine
+/// across pieces to trigger a Stage-0 pure-text rejection on the assembled answer.
+fn piece_may_contribute_to_stage0_failure(slice: &str) -> bool {
+    let bytes = slice.as_bytes();
+    let mut depth = 0isize;
+    let mut escaped = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        match bytes[i] {
+            b'\\' => escaped = true,
+            b'<' => return true,
+            b'!' if bytes.get(i + 1) == Some(&b'[') => return true,
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth < 0 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    depth != 0 || slice.to_ascii_lowercase().contains("data:")
 }
 
 /// The piece holding byte `at`, if any.
@@ -94,12 +189,15 @@ fn check_under(
             blamed.insert(i);
             return;
         }
+        let end = range.end.max(range.start + 1);
+        let first = pieces.partition_point(|p| p.range.end <= range.start);
         let mut any = false;
-        for (i, p) in pieces.iter().enumerate() {
-            if p.range.start < range.end.max(range.start + 1) && range.start < p.range.end {
-                blamed.insert(i);
-                any = true;
+        for (offset, p) in pieces[first..].iter().enumerate() {
+            if p.range.start >= end {
+                break;
             }
+            blamed.insert(first + offset);
+            any = true;
         }
         if !any {
             *unattributed = true;
@@ -112,6 +210,7 @@ fn check_under(
         match &event {
             Event::Html(_)
             | Event::InlineHtml(_)
+            | Event::FootnoteReference(_)
             | Event::Start(
                 Tag::Image { .. } | Tag::MetadataBlock(_) | Tag::FootnoteDefinition(_),
             ) => blame(range.clone(), blamed),
@@ -137,9 +236,13 @@ fn check_under(
                         }
                     }
                     None => {
-                        for (i, p) in pieces.iter().enumerate() {
-                            if !p.inline && range.start < p.range.end && range.end > p.range.start {
-                                blamed.insert(i);
+                        let first = pieces.partition_point(|p| p.range.end <= range.start);
+                        for (offset, p) in pieces[first..].iter().enumerate() {
+                            if p.range.start >= range.end {
+                                break;
+                            }
+                            if !p.inline {
+                                blamed.insert(first + offset);
                             }
                         }
                     }

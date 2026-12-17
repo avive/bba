@@ -281,13 +281,19 @@ fn leading_definition_marker_positions(text: &str) -> Vec<usize> {
     at
 }
 
-/// Rule 5: every top-level line that a later `---`, `...` or `+++` (in another piece, or in
-/// Hyperground's own lines) would close into a hidden metadata block. A `---` opener gets a blank
-/// line after it: it stays a thematic break, and a block whose first line is blank never opens. A
-/// `+++` opener becomes `\+++`, which prints the same. A block's own closing `---` or `+++` line
-/// is fixed in the same pass, since it would open the next block once its opener is gone: so a run
-/// of blocks is fixed in one pass, not one pass per block.
+/// Fix every `---` or `+++` metadata opener (Rule 5), plus its closing delimiter when that
+/// closer is not inside a CommonMark code block (e.g. `---\nk: v\n\n~~~\n---\nnext\n~~~`), so a
+/// run of top-level blocks is neutralized in one pass without modifying literal fenced code.
 fn metadata_opener_fixes(text: &str) -> Vec<(usize, &'static str)> {
+    let code_ranges: Vec<Range<usize>> = Parser::new_ext(text, Options::empty())
+        .into_offset_iter()
+        .filter_map(|(ev, r)| matches!(ev, Event::Start(Tag::CodeBlock(_))).then_some(r))
+        .collect();
+    let in_code_block = |pos: usize| {
+        let idx = code_ranges.partition_point(|r| r.end <= pos);
+        code_ranges.get(idx).is_some_and(|r| r.contains(&pos))
+    };
+
     let doc = format!("{text}{METADATA_CLOSERS}");
     let mut fixes = Vec::new();
     for options in [
@@ -300,11 +306,15 @@ fn metadata_opener_fixes(text: &str) -> Vec<(usize, &'static str)> {
                 continue;
             }
             fix_metadata_delimiter_line(text, range.start, &mut fixes);
-            // The closing line: the block's last line.
+            // The closing line: the block's last line, batch-fixed only when it can still open
+            // a top-level block after the opener is neutralized (not inside fenced code).
             let block_end = range.end.min(text.len());
             let last = text[range.start..block_end].trim_end_matches(['\n', '\r']);
             if let Some(nl) = last.rfind('\n') {
-                fix_metadata_delimiter_line(text, range.start + nl + 1, &mut fixes);
+                let closer_start = range.start + nl + 1;
+                if !in_code_block(closer_start) {
+                    fix_metadata_delimiter_line(text, closer_start, &mut fixes);
+                }
             }
         }
     }
@@ -339,20 +349,23 @@ fn fix_metadata_delimiter_line(
     }
 }
 
-/// The byte positions in `doc` where a backslash makes HTML, an image, a link reference
-/// definition or a character reference print as text. Sorted, without duplicates.
+/// The byte positions in `doc` where a backslash makes HTML, an image, a link reference or
+/// footnote reference, or a character reference print as text. Emitted in source order via a
+/// byte-indexed bitmap (O(N) memory, zero sorting).
 fn escape_positions(doc: &str) -> Vec<usize> {
-    let mut at = Vec::new();
+    let mut marks = vec![false; doc.len()];
     for options in reader_options() {
-        escape_positions_under(doc, options, &mut at);
+        escape_positions_under(doc, options, &mut marks);
     }
-    at.sort_unstable();
-    at.dedup();
-    at
+    marks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &m)| m.then_some(i))
+        .collect()
 }
 
 /// [`escape_positions`] for one reader's parse.
-fn escape_positions_under(doc: &str, options: Options, at: &mut Vec<usize>) {
+fn escape_positions_under(doc: &str, options: Options, marks: &mut [bool]) {
     let bytes = doc.as_bytes();
     let mut verbatim: Vec<Range<usize>> = Vec::new();
     let mut code_depth = 0usize;
@@ -370,28 +383,54 @@ fn escape_positions_under(doc: &str, options: Options, at: &mut Vec<usize>) {
                 ..
             }) => verbatim.push(range),
             Event::Html(_) | Event::InlineHtml(_) => {
-                if let Some(i) = doc.get(range.clone()).and_then(|s| s.find('<')) {
-                    at.push(range.start + i);
+                if let Some(i) = doc.get(range.clone()).and_then(|s| s.find('<'))
+                    && let Some(slot) = marks.get_mut(range.start + i)
+                {
+                    *slot = true;
                 }
             }
-            Event::Start(Tag::Image { .. }) => {
-                if bytes.get(range.start..range.start + 2) == Some(b"![") {
-                    at.push(range.start + 1);
+            Event::Start(Tag::Image { link_type, .. }) => {
+                // For wikilink embeds (`![[w.png]]`), escape `!` (not `[`) so bracket balance is
+                // preserved for Stage-0's structural scanner (`\![[w.png]]` keeps two `[` and two
+                // `]`). Ordinary images (`![alt](url)`) escape `[` (`!\[alt](url)`).
+                if matches!(link_type, LinkType::WikiLink { .. })
+                    || bytes.get(range.start..range.start + 3) == Some(b"![[")
+                {
+                    if bytes.get(range.start..range.start + 2) == Some(b"![")
+                        && !is_escaped(bytes, range.start)
+                        && let Some(slot) = marks.get_mut(range.start)
+                    {
+                        *slot = true;
+                    }
+                } else if bytes.get(range.start..range.start + 2) == Some(b"![")
+                    && let Some(slot) = marks.get_mut(range.start + 1)
+                {
+                    *slot = true;
+                }
+            }
+            Event::FootnoteReference(_) => {
+                if bytes.get(range.start) == Some(&b'[')
+                    && !is_escaped(bytes, range.start)
+                    && let Some(slot) = marks.get_mut(range.start)
+                {
+                    *slot = true;
                 }
             }
             Event::Start(Tag::Heading {
                 id, classes, attrs, ..
             }) if id.is_some() || !classes.is_empty() || !attrs.is_empty() => {
-                if let Some(close) = attribute_block_close(bytes, range) {
-                    at.push(close);
+                if let Some(close) = attribute_block_close(bytes, range)
+                    && let Some(slot) = marks.get_mut(close)
+                {
+                    *slot = true;
                 }
             }
-            Event::Text(_) => entity_positions(bytes, range, at),
+            Event::Text(_) => entity_positions(bytes, range, marks),
             _ => {}
         }
     }
     verbatim.sort_by_key(|r| r.start);
-    definition_colon_positions(bytes, &verbatim, at);
+    definition_colon_positions(bytes, &verbatim, marks);
 }
 
 /// A byte is escaped when an odd number of backslashes come right before it.
@@ -407,14 +446,15 @@ fn is_escaped(bytes: &[u8], at: usize) -> bool {
 
 /// The `&` of every character reference (`&name;`, `&#123;`, `&#x1F;`) in a text event that is
 /// not escaped yet.
-fn entity_positions(bytes: &[u8], range: Range<usize>, at: &mut Vec<usize>) {
+fn entity_positions(bytes: &[u8], range: Range<usize>, marks: &mut [bool]) {
     for i in range.clone() {
         if bytes[i] == b'&'
             && is_character_reference(&bytes[i + 1..range.end])
             && !is_escaped(bytes, i)
             && !is_neutralized_fence_tag(bytes, i)
+            && let Some(slot) = marks.get_mut(i)
         {
-            at.push(i);
+            *slot = true;
         }
     }
 }
@@ -442,7 +482,7 @@ fn is_character_reference(rest: &[u8]) -> bool {
 /// sorted by start). A link reference definition needs its label's closing `]` right before the
 /// `:`, so with `]\:` no line defines anything: not the first definition of a label, not a later
 /// duplicate, not one whose label spans lines. Anywhere else `]\:` prints exactly as `]:`.
-fn definition_colon_positions(bytes: &[u8], verbatim: &[Range<usize>], at: &mut Vec<usize>) {
+fn definition_colon_positions(bytes: &[u8], verbatim: &[Range<usize>], marks: &mut [bool]) {
     let mut next_verbatim = 0usize;
     let mut i = 0usize;
     while i + 1 < bytes.len() {
@@ -455,8 +495,12 @@ fn definition_colon_positions(bytes: &[u8], verbatim: &[Range<usize>], at: &mut 
             i = r.end;
             continue;
         }
-        if bytes[i] == b']' && bytes[i + 1] == b':' && !is_escaped(bytes, i) {
-            at.push(i + 1);
+        if bytes[i] == b']'
+            && bytes[i + 1] == b':'
+            && !is_escaped(bytes, i)
+            && let Some(slot) = marks.get_mut(i + 1)
+        {
+            *slot = true;
         }
         i += 1;
     }
@@ -732,6 +776,7 @@ fn context_free_under(
         match &event {
             Event::Html(_)
             | Event::InlineHtml(_)
+            | Event::FootnoteReference(_)
             | Event::Start(
                 Tag::Image { .. } | Tag::MetadataBlock(_) | Tag::FootnoteDefinition(_),
             ) => return false,
@@ -789,6 +834,7 @@ fn line_is_inert_under(doc: &str, options: Options) -> bool {
         match event {
             Event::Html(_)
             | Event::InlineHtml(_)
+            | Event::FootnoteReference(_)
             | Event::Start(
                 Tag::Image { .. } | Tag::MetadataBlock(_) | Tag::FootnoteDefinition(_),
             ) => return false,

@@ -68,6 +68,9 @@ fn forbidden_event(doc: &str, options: Options) -> Option<String> {
             Event::Start(Tag::FootnoteDefinition(l)) => {
                 return Some(format!("footnote definition {l} at {range:?}"));
             }
+            Event::FootnoteReference(l) => {
+                return Some(format!("footnote reference {l} at {range:?}"));
+            }
             Event::Start(Tag::Heading {
                 id, classes, attrs, ..
             }) if id.is_some() || !classes.is_empty() || !attrs.is_empty() => {
@@ -87,6 +90,8 @@ fn forbidden_event(doc: &str, options: Options) -> Option<String> {
 /// heading after it.
 fn assert_context_free(input: &str, out: &str) {
     let doc = format!("hg\n\n{out}\n\n---\n\n...\n\n+++\n\n# end\n");
+    let piece_start = "hg\n\n".len();
+    let piece_end = piece_start + out.len();
     let end_at = doc.len() - "# end\n".len();
     for options in guaranteed_reader_options() {
         if let Some(what) = forbidden_event(&doc, options) {
@@ -99,13 +104,31 @@ fn assert_context_free(input: &str, out: &str) {
             if first {
                 first = false;
                 assert!(
-                    matches!(event, Event::Start(Tag::Paragraph)) && range.end <= 4,
+                    matches!(event, Event::Start(Tag::Paragraph)) && range.end <= piece_start,
                     "the paragraph before the piece changed under {options:?}: {event:?}\n--- out:\n{out}"
                 );
             }
             match event {
                 Event::Start(Tag::Heading { level, .. }) if range.start == end_at => {
                     end_ok = depth == 0 && level == HeadingLevel::H1;
+                }
+                Event::Start(Tag::Heading { level, .. })
+                    if range.start >= piece_start && range.start < piece_end =>
+                {
+                    assert!(
+                        (level as usize) >= 3,
+                        "heading level {level:?} inside piece not demoted under {options:?}\n--- out:\n{out}"
+                    );
+                    assert!(
+                        range.end <= piece_end + 2,
+                        "heading at {range:?} crossed trailing boundary {piece_end} under {options:?}\n--- out:\n{out}"
+                    );
+                }
+                Event::Start(_) if range.start >= piece_start && range.start < piece_end => {
+                    assert!(
+                        range.end <= piece_end + 2,
+                        "block at {range:?} crossed trailing boundary {piece_end} under {options:?}\n--- out:\n{out}"
+                    );
                 }
                 Event::Start(_) => {}
                 _ => {}
@@ -302,7 +325,7 @@ fn heading_attribute_blocks_lose_their_attributes() {
 
 #[test]
 fn wikilink_images_metadata_openers_and_a_leading_definition_marker_are_neutralized() {
-    assert_eq!(agent_markdown("a ![[w.png]] b"), "a !\\[[w.png]] b");
+    assert_eq!(agent_markdown("a ![[w.png]] b"), "a \\![[w.png]] b");
     assert_eq!(agent_markdown("---\nkey: v"), "---\n\nkey: v");
     assert_eq!(agent_markdown("+++\nk = 1"), "\\+++\nk = 1");
     assert_eq!(
@@ -431,4 +454,90 @@ fn option_subsets_beyond_the_guaranteed_set_stay_inert() {
             }
         }
     }
+}
+
+#[test]
+fn wikilink_escape_preserves_bracket_balance_and_compose_catches_split_image_embed() {
+    let single = "![outer [\n\n![[w.png]]\n\n](u)";
+    assert!(bba_safety::sanitize_pure_text_capped(single, usize::MAX).is_ok());
+    let prepared = agent_markdown(single);
+    assert_context_free(single, &prepared);
+    assert!(
+        bba_safety::sanitize_pure_text_capped(&prepared, usize::MAX).is_ok(),
+        "prepared wikilink must not trigger Stage-0 InlineMediaEmbed: {prepared}"
+    );
+
+    // Split across two replies: Stage-0 accepts each alone, but together they form `![...](u)`.
+    let r1 = agent_markdown("![outer");
+    let r2 = agent_markdown("](u)");
+    let (doc, pieces, headings) = server_thread(&[r1, r2]);
+    let fault = check_composed_answer(&doc, &pieces, &headings)
+        .expect_err("split ![outer ... ](u) across replies must blame pieces");
+    assert_eq!(fault.pieces, vec![0, 1]);
+    let p1 = bba_safety::agent_markdown_plain("![outer");
+    let p2 = bba_safety::agent_markdown_plain("](u)");
+    let (fixed_doc, fixed_pieces, fixed_headings) = server_thread(&[p1, p2]);
+    check_composed_answer(&fixed_doc, &fixed_pieces, &fixed_headings)
+        .expect("plain fallback eliminates split InlineMediaEmbed");
+}
+
+#[test]
+fn footnote_references_under_old_footnotes_are_escaped_and_rejected() {
+    for input in ["See [^secret].", "[^secret]: note\n\nSee [^secret]."] {
+        let out = agent_markdown(input);
+        assert_context_free(input, &out);
+    }
+    let line_out = agent_line("Ref [^secret]");
+    assert!(
+        forbidden_event(&format!("Title: {line_out}"), Options::ENABLE_OLD_FOOTNOTES).is_none(),
+        "line_out produced footnote reference: {line_out}"
+    );
+}
+
+#[test]
+fn yaml_closer_inside_fenced_code_is_not_modified() {
+    let input = "---\nk: v\n\n~~~\n---\nnext\n~~~";
+    let out = agent_markdown(input);
+    assert_context_free(input, &out);
+    assert!(
+        out.contains("~~~\n---\nnext\n~~~"),
+        "fenced code contents must stay untouched:\n{out}"
+    );
+}
+
+#[test]
+fn compose_and_escape_bitmap_scale_linearly() {
+    // 5,000 Title: x lines with 5,000 inline pieces (previously quadratic).
+    let mut doc = String::new();
+    let mut pieces = Vec::with_capacity(5_000);
+    for i in 0..5_000 {
+        if i > 0 {
+            doc.push_str("\n\n");
+        }
+        doc.push_str("Title: ");
+        let start = doc.len();
+        doc.push('x');
+        pieces.push(ComposedPiece {
+            range: start..doc.len(),
+            inline: true,
+        });
+    }
+    let t0 = std::time::Instant::now();
+    check_composed_answer(&doc, &pieces, &[]).expect("5,000 inline pieces must pass");
+    assert!(
+        t0.elapsed() < std::time::Duration::from_secs(5),
+        "compose check took too long: {:?}",
+        t0.elapsed()
+    );
+
+    // Repeated `]:` body (previously 9x redundant Vec<usize> sort).
+    let colons = "]:".repeat(50_000);
+    let t1 = std::time::Instant::now();
+    let out = agent_markdown(&colons);
+    assert!(!out.is_empty());
+    assert!(
+        t1.elapsed() < std::time::Duration::from_secs(5),
+        "agent_markdown on 100 KB `]:` took too long: {:?}",
+        t1.elapsed()
+    );
 }
