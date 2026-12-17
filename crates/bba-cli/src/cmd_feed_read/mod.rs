@@ -329,51 +329,63 @@ fn hold_positions_below_pins(
     }
 }
 
+/// What the pre-save cap knows about this read besides its pins: what it emitted, whose screens
+/// failed, its sources' positions before it, and how it renders a cached message.
+struct ReadRecord<'a> {
+    failed: &'a [FailedCachedScreen],
+    emitted_event_ids: &'a HashSet<u64>,
+    reports: &'a [FeedSourceReport],
+    mutes: &'a bba_proto::PersonalMutesStateV1,
+    unsafe_raw: bool,
+    now_ms: u64,
+}
+
+impl ReadRecord<'_> {
+    /// The source's saved position before this read.
+    fn pos_before(&self, sid: &str) -> u64 {
+        self.reports
+            .iter()
+            .find(|rep| rep.sid == sid)
+            .and_then(|rep| rep.pos_before.parse::<u64>().ok())
+            .unwrap_or(0)
+    }
+
+    /// Whether this read emitted `id` with a passing `[post_decrypt]` screen.
+    fn shown(&self, id: &str) -> bool {
+        !self.failed.iter().any(|f| f.event_id == id)
+            && parse_typed_id(IdKind::Event, id)
+                .is_ok_and(|raw| self.emitted_event_ids.contains(&raw))
+    }
+}
+
+/// The one place a private source's position is capped before it is saved (design doc 07 §4).
 /// After the output flushed, and before the catch-up tracking and the positions are saved, in
-/// one hold of the MLS state lock (design doc 07 §4): release the pins of the cached messages
-/// each source showed with a passing screen, then hold each source's position below the oldest
-/// pin it still has above its old position. A pin still there is one this read did not show,
-/// or one whose screen failed, or one a concurrent read of the same source made; those messages
-/// show at a later read. A row this read showed and flushed is shown, whether or not its pin
-/// could be released: the position passes it, and the source's next read drops the pin
-/// ([`crate::mls_state::LocalMlsStateV2::drop_feed_pins_through`]).
+/// one hold of the MLS state lock:
+/// 1. release the pin of every message this read emitted with a passing screen, whichever path
+///    showed it: the cache, a page, or the kept-timer drain;
+/// 2. hold each source below the oldest pin it still has above its old position, another read's
+///    included: a message not shown yet, or one whose screen failed;
+/// 3. for a source past its start, hold it below the oldest cached message in its range this read
+///    neither emitted nor consumed (printed during catch-up, or muted): whatever raced the read's
+///    selection, the position never passes a message nobody showed.
+///
+/// A message this read emitted is shown even when its pin can't be released: the position passes
+/// it, and the source's next read drops every pin at or below its position. When the state can't
+/// be opened, step 2 uses this read's own record of its pins and step 3 is skipped.
 ///
 /// The promise is at least once for every row a committed read covered. A start read's older
 /// rows follow the start-set rule instead: two concurrent first reads can pick different start
 /// sets, and when the older set's pin lands after the newer read's hold here and its screen then
 /// fails, the newer read's position wins the max-merge and that older row is never shown.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the read's pins, screens and output, and the positions this hold lowers"
-)]
-fn release_and_hold_below_feed_pins(
+fn release_and_cap_private_positions(
     opts: &GlobalOpts,
     ks: &LocalKeystoreState,
     pass: &[u8],
     feed_pins: &[FeedSourcePins],
-    failed: &[FailedCachedScreen],
-    emitted_event_ids: &HashSet<u64>,
-    reports: &[FeedSourceReport],
+    read: &ReadRecord<'_>,
     position_updates: &mut [(String, u64, u64)],
     catchup_printed_updates: &mut [(String, Vec<u64>, u64)],
 ) {
-    let failed_ids: HashSet<&str> = failed.iter().map(|f| f.event_id.as_str()).collect();
-    let shown: Vec<(&FeedSourcePins, Vec<String>)> = feed_pins
-        .iter()
-        .map(|pins| {
-            let ids = pins
-                .selected
-                .iter()
-                .filter(|id| !failed_ids.contains(id.as_str()))
-                .filter(|id| {
-                    parse_typed_id(IdKind::Event, id)
-                        .is_ok_and(|raw| emitted_event_ids.contains(&raw))
-                })
-                .cloned()
-                .collect();
-            (pins, ids)
-        })
-        .collect();
     let mut session = match crate::mls_sync::MlsSession::open_if_exists(opts, ks, pass) {
         Ok(Some(session)) => session,
         Ok(None) => return,
@@ -382,28 +394,30 @@ fn release_and_hold_below_feed_pins(
                 "warning: could not release this read's feed pins ({}); the next read of each source releases them",
                 err.body.message
             );
-            // Each source stays below every pin it had but did not show.
-            let remaining: Vec<(&FeedSourcePins, std::collections::BTreeSet<String>)> = shown
+            let caps: Vec<(&FeedSourcePins, Option<u64>)> = feed_pins
                 .iter()
-                .map(|(pins, ids)| {
-                    let mut left = pins.all.clone();
-                    left.retain(|id| !ids.contains(id));
-                    (*pins, left)
+                .map(|pins| {
+                    let unshown = pins.all.iter().filter(|id| !read.shown(id));
+                    (
+                        pins,
+                        oldest_event_above(unshown, read.pos_before(&pins.sid)),
+                    )
                 })
                 .collect();
-            hold_below_remaining_pins(
-                &remaining,
-                reports,
-                position_updates,
-                catchup_printed_updates,
-            );
+            apply_position_caps(&caps, position_updates, catchup_printed_updates);
             return;
         }
     };
     let mut changed = false;
-    for (pins, ids) in &shown {
-        if !ids.is_empty() {
-            changed |= session.state.release_feed_pins(&pins.source_key, ids);
+    for pins in feed_pins {
+        let shown: Vec<String> = session
+            .state
+            .feed_pins_for(&pins.source_key)
+            .into_iter()
+            .filter(|id| read.shown(id))
+            .collect();
+        if !shown.is_empty() {
+            changed |= session.state.release_feed_pins(&pins.source_key, &shown);
         }
     }
     if changed && let Err(err) = session.save_feed_pins() {
@@ -412,41 +426,88 @@ fn release_and_hold_below_feed_pins(
             err.body.message
         );
     }
-    // Every pin still there that this read did not show, other reads' included.
-    let remaining: Vec<(&FeedSourcePins, std::collections::BTreeSet<String>)> = shown
+    let caps: Vec<(&FeedSourcePins, Option<u64>)> = feed_pins
         .iter()
-        .map(|(pins, _)| (*pins, session.state.feed_pins_for(&pins.source_key)))
+        .map(|pins| {
+            let pos_before = read.pos_before(&pins.sid);
+            let left = session.state.feed_pins_for(&pins.source_key);
+            let pinned = oldest_event_above(left.iter(), pos_before);
+            let new_pos = position_updates
+                .iter()
+                .find(|(sid, _, _)| *sid == pins.sid)
+                .map_or(pos_before, |(_, pos, _)| *pos);
+            let unshown = (pos_before > 0)
+                .then(|| {
+                    oldest_unshown_cached_message(&session.state, pins, pos_before, new_pos, read)
+                })
+                .flatten();
+            let cap = match (pinned, unshown) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            (pins, cap)
+        })
         .collect();
     drop(session);
-    hold_below_remaining_pins(
-        &remaining,
-        reports,
-        position_updates,
-        catchup_printed_updates,
-    );
+    apply_position_caps(&caps, position_updates, catchup_printed_updates);
 }
 
-/// Hold each source's position (and its catch-up settled position) below the oldest pin it
-/// still has above its position before this read, and say so on stderr when that lowers the
-/// position the read reported.
-fn hold_below_remaining_pins(
-    remaining: &[(&FeedSourcePins, std::collections::BTreeSet<String>)],
-    reports: &[FeedSourceReport],
+/// The oldest of `ids` (event IDs) above `pos`.
+fn oldest_event_above<'a>(ids: impl Iterator<Item = &'a String>, pos: u64) -> Option<u64> {
+    ids.filter_map(|id| parse_typed_id(IdKind::Event, id).ok())
+        .filter(|raw| *raw > pos)
+        .min()
+}
+
+/// The oldest message in the source's group cache in `pos_before..=new_pos` that this read
+/// neither emitted nor consumed: printed during catch-up, muted, or a reaction, which no read
+/// shows.
+fn oldest_unshown_cached_message(
+    state: &crate::mls_state::LocalMlsStateV2,
+    pins: &FeedSourcePins,
+    pos_before: u64,
+    new_pos: u64,
+    read: &ReadRecord<'_>,
+) -> Option<u64> {
+    if new_pos <= pos_before {
+        return None;
+    }
+    let channel_id = pins.source_key.split('|').next()?;
+    let printed = state.feed_catchup_printed_timer_ids_for(&pins.source_key);
+    let (entries, bodies) = private::load_cached_channel_entries(
+        state,
+        channel_id,
+        pos_before,
+        Some(new_pos),
+        None,
+        read.now_ms,
+    );
+    entries
+        .into_iter()
+        .find(|(raw, cached)| {
+            !read.emitted_event_ids.contains(raw)
+                && !printed.contains(raw)
+                && private::render_cached_mls_message(
+                    cached,
+                    &bodies,
+                    read.mutes,
+                    read.unsafe_raw,
+                    read.now_ms,
+                )
+                .is_some()
+        })
+        .map(|(raw, _)| raw)
+}
+
+/// Hold each source's position (and its catch-up settled position) below its cap, and say so on
+/// stderr when that lowers the position the read reported.
+fn apply_position_caps(
+    caps: &[(&FeedSourcePins, Option<u64>)],
     position_updates: &mut [(String, u64, u64)],
     catchup_printed_updates: &mut [(String, Vec<u64>, u64)],
 ) {
-    for (pins, left) in remaining {
-        let pos_before = reports
-            .iter()
-            .find(|rep| rep.sid == pins.sid)
-            .and_then(|rep| rep.pos_before.parse::<u64>().ok())
-            .unwrap_or(0);
-        let Some(oldest) = left
-            .iter()
-            .filter_map(|id| parse_typed_id(IdKind::Event, id).ok())
-            .filter(|raw| *raw > pos_before)
-            .min()
-        else {
+    for (pins, oldest) in caps {
+        let Some(oldest) = *oldest else {
             continue;
         };
         let cap = oldest.saturating_sub(1);
@@ -457,7 +518,7 @@ fn hold_below_remaining_pins(
         {
             *new_pos = cap;
             crate::cli_eprintln!(
-                "note: feed source {} stays below {}: that cached message is still pinned, and shows at the next read",
+                "note: feed source {} stays below {}: that cached message isn't shown yet, and shows at a later read",
                 pins.sid,
                 format_typed_id(IdKind::Event, oldest)
             );
@@ -1304,14 +1365,20 @@ pub(crate) async fn cmd_feed_read(
     // and hold each source below what is still pinned, before the catch-up tracking and the
     // positions are saved. A crash before this point only shows them again next read.
     if !peek && !feed_pins.is_empty() {
-        release_and_hold_below_feed_pins(
+        let read = ReadRecord {
+            failed: &failed_screens,
+            emitted_event_ids: &emitted_event_ids,
+            reports: &reports,
+            mutes: &mutes_state,
+            unsafe_raw: opts.unsafe_raw,
+            now_ms,
+        };
+        release_and_cap_private_positions(
             opts,
             &ks,
             pass,
             &feed_pins,
-            &failed_screens,
-            &emitted_event_ids,
-            &reports,
+            &read,
             &mut position_updates,
             &mut catchup_printed_updates,
         );
@@ -1358,8 +1425,9 @@ pub(crate) async fn cmd_feed_read(
             &op,
         )
         .await?;
-        // Pins of feeds and sources the committed slot marks gone are held by nothing now.
-        crate::cmd_feed_resolve::drop_gone_feed_pins(opts, &ks, pass, &committed_doc);
+        // Pins of feeds and sources that no longer exist are held by nothing now.
+        crate::cmd_feed_resolve::reconcile_feed_pins(opts, &client, &mut ks, pass, &committed_doc)
+            .await;
     }
 
     Ok(())

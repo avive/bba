@@ -4,11 +4,13 @@
 //! nothing past it (H1). A full pin set still shows, and so frees, the rows its own source pinned
 //! (M7). A row an earlier read pinned and never showed holds the source even when this read
 //! selects nothing new (H5). `feed mark-read` never passes a pinned row, and `feed remove` drops
-//! the removed source's pins (M9). The fixture is the held-hook one: alice's group, bob's cache,
-//! and a mock server.
+//! the removed source's pins (M9). From Codex's re-review (75fb797b): a pinned row muted later is
+//! consumed and its pin released; a source no feed has loses its pins after a read; and
+//! `mark-read`, which writes under the MLS state lock, gives that write at most 5 s. The fixture is
+//! the held-hook one: alice's group, bob's cache, and a mock server.
 
 use crate::cli_feed_read_failed_hook_keeps_message_for_retry::{
-    FRESH_RAW, Fixture, HELD_RAW, Seed, item_message,
+    FRESH_RAW, Fixture, HELD_RAW, ORPHAN_SID, Seed, item_message,
 };
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -16,12 +18,12 @@ use std::collections::BTreeSet;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// H1: `pos` 500, cached 501, every feed pin taken by another source, 502 fresh on the server and
-/// a working hook. 501 can't be pinned, so it isn't shown, and the read doesn't fetch 502 either:
-/// a fresh page past a held row would move the source past it. The source stays at 500, `behind`,
-/// and 501 is still cached for a later read.
+/// a working hook. 501 can't be pinned, so it isn't shown, and the read asks the server for no
+/// page at all: a fresh page past a held row would move the source past it. The source stays at
+/// 500, `behind`, and 501 is still cached for a later read.
 #[tokio::test]
 async fn a_cached_row_the_pins_refuse_holds_the_source_and_no_fresh_page_passes_it() -> TestResult {
-    let fx = Fixture::start(
+    let mut fx = Fixture::start(
         "refused-fresh",
         Seed::cached_held().with_full_pins().with_fresh(),
     )
@@ -43,6 +45,11 @@ async fn a_cached_row_the_pins_refuse_holds_the_source_and_no_fresh_page_passes_
     assert_eq!(source["pos_after"], json!("500"), "{val}");
     let state = fx.held_state()?;
     assert!(state.cached && !state.pinned, "{state:?}");
+    assert_eq!(
+        fx.requested_since(),
+        Vec::<String>::new(),
+        "the read asked for no messages past the held 501"
+    );
 
     fx.stop().await;
     Ok(())
@@ -96,15 +103,16 @@ async fn a_full_pin_set_drains_its_own_rows_and_frees_room_for_the_refused_one()
     Ok(())
 }
 
-/// H5: a first read (`pos` 0) whose start set, the newest 20 cached rows (502..=521), doesn't
-/// include 501, which an earlier read pinned for the source and never showed. The read selects
-/// nothing new for 501, yet the source stays below it; the next read shows it.
+/// H5 (and Codex's LOW on 75fb797b): a first read (`pos` 0) whose start set is 20 timed messages
+/// (502..=521), printed at once, so the read has no cached message to pick; 501, older, is one an
+/// earlier read pinned for the source and never showed. The read pins nothing new, yet the source
+/// stays below 501, and the next read shows it.
 #[tokio::test]
 async fn a_pin_an_earlier_read_left_holds_the_source_when_nothing_new_is_selected() -> TestResult {
     let fx = Fixture::start(
         "start-leftover-pin",
         Seed {
-            extra_cached: (502..=521).map(|raw| (raw, "START-ROW")).collect(),
+            serve_timers: (502..=521).collect(),
             pinned_for_source: vec![HELD_RAW],
             pos: Some("0"),
             ..Seed::cached_held()
@@ -113,18 +121,20 @@ async fn a_pin_an_earlier_read_left_holds_the_source_when_nothing_new_is_selecte
     .await?;
 
     let (_, first) = fx.read(&fx.passing_hooks.clone(), "50").await?;
+    let sources = &first["sources"];
     assert!(
-        item_message(&first, 521).is_some(),
-        "the start set shows: {first}"
+        item_message(&first, 502).is_some() && item_message(&first, 521).is_some(),
+        "the timed messages print: {sources}"
     );
-    assert!(item_message(&first, HELD_RAW).is_none(), "{first}");
-    assert_eq!(first["sources"][0]["pos_after"], json!("500"), "{first}");
-    assert_eq!(first["sources"][0]["status"], json!("behind"), "{first}");
+    assert!(item_message(&first, HELD_RAW).is_none(), "{sources}");
+    assert_eq!(sources[0]["pos_after"], json!("500"), "{sources}");
+    assert_eq!(sources[0]["status"], json!("behind"), "{sources}");
 
     let (_, second) = fx.read(&fx.passing_hooks.clone(), "50").await?;
+    let sources = &second["sources"];
     assert!(
         item_message(&second, HELD_RAW).is_some(),
-        "501 shows next: {second}"
+        "501 shows next: {sources}"
     );
 
     fx.stop().await;
@@ -160,6 +170,99 @@ async fn mark_read_stops_below_a_pinned_row_and_remove_drops_the_sources_pins() 
         fx.source_pins()?,
         BTreeSet::new(),
         "the removed source's pins are dropped"
+    );
+
+    fx.stop().await;
+    Ok(())
+}
+
+/// Codex's MEDIUM on 75fb797b: 501 was pinned for the source (an earlier read's screen failed on
+/// it), then bob muted its sender. The mute consumes it as it consumes any muted message: the read
+/// releases its pin, and the source moves past it instead of waiting below it at every read.
+#[tokio::test]
+async fn a_pinned_row_muted_later_is_consumed_and_its_pin_released() -> TestResult {
+    let fx = Fixture::start(
+        "muted-pinned",
+        Seed {
+            extra_cached: vec![(502, "MUTED-502"), (503, "MUTED-503")],
+            pinned_for_source: vec![HELD_RAW],
+            mute_alice: true,
+            ..Seed::cached_held()
+        },
+    )
+    .await?;
+
+    let (_, val) = fx.read(&fx.passing_hooks.clone(), "2").await?;
+    let sources = &val["sources"];
+    assert!(item_message(&val, HELD_RAW).is_none(), "{sources}");
+    assert_eq!(sources[0]["pos_after"], json!("503"), "{sources}");
+    assert_eq!(
+        fx.source_pins()?,
+        BTreeSet::new(),
+        "the muted row's pin is released"
+    );
+
+    fx.stop().await;
+    Ok(())
+}
+
+/// Codex's MEDIUM on 75fb797b: pins remain for a source that was removed on another device and
+/// whose tombstone has since left the feeds slot's `gone` list. Once a read has written its
+/// positions, the pins of a source no feed has are dropped, after the slot is fetched again under
+/// the MLS state lock.
+#[tokio::test]
+async fn pins_of_a_source_no_feed_has_are_dropped_after_a_read() -> TestResult {
+    let fx = Fixture::start(
+        "orphan-pins",
+        Seed {
+            orphan_source_pins: vec![HELD_RAW],
+            ..Seed::cached_held()
+        },
+    )
+    .await?;
+    assert_eq!(fx.pins_of(ORPHAN_SID)?, BTreeSet::from([HELD_RAW]));
+
+    let _ = fx.read(&fx.passing_hooks.clone(), "4").await?;
+    assert_eq!(
+        fx.pins_of(ORPHAN_SID)?,
+        BTreeSet::new(),
+        "the orphan source's pins are dropped"
+    );
+
+    fx.stop().await;
+    Ok(())
+}
+
+/// mc's note on the 75fb797b fix: `feed mark-read` writes a group's position while it holds the
+/// MLS state lock, so it gives that write 5 s. Against a server that never answers it fails,
+/// retryable, within that bound (plus start-up), instead of holding the lock, and with it
+/// `hgy watch`, for the HTTP timeout.
+#[tokio::test]
+async fn mark_read_gives_up_its_locked_write_after_the_deadline() -> TestResult {
+    let fx = Fixture::start(
+        "mark-read-stall",
+        Seed {
+            stall_feeds_put: true,
+            ..Seed::cached_held()
+        },
+    )
+    .await?;
+
+    let started = std::time::Instant::now();
+    let out = fx.run_raw(&["feed", "mark-read", "held"]).await?;
+    let elapsed = started.elapsed();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "a stalled write fails: {stderr}");
+    let err: serde_json::Value = stderr
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line).ok())
+        .ok_or("an error line on stderr")?;
+    assert_eq!(err["code"], json!("SERVICE_UNAVAILABLE"), "{err}");
+    assert_eq!(err["retryable"], json!(true), "{err}");
+    assert!(
+        elapsed < std::time::Duration::from_secs(8),
+        "the write gave up after about 5 s, not the HTTP timeout: {elapsed:?}"
     );
 
     fx.stop().await;

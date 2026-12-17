@@ -24,13 +24,14 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_feed_resolve::{
-    FEEDS_SLOT, HGY_DM_GROUP_ID_EXTRA_KEY, ResolvedFeedSource, commit_feed_mutation,
-    drop_gone_feed_pins, fetch_feeds_doc, fresh_feed_hex_id, map_named_feeds_err,
-    match_existing_source_in_feed, max_ingested_event_id_for_feed_source, resolve_source_arg,
+    FEED_LOCKED_NETWORK_DEADLINE, FEEDS_SLOT, HGY_DM_GROUP_ID_EXTRA_KEY, ResolvedFeedSource,
+    commit_feed_mutation, commit_feed_mutation_after_pre_send, fetch_feeds_doc, fresh_feed_hex_id,
+    map_named_feeds_err, match_existing_source_in_feed, max_ingested_event_id_for_channel,
+    max_ingested_event_id_for_feed_source, reconcile_feed_pins, resolve_source_arg,
     resolve_sources_from_folder, validate_feed_name_arg,
 };
 use crate::cmd_social::screen_outbound_arg;
-use crate::hooks_runtime::now_unix_ms;
+use crate::hooks_runtime::{enforce_pre_send_hook, now_unix_ms};
 use crate::keystore::load_keystore;
 use crate::mls_state::LocalMlsStateV2;
 use crate::mls_sync::MlsSession;
@@ -576,7 +577,7 @@ async fn cmd_feed_remove(
         &op,
     )
     .await?;
-    drop_gone_feed_pins(opts, &ks, pass, &final_doc);
+    reconcile_feed_pins(opts, &client, &mut ks, pass, &final_doc).await;
 
     let updated_feed = final_doc.find_by_id(&feed_id);
     if opts.json_output {
@@ -735,7 +736,7 @@ async fn cmd_feed_delete(
         &op,
     )
     .await?;
-    drop_gone_feed_pins(opts, &ks, pass, &final_doc);
+    reconcile_feed_pins(opts, &client, &mut ks, pass, &final_doc).await;
 
     if opts.json_output {
         let out = json!({
@@ -752,6 +753,23 @@ async fn cmd_feed_delete(
         println!("Feed `{name}` (id={feed_id}) was already deleted (version={final_version}).");
     }
     Ok(())
+}
+
+/// The error `feed mark-read` returns when its write didn't finish within
+/// [`FEED_LOCKED_NETWORK_DEADLINE`] while it held the MLS state lock. It is retryable: a later
+/// `mark-read` writes the same capped positions, and positions only move forward.
+fn locked_write_timed_out() -> CliError {
+    let mut err = CliError::local(
+        ErrorCode::ServiceUnavailable,
+        format!(
+            "feed mark-read: the write didn't finish within {}s while this device's MLS state was locked; no position was confirmed",
+            FEED_LOCKED_NETWORK_DEADLINE.as_secs()
+        ),
+    );
+    err.body.retryable = true;
+    err.delivery_uncertain = true;
+    err.body = err.body.with_hint("run `hgy feed mark-read` again");
+    err
 }
 
 /// `hgy feed mark-read <name> [<source>]... [--json]`
@@ -826,12 +844,15 @@ async fn cmd_feed_mark_read(
         selected
     };
 
-    // Load local MLS state once (read-only) if any targeted source is a group or DM.
+    // A read-only snapshot of the local MLS state, to find each group or DM's group; the
+    // positions themselves are capped later, under the lock that the write holds.
     let mls_state_opt: Option<LocalMlsStateV2> = if targets.iter().any(|s| s.kind.is_private()) {
         MlsSession::open_if_exists(opts, &ks, pass)?.map(|s| s.state)
     } else {
         None
     };
+    // `(sid, group, position)` of every group and DM source to mark read.
+    let mut private_targets: Vec<(String, String, u64)> = Vec::new();
 
     let now_ms = now_unix_ms();
     let mut updates: Vec<(String, u64, u64)> = Vec::new();
@@ -875,18 +896,8 @@ async fn cmd_feed_mark_read(
                 updates.push((src.sid.clone(), evt_raw, now_ms));
             }
         } else if let Some(ref mls_state) = mls_state_opt {
-            // Never past a cached message a feed read pinned and has not shown (design doc 07 §4).
             let src_pos = bba_proto::parse_feed_pos_u64(&src.pos).unwrap_or(0);
-            let held_newest = |channel_id: &str| {
-                max_ingested_event_id_for_feed_source(
-                    mls_state,
-                    channel_id,
-                    &format!("{channel_id}|{feed_id}|{}", src.sid),
-                    src_pos,
-                    now_ms,
-                )
-            };
-            let newest = if src.kind == FeedSourceKind::Dm {
+            let group = if src.kind == FeedSourceKind::Dm {
                 // Prefer the local `dm_ -> grp_` mapping recorded at add time so DM `mark-read`
                 // fetches nothing over the network (Design Doc 07 §1.4).
                 if let Some(grp_id) = src
@@ -894,12 +905,12 @@ async fn cmd_feed_mark_read(
                     .get(HGY_DM_GROUP_ID_EXTRA_KEY)
                     .and_then(JsonValue::as_str)
                 {
-                    held_newest(grp_id)
+                    Some(grp_id.to_string())
+                } else if max_ingested_event_id_for_channel(mls_state, &src.target_ref, now_ms) > 0
+                {
+                    Some(src.target_ref.clone())
                 } else {
-                    let direct = held_newest(&src.target_ref);
-                    if direct > 0 {
-                        direct
-                    } else if let Ok(dm_raw) = parse_typed_id(IdKind::Dm, &src.target_ref) {
+                    if let Ok(dm_raw) = parse_typed_id(IdKind::Dm, &src.target_ref) {
                         // Third-party or pre-active DM entry lacking a cached `hgy_dm_group_id`:
                         // resolve the backing `grp_...` via metadata-only O(1) cursor lookup
                         // (fetches zero `/messages` and surfaces lookup errors rather than
@@ -927,19 +938,52 @@ async fn cmd_feed_mark_read(
                                     ),
                                 )
                             })?;
-                        match dm.group_id.as_deref() {
-                            Some(grp_id) => held_newest(grp_id),
-                            None => 0,
-                        }
+                        dm.group_id
                     } else {
-                        0
+                        None
                     }
                 }
             } else {
-                held_newest(&src.target_ref)
+                Some(src.target_ref.clone())
             };
+            if let Some(group) = group {
+                private_targets.push((src.sid.clone(), group, src_pos));
+            }
+        }
+    }
+
+    // `[pre_send]` runs before the MLS state lock is taken: a hook may itself run `hgy`.
+    let hook_payload = json!({
+        "action": "mark_read",
+        "slot": FEEDS_SLOT,
+        "feed_id": feed_id,
+        "name": name,
+        "source_count": updates.len() + private_targets.len(),
+    });
+    if !updates.is_empty() || !private_targets.is_empty() {
+        enforce_pre_send_hook(opts, "feed mark-read", "PUT /v1/state/feeds", hook_payload).await?;
+    }
+    // A group or DM source's position is capped, and written, under the MLS state lock, so no
+    // feed read can pin a message between the check and the write: `mark-read` never passes a
+    // message a feed read set aside or pinned and has not shown (design doc 07 §4). The write
+    // holds the lock at most FEED_LOCKED_NETWORK_DEADLINE; `hgy watch` and every other `hgy`
+    // process on the device wait on it meanwhile.
+    let locked = if private_targets.is_empty() {
+        None
+    } else {
+        MlsSession::open_if_exists(opts, &ks, pass)?
+    };
+    if let Some(ref session) = locked {
+        for (sid, group, pos) in &private_targets {
+            let newest = max_ingested_event_id_for_feed_source(
+                &session.state,
+                group,
+                &format!("{group}|{feed_id}|{sid}"),
+                *pos,
+                now_ms,
+            );
             if newest > 0 {
-                updates.push((src.sid.clone(), newest, now_ms));
+                updates.push((sid.clone(), newest, now_ms));
             }
         }
     }
@@ -964,24 +1008,23 @@ async fn cmd_feed_mark_read(
         feed_id: feed_id.clone(),
         updates,
     };
-    let hook_payload = json!({
-        "action": "mark_read",
-        "slot": FEEDS_SLOT,
-        "feed_id": feed_id,
-        "name": name,
-        "source_count": updated_count,
-    });
-    let (final_doc, final_version, changed) = commit_feed_mutation(
+    let write = commit_feed_mutation_after_pre_send(
         opts,
         &client,
         &mut ks,
         pass,
-        "feed mark-read",
-        hook_payload,
         Some((doc, version)),
         &op,
-    )
-    .await?;
+    );
+    let committed = if locked.is_some() {
+        tokio::time::timeout(FEED_LOCKED_NETWORK_DEADLINE, write)
+            .await
+            .unwrap_or_else(|_| Err(locked_write_timed_out()))
+    } else {
+        write.await
+    };
+    drop(locked);
+    let (final_doc, final_version, changed) = committed?;
 
     let updated_feed = final_doc.find_by_id(&feed_id);
     if opts.json_output {

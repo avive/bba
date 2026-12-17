@@ -12,10 +12,10 @@ use bba_crypto::personal_state::{PersonalStateDeviceKey, seal_multi_device_perso
 use bba_crypto::{ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity, WelcomeJoinOutcome};
 use bba_proto::{
     AgentDeviceKeysDto, ApiErrorBody, CipherSuiteId, EncryptedGroupMessageViewDto, ErrorCode,
-    FeedSourceKind, FeedSourceV1, IdKind, MlsAppPayloadV2, NamedFeedV1, NamedFeedsDocV1,
-    PersonalMutesStateV1, PersonalStateViewDto, PublicDeviceKeyDto, PutEncryptedPersonalStateDto,
-    PutPersonalStateResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, encode_mls_app_payload_v2,
-    format_typed_id, parse_typed_id,
+    FeedSourceKind, FeedSourceV1, IdKind, MlsAppPayloadV2, MutedAccountEntry, NamedFeedV1,
+    NamedFeedsDocV1, PersonalMutesStateV1, PersonalStateViewDto, PublicDeviceKeyDto,
+    PutEncryptedPersonalStateDto, PutPersonalStateResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_encode, encode_mls_app_payload_v2, format_typed_id, parse_typed_id,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -168,7 +168,20 @@ pub(crate) struct Seed {
     pub(crate) pinned_for_source: Vec<u64>,
     /// The feed source's position, `"500"` unless set.
     pub(crate) pos: Option<&'static str>,
+    /// Alice's disappearing messages waiting on the server (timed messages a feed prints at
+    /// once), with these event IDs.
+    pub(crate) serve_timers: Vec<u64>,
+    /// Bob has muted alice, the sender of every message.
+    pub(crate) mute_alice: bool,
+    /// Messages pinned for a source no feed has (removed elsewhere, its tombstone gone).
+    pub(crate) orphan_source_pins: Vec<u64>,
+    /// The server takes a write of the `feeds` slot, then drops it unanswered and unapplied
+    /// after 8 s.
+    pub(crate) stall_feeds_put: bool,
 }
+
+/// The source of [`Seed::orphan_source_pins`]: in the feed's ID space, but in no feed.
+pub(crate) const ORPHAN_SID: &str = "d00000000000000e";
 
 impl Seed {
     /// Message 501 cached and read once, the feed at 500, nothing else.
@@ -293,7 +306,20 @@ impl Fixture {
         if seed.serve_third {
             fresh.push((FRESH_RAW + 1, "FRESH-503"));
         }
-        for (raw, body) in fresh {
+        let timer_bodies: Vec<String> = seed
+            .serve_timers
+            .iter()
+            .map(|raw| format!("TIMER-{raw}"))
+            .collect();
+        let timers: Vec<(u64, &str)> = seed
+            .serve_timers
+            .iter()
+            .zip(&timer_bodies)
+            .map(|(raw, body)| (*raw, body.as_str()))
+            .collect();
+        let fresh_count = fresh.len();
+        for (index, (raw, body)) in fresh.into_iter().chain(timers).enumerate() {
+            let disappearing = index >= fresh_count;
             let ct = alice_mls.encrypt_mls_app_payload_v2(
                 &mut alice_group,
                 &MlsAppPayloadV2::Message {
@@ -313,7 +339,7 @@ impl Fixture {
                 silent: false,
                 created_at_ms: now,
                 expires_at_ms: now + 3_600_000,
-                expires_in_ms: None,
+                expires_in_ms: disappearing.then_some(3_600_000),
                 delete_after_read_ms: None,
                 signing_domain: None,
                 scheduled_id: None,
@@ -411,6 +437,15 @@ impl Fixture {
                         .collect(),
                 );
             }
+            if !seed.orphan_source_pins.is_empty() {
+                let _ = pins.insert(
+                    format!("{grp}|{FEED_ID}|{ORPHAN_SID}"),
+                    seed.orphan_source_pins
+                        .iter()
+                        .map(|raw| format_typed_id(IdKind::Event, *raw))
+                        .collect(),
+                );
+            }
             if !pins.is_empty() {
                 loaded.group_store.write_feed_pins(&pins)?;
             }
@@ -450,7 +485,18 @@ impl Fixture {
             &bob_aid_s,
             &bob_did_s,
             "mutes",
-            &serde_json::to_vec(&PersonalMutesStateV1::default())?,
+            &serde_json::to_vec(&PersonalMutesStateV1 {
+                muted_accounts: if seed.mute_alice {
+                    vec![MutedAccountEntry {
+                        agent_id: alice_aid_s.clone(),
+                        created_at_ms: now,
+                        expires_at_ms: None,
+                    }]
+                } else {
+                    Vec::new()
+                },
+                ..PersonalMutesStateV1::default()
+            })?,
         )?;
         let keys = |ks: &LocalKeystoreState,
                     aid: &str,
@@ -482,6 +528,7 @@ impl Fixture {
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
         let mut tasks = JoinSet::new();
         let (srv_bob, srv_alice, srv_grp) = (bob_aid_s.clone(), alice_aid_s.clone(), grp.clone());
+        let stall_feeds_put = seed.stall_feeds_put;
         tasks.spawn(async move {
             let mut feeds_slot = feeds_slot;
             loop {
@@ -498,6 +545,9 @@ impl Fixture {
                 let ok = |v: Vec<u8>| ("200 OK", v);
                 let (status, resp) = if method == "GET" && target == "/v1/state/feeds" {
                     ok(serde_json::to_vec(&feeds_slot).unwrap_or_default())
+                } else if method == "PUT" && target == "/v1/state/feeds" && stall_feeds_put {
+                    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                    continue;
                 } else if method == "PUT" && target == "/v1/state/feeds" {
                     let Ok(req) = serde_json::from_slice::<PutEncryptedPersonalStateDto>(&body)
                     else {
@@ -664,6 +714,32 @@ impl Fixture {
 
     /// The messages the feed's source has pinned on bob's device now.
     pub(crate) fn source_pins(&self) -> Result<BTreeSet<u64>, Box<dyn std::error::Error>> {
+        self.pins_of(SOURCE_SID)
+    }
+
+    /// `hgy --json <args>` as bob (no hooks file), whatever its exit status.
+    pub(crate) async fn run_raw(
+        &self,
+        args: &[&str],
+    ) -> Result<Output, Box<dyn std::error::Error>> {
+        Ok(Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env_clear()
+            .env("HOME", &self.dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args(["--server", &self.base_url, "--keystore"])
+            .arg(&self.bob_ks_path)
+            .arg("--mls-state")
+            .arg(&self.bob_mls_path)
+            .arg("--passphrase-file")
+            .arg(&self.pass_file)
+            .arg("--json")
+            .args(args)
+            .output()
+            .await?)
+    }
+
+    /// The messages pinned on bob's device for source `sid` of the feed.
+    pub(crate) fn pins_of(&self, sid: &str) -> Result<BTreeSet<u64>, Box<dyn std::error::Error>> {
         let lock = acquire_mls_state_lock(&self.bob_mls_path)?;
         let signer = self.bob_ks.device_signer()?;
         let loaded = load_or_init_mls_state(
@@ -679,7 +755,7 @@ impl Fixture {
         Ok(loaded
             .state
             .feed_cache_pins
-            .get(&format!("{}|{FEED_ID}|{SOURCE_SID}", self.grp))
+            .get(&format!("{}|{FEED_ID}|{sid}", self.grp))
             .map(|ids| {
                 ids.iter()
                     .filter_map(|id| parse_typed_id(IdKind::Event, id).ok())
@@ -747,7 +823,7 @@ impl Fixture {
     }
 
     /// The `since` cursors of the `/messages` requests answered since the last call.
-    fn requested_since(&mut self) -> Vec<String> {
+    pub(crate) fn requested_since(&mut self) -> Vec<String> {
         let mut out = Vec::new();
         while let Ok(target) = self.cursors.try_recv() {
             out.push(

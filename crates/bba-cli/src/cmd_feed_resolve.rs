@@ -618,31 +618,54 @@ pub(crate) fn max_ingested_event_id_for_feed_source(
         .map_or(newest, |oldest| newest.min(oldest.saturating_sub(1)))
 }
 
-/// Drop this device's feed pins of the feeds and sources the feeds slot marks gone (`doc.gone`:
-/// deleted feed IDs and removed source IDs), so nothing stays pinned for a feed source that can
-/// no longer show or release it (design doc 07 §4). `doc` is the one a write just committed, or
-/// a newer one, and an ID in `gone` is never reused, so a live source's pins are never dropped.
-/// Best effort: a failure leaves the pins until the next write.
-pub(crate) fn drop_gone_feed_pins(
+/// The most a feed command holds the local MLS state lock across a network round trip to the
+/// `feeds` slot (`hgy feed mark-read`'s write, and the pin reconcile below): every other `hgy`
+/// process on the device, `hgy watch` included, waits on that lock meanwhile.
+pub(crate) const FEED_LOCKED_NETWORK_DEADLINE: std::time::Duration =
+    std::time::Duration::from_secs(5);
+
+/// Drop this device's feed pins whose feed or source no longer exists, so nothing stays pinned for
+/// a source that can never show or release it (design doc 07 §4). `known` is a doc this command
+/// already holds; only when a pin's key isn't in it is the `feeds` slot fetched again, with the
+/// MLS state lock held, so the check is safe against concurrent writes: a pin made before the lock
+/// came from a read whose source that fetch includes, and none can be made while it is held. Best
+/// effort, bounded by [`FEED_LOCKED_NETWORK_DEADLINE`]: a failure leaves the pins for a later run.
+pub(crate) async fn reconcile_feed_pins(
     opts: &crate::GlobalOpts,
-    ks: &LocalKeystoreState,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
     pass: &[u8],
-    doc: &NamedFeedsDocV1,
+    known: &NamedFeedsDocV1,
 ) {
-    if doc.gone.is_empty() {
-        return;
-    }
+    let is_live = |doc: &NamedFeedsDocV1, feed_id: &str, sid: &str| {
+        doc.find_by_id(feed_id)
+            .is_some_and(|feed| feed.sources.iter().any(|src| src.sid == sid))
+    };
     let Ok(Some(mut session)) = crate::mls_sync::MlsSession::open_if_exists(opts, ks, pass) else {
         return;
     };
-    let gone: std::collections::HashSet<&str> = doc.gone.iter().map(String::as_str).collect();
+    let suspect = session.state.feed_cache_pins.keys().any(|key| {
+        let parts: Vec<&str> = key.split('|').collect();
+        matches!(parts.as_slice(), [_, feed_id, sid] if !is_live(known, feed_id, sid))
+    });
+    if !suspect {
+        return;
+    }
+    let fetched = tokio::time::timeout(
+        FEED_LOCKED_NETWORK_DEADLINE,
+        fetch_feeds_doc(client, ks, &opts.keystore_path, pass),
+    )
+    .await;
+    let Ok(Ok((live, _))) = fetched else {
+        return;
+    };
     if session
         .state
-        .retain_feed_source_pins(|_, feed_id, sid| !gone.contains(feed_id) && !gone.contains(sid))
+        .retain_feed_source_pins(|_, feed_id, sid| is_live(&live, feed_id, sid))
         && let Err(err) = session.save_feed_pins()
     {
         crate::cli_eprintln!(
-            "warning: could not drop the feed pins of removed feeds and sources ({}); they are dropped at a later write",
+            "warning: could not drop the feed pins of removed feeds and sources ({}); they are dropped at a later run",
             err.body.message
         );
     }

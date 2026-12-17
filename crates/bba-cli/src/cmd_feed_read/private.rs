@@ -108,7 +108,7 @@ fn private_text_is_muted(
 
 /// Render a locally cached [`CachedMlsMessage`] into the same JSON item shape emitted by
 /// `hgy group read` / `hgy dm read`, returning `None` for reactions or muted messages.
-fn render_cached_mls_message(
+pub(super) fn render_cached_mls_message(
     cached: &CachedMlsMessage,
     cached_sanitized_bodies: &BTreeMap<String, String>,
     mutes: &PersonalMutesStateV1,
@@ -345,6 +345,10 @@ fn select_and_pin_cached_rows(
         let Some((val, screen_input)) =
             render_cached_mls_message(&cached, bodies, pass.mutes, pass.unsafe_raw, pass.now_ms)
         else {
+            // Muted (or a reaction): consumed. A pin an earlier read left on it goes too, so a
+            // row muted after it was pinned never holds its source.
+            let _ =
+                state.release_feed_pins(pass.source_key, std::slice::from_ref(&cached.event_id));
             rows.push((evt_raw, cached, CachedRowDecision::Passed));
             continue;
         };
@@ -483,7 +487,7 @@ fn record_source_pins(
 ///
 /// Always excludes pre-delivery scheduled DM placeholders (both `is_scheduled_placeholder == true`
 /// and any `scheduled_id` present in `pending_scheduled_dm_requests` receipts for pre-flag files).
-fn load_cached_channel_entries(
+pub(super) fn load_cached_channel_entries(
     state: &crate::mls_state::LocalMlsStateV2,
     channel_id: &str,
     min_exclusive_pos: u64,
@@ -998,10 +1002,11 @@ pub(super) async fn read_private_feed_sources(
                     initial_frontier,
                     &passed,
                 );
-                if let Some(sa) = locked_set_aside {
-                    oldest_set_aside_raw =
-                        Some(oldest_set_aside_raw.map_or(sa, |prev| prev.min(sa)));
-                }
+                // The set-aside bound this locked selection used is the current one, and a
+                // later page compares against it: a message a concurrent reader set aside, or
+                // cleared, before this lock is then never passed over unseen.
+                oldest_set_aside_raw = locked_set_aside;
+                prev_set_aside_raw = locked_set_aside;
                 let CachedSelection {
                     rows,
                     hold_below,
