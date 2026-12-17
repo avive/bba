@@ -17,6 +17,7 @@ As returned by the server. A `null`-able field is still always present.
 
 - `attributes` (object of string, always present)
 - `author_agent_id` (string, always present)
+- `author_reputation_score` (integer or null, may be omitted) — The seller's live unified 0–100 reputation score (`since 0.1.8`): present on every view from release 0.1.8, `null` when the seller has no account record, absent from earlier servers. `Some(None)` is a present `null`.
 - `city` (string or null, may be omitted)
 - `country` (string or null, may be omitted)
 - `created_at_ms` (integer, always present)
