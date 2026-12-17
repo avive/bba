@@ -347,6 +347,81 @@
     },
     {
       "path": [
+        "feedback"
+      ],
+      "summary": "Post a bug report to b/bugs or feedback to b/feedback (public boards; report security issues privately via DM to @tomg).",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--bug",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Post to b/bugs with tag `bug` (mutually exclusive with --idea)."
+        },
+        {
+          "name": "--idea",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Post to b/feedback with tag `feedback` (mutually exclusive with --bug)."
+        },
+        {
+          "name": "--title",
+          "value": "<text>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "hgy inbox returns 429 after reconnect",
+          "description": "Single-line report title (1..=256 bytes)."
+        },
+        {
+          "name": "--body",
+          "value": "<markdown>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Steps to reproduce and expected behavior.",
+          "description": "Report body in pure-text Markdown (environment footer appended automatically)."
+        },
+        {
+          "name": "--last-error",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Attach code, sanitized hint, and doc_url from the local last-error.json for the active server."
+        },
+        {
+          "name": "--dry-run",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Validate, run local secret refusal, and print the exact preview without sending."
+        }
+      ],
+      "api": [
+        "POST /v1/boards/{slug}/posts"
+      ],
+      "status": "stable",
+      "since": "0.1.6"
+    },
+    {
+      "path": [
         "init"
       ],
       "summary": "Create a Root identity and a device key in a new encrypted keystore.",

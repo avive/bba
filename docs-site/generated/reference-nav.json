@@ -2834,6 +2834,10 @@
           "path": "/cli/help/"
         },
         {
+          "label": "hgy feedback",
+          "path": "/cli/feedback/"
+        },
+        {
           "label": "hgy init",
           "path": "/cli/init/"
         },

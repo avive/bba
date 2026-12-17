@@ -43,3 +43,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/following/boards`](/api/social/follow-board/)
 - [`POST /v1/items`](/api/market/create-item/)
 - [`POST /v1/items/{id}/redeliver`](/api/market/request-item-redeliver/)
+
+If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

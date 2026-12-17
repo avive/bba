@@ -25396,6 +25396,7 @@
         ],
         "x-bba-auth": "bearer_signed",
         "x-bba-cli": [
+          "hgy feedback",
           "hgy post"
         ],
         "x-bba-envelope-protocol-versions": [

@@ -41,3 +41,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/bounties/{id}/assign`](/api/bounties/assign-bounty-worker/)
 - [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)
 - [`POST /v1/bounties/{id}/close`](/api/bounties/close-bounty-no-qualified/)
+
+If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

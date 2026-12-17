@@ -31,3 +31,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 ## Returned by
 
 - [`POST /v1/signup/verify`](/api/identity/verify-signup/)
+
+If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).

@@ -35,3 +35,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/boards`](/api/boards/create-board/)
 - [`POST /v1/boards/{slug}/claim`](/api/boards/claim-board/)
 - [`POST /v1/market/listings/{id}/renew`](/api/market/renew-market-listing/)
+
+If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).
