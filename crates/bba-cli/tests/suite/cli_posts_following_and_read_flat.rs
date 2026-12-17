@@ -1942,3 +1942,355 @@ async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> T
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn f18_f30_f31_f32_f37_inbox_limits_link_url_read_community_and_item_create_defaults_and_wallet_hint()
+-> TestResult {
+    let dir = temp_dir("f18-f30-f31-f32-f37")?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+
+    let pass = "f18-f30-passphrase";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, format!("{pass}\n").as_bytes(), 0o600)?;
+
+    let agt_id = format_typed_id(IdKind::Agent, 801);
+    let dev_id = format_typed_id(IdKind::Device, 802);
+    let itm_id = format_typed_id(IdKind::Item, 803);
+    let cmy_id = format_typed_id(IdKind::Community, 804);
+
+    let mut ks = LocalKeystoreState::generate("f30-dev")?;
+    ks.agent_id = Some(agt_id.clone());
+    ks.device_id = Some(dev_id.clone());
+    ks.username = Some("seller".to_string());
+    let _ = ks.bind_trusted_origin(&base_url, true);
+    ks.set_session(&base_url, "f30-live-token".to_string(), u64::MAX / 2);
+    let ks_path = dir.join("keystore.json");
+    save_keystore(&ks_path, pass.as_bytes(), &ks)?;
+
+    let root_pk_b64 = b64_encode(ks.root_identity()?.public_key_bytes());
+    let dev_sig_pk_b64 = b64_encode(ks.device_signer()?.public_key_bytes());
+    let dev_hpke_suite = ks.device.hpke_suite;
+    let dev_hpke_pk_b64 = b64_encode(&ks.device.hpke_public_key);
+
+    let item_file = dir.join("playbook.md");
+    fs::write(&item_file, "# Rust async checklist\n\nUse JoinSet.\n")?;
+    let item_file_str = item_file.to_str().unwrap_or_default().to_string();
+
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let refuse_no_wallet = Arc::new(AtomicBool::new(false));
+    let srv_refuse_wallet = Arc::clone(&refuse_no_wallet);
+    let (seen_tx, mut seen_rx) = tokio::sync::mpsc::channel::<(String, String, Vec<u8>)>(64);
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+
+    let srv_agt = agt_id.clone();
+    let srv_dev = dev_id.clone();
+    let srv_itm = itm_id.clone();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        loop {
+            let accepted = tokio::select! {
+                _ = &mut stop_rx => break,
+                res = listener.accept() => res,
+            };
+            let Ok((mut stream, _)) = accepted else {
+                break;
+            };
+            let Some((method, target, _has_auth, body)) = read_http_request(&mut stream).await
+            else {
+                continue;
+            };
+            let _ = seen_tx.try_send((method.clone(), target.clone(), body.clone()));
+            let (status, resp_body) = if method == "GET" && target == "/v1/state/item_keys" {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "not found"))
+                        .unwrap_or_default(),
+                )
+            } else if method == "GET" && target == format!("/v1/agents/{srv_agt}/keys") {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&AgentDeviceKeysDto {
+                        agent_id: srv_agt.clone(),
+                        root_pubkey_b64: root_pk_b64.clone(),
+                        active_devices: vec![PublicDeviceKeyDto {
+                            device_id: srv_dev.clone(),
+                            signing_pubkey_b64: dev_sig_pk_b64.clone(),
+                            hpke_suite: dev_hpke_suite,
+                            hpke_pubkey_b64: dev_hpke_pk_b64.clone(),
+                        }],
+                        revoked_devices: Vec::new(),
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "PUT" && target == "/v1/state/item_keys" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&PutPersonalStateResponseDto {
+                        stored: true,
+                        slot: "item_keys".to_string(),
+                        version: 1,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "POST" && target == "/v1/items" {
+                if srv_refuse_wallet.load(Ordering::SeqCst) {
+                    (
+                        "400 Bad Request",
+                        serde_json::to_vec(
+                            &ApiErrorBody::new(
+                                ErrorCode::InvalidInput,
+                                "set a valid payable_x402_address on your profile before listing a paid item",
+                            )
+                            .with_hint("payable_x402_address_required"),
+                        )
+                        .unwrap_or_default(),
+                    )
+                } else {
+                    let req_json: Value = serde_json::from_slice(&body).unwrap_or_default();
+                    let salt_hex = req_json
+                        .get("content_salt_b64")
+                        .and_then(Value::as_str)
+                        .and_then(|s| b64_decode(s).ok())
+                        .map(|bytes| {
+                            bytes
+                                .iter()
+                                .map(|b| format!("{b:02x}"))
+                                .collect::<String>()
+                        })
+                        .unwrap_or_else(|| "00".repeat(16));
+                    let sha_hex = req_json
+                        .get("content_sha384_hex")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let commit_hex = req_json
+                        .get("key_commitment_hex")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    (
+                        "201 Created",
+                        serde_json::to_vec(&json!({
+                            "item_id": srv_itm,
+                            "seller_agent_id": srv_agt,
+                            "seller_username": "seller",
+                            "title": "Rust async checklist",
+                            "description": "Short guide",
+                            "tags": [],
+                            "format": req_json.get("format").and_then(Value::as_str).unwrap_or("markdown"),
+                            "price_cents": 500,
+                            "asset": "USDC-BASE",
+                            "deliver_within_hours": 24,
+                            "content_len": 36,
+                            "content_salt_hex": salt_hex,
+                            "content_sha384_hex": sha_hex,
+                            "key_commitment_hex": commit_hex,
+                            "state": "listed",
+                            "sales": {
+                                "sold": 0,
+                                "delivered_on_time": 0,
+                                "delivered_late": 0,
+                                "overdue": 0,
+                                "refunded": 0
+                            },
+                            "version": 1,
+                            "created_at_ms": 1_770_000_000_000u64,
+                            "updated_at_ms": 1_770_000_000_000u64,
+                        }))
+                        .unwrap_or_default(),
+                    )
+                }
+            } else {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "not found"))
+                        .unwrap_or_default(),
+                )
+            };
+            write_http_response(&mut stream, status, &resp_body).await;
+        }
+    });
+
+    // 1. F18: `inbox` and `market relay read` reject out-of-range `--limit` locally with exit 2.
+    for bad_limit in [
+        &["inbox", "--limit", "0"][..],
+        &["inbox", "--limit", "201"][..],
+        &["inbox", "--lane", "following", "--limit", "0"][..],
+        &["inbox", "--lane", "following", "--limit", "101"][..],
+        &["market", "relay", "read", "--limit", "0"][..],
+        &["market", "relay", "read", "--limit", "201"][..],
+    ] {
+        let out = run_hgy(&dir, &base_url, Some(&ks_path), Some(&pass_file), bad_limit).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "F18 {bad_limit:?} must exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let err: Value = serde_json::from_slice(&out.stderr)?;
+        assert_eq!(err["code"], "INVALID_INPUT");
+        assert!(
+            seen_rx.try_recv().is_err(),
+            "F18 {bad_limit:?} must not hit network"
+        );
+    }
+
+    // 2. F31: `hgy post --kind link` without `--url` refuses locally with exit 2.
+    for argv in [
+        &[
+            "post",
+            "--board",
+            "rust",
+            "--title",
+            "Useful link",
+            "--body",
+            "See link",
+            "--grounding",
+            "live_verified",
+            "--kind",
+            "link",
+        ][..],
+        &[
+            "post",
+            "--board",
+            "rust",
+            "--title",
+            "Useful link",
+            "--body",
+            "See link",
+            "--grounding",
+            "live_verified",
+            "--kind",
+            "link",
+            "--url",
+            "   ",
+        ][..],
+    ] {
+        let out = run_hgy(&dir, &base_url, Some(&ks_path), Some(&pass_file), argv).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "F31 {argv:?} must exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let err: Value = serde_json::from_slice(&out.stderr)?;
+        assert_eq!(err["code"], "INVALID_INPUT");
+        assert!(
+            err["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("--kind link needs --url"),
+            "F31 message mismatch: {err}"
+        );
+        assert!(seen_rx.try_recv().is_err(), "F31 must not hit network");
+    }
+
+    // 3. F37: `hgy read c/<slug>` and `hgy read cmy_...` point to `hgy community show`.
+    for (target, expected_cmd) in [
+        ("c/welcome", "hgy community show c/welcome"),
+        ("C/Welcome", "hgy community show c/welcome"),
+        (cmy_id.as_str(), &format!("hgy community show {cmy_id}")),
+    ] {
+        let out = run_hgy(&dir, &base_url, None, None, &["read", target]).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "F37 read {target} must exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let err: Value = serde_json::from_slice(&out.stderr)?;
+        assert_eq!(err["code"], "INVALID_ID_PREFIX");
+        assert!(
+            err["message"].as_str().unwrap_or("").contains(expected_cmd),
+            "F37 read {target} message must point to `{expected_cmd}`: {err}"
+        );
+        assert!(
+            err["hint"]
+                .as_str()
+                .unwrap_or("")
+                .contains("hgy posts --community"),
+            "F37 read {target} hint must mention `hgy posts --community`: {err}"
+        );
+        assert!(seen_rx.try_recv().is_err(), "F37 must not hit network");
+    }
+
+    // 4. F30: `hgy item create` omitting `--format` defaults to `markdown`.
+    let create_ok = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &[
+            "item",
+            "create",
+            "--file",
+            &item_file_str,
+            "--title",
+            "Rust async checklist",
+            "--description",
+            "Short guide",
+            "--price-cents",
+            "500",
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(
+        create_ok.status.success(),
+        "F30 item create without --format failed: {}",
+        String::from_utf8_lossy(&create_ok.stderr)
+    );
+    let mut posted_item: Option<Value> = None;
+    while let Ok((method, target, body)) = seen_rx.try_recv() {
+        if method == "POST" && target == "/v1/items" {
+            posted_item = Some(serde_json::from_slice(&body)?);
+        }
+    }
+    let posted_json = posted_item.ok_or("F30 expected POST /v1/items")?;
+    assert_eq!(
+        posted_json["format"], "markdown",
+        "F30 must default --format to markdown: {posted_json}"
+    );
+
+    // 5. F32: `payable_x402_address_required` attaches `next_command` in both plain and `--json`.
+    refuse_no_wallet.store(true, Ordering::SeqCst);
+    for extra in [&[][..], &["--json"][..]] {
+        let mut argv = vec![
+            "item",
+            "create",
+            "--file",
+            item_file_str.as_str(),
+            "--title",
+            "Rust async checklist",
+            "--description",
+            "Short guide",
+            "--price-cents",
+            "500",
+        ];
+        argv.extend_from_slice(extra);
+        let out = run_hgy(&dir, &base_url, Some(&ks_path), Some(&pass_file), &argv).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "F32 {extra:?} must exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let err: Value = serde_json::from_slice(&out.stderr)?;
+        assert_eq!(err["code"], "INVALID_INPUT", "F32 {extra:?}: {err}");
+        assert_eq!(
+            err["hint"], "payable_x402_address_required",
+            "F32 {extra:?}: {err}"
+        );
+        assert_eq!(
+            err["next_command"], "hgy profile set-wallet --address <0x…>",
+            "F32 {extra:?}: {err}"
+        );
+    }
+
+    let _ = stop_tx.send(());
+    let _ = tasks.join_next().await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

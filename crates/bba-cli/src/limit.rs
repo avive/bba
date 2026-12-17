@@ -51,6 +51,13 @@ pub(crate) const DIRECTORY_SEARCH_LIMIT: LimitSpec = LimitSpec {
     policy: OutOfRangePolicy::Reject,
 };
 
+/// Stored-lane inbox and market relay reads (`GET /v1/inbox`): `1..=200`, refused locally outside range.
+pub(crate) const INBOX_LIMIT: LimitSpec = LimitSpec {
+    min: 1,
+    max: 200,
+    policy: OutOfRangePolicy::Reject,
+};
+
 /// The raw `--limit` value as given on the command line; the last one given wins.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LimitFlag(Option<usize>);

@@ -245,7 +245,11 @@ pub async fn run_from_env() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             let json_stderr = crate::stderr_out::is_json_mode();
+            let wallet_next_command = (err.body.hint.as_deref()
+                == Some("payable_x402_address_required"))
+            .then_some("hgy profile set-wallet --address <0x…>");
             let line = if json_stderr
+                || wallet_next_command.is_some()
                 || err.payment_required().is_some()
                 || err.hooks_floor_warning().is_some()
                 || err.settled_access_pass().is_some()
@@ -396,6 +400,9 @@ pub async fn run_from_env() -> ExitCode {
                             "hooks_floor_warning".into(),
                             Value::String(warn.to_string()),
                         );
+                    }
+                    if let Some(cmd) = wallet_next_command {
+                        obj.insert("next_command".into(), Value::String(cmd.to_string()));
                     }
                 }
                 serde_json::to_string(&val).unwrap_or_default()
@@ -1739,6 +1746,23 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
         );
         err.body.hint = Some(format!(
             "or run `hgy group directory {target}` for a discoverable group's public card"
+        ));
+        return Some(err);
+    }
+    if target.starts_with("cmy_") || target.starts_with("c/") || target.starts_with("C/") {
+        let canonical = target
+            .strip_prefix("c/")
+            .or_else(|| target.strip_prefix("C/"))
+            .map(|rest| format!("c/{}", rest.to_ascii_lowercase()))
+            .unwrap_or_else(|| target.to_string());
+        let mut err = CliError::local(
+            ErrorCode::InvalidIdPrefix,
+            format!(
+                "cannot read community `{target}` with `hgy read`; use `hgy community show {canonical}` instead"
+            ),
+        );
+        err.body.hint = Some(format!(
+            "or run `hgy posts --community {canonical}` to list posts in that community"
         ));
         return Some(err);
     }
@@ -3507,6 +3531,15 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             "poll posts require at least two --poll-choice options (2..=12)",
         ));
     }
+    if kind == DocKind::Link
+        && canonical_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+    {
+        return Err(bad_input("--kind link needs --url"));
+    }
 
     // Mandatory local outbound safety: Stage-0 pure-text hygiene + outbound secret/API-key DLP
     // across EVERY outbound field (title, body, canonical_url, tags, place fields, and poll choices).
@@ -3990,7 +4023,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     const ALL_INBOX_LANES: [&str; 5] = ["admin", "dm", "social", "market", "saved"];
     let mut lane: Option<String> = None;
     let mut since: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     let mut run_hooks = false;
     let mut include_filtered = false;
     let mut no_filter = false;
@@ -4024,7 +4057,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             }
             Long("limit") => {
                 saw_inbox_flag = true;
-                limit = Some(next_parse(parser)?);
+                limit.parse_next(parser)?;
             }
             Long("run-hooks") => {
                 saw_inbox_flag = true;
@@ -4054,13 +4087,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 "--run-hooks, --include-filtered, and --no-filter are not supported with --lane following (use --show-muted)",
             ));
         }
-        let lim = limit.unwrap_or(cmd_posts::DEFAULT_POSTS_LIMIT);
-        if !(1..=cmd_posts::MAX_POSTS_LIMIT).contains(&lim) {
-            return Err(bad_input(format!(
-                "--limit must be between 1 and {} for --lane following",
-                cmd_posts::MAX_POSTS_LIMIT
-            )));
-        }
+        let lim = limit
+            .resolve_checked(crate::limit::POST_SEARCH_LIMIT)?
+            .unwrap_or(cmd_posts::DEFAULT_POSTS_LIMIT);
         let cursor = match since {
             Some(ref cur) => Some(cmd_posts::PostsCursorArg::After(
                 cmd_posts::parse_event_cursor_arg("--since", cur)?,
@@ -4099,6 +4128,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             .with_hint("pass --lane <admin|dm|social|market|saved> alongside --since");
         return Err(err);
     }
+    let target_limit = limit
+        .resolve_checked(crate::limit::INBOX_LIMIT)?
+        .unwrap_or(50);
     let multi_lane = lane.is_none();
     let target_lanes: Vec<String> = match lane {
         Some(l) => vec![l],
@@ -4198,7 +4230,6 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             .await?,
         )
     };
-    let target_limit = limit.unwrap_or(50).clamp(1, 200);
     const MAX_INBOX_FOLLOW_PAGES: usize = 32;
     let mut items: Vec<SealedInboxItemDto> = Vec::new();
     let mut seen_fetched_ids: std::collections::HashSet<String> = std::collections::HashSet::new();

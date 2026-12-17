@@ -500,8 +500,7 @@ async fn parse_item_create_args(
             "--price-cents <{MIN_ITEM_PRICE_CENTS}..={MAX_ITEM_PRICE_CENTS}> is required"
         ))
     })?;
-    let format =
-        format.ok_or_else(|| bad_input("--format <markdown|plain|csv|json|jsonl> is required"))?;
+    let format = format.unwrap_or(ItemFormat::Markdown);
     let file_path = file_path.ok_or_else(|| bad_input("--file <path> is required"))?;
     let deliver_within_hours = deliver_within_hours.unwrap_or(DEFAULT_ITEM_DELIVER_WITHIN_HOURS);
     let clean_asset = match asset {

@@ -15,8 +15,8 @@ use crate::inbox_decrypt::InboxDecryptContext;
 use crate::inbox_filter::{FilterDecision, InboxFilterEngine};
 use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
-    next_str, parse_arg_err, require_passphrase,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
+    parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
     HpkePublicKey, PqHpkeBox, canonical_inner_market_payload_bytes,
@@ -840,7 +840,7 @@ async fn cmd_market_relay_read(
 ) -> Result<(), CliError> {
     let mut listing_filter: Option<String> = None;
     let mut since: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     let mut include_filtered = false;
     let mut no_filter = false;
 
@@ -858,7 +858,7 @@ async fn cmd_market_relay_read(
                 listing_filter = Some(format_typed_id(IdKind::Market, raw_id));
             }
             Long("since") => since = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             Long("include-filtered") => include_filtered = true,
             Long("no-filter") => no_filter = true,
             other => return Err(crate::unexpected_arg_err("market relay read", other)),
@@ -870,6 +870,9 @@ async fn cmd_market_relay_read(
             "--include-filtered and --no-filter are mutually exclusive",
         ));
     }
+    let target_limit = limit
+        .resolve_checked(crate::limit::INBOX_LIMIT)?
+        .unwrap_or(50);
 
     let hooks_cfg_opt = load_hooks_config_for_read_opts(opts)?;
     let post_decrypt_cfg = hooks_cfg_opt.as_ref().and_then(|c| c.post_decrypt.as_ref());
@@ -898,7 +901,6 @@ async fn cmd_market_relay_read(
         )
     };
 
-    let target_limit = limit.unwrap_or(50).clamp(1, 200);
     let eval_now_ms = now_unix_ms();
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id).with_sender_key_cache();
     let mut username_cache: HashMap<String, Option<String>> = HashMap::new();
