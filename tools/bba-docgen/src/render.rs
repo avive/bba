@@ -821,7 +821,28 @@ fn render_mcp_tool(t: &Value, one_version: bool) -> Option<Page> {
     })
 }
 
-fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>, one_version: bool) -> Page {
+/// Release tuple `(major, minor, patch)` in which `hgy feedback` ships. Generated
+/// `/errors/<slug>/` pages only advertise `hgy feedback --bug --last-error` when building
+/// docs for this release or later (including its release candidates), so 0.1.7 docs never
+/// tell agents to run a command that 0.1.7's `hgy` does not have.
+const FEEDBACK_FOOTER_MIN_RELEASE: (u64, u64, u64) = (0, 1, 8);
+
+fn error_page_shows_feedback_footer(cli: &Value, one_version: bool) -> bool {
+    if !one_version {
+        return false;
+    }
+    cli["cli_version"]
+        .as_str()
+        .and_then(bba_proto::versions::parse_semver)
+        .is_some_and(|v| (v.major, v.minor, v.patch) >= FEEDBACK_FOOTER_MIN_RELEASE)
+}
+
+fn render_error(
+    c: ErrorCode,
+    overlay: Option<&ErrorOverlay>,
+    one_version: bool,
+    show_feedback_footer: bool,
+) -> Page {
     let retryable = if c.default_retryable() { "yes" } else { "no" };
     let planned_since = crate::planned::planned_error(c);
     let (live_since_fm, live_since_body) = if one_version {
@@ -915,9 +936,11 @@ fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>, one_version: bool)
             endpoint_path(r)
         ));
     }
-    body.push_str(
-        "\nIf this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).\n",
-    );
+    if show_feedback_footer {
+        body.push_str(
+            "\nIf this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`).\n",
+        );
+    }
     Page {
         rel_path: format!("errors/{}.md", c.doc_slug()),
         content: body,
@@ -986,9 +1009,15 @@ pub fn render_all(
             pages.push(p);
         }
     }
+    let show_feedback_footer = error_page_shows_feedback_footer(cli, one_version);
     let mut err_nav = Vec::new();
     for c in ErrorCode::ALL {
-        let p = render_error(c, overlays.errors.get(&c.doc_slug()), one_version);
+        let p = render_error(
+            c,
+            overlays.errors.get(&c.doc_slug()),
+            one_version,
+            show_feedback_footer,
+        );
         err_nav.push(json!({"label": c.wire_name(), "path": format!("/{}/", p.rel_path.trim_end_matches(".md"))}));
         pages.push(p);
     }

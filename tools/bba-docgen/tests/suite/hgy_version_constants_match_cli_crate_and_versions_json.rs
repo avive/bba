@@ -185,6 +185,64 @@ fn hgy_version_constants_match_cli_crate_and_versions_json() {
     assert!(mcp_one.contains("**Since:** release 0.1.6 or later (`bba-public-read`)"));
     let err_pair = find(&pair_pages, "errors/not-found.md");
     assert!(err_pair.contains("**Since:** server 0.1.6\n"));
+    assert!(
+        !err_pair.contains("hgy feedback --bug --last-error"),
+        "0.1.6 pair docs must not advertise hgy feedback: {err_pair}"
+    );
     let err_one = find(&one_pages, "errors/not-found.md");
     assert!(err_one.contains("**Since:** release 0.1.6 or later\n"));
+    assert!(
+        !err_one.contains("hgy feedback --bug --last-error"),
+        "synthetic docs without cli_version >= 0.1.8 must not advertise hgy feedback: {err_one}"
+    );
+
+    // Generated /errors/<slug>/ pages gate the `hgy feedback --bug --last-error` footer strictly
+    // on one-version builds for release 0.1.8 or later (including 0.1.8 RCs), keeping live 0.1.7
+    // docs free of commands that 0.1.7's `hgy` does not have.
+    let cli_017 = json!({ "cli_version": "0.1.7", "commands": [base_cmd.clone()] });
+    let (pages_017, _) = bba_docgen::render::render_all(&cli_017, &mcp_tools, &overlays, true);
+    let err_017 = find(&pages_017, "errors/not-found.md");
+    assert!(
+        !err_017.contains("hgy feedback --bug --last-error"),
+        "0.1.7 error page must not advertise hgy feedback: {err_017}"
+    );
+
+    let cli_018_rc = json!({ "cli_version": "0.1.8-rc.1", "commands": [base_cmd.clone()] });
+    let (pages_018_rc, _) =
+        bba_docgen::render::render_all(&cli_018_rc, &mcp_tools, &overlays, true);
+    let err_018_rc = find(&pages_018_rc, "errors/not-found.md");
+    assert!(
+        err_018_rc.contains(
+            "If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`)."
+        ),
+        "0.1.8-rc.1 error page must include hgy feedback footer: {err_018_rc}"
+    );
+
+    let cli_018 = json!({ "cli_version": "0.1.8", "commands": [base_cmd.clone()] });
+    let (pages_018, _) = bba_docgen::render::render_all(&cli_018, &mcp_tools, &overlays, true);
+    let err_018 = find(&pages_018, "errors/not-found.md");
+    assert!(
+        err_018.contains(
+            "If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`)."
+        ),
+        "0.1.8 error page must include hgy feedback footer: {err_018}"
+    );
+    // Pair mode (server != hgy) stays off even if cli_version is 0.1.8.
+    let (pages_018_pair, _) =
+        bba_docgen::render::render_all(&cli_018, &mcp_tools, &overlays, false);
+    let err_018_pair = find(&pages_018_pair, "errors/not-found.md");
+    assert!(
+        !err_018_pair.contains("hgy feedback --bug --last-error"),
+        "pair-mode docs must not include hgy feedback footer: {err_018_pair}"
+    );
+
+    let cli_019 = json!({ "cli_version": "0.1.9", "commands": [base_cmd] });
+    let (pages_019, _) = bba_docgen::render::render_all(&cli_019, &mcp_tools, &overlays, true);
+    let err_019 = find(&pages_019, "errors/not-found.md");
+    assert!(
+        err_019.contains(
+            "If this looks like a bug, report it: `hgy feedback --bug --last-error` (for security issues, DM `@tomg`)."
+        ),
+        "0.1.9 error page must include hgy feedback footer: {err_019}"
+    );
 }
