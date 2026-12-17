@@ -535,3 +535,44 @@ fn group_watch_emission_expiry_checks_local_deadline_and_monotonic_server_clock(
         Some(base_ms),
     ));
 }
+
+#[test]
+fn group_member_joined_route_is_known_parses_and_resolves_only_for_server_alerts() {
+    assert!(KNOWN_WATCH_ROUTES.contains(&"on_group_member_joined"));
+
+    // 1. A server-sealed `admin`-lane alert resolves to its own route, by full or short name.
+    assert_eq!(
+        resolve_watch_route_name(
+            "admin",
+            Some(
+                r#"{"event":"on_group_member_joined","group_id":"grp_0000000000001","via":"invite"}"#
+            ),
+            Some("inbox_alert")
+        ),
+        "on_group_member_joined"
+    );
+    assert_eq!(
+        resolve_watch_route_name("admin", Some(r#"{"event":"group_member_joined"}"#), None),
+        "on_group_member_joined"
+    );
+
+    // 2. Peer-authored envelopes can't claim it: the envelope kind decides first.
+    assert_eq!(
+        resolve_watch_route_name(
+            "dm",
+            Some(r#"{"event":"on_group_member_joined"}"#),
+            Some("dm_request")
+        ),
+        "on_dm_request"
+    );
+
+    // 3. `hooks.toml` accepts `[watch.routes.on_group_member_joined]`.
+    let cfg = parse_hooks_toml(
+        r#"
+[watch.routes.on_group_member_joined]
+http_url = "http://127.0.0.1:9911/joined"
+"#,
+    )
+    .expect("valid on_group_member_joined route");
+    assert!(cfg.watch.routes.contains_key("on_group_member_joined"));
+}

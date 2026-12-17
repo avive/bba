@@ -114,6 +114,7 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_board_claim_ended",
     "on_staff_mention",
     "on_following_post",
+    "on_group_member_joined",
     "default",
 ];
 

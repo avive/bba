@@ -60,6 +60,30 @@ pub const GROUP_MEMBER_STATE_FORMER: u8 = 0;
 pub const GROUP_MEMBER_STATE_CURRENT: u8 = 1;
 pub const GROUP_MEMBER_STATE_LAPSED: u8 = 2;
 
+/// How a member got its first leaf in a group's verified tree: the `via` tag stored in
+/// `PendingAlertObligation::GroupMemberJoined` and sent as the `on_group_member_joined` alert's
+/// `via` string. A closed set; `0` and `7..=255` are never written.
+pub const GROUP_JOIN_VIA_INVITE: u8 = 1;
+pub const GROUP_JOIN_VIA_JOIN_REQUEST: u8 = 2;
+pub const GROUP_JOIN_VIA_OPEN: u8 = 3;
+pub const GROUP_JOIN_VIA_INVITE_LINK: u8 = 4;
+pub const GROUP_JOIN_VIA_ADDED: u8 = 5;
+pub const GROUP_JOIN_VIA_REJOINED: u8 = 6;
+
+/// The `on_group_member_joined` `via` string for a stored tag, or `None` outside the closed set.
+#[must_use]
+pub const fn group_join_via_name(via: u8) -> Option<&'static str> {
+    match via {
+        GROUP_JOIN_VIA_INVITE => Some("invite"),
+        GROUP_JOIN_VIA_JOIN_REQUEST => Some("join_request"),
+        GROUP_JOIN_VIA_OPEN => Some("open"),
+        GROUP_JOIN_VIA_INVITE_LINK => Some("invite_link"),
+        GROUP_JOIN_VIA_ADDED => Some("added"),
+        GROUP_JOIN_VIA_REJOINED => Some("rejoined"),
+        _ => None,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Stored records (`bbs/pac:`, `bbs/pas:`, `living_docs/gmr:`)
 // ---------------------------------------------------------------------------
