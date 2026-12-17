@@ -185,34 +185,52 @@ fn starts_with_at(chars: &[char], i: usize, lit: &str) -> bool {
         .all(|(k, l)| chars.get(i + k) == Some(&l))
 }
 
-/// `\s*[\[\(\{]\s*(?:SYM|WORD)\s*[\]\)\}]\s*` → `to`, leftmost first.
+/// The end of the whitespace run starting at `i` (`i` itself when there is none).
+fn ws_run_end(chars: &[char], i: usize) -> usize {
+    skip_ws(chars, i)
+}
+
+/// From an opening bracket at `open`, the end of `[\(\{]\s*(?:SYM|WORD)\s*[\]\)\}]\s*` (without
+/// the leading whitespace), or `None`.
+fn bracketed_end(chars: &[char], open: usize, sym: &str, word: &str) -> Option<usize> {
+    if !chars
+        .get(open)
+        .is_some_and(|c| matches!(c, '[' | '(' | '{'))
+    {
+        return None;
+    }
+    let mut k = skip_ws(chars, open + 1);
+    if starts_with_at(chars, k, sym) {
+        k += sym.chars().count();
+    } else if starts_with_at(chars, k, word) {
+        k += word.chars().count();
+    } else {
+        return None;
+    }
+    k = skip_ws(chars, k);
+    if !chars.get(k).is_some_and(|c| matches!(c, ']' | ')' | '}')) {
+        return None;
+    }
+    Some(skip_ws(chars, k + 1))
+}
+
+/// `\s*[\[\(\{]\s*(?:SYM|WORD)\s*[\]\)\}]\s*` → `to`, leftmost first, in one pass: each
+/// whitespace run is consumed once (a match can only start at a run's first character or at a
+/// bracket), and a failed bracket attempt is followed by plain copying.
 fn replace_bracketed(s: &str, sym: &str, word: &str, to: char) -> String {
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
     while i < chars.len() {
-        let try_match = || -> Option<usize> {
-            let mut k = skip_ws(&chars, i);
-            if !chars.get(k).is_some_and(|c| matches!(c, '[' | '(' | '{')) {
-                return None;
-            }
-            k = skip_ws(&chars, k + 1);
-            if starts_with_at(&chars, k, sym) {
-                k += sym.chars().count();
-            } else if starts_with_at(&chars, k, word) {
-                k += word.chars().count();
-            } else {
-                return None;
-            }
-            k = skip_ws(&chars, k);
-            if !chars.get(k).is_some_and(|c| matches!(c, ']' | ')' | '}')) {
-                return None;
-            }
-            Some(skip_ws(&chars, k + 1))
-        };
-        if let Some(end) = try_match() {
+        let run_end = ws_run_end(&chars, i);
+        if let Some(end) = bracketed_end(&chars, run_end, sym, word) {
             out.push(to);
             i = end;
+            continue;
+        }
+        if run_end > i {
+            out.extend(chars.iter().take(run_end).skip(i));
+            i = run_end;
             continue;
         }
         if let Some(c) = chars.get(i) {
@@ -223,27 +241,31 @@ fn replace_bracketed(s: &str, sym: &str, word: &str, to: char) -> String {
     out
 }
 
-/// `\s+WORD\s+` → `to`, leftmost first.
+/// `\s+WORD\s+` → `to`, leftmost first, in one pass: each whitespace run is consumed once.
 fn replace_spaced_word(s: &str, word: &str, to: char) -> String {
     let chars: Vec<char> = s.chars().collect();
     let word_len = word.chars().count();
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
     while i < chars.len() {
-        if chars.get(i).is_some_and(|c| c.is_whitespace()) {
-            let k = skip_ws(&chars, i);
-            if starts_with_at(&chars, k, word)
-                && chars.get(k + word_len).is_some_and(|c| c.is_whitespace())
-            {
-                out.push(to);
-                i = skip_ws(&chars, k + word_len);
-                continue;
+        let run_end = ws_run_end(&chars, i);
+        if run_end == i {
+            if let Some(c) = chars.get(i) {
+                out.push(*c);
             }
+            i += 1;
+            continue;
         }
-        if let Some(c) = chars.get(i) {
-            out.push(*c);
+        let after_word = run_end + word_len;
+        if starts_with_at(&chars, run_end, word)
+            && chars.get(after_word).is_some_and(|c| c.is_whitespace())
+        {
+            out.push(to);
+            i = ws_run_end(&chars, after_word);
+            continue;
         }
-        i += 1;
+        out.extend(chars.iter().take(run_end).skip(i));
+        i = run_end;
     }
     out
 }

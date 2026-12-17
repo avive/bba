@@ -8,6 +8,16 @@ pub(super) struct Cue {
     pub(super) first_tok: usize,
 }
 
+/// The most spaces or tabs allowed between a label word and its `:` (`contact :`).
+const MAX_LABEL_GAP: usize = 8;
+
+/// The most whitespace bytes allowed between two words of a phrase (`message  me`).
+const MAX_PHRASE_GAP: usize = 8;
+
+/// The longest span a cue can cover: a few words from fixed lists, and a label's colon. Bounds
+/// the cues [`Text::cue_near`] looks at around an anchor.
+pub(super) const MAX_CUE_SPAN: usize = 64;
+
 /// One normalized copy, with its tokens and the clause index of every byte.
 pub(super) struct Text<'a> {
     pub(super) s: &'a str,
@@ -116,10 +126,16 @@ impl<'a> Text<'a> {
         self.s.get(from..to).unwrap_or("")
     }
 
-    /// Whitespace only, and at least one character, between tokens `i - 1` and `i`.
+    /// One to [`MAX_PHRASE_GAP`] whitespace characters and no line break between tokens `i - 1`
+    /// and `i`: a phrase never spans a line (a line break ends a clause), and its span stays
+    /// within [`MAX_CUE_SPAN`].
     pub(super) fn ws_gap(&self, i: usize) -> bool {
         let g = self.gap_before(i);
-        i > 0 && !g.is_empty() && g.chars().all(char::is_whitespace)
+        i > 0
+            && !g.is_empty()
+            && g.len() <= MAX_PHRASE_GAP
+            && g.chars()
+                .all(|c| c.is_whitespace() && !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
     }
 
     pub(super) fn clause_at(&self, byte: usize) -> u32 {
@@ -134,13 +150,15 @@ impl<'a> Text<'a> {
         self.clause_at(self.span(i).0)
     }
 
-    /// The text after `byte` starts with optional whitespace and a `:`.
+    /// The text after `byte` starts with at most [`MAX_LABEL_GAP`] spaces or tabs and a `:`.
     pub(super) fn colon_after(&self, byte: usize) -> Option<usize> {
         let rest = self.s.get(byte..)?;
-        let trimmed = rest.trim_start();
-        trimmed
-            .starts_with(':')
-            .then(|| byte + (rest.len() - trimmed.len()) + 1)
+        let gap = rest
+            .bytes()
+            .take(MAX_LABEL_GAP + 1)
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
+        (gap <= MAX_LABEL_GAP && rest.as_bytes().get(gap) == Some(&b':')).then_some(byte + gap + 1)
     }
 
     /// NEG1 may reach across the gap before token `i`: same clause, and none of
@@ -231,7 +249,9 @@ impl<'a> Text<'a> {
     }
 
     /// A live cue near `anchor`: same clause, within `before` bytes ahead of it or `after` bytes
-    /// behind it, and not governed by NEG1.
+    /// behind it, and not governed by NEG1. `cues` must be sorted by start
+    /// ([`Self::sort_cues`]): only the cues whose start can reach the window are looked at, so a
+    /// scan over every anchor stays linear.
     pub(super) fn cue_near(
         &self,
         cues: &[Cue],
@@ -240,16 +260,22 @@ impl<'a> Text<'a> {
         after: usize,
     ) -> bool {
         let anchor_clause = self.clause_at(anchor.0);
-        cues.iter().any(|c| {
-            let in_window = if c.start >= anchor.1 {
-                c.start - anchor.1 <= after
-            } else if c.end <= anchor.0 {
-                anchor.0 - c.end <= before
-            } else {
-                true
-            };
-            in_window && self.clause_at(c.start) == anchor_clause && !self.governed(c.first_tok)
-        })
+        let lo = anchor.0.saturating_sub(before.saturating_add(MAX_CUE_SPAN));
+        let hi = anchor.1.saturating_add(after);
+        let first = cues.partition_point(|c| c.start < lo);
+        cues.iter()
+            .skip(first)
+            .take_while(|c| c.start <= hi)
+            .any(|c| {
+                let in_window = if c.start >= anchor.1 {
+                    c.start - anchor.1 <= after
+                } else if c.end <= anchor.0 {
+                    anchor.0 - c.end <= before
+                } else {
+                    true
+                };
+                in_window && self.clause_at(c.start) == anchor_clause && !self.governed(c.first_tok)
+            })
     }
 
     /// Tokens `i..` match `pattern` (one set of alternatives per position), joined by whitespace
@@ -267,6 +293,11 @@ impl<'a> Text<'a> {
     /// The first of `patterns` that matches at token `i`.
     pub(super) fn any_phrase(&self, i: usize, patterns: &[&[&[&str]]]) -> Option<usize> {
         patterns.iter().find_map(|p| self.phrase(i, p))
+    }
+
+    /// Sort cues by start, for [`Self::cue_near`].
+    pub(super) fn sort_cues(cues: &mut [Cue]) {
+        cues.sort_by_key(|c| c.start);
     }
 
     pub(super) fn cue(&self, first_tok: usize, end_tok: usize) -> Cue {

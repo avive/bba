@@ -1253,6 +1253,13 @@ async fn cmd_market_relay_read(
                                 .collect()
                         })
                         .unwrap_or_default();
+                    // hgy's warning heading names this item's event, right before its header.
+                    crate::off_platform_notice::push_lines(
+                        &mut out,
+                        &off_platform,
+                        raw_eid,
+                        Some(g.listing_id.as_str()),
+                    );
                     {
                         let mut h = out.header();
                         h.lit("  ")
@@ -1269,7 +1276,6 @@ async fn cmd_market_relay_read(
                         if let Some(r) = item.get("filtered_reason").and_then(Value::as_str) {
                             h.lit(" | filtered=").ident(PeerFieldLabel::FilterReason, r);
                         }
-                        crate::off_platform_notice::push_header_token(&mut h, &off_platform);
                         h.finish();
                     }
                     if opts.unsafe_raw
@@ -1283,11 +1289,6 @@ async fn cmd_market_relay_read(
                     } else if let Some(fenced) = item.get("fenced").and_then(Value::as_str) {
                         out.push_converting_inner_fences(fenced);
                     }
-                    crate::off_platform_notice::push_lines(
-                        &mut out,
-                        &off_platform,
-                        Some(g.listing_id.as_str()),
-                    );
                 }
             }
             if has_more && let Some(ref nc) = next_cursor {

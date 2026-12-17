@@ -8,6 +8,7 @@
 //! characters are visible.
 
 use bba_safety::{OffPlatformSignal, scan_off_platform};
+use std::time::{Duration, Instant};
 
 type Row = (&'static str, &'static [&'static str]);
 
@@ -625,8 +626,9 @@ fn negation_governs_only_directly_and_breaks_at_punctuation() {
         names("Not here: message me on Telegram."),
         ["messaging_app"]
     );
-    // NEG2 voids a payment method followed by `not`.
-    assert!(names("Gift cards are not accepted here.").is_empty());
+    // NEG2 voids a payment method followed by a negation; the same sentence without it warns.
+    assert_eq!(names("Payment by PayPal is fine."), ["outside_payment"]);
+    assert!(names("Payment by PayPal isn't allowed.").is_empty());
     // The bridge: a negator governs `ask you to <verb>`.
     assert!(names("We never ask buyers to pay with gift cards.").is_empty());
 }
@@ -659,4 +661,78 @@ fn wallet_needs_a_cue_and_base58_needs_mixed_case() {
     );
     // A lowercase hex hash with no `0` looks like base58 but has one case only.
     assert!(names("payment d1e9a7c3f2a9c1b7d4e8a6f5c1b9d7e3a2f4c6b8").is_empty());
+}
+
+#[test]
+fn line_breaks_end_a_phone_number_and_a_phrase() {
+    // The number ends at the line break, so the 10 digits beside `Call` stay a phone number.
+    assert_eq!(names("Call 2125550134\n123456"), ["phone_number"]);
+    // A phrase never spans a line.
+    assert!(names("pay\noff hg").is_empty());
+    assert_eq!(names("We can pay outside hg."), ["off_hg"]);
+}
+
+#[test]
+fn a_valid_iban_before_a_short_word_is_found() {
+    assert_eq!(
+        names("IBAN AT61 1904 3002 3457 3201 now, thanks"),
+        ["outside_payment"]
+    );
+    assert_eq!(names("AT61 1904 3002 3457 3201 now"), ["outside_payment"]);
+}
+
+#[test]
+fn numeric_ids_after_an_ambiguous_app_name() {
+    assert_eq!(names("Discord ID 123456789012345678"), ["messaging_app"]);
+    assert_eq!(names("My Discord is 123456789012345678"), ["messaging_app"]);
+    assert_eq!(
+        names("Signal number 2125550134 works."),
+        ["messaging_app", "phone_number"]
+    );
+    // Short numbers after an ambiguous name stay silent.
+    assert!(names("Line no. 42 of main.rs panics.").is_empty());
+    assert!(names("My line is 42 characters long.").is_empty());
+    assert!(names("Line number 7 has the bug.").is_empty());
+}
+
+/// Each adversarial 60,000-byte body scans in well under a second, even in a debug build: every
+/// step is linear in the body.
+#[test]
+fn adversarial_sixty_kilobyte_bodies_scan_in_linear_time() {
+    const BODY: usize = 60_000;
+    fn repeat_to(unit: &str) -> String {
+        unit.repeat(BODY / unit.len())
+    }
+    let mut cases: Vec<(&str, String)> = vec![
+        ("one long space run", format!("x{}x", " ".repeat(BODY - 2))),
+        ("tab run", format!("x{}x", "\t".repeat(BODY - 2))),
+        ("cue beside every app name", repeat_to("dm me;tg;")),
+        ("a method after every method", repeat_to("wise ")),
+        ("label after label", repeat_to("line:")),
+        ("bracketed dots", repeat_to("[ ")),
+        ("spelled dots", repeat_to(" dot ")),
+        ("spaced letters", repeat_to("a ")),
+        ("underscored letters", repeat_to("a_")),
+        ("phone digits", repeat_to("1 ")),
+        ("email signs", repeat_to("a@b.")),
+        ("cue and number", repeat_to("call 2 ")),
+        ("negations", repeat_to("not no never ")),
+        ("iban heads", repeat_to("DE89 ")),
+        ("base58", repeat_to("aB3")),
+        ("hex", repeat_to("0x")),
+    ];
+    cases.push((
+        "contact cue with a long gap",
+        format!("contact{}:", " ".repeat(BODY - 8)),
+    ));
+    for (label, body) in &cases {
+        let started = Instant::now();
+        let _ = scan_off_platform(body);
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_secs(2),
+            "{label}: {} bytes took {took:?}",
+            body.len()
+        );
+    }
 }

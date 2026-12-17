@@ -108,12 +108,14 @@ fn is_money(t: &str) -> bool {
 }
 
 /// R4.1 (a): a pay verb reached going back over at most [`MAX_FILLERS`] fillers.
-fn verb_before(w: &Text<'_>, method_start: usize, methods: &[(usize, usize)]) -> bool {
+/// `prev_method_end` is the end token of the method before this one (`0` when none): methods
+/// don't overlap and come in order, so a token below it belongs to a method.
+fn verb_before(w: &Text<'_>, method_start: usize, prev_method_end: usize) -> bool {
     let mut fillers = 0;
     let mut k = method_start;
     while k > 0 {
         k -= 1;
-        if !w.same_clause_tok(k, method_start) || methods.iter().any(|&(a, b)| k >= a && k < b) {
+        if !w.same_clause_tok(k, method_start) || k < prev_method_end {
             return false;
         }
         if w.tok_is(k, PAY_VERBS) {
@@ -212,7 +214,8 @@ fn has_iban(s: &str) -> bool {
                 break;
             }
         }
-        let mut matched: Option<usize> = None;
+        // Every grammatical end at a word boundary, greedy first: a valid IBAN followed by a
+        // short word (`… 3201 now`) is still found at its shorter end.
         for n in (2..=group_ends.len()).rev() {
             let Some(&gend) = group_ends.get(n - 1) else {
                 continue;
@@ -234,21 +237,17 @@ fn has_iban(s: &str) -> bool {
                 }
             }
             ends.push(gend);
-            if let Some(&e) = ends.iter().find(|&&e| !is_word(e)) {
-                matched = Some(e);
-                break;
-            }
-        }
-        if let Some(e) = matched {
-            let candidate: String = chars
-                .iter()
-                .take(e)
-                .skip(start)
-                .map(|&(_, c)| c)
-                .filter(|c| !c.is_whitespace())
-                .collect();
-            if iban_mod97_ok(&candidate) {
-                return true;
+            for e in ends.into_iter().filter(|&e| !is_word(e)) {
+                let candidate: String = chars
+                    .iter()
+                    .take(e)
+                    .skip(start)
+                    .map(|&(_, c)| c)
+                    .filter(|c| !c.is_whitespace())
+                    .collect();
+                if iban_mod97_ok(&candidate) {
+                    return true;
+                }
             }
         }
     }
@@ -383,11 +382,13 @@ pub(super) fn outside_payment(w: &Text<'_>, c: &Text<'_>) -> bool {
     }
     // R4.1 named methods
     let methods = method_spans(w);
+    let mut prev_method_end = 0;
     for &(a, b) in &methods {
+        let prev_end = std::mem::replace(&mut prev_method_end, b);
         if w.governed(a) || w.negated_after(b) {
             continue;
         }
-        if verb_before(w, a, &methods) || post_after(w, b) {
+        if verb_before(w, a, prev_end) || post_after(w, b) {
             return true;
         }
     }

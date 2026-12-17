@@ -148,7 +148,24 @@ const AMBIGUOUS_APPS: &[&str] = &[
     "snap",
     "session",
 ];
-const LABEL_KEYWORDS: &[&str] = &["id", "handle", "username", "number", "no"];
+/// Label keywords that name an account: any value follows.
+const ID_KEYWORDS: &[&str] = &["id", "handle", "username"];
+/// Label keywords that name a number: a value of digits needs [`MIN_ID_DIGITS`].
+const NUMBER_KEYWORDS: &[&str] = &["number", "no"];
+/// The fewest digits a bare numeric value needs after an ambiguous name (`Discord ID 1234…`, but
+/// not `Line no. 42`).
+const MIN_ID_DIGITS: usize = 7;
+/// The most characters of a label value looked at: handles and IDs are shorter, and a cap keeps
+/// a long run of label-like text linear.
+const MAX_LABEL_VALUE: usize = 64;
+
+/// How a label names its value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keyword {
+    None,
+    Id,
+    Number,
+}
 
 /// A label value: `@handle`, `+digit`, or a token `[a-z0-9][a-z0-9_.:#-]{2,}`.
 enum LabelValue {
@@ -157,6 +174,7 @@ enum LabelValue {
     Token {
         starts_with_letter: bool,
         has_mark: bool,
+        digits: usize,
     },
 }
 
@@ -164,6 +182,7 @@ fn parse_label_value(v: &str) -> Option<LabelValue> {
     if let Some(rest) = v.strip_prefix('@') {
         let n = rest
             .chars()
+            .take(MAX_LABEL_VALUE)
             .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.'))
             .count();
         return (n >= 2).then_some(LabelValue::Handle);
@@ -180,6 +199,7 @@ fn parse_label_value(v: &str) -> Option<LabelValue> {
     }
     let body: String = v
         .chars()
+        .take(MAX_LABEL_VALUE)
         .take_while(|c| {
             c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | ':' | '#' | '-')
         })
@@ -187,6 +207,7 @@ fn parse_label_value(v: &str) -> Option<LabelValue> {
     (body.chars().count() >= 3).then(|| LabelValue::Token {
         starts_with_letter: first.is_ascii_lowercase(),
         has_mark: body.contains(|c: char| c.is_ascii_digit() || matches!(c, '_' | '.' | '#')),
+        digits: body.chars().filter(char::is_ascii_digit).count(),
     })
 }
 
@@ -211,23 +232,41 @@ fn has_label(tail: &str, unambiguous: bool) -> bool {
         return matches!(parse_label_value(q), Some(LabelValue::Handle));
     }
     let (keyword, rest) = if let Some(r) = q.strip_prefix([':', '=']) {
-        (false, r)
-    } else if let Some(r) = LABEL_KEYWORDS
+        (Keyword::None, r)
+    } else if let Some(r) = ID_KEYWORDS
         .iter()
         .find_map(|kw| strip_ws_word(p, kw))
         .or_else(|| strip_ws_word(p, "user").and_then(|r| strip_ws_word(r, "name")))
     {
-        let r = r.strip_prefix('.').unwrap_or(r).trim_start();
-        (true, r.strip_prefix([':', '=']).unwrap_or(r))
+        (Keyword::Id, r)
+    } else if let Some(r) = NUMBER_KEYWORDS.iter().find_map(|kw| strip_ws_word(p, kw)) {
+        (Keyword::Number, r.strip_prefix('.').unwrap_or(r))
     } else {
         return false;
     };
+    let rest = if keyword == Keyword::None {
+        rest
+    } else {
+        let r = rest.trim_start();
+        r.strip_prefix([':', '=']).unwrap_or(r)
+    };
     match parse_label_value(rest.trim_start()) {
         Some(LabelValue::Handle | LabelValue::Plus) => true,
+        // An ambiguous name needs a value that reads as an account: after `id`/`handle`/
+        // `username` anything; after `number`/`no` a long run of digits; after `:` a token
+        // that starts with a letter and holds a digit, `_`, `.` or `#`.
         Some(LabelValue::Token {
             starts_with_letter,
             has_mark,
-        }) => unambiguous || (starts_with_letter && (keyword || has_mark)),
+            digits,
+        }) => {
+            unambiguous
+                || match keyword {
+                    Keyword::Id => true,
+                    Keyword::Number => digits >= MIN_ID_DIGITS,
+                    Keyword::None => starts_with_letter && has_mark,
+                }
+        }
         None => false,
     }
 }
@@ -248,7 +287,17 @@ fn has_my_is(tail: &str, unambiguous: bool) -> bool {
     let rest = rest.strip_prefix(':').unwrap_or(rest).trim_start();
     match parse_label_value(rest) {
         Some(LabelValue::Handle | LabelValue::Plus) => true,
-        Some(LabelValue::Token { .. }) => unambiguous,
+        // An ambiguous name: a long run of digits (`My Discord is 1234…`), or a token that
+        // starts with a letter and holds a digit, `_`, `.` or `#`; never `my line is 42`.
+        Some(LabelValue::Token {
+            starts_with_letter,
+            has_mark,
+            digits,
+        }) => {
+            unambiguous
+                || (!starts_with_letter && digits >= MIN_ID_DIGITS)
+                || (starts_with_letter && has_mark)
+        }
         None => false,
     }
 }
@@ -257,7 +306,8 @@ pub(super) fn messaging_app(w: &Text<'_>) -> bool {
     if any_link(w.s, INVITE_LINKS) {
         return true;
     }
-    let cues = contact_cues(w);
+    let mut cues = contact_cues(w);
+    Text::sort_cues(&mut cues);
     for i in 0..w.len() {
         let unambiguous = w.tok_is(i, UNAMBIGUOUS_APPS);
         if !unambiguous && !w.tok_is(i, AMBIGUOUS_APPS) {
@@ -403,6 +453,7 @@ fn spelled_email_spans(p: &Text<'_>) -> Vec<(usize, usize)> {
 pub(super) fn email_address(p: &Text<'_>) -> bool {
     let mut cues = contact_cues(p);
     cues.extend(email_label_cues(p));
+    Text::sort_cues(&mut cues);
     email_spans(p.s)
         .into_iter()
         .chain(spelled_email_spans(p))
@@ -416,8 +467,10 @@ const PHONE_WORDS: &[&str] = &[
     "tg", "viber", "imessage", "facetime", "wechat", "line",
 ];
 
+/// R3's separators between the digits of a number: a space or tab, `.`, `-`, `(` or `)`. A line
+/// break ends the number, as it ends a clause.
 fn is_phone_sep(c: u8) -> bool {
-    c.is_ascii_whitespace() || matches!(c, b'.' | b'-' | b'(' | b')')
+    matches!(c, b' ' | b'\t' | b'.' | b'-' | b'(' | b')')
 }
 
 /// From the digit at `i`, the digits joined by at most 3 separators: (digit count, end byte).
@@ -449,7 +502,7 @@ fn phone_spans(s: &str) -> Vec<(usize, usize)> {
         let prev = prev_char(s, i);
         if c == b'+' && prev.is_none_or(|p| !p.is_alphanumeric()) {
             let mut k = i + 1;
-            while b.get(k).is_some_and(u8::is_ascii_whitespace) {
+            while b.get(k).is_some_and(|c| matches!(c, b' ' | b'\t')) {
                 k += 1;
             }
             if b.get(k).is_some_and(u8::is_ascii_digit) {
@@ -480,6 +533,7 @@ fn phone_spans(s: &str) -> Vec<(usize, usize)> {
 pub(super) fn phone_number(p: &Text<'_>) -> bool {
     let mut cues = word_cues(p, PHONE_WORDS);
     cues.extend(contact_cues(p));
+    Text::sort_cues(&mut cues);
     phone_spans(p.s)
         .into_iter()
         .any(|span| p.cue_near(&cues, span, 16, 8))

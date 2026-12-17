@@ -923,18 +923,15 @@ impl InboxDecryptContext {
             }
         };
 
-        // Off-platform signals (listing relays and quotes on a request for quotes): a token on the
-        // header, which stays the heading above the message, and the warning lines right after
-        // it; the flag line names the listing of a listing relay only.
-        if dec.off_platform.is_empty() {
-            return format!("{header}\n{}", dec.fenced_body);
-        }
+        // Off-platform signals (listing relays and quotes on a request for quotes): hgy's warning
+        // heading names the event, right before the item's header; the flag line names the
+        // listing of a listing relay only.
         let flag_listing = (item.envelope_kind.as_deref() == Some("listing_relay"))
             .then_some(item.context_id.as_deref())
             .flatten();
-        let token = crate::off_platform_notice::header_token(&dec.off_platform);
-        let warning = crate::off_platform_notice::text_lines(&dec.off_platform, flag_listing);
-        format!("{header}{token}\n{}\n{warning}", dec.fenced_body)
+        let warning =
+            crate::off_platform_notice::text_lines(&dec.off_platform, event_id, flag_listing);
+        format!("{warning}{header}\n{}", dec.fenced_body)
     }
 
     /// Format a plain-text display representation for an `mls_channel` inbox item.
