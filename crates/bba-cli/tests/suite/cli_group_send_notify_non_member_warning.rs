@@ -252,9 +252,10 @@ async fn group_send_notify_warns_on_stderr_for_non_members_and_self() -> TestRes
         }
     });
 
-    // 1. Notifying an active member (even with uppercase Crockford body) emits zero warnings.
+    // 1. Uppercase Crockford `--notify` CLI arg is refused locally under H-11 (exit 2), while
+    //    notifying an active member with a canonical lowercase ID emits zero warnings.
     let member_upper_body = format!("agt_{}", agt_member["agt_".len()..].to_ascii_uppercase());
-    let ok_member = run_hgy(
+    let bad_upper = run_hgy(
         &home,
         &base_url,
         &ks_path,
@@ -267,6 +268,28 @@ async fn group_send_notify_warns_on_stderr_for_non_members_and_self() -> TestRes
             "hello active member",
             "--notify",
             &member_upper_body,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        bad_upper.status.code(),
+        Some(2),
+        "uppercase --notify CLI arg must be refused by H-11: stderr={}",
+        String::from_utf8_lossy(&bad_upper.stderr)
+    );
+    let ok_member = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "group",
+            "send",
+            &grp_id,
+            "--body",
+            "hello active member",
+            "--notify",
+            &agt_member,
         ],
     )
     .await?;

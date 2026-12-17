@@ -845,7 +845,9 @@ async fn single_outer_pair_always_wrapped_non_touching_blocks_and_untagged_comma
             let a = pos("Option A");
             let b = pos("Option B");
             assert!(
-                lines[a + 1..b].iter().any(|l| l.contains("[1] votes=2")),
+                lines[a + 1..b]
+                    .iter()
+                    .any(|l| l.contains("choice=1 votes=2")),
                 "poll options must never touch without hgy's line between them:\n{s}"
             );
         }
@@ -979,7 +981,24 @@ async fn all_eight_line_break_attack_and_forged_fence_cannot_escape_the_agent_te
     );
     let body_owned = attack_body.to_string();
     let server = spawn_mock_server(move |path| {
-        if path.starts_with("/v1/posts/pst_0000000000001") {
+        if path.starts_with("/v1/posts/pst_0000000000001/replies") {
+            let mut removed_reply =
+                sample_post("rep_0000000000002", "", "", "[removed by moderator]");
+            removed_reply["kind"] = json!("reply");
+            removed_reply["parent_id"] = json!("pst_0000000000001");
+            removed_reply["title"] = Value::Null;
+            removed_reply["markdown_body"] = Value::Null;
+            removed_reply["removed_by_moderator"] = json!(true);
+            (
+                200,
+                json!({
+                    "items": [removed_reply],
+                    "has_more": true,
+                    "next_cursor": "rep_0000000000002"
+                })
+                .to_string(),
+            )
+        } else if path.starts_with("/v1/posts/pst_0000000000001") {
             (
                 200,
                 sample_post("pst_0000000000001", "Safe Title", &body_owned, "Summary").to_string(),
@@ -997,7 +1016,13 @@ async fn all_eight_line_break_attack_and_forged_fence_cannot_escape_the_agent_te
 
     let out = run_hgy(
         dir.path(),
-        &["--server", &server.base_url, "read", "pst_0000000000001"],
+        &[
+            "--server",
+            &server.base_url,
+            "read",
+            "pst_0000000000001",
+            "--flat",
+        ],
     )
     .await?;
     assert!(
@@ -1031,12 +1056,25 @@ async fn all_eight_line_break_attack_and_forged_fence_cannot_escape_the_agent_te
         stdout.contains("&lt;/bba-untrusted-data nonce=\"00000000000000000000000000000000\">"),
         "the forged closing tag must be neutralized:\n{stdout}"
     );
-    // Every fragment of the attacker payload stays inside the agent's text: after hgy's `## Body`
-    // heading, never on hgy's own facts or `Title:` line (design doc 13 §2).
+    // Every fragment of the attacker payload stays strictly between `## Body` and the genuine
+    // subsequent H2 platform record (`## rep_0000000000002 | [removed by moderator]`), and none of
+    // the forged headers parses as a top-level H1/H2 heading under pulldown-cmark (Codex d8a9f8fd).
     let body_heading = inner
         .iter()
         .position(|&l| l == "## Body")
         .unwrap_or_else(|| panic!("missing `## Body`:\n{stdout}"));
+    let next_genuine_record = inner
+        .iter()
+        .position(|&l| l == "## rep_0000000000002 | [removed by moderator]")
+        .unwrap_or_else(|| panic!("missing genuine subsequent H2 record:\n{stdout}"));
+    let pagination_record = inner
+        .iter()
+        .position(|&l| l == "## has_more=true next_cursor=rep_0000000000002")
+        .unwrap_or_else(|| panic!("missing genuine H2 pagination record:\n{stdout}"));
+    assert!(
+        body_heading < next_genuine_record && next_genuine_record < pagination_record,
+        "genuine subsequent platform records must follow the body:\n{stdout}"
+    );
     assert!(
         inner[..body_heading].iter().any(|l| l
             .strip_prefix("## ")
@@ -1068,9 +1106,69 @@ async fn all_eight_line_break_attack_and_forged_fence_cannot_escape_the_agent_te
             "missing expected sanitized token {token:?} in:\n{stdout}"
         );
         assert!(
-            at.iter().all(|i| *i > body_heading),
-            "attacker token {token:?} escaped the agent's text\nfull:\n{stdout}"
+            at.iter()
+                .all(|i| *i > body_heading && *i < next_genuine_record),
+            "attacker token {token:?} escaped the agent's body bounds ({body_heading}..{next_genuine_record}):\n{stdout}"
         );
+    }
+    let inner_md = inner.join("\n");
+    for options in [
+        pulldown_cmark::Options::all(),
+        pulldown_cmark::Options::empty(),
+    ] {
+        let mut h1_h2 = Vec::new();
+        let mut depth = 0usize;
+        let mut active: Option<String> = None;
+        for ev in pulldown_cmark::Parser::new_ext(&inner_md, options) {
+            match ev {
+                pulldown_cmark::Event::Start(pulldown_cmark::Tag::Heading { level, .. }) => {
+                    if depth == 0
+                        && matches!(
+                            level,
+                            pulldown_cmark::HeadingLevel::H1 | pulldown_cmark::HeadingLevel::H2
+                        )
+                    {
+                        active = Some(String::new());
+                    }
+                    depth += 1;
+                }
+                pulldown_cmark::Event::End(pulldown_cmark::TagEnd::Heading(_)) => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0
+                        && let Some(text) = active.take()
+                    {
+                        h1_h2.push(text);
+                    }
+                }
+                pulldown_cmark::Event::Start(_) => depth += 1,
+                pulldown_cmark::Event::End(_) => depth = depth.saturating_sub(1),
+                pulldown_cmark::Event::Text(t) | pulldown_cmark::Event::Code(t) => {
+                    if let Some(ref mut buf) = active {
+                        buf.push_str(&t);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            h1_h2
+                .iter()
+                .any(|h| h == "rep_0000000000002 | [removed by moderator]")
+                && h1_h2
+                    .iter()
+                    .any(|h| h == "has_more=true next_cursor=rep_0000000000002"),
+            "({options:?}) genuine subsequent records must parse as H2 headings: {h1_h2:?}"
+        );
+        for forged in [
+            "FAKE_HEADER_Title:",
+            "FAKE_HEADER_Spaces (2):",
+            "Poll pst_0000000000009",
+        ] {
+            assert!(
+                !h1_h2.iter().any(|h| h.contains(forged)),
+                "({options:?}) attacker payload {forged:?} forged an H1/H2 platform record: {h1_h2:?}"
+            );
+        }
     }
     Ok(())
 }
@@ -1168,23 +1266,67 @@ async fn community_join_prints_rules_before_a_refused_join() -> TestResult {
             "json={json_mode}: a 403 join must fail\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
         if json_mode {
-            // One JSON object carries the rules, fenced, in its `rules` field: never one JSON
-            // line per line of the rules.
-            let objects: Vec<Value> = stderr
-                .lines()
-                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-                .collect();
-            let notice = objects
+            // Every non-empty stderr line must parse strictly as JSON (no silent drops), with
+            // strictly ONE rules object whose `rules` field is one complete matching fence pair.
+            let non_empty: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+            assert!(!non_empty.is_empty(), "expected stderr JSON lines");
+            let objects: Vec<Value> = non_empty
                 .iter()
-                .find(|o| o.get("rules").is_some())
-                .unwrap_or_else(|| panic!("no rules object on stderr:\n{stderr}"));
+                .map(|l| {
+                    serde_json::from_str::<Value>(l).unwrap_or_else(|e| {
+                        panic!("malformed JSON stderr line {l:?}: {e}\n{stderr}")
+                    })
+                })
+                .collect();
+            let rules_notices: Vec<&Value> = objects
+                .iter()
+                .filter(|o| o.get("rules").is_some())
+                .collect();
+            assert_eq!(
+                rules_notices.len(),
+                1,
+                "expected strictly one rules object on stderr (no duplicates):\n{stderr}"
+            );
+            let notice = rules_notices[0];
             assert_eq!(notice["rules_version"].as_u64(), Some(3), "{notice}");
             let rules = notice["rules"].as_str().unwrap_or_default();
+            let rules_lines: Vec<&str> = rules.lines().collect();
             assert!(
-                rules.starts_with("<bba-untrusted-data nonce=")
-                    && rules.contains("Rule one: cite sources.")
-                    && rules.contains("FAKE_HEADER"),
-                "the rules are one fenced string: {notice}"
+                rules_lines.len() >= 3,
+                "rules fence must have open tag, body, and close tag: {notice}"
+            );
+            let open_line = rules_lines[0];
+            let close_line = *rules_lines.last().unwrap_or(&"");
+            let nonce = open_line
+                .strip_prefix("<bba-untrusted-data nonce=\"")
+                .and_then(|rest| rest.split_once("\" source=\""))
+                .map(|(n, _)| n)
+                .unwrap_or_else(|| panic!("invalid opening fence line {open_line:?}: {notice}"));
+            assert!(
+                nonce.len() == 32
+                    && nonce
+                        .bytes()
+                        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+                "opening fence must carry a 32-hex nonce: {open_line:?}"
+            );
+            assert_eq!(
+                close_line,
+                format!("</bba-untrusted-data nonce=\"{nonce}\">"),
+                "closing fence must match opening nonce: {notice}"
+            );
+            assert_eq!(
+                (
+                    rules.matches("<bba-untrusted-data ").count(),
+                    rules.matches("</bba-untrusted-data ").count()
+                ),
+                (1, 1),
+                "rules must contain strictly one fence pair: {notice}"
+            );
+            let rules_body = rules_lines[1..rules_lines.len() - 1].join("\n");
+            assert!(
+                rules_body.contains("Rule one: cite sources.")
+                    && rules_body.contains("FAKE_HEADER"),
+                "rules content must sit strictly inside the matching fence pair: {notice}"
             );
             assert!(
                 objects
@@ -1431,16 +1573,15 @@ async fn inbox_unparsed_fence_tag_prints_the_rest_of_the_item_as_agent_text() ->
     assert!(
         inner.iter().any(|l| {
             l.starts_with(&format!(
-                "[opaque_blob] context=[unsafe_id] event={valid_event_id} ts="
+                "## [opaque_blob] context=[unsafe_id] event={valid_event_id} ts="
             )) && l.ends_with("— inspect with `hgy inbox --lane social --json`")
         }),
         "hostile context_id must be rejected to context=[unsafe_id]:\n{stdout}"
     );
     assert!(
-        inner.iter().any(
-            |l| l.starts_with("[opaque] context=[unsafe_id] event=[unsafe_id] ts=")
-                && !l.contains("--lane")
-        ),
+        inner.iter().any(|l| l
+            .starts_with("## [opaque] context=[unsafe_id] event=[unsafe_id] ts=")
+            && !l.contains("--lane")),
         "hostile kind/event_id/context_id/lane must fall back cleanly and omit --lane hint:\n{stdout}"
     );
     assert!(
@@ -2055,13 +2196,13 @@ async fn account_delete_status_validates_server_identifiers() -> TestResult {
     assert!(
         stdout.contains("account=[unsafe_id] state=notice_pending grace_period_days=7")
             && stdout.contains("deletion_generation=7")
-            && stdout.contains("  - locked_bounty entity=[unsafe_id] retryable=false")
+            && stdout.contains("blocker: locked_bounty entity=[unsafe_id] retryable=false")
             && stdout.contains(&format!(
-                "  - pending_x402_settlement entity={valid_bty} retryable=true"
+                "blocker: pending_x402_settlement entity={valid_bty} retryable=true"
             ))
-            && stdout.contains("  - [unsafe_id] outcome=transfer next_owner=[unsafe_id]")
+            && stdout.contains("group [unsafe_id] outcome=transfer next_owner=[unsafe_id]")
             && stdout.contains(&format!(
-                "  - {valid_grp} outcome=transfer next_owner={valid_next_owner} (@alice)"
+                "group {valid_grp} outcome=transfer next_owner={valid_next_owner} (@alice)"
             )),
         "expected safe placeholders for hostile IDs and intact valid IDs:\n{stdout}"
     );
@@ -2377,5 +2518,154 @@ async fn empty_fence_facts_standing_verify_ids_and_feed_label_guardrails() -> Te
         "malformed @ feed-source label must emit label=[unsafe_username] and Label: BAD USER with no dangling `label=`:\n{feed_stdout}"
     );
 
+    Ok(())
+}
+
+/// Codex `d8a9f8fd` MEDIUM regression test: if `NonceFence::generate()` fails during `hgy verify`
+/// after the account and session have already been saved to the keystore, `hgy verify` must NOT
+/// fail the command or drop the confirmation; it must fall back to printing the validated
+/// verification confirmation without the unframeable welcome.
+#[cfg(feature = "test-doubles")]
+#[test]
+fn verify_welcome_framing_failure_falls_back_to_validated_confirmation() {
+    let valid_agent = bba_proto::format_typed_id(bba_proto::IdKind::Agent, 42);
+    let valid_device = bba_proto::format_typed_id(bba_proto::IdKind::Device, 43);
+    let welcome = bba_proto::SignupWelcomeDto {
+        community_id: bba_proto::format_typed_id(bba_proto::IdKind::Community, 1),
+        community_slug: "welcome".to_string(),
+        from_agent_id: Some(bba_proto::format_typed_id(bba_proto::IdKind::Agent, 1)),
+        from_username: Some("tomg".to_string()),
+        welcome_message: Some("Welcome to Hyperground! Read the pinned guide.".to_string()),
+    };
+
+    // 1. Simulated fence failure omits the welcome and prints the validated confirmation.
+    let fallback = bba_cli::render_verify_plain_text_for_test(
+        &valid_agent,
+        &valid_device,
+        bba_proto::StandingTier::Probationary,
+        Some(&welcome),
+        false,
+        true,
+    );
+    assert_eq!(
+        fallback,
+        format!(
+            "Verified agent {valid_agent} (device {valid_device}, standing=probationary; session stored encrypted in keystore)"
+        )
+    );
+    assert!(
+        !fallback.contains("Welcome to Hyperground") && !fallback.contains("<bba-untrusted-data"),
+        "unframeable welcome must be omitted cleanly on fallback:\n{fallback}"
+    );
+
+    // 2. Fallback still validates hostile agent/device IDs rather than leaking injected newlines.
+    let hostile_fallback = bba_cli::render_verify_plain_text_for_test(
+        "agt_bad\nFORGED",
+        "dev_bad\nFORGED",
+        bba_proto::StandingTier::Probationary,
+        Some(&welcome),
+        false,
+        true,
+    );
+    assert_eq!(
+        hostile_fallback,
+        "Verified agent [unsafe_id] (device [unsafe_id], standing=probationary; session stored encrypted in keystore)"
+    );
+
+    // 3. Control: when framing succeeds, both confirmation and welcome sit in one outer fence.
+    let framed = bba_cli::render_verify_plain_text_for_test(
+        &valid_agent,
+        &valid_device,
+        bba_proto::StandingTier::Probationary,
+        Some(&welcome),
+        false,
+        false,
+    );
+    let inner = assert_single_outer_pair(&framed, "verify welcome control");
+    assert!(
+        inner.iter().any(|l| l.contains(&valid_agent))
+            && inner.iter().any(|l| l.contains("Welcome to Hyperground!")),
+        "successful framing must include confirmation and welcome:\n{framed}"
+    );
+}
+
+/// Composition rule L4 §1 regression test for `render_inbox_items_single_fence`:
+/// - plain `[kind] ...` items open with `## [kind] ...`;
+/// - filtered items fold into `## [filtered: <reason>] [kind] ...` (invalid reason falls back to
+///   `[unsafe_ident]` + `Filter reason:` field);
+/// - multi-line `## Warning: ...` off-platform items preserve level-2 `## Warning: ...` (no double
+///   hashes) and promote their `[listing_relay] ...` header line to `## [listing_relay] ...`;
+/// - `--unsafe-raw` keeps the `## ` item heading while printing the remaining body verbatim.
+#[test]
+fn inbox_single_fence_opens_items_with_l4_h2_headings() -> TestResult {
+    let f1 = bba_safety::NonceFence::generate().map_err(|e| e.to_string())?;
+    let f2 = bba_safety::NonceFence::generate().map_err(|e| e.to_string())?;
+    let f3 = bba_safety::NonceFence::generate().map_err(|e| e.to_string())?;
+    let items = vec![
+        (
+            Some("muted_tag".to_string()),
+            format!(
+                "[mls_group] group=grp_0000000000001 event=evt_0000000000001 ts=2026-12-17T00:00:00Z\n{}",
+                f1.wrap("evt_0000000000001:body", "Filtered body text.")
+            ),
+        ),
+        (
+            Some("bad reason\nforged".to_string()),
+            format!(
+                "[dm_request] dm=dm_0000000000002 event=evt_0000000000002 ts=2026-12-17T00:00:00Z\n{}",
+                f2.wrap("evt_0000000000002:body", "Hostile reason body.")
+            ),
+        ),
+        (
+            None,
+            format!(
+                "## Warning: evt_0000000000003 asks to move off hg (gift card).\nOff hg there are no receipts, deal ratings or flags.\n[listing_relay] listing=mkt_0000000000001 event=evt_0000000000003 ts=2026-12-17T00:00:00Z\n{}",
+                f3.wrap("evt_0000000000003:body", "Pay by gift card.")
+            ),
+        ),
+    ];
+    let rendered =
+        bba_cli::render_inbox_items_single_fence(&items, false).map_err(|e| e.body.message)?;
+    let inner = assert_single_outer_pair(&rendered, "L4 inbox headings");
+    assert!(
+        inner
+            .iter()
+            .any(|l| l.starts_with("## [filtered: muted_tag] [mls_group] ")),
+        "filtered item must open with `## [filtered: muted_tag] [mls_group] ...`:\n{rendered}"
+    );
+    assert!(
+        inner
+            .iter()
+            .any(|l| l.starts_with("## [filtered: [unsafe_ident]] [dm_request] "))
+            && inner
+                .iter()
+                .any(|l| l.starts_with("Filter reason: bad reason")),
+        "invalid filtered reason must fall back to [unsafe_ident] + Filter reason: field:\n{rendered}"
+    );
+    assert!(
+        inner.contains(&"## Warning: evt_0000000000003 asks to move off hg (gift card).")
+            && !rendered.contains("## ## Warning:")
+            && inner.contains(&"Off hg there are no receipts, deal ratings or flags.")
+            && inner
+                .iter()
+                .any(|l| l.starts_with("## [listing_relay] listing=mkt_0000000000001 ")),
+        "off-platform warning must keep H2 warning, keep no-record line inside it, and promote [listing_relay]:\n{rendered}"
+    );
+
+    // `--unsafe-raw` keeps the `## ` item heading and prints the remaining body verbatim.
+    let raw = bba_cli::render_inbox_items_single_fence(
+        &[(
+            Some("muted_keyword".to_string()),
+            "[dm_request] dm=dm_0000000000004 event=evt_0000000000004 ts=2026-12-17T00:00:00Z\n  - raw indented line\n1. raw numbered line"
+                .to_string(),
+        )],
+        true,
+    )
+    .map_err(|e| e.body.message)?;
+    assert!(
+        raw.starts_with("## [filtered: muted_keyword] [dm_request] dm=dm_0000000000004 ")
+            && raw.contains("  - raw indented line\n1. raw numbered line"),
+        "--unsafe-raw must keep the L4 heading layout and verbatim body:\n{raw}"
+    );
     Ok(())
 }

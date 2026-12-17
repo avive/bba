@@ -1285,8 +1285,7 @@ async fn cmd_market_relay_read(
                     );
                     {
                         let mut h = out.header();
-                        h.lit("  ")
-                            .ident(PeerFieldLabel::EventId, raw_eid)
+                        h.ident(PeerFieldLabel::EventId, raw_eid)
                             .lit(" | at=")
                             .ts(created_ms)
                             .lit(" | verified=")

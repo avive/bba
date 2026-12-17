@@ -514,7 +514,7 @@ async fn group_removals_validates_ids_and_cursor_in_single_fence() -> TestResult
     assert!(
         hostile_inner
             .iter()
-            .any(|l| l.starts_with("[unsafe_id] community=[unsafe_id] marked_at=")),
+            .any(|l| l.starts_with("id=[unsafe_id] community=[unsafe_id] marked_at=")),
         "hostile removal IDs must be replaced inline:\n{hostile_stdout}"
     );
     assert!(

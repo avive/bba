@@ -103,17 +103,22 @@ pub(crate) fn push_directory_entry_plain(
         let cmy = entry.community_slug.as_deref();
         match (entry.kind.as_str(), entry.slug.as_deref()) {
             ("agent", _) => {
+                let mut has_username = false;
                 if let Some(username) = entry.username.as_deref() {
                     if unsafe_raw || crate::untrusted_fields::is_valid_plain_username(username) {
-                        h.opt_username("@", PeerFieldLabel::Username, username)
-                            .lit(" ");
+                        h.opt_username("@", PeerFieldLabel::Username, username);
+                        has_username = true;
                     } else {
                         h.queue_invalid(PeerFieldLabel::Username, username);
                     }
                 }
-                h.lit("[")
-                    .id(IdKind::Agent, PeerFieldLabel::AgentId, &entry.id)
-                    .lit("]");
+                if has_username {
+                    h.lit(" [")
+                        .id(IdKind::Agent, PeerFieldLabel::AgentId, &entry.id)
+                        .lit("]");
+                } else {
+                    h.id(IdKind::Agent, PeerFieldLabel::AgentId, &entry.id);
+                }
                 if let Some(standing) = entry.standing {
                     h.lit(" | standing=").ident(
                         PeerFieldLabel::Standing,

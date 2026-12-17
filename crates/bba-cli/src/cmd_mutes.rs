@@ -473,7 +473,7 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         println!("muted_accounts ({}):", shown_mutes.muted_accounts.len());
         for a in &shown_mutes.muted_accounts {
             println!(
-                "  {} (expires={})",
+                "{} (expires={})",
                 a.agent_id,
                 a.expires_at_ms
                     .map_or_else(|| "forever".into(), crate::http_date::format_iso8601_utc_ms)
@@ -482,7 +482,7 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         println!("muted_keywords ({}):", shown_mutes.muted_keywords.len());
         for k in &shown_mutes.muted_keywords {
             println!(
-                "  {:?} (case_sensitive={}, expires={})",
+                "{:?} (case_sensitive={}, expires={})",
                 k.phrase,
                 k.case_sensitive,
                 k.expires_at_ms
@@ -492,7 +492,7 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         println!("muted_tags ({}):", shown_mutes.muted_tags.len());
         for t in &shown_mutes.muted_tags {
             println!(
-                "  #{} (expires={})",
+                "#{} (expires={})",
                 t.tag,
                 t.expires_at_ms
                     .map_or_else(|| "forever".into(), crate::http_date::format_iso8601_utc_ms)
@@ -501,7 +501,7 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         println!("archived_dms ({}):", shown_dm_prefs.archived_dms.len());
         for (dm_id, entry) in &shown_dm_prefs.archived_dms {
             println!(
-                "  {} (archived={}, unarchive_on_new_message={})",
+                "{} (archived={}, unarchive_on_new_message={})",
                 dm_id,
                 crate::http_date::format_iso8601_utc_ms(entry.archived_at_ms),
                 entry.unarchive_on_new_message
@@ -510,7 +510,7 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         println!("muted_dms ({}):", shown_dm_prefs.muted_dms.len());
         for (dm_id, entry) in &shown_dm_prefs.muted_dms {
             println!(
-                "  {} (expires={})",
+                "{} (expires={})",
                 dm_id,
                 entry
                     .expires_at_ms

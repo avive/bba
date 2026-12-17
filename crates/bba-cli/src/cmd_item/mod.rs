@@ -167,7 +167,7 @@ pub(super) fn push_item_card_plain(out: &mut crate::text_fence::TextOutputBuilde
         && !tags.is_empty()
     {
         // Valid tags stay plain on one line; each invalid tag is quoted on its own (never joined).
-        out.push_tag_list("  tags: ", ", ", PeerFieldLabel::Tag, tags);
+        out.push_tag_list("tags: ", ", ", PeerFieldLabel::Tag, tags);
     }
     if let Some(ref title) = card.title {
         out.push_field(PeerFieldLabel::Title, title);
@@ -176,7 +176,7 @@ pub(super) fn push_item_card_plain(out: &mut crate::text_fence::TextOutputBuilde
         out.push_field(PeerFieldLabel::Description, desc);
     }
     out.header()
-        .lit("  sales: sold=")
+        .lit("sales: sold=")
         .u32(card.sales.sold)
         .lit(" on_time=")
         .u32(card.sales.delivered_on_time)

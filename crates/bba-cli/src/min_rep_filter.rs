@@ -423,9 +423,9 @@ pub(crate) fn mark_page_items(page: &mut Value, ids: &HashSet<String>) {
     }
 }
 
-/// hgy's own line above an item kept by `--include-filtered`.
+/// hgy's own heading above an item kept by `--include-filtered`.
 pub(crate) fn push_filtered_label(out: &mut TextOutputBuilder) {
-    out.push_label("[filtered: min_rep]");
+    out.push_label("## [filtered: min_rep]");
 }
 
 /// The ID-only JSON entry a reply hidden by `--min-rep` leaves in `hgy read --tree|--flat`, so its

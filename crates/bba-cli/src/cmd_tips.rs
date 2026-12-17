@@ -177,7 +177,7 @@ pub(crate) async fn cmd_tips(
         .finish();
     for tip in &resp.tips {
         out.header()
-            .lit("- ")
+            .lit("tip ")
             .u64(tip.amount_cents)
             .lit(" cents ")
             .ident(PeerFieldLabel::Asset, &tip.asset)

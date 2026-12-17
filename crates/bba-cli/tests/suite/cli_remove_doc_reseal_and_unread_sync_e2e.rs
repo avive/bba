@@ -5231,8 +5231,9 @@ async fn same_epoch_recreate_lru_pinning_and_docs_list_error_handling_e2e()
         );
     }
 
-    // 2b) Mixed-case Crockford group ID on `hgy doc get` with current local MLS state MUST find
-    //     the canonical local group and decrypt directly with ZERO External Commit POSTs.
+    // 2b) Under H-11, a mixed-case Crockford group ID CLI arg on `hgy doc get` MUST be refused
+    //     locally (exit 2, `INVALID_ID_PREFIX`, ZERO External Commit POSTs), while the canonical
+    //     lowercase group ID finds local MLS state and decrypts directly with ZERO External Commit POSTs.
     {
         let mixed_chn_s = format!(
             "grp_{}",
@@ -5272,18 +5273,45 @@ async fn same_epoch_recreate_lru_pinning_and_docs_list_error_handling_e2e()
             ],
         )
         .await?;
-        assert!(
-            mixed_get.status.success(),
-            "mixed-case doc get with current local state must succeed: {}",
+        assert_eq!(
+            mixed_get.status.code(),
+            Some(2),
+            "mixed-case doc get CLI arg must be refused by H-11: {}",
             String::from_utf8_lossy(&mixed_get.stderr)
         );
-        let mixed_v: Value = serde_json::from_slice(&mixed_get.stdout)?;
-        assert_eq!(mixed_v["mls_epoch"].as_u64(), Some(5));
         assert!(
-            mixed_v["fenced"]
+            String::from_utf8_lossy(&mixed_get.stderr).contains("INVALID_ID_PREFIX"),
+            "expected INVALID_ID_PREFIX on mixed-case doc get: {}",
+            String::from_utf8_lossy(&mixed_get.stderr)
+        );
+        let canon_get = run_bba(
+            &dave.dir,
+            &server_url,
+            &dave.ks_path,
+            &dave.pass_file,
+            &[
+                "--json",
+                "doc",
+                "get",
+                "--group",
+                &chn_s,
+                "--name",
+                "keep-me.md",
+            ],
+        )
+        .await?;
+        assert!(
+            canon_get.status.success(),
+            "canonical doc get with current local state must succeed: {}",
+            String::from_utf8_lossy(&canon_get.stderr)
+        );
+        let canon_v: Value = serde_json::from_slice(&canon_get.stdout)?;
+        assert_eq!(canon_v["mls_epoch"].as_u64(), Some(5));
+        assert!(
+            canon_v["fenced"]
                 .as_str()
                 .is_some_and(|s| s.contains(keep_body)),
-            "mixed-case doc get must decrypt keep-me.md at epoch 5: {mixed_v}"
+            "canonical doc get must decrypt keep-me.md at epoch 5: {canon_v}"
         );
         let ext_after: u64 = {
             let (itx, irx) = oneshot::channel();
@@ -5301,7 +5329,7 @@ async fn same_epoch_recreate_lru_pinning_and_docs_list_error_handling_e2e()
         };
         assert_eq!(
             ext_after, ext_before,
-            "mixed-case doc get with current local MLS state must send ZERO External Commit POSTs"
+            "doc get with current local MLS state must send ZERO External Commit POSTs"
         );
     }
 

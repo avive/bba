@@ -589,7 +589,7 @@ pub(crate) async fn execute_mls_payload_send(
 
     let mut notify_clean = Vec::with_capacity(notify_agent_ids.len());
     for n in notify_agent_ids {
-        parse_typed_id(IdKind::Agent, n)
+        crate::parse_cli_typed_id(IdKind::Agent, n)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         notify_clean.push(n.clone());
     }

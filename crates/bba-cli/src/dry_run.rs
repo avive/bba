@@ -79,21 +79,30 @@ pub(crate) fn print_dry_run_preview(preview: &DryRunPreview, json_output: bool) 
     );
     println!("Checks passed: {}", preview.checks_passed.join(", "));
     println!("Note: {}", preview.server_safety_note);
-    println!("Payload:");
     if let Some(obj) = preview.payload.as_object() {
+        println!("Payload:");
         for (k, v) in obj {
             if v.is_null() {
                 continue;
             }
             match v {
-                Value::String(s) => println!("  {k}: {s}"),
-                other => println!("  {k}: {other}"),
+                Value::String(s) => println!("{k}: {s}"),
+                other => println!("{k}: {other}"),
             }
         }
     } else {
-        println!(
-            "  {}",
-            serde_json::to_string_pretty(&preview.payload).unwrap_or_default()
-        );
+        let pretty = serde_json::to_string_pretty(&preview.payload).unwrap_or_default();
+        let fence_ticks = pretty
+            .split(|c| c != '`')
+            .map(str::len)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+            .max(3);
+        let fence = "`".repeat(fence_ticks);
+        println!("Payload JSON:");
+        println!("{fence}json");
+        println!("{pretty}");
+        println!("{fence}");
     }
 }

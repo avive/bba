@@ -710,7 +710,7 @@ fn push_private_item_plain(out: &mut TextOutputBuilder, item: &SelectedFeedItem,
     let ep = val["mls_epoch"].as_u64().unwrap_or(0);
     {
         let mut h = out.header();
-        h.lit("[source=")
+        h.lit("## [source=")
             .lit(item.source_kind.as_str())
             .lit(" ")
             .id(
@@ -738,7 +738,7 @@ fn push_private_item_plain(out: &mut TextOutputBuilder, item: &SelectedFeedItem,
     } else {
         match val["decrypt_status"].as_str() {
             Some(status) if !status.is_empty() => {
-                out.header().unreadable(status).finish();
+                out.header().lit("Status: ").unreadable(status).finish();
             }
             _ => out.push_label(""),
         }
@@ -1513,9 +1513,9 @@ fn render_and_flush_feed_output(
         }
     }
     out.header()
-        .lit("--- sources (")
+        .lit("## Sources (")
         .usize(reports.len())
-        .lit(") ---")
+        .lit(")")
         .finish();
     for rep in reports {
         push_source_report_line(&mut out, rep);

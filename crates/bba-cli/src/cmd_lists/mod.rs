@@ -479,7 +479,7 @@ fn push_named_list_plain(
         .finish();
     if show_members && !view.member_agent_ids.is_empty() {
         out.push_id_list(
-            "  members: ",
+            "members: ",
             IdKind::Agent,
             PeerFieldLabel::AgentId,
             &view.member_agent_ids,
@@ -494,12 +494,12 @@ fn push_named_list_plain(
             Some(Ok(plain)) => (Some(plain.title), plain.description),
             Some(Err(_)) => {
                 out.push_label(
-                    "  (encrypted private metadata could not be decrypted on this device)",
+                    "(encrypted private metadata could not be decrypted on this device)",
                 );
                 (None, None)
             }
             None => {
-                out.push_label("  (encrypted private metadata)");
+                out.push_label("(encrypted private metadata)");
                 (None, None)
             }
         },

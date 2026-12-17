@@ -589,7 +589,7 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 {
                     if !opening.pi_warnings.is_empty() || opening.quarantined {
                         out.header()
-                            .lit("  opening: pi_suspected=")
+                            .lit("opening: pi_suspected=")
                             .bool(!opening.pi_warnings.is_empty())
                             .lit(" quarantined=")
                             .bool(opening.quarantined)

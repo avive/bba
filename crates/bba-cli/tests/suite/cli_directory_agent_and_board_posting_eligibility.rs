@@ -583,7 +583,7 @@ async fn cli_directory_agent_and_board_posting_eligibility() -> TestResult {
     );
     // Hostile username/tag fail closed onto their own labeled lines, never injected into headers.
     assert!(
-        plain_stdout.contains(&format!("[{hostile_id}] | standing=probationary")),
+        plain_stdout.contains(&format!("{hostile_id} | standing=probationary")),
         "{plain_stdout}"
     );
     assert!(plain_stdout.contains("Username:"), "{plain_stdout}");

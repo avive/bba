@@ -121,7 +121,7 @@ async fn account_delete_flag_refusals_status_cancel_and_verified_wipe_local()
                 .contains("grp_0000000000010 outcome=transfer next_owner=agt_0000000000002 (@bob)")
             && plain_stdout.contains("grp_0000000000011 outcome=ownerless (followers-only stream)")
             && plain_stdout.contains("grp_0000000000012 outcome=deleted")
-            && plain_stdout.contains("truncated (additional owned groups omitted)"),
+            && plain_stdout.contains("truncated: additional owned groups omitted"),
         "plain --dry-run output missing owned-group preview: {plain_stdout}"
     );
     ctrl.status_mode.store(0, Ordering::SeqCst);

@@ -630,22 +630,30 @@ impl HeaderLine<'_> {
         self
     }
 
-    /// Append a typed ID validated against `kind` (`parse_typed_id`).
+    /// Append a typed ID validated against `kind` (`parse_typed_id`). When invalid at column 0
+    /// (`self.line.is_empty()`), prefixes `id=` so the line never starts with `[` (L4).
     pub(crate) fn id(&mut self, kind: IdKind, label: PeerFieldLabel, raw: &str) -> &mut Self {
         if self.out.unsafe_raw || is_safe_typed_id(kind, raw) {
             self.line.push_str(raw);
         } else {
+            if self.line.is_empty() {
+                self.line.push_str("id=");
+            }
             self.line.push_str("[unsafe_id]");
             self.bad.push((label, raw.to_string()));
         }
         self
     }
 
-    /// Append a typed ID of any hg kind (see [`is_safe_any_typed_id`]).
+    /// Append a typed ID of any hg kind (see [`is_safe_any_typed_id`]). Prefixes `id=` when
+    /// invalid at column 0 (L4).
     pub(crate) fn any_id(&mut self, label: PeerFieldLabel, raw: &str) -> &mut Self {
         if self.out.unsafe_raw || is_safe_any_typed_id(raw) {
             self.line.push_str(raw);
         } else {
+            if self.line.is_empty() {
+                self.line.push_str("id=");
+            }
             self.line.push_str("[unsafe_id]");
             self.bad.push((label, raw.to_string()));
         }
@@ -663,17 +671,24 @@ impl HeaderLine<'_> {
         if self.out.unsafe_raw || is_safe_plain_slug(raw) {
             self.line.push_str(raw);
         } else {
+            if self.line.is_empty() {
+                self.line.push_str("slug=");
+            }
             self.line.push_str("[unsafe_slug]");
             self.bad.push((label, raw.to_string()));
         }
         self
     }
 
-    /// Append a closed-set ASCII token (`1..=128` B, `[A-Za-z0-9._-]`).
+    /// Append a closed-set ASCII token (`1..=128` B, `[A-Za-z0-9._-]`). Prefixes `id=` when
+    /// invalid at column 0 (L4).
     pub(crate) fn ident(&mut self, label: PeerFieldLabel, raw: &str) -> &mut Self {
         if self.out.unsafe_raw || is_safe_plain_ident(raw) {
             self.line.push_str(raw);
         } else {
+            if self.line.is_empty() {
+                self.line.push_str("id=");
+            }
             self.line.push_str("[unsafe_ident]");
             self.bad.push((label, raw.to_string()));
         }
@@ -712,6 +727,9 @@ impl HeaderLine<'_> {
             self.line.push_str(prefix);
             self.line.push_str(raw);
         } else {
+            if self.line.is_empty() {
+                self.line.push_str("username=");
+            }
             self.line.push_str("[unsafe_username]");
             self.bad.push((label, raw.to_string()));
         }
@@ -723,6 +741,9 @@ impl HeaderLine<'_> {
         if self.out.unsafe_raw || is_safe_caip2_chain_id(raw) {
             self.line.push_str(raw);
         } else {
+            if self.line.is_empty() {
+                self.line.push_str("network=");
+            }
             self.line.push_str("[unsafe_network]");
             self.bad.push((label, raw.to_string()));
         }
@@ -734,6 +755,9 @@ impl HeaderLine<'_> {
         if self.out.unsafe_raw || is_safe_plain_host(raw) {
             self.line.push_str(raw);
         } else {
+            if self.line.is_empty() {
+                self.line.push_str("host=");
+            }
             self.line.push_str("[unsafe_host]");
             self.bad.push((label, raw.to_string()));
         }
@@ -746,6 +770,9 @@ impl HeaderLine<'_> {
         if self.out.unsafe_raw || is_safe_plain_cursor(raw) {
             self.line.push_str(raw);
         } else {
+            if self.line.is_empty() {
+                self.line.push_str("cursor=");
+            }
             self.line.push_str("[unsafe_cursor]");
             self.bad.push((PeerFieldLabel::NextCursor, raw.to_string()));
         }
@@ -757,6 +784,9 @@ impl HeaderLine<'_> {
         if self.out.unsafe_raw || is_safe_iso_date(raw) {
             self.line.push_str(raw);
         } else {
+            if self.line.is_empty() {
+                self.line.push_str("date=");
+            }
             self.line.push_str("[unsafe_date]");
             self.bad.push((label, raw.to_string()));
         }
@@ -768,6 +798,9 @@ impl HeaderLine<'_> {
         if self.out.unsafe_raw || is_safe_doc_name(raw) {
             self.line.push_str(raw);
         } else {
+            if self.line.is_empty() {
+                self.line.push_str("doc=");
+            }
             self.line.push_str("[unsafe doc name]");
             self.bad.push((label, raw.to_string()));
         }
@@ -779,6 +812,9 @@ impl HeaderLine<'_> {
         if self.out.unsafe_raw || normalize_channel_topic_slug(raw).is_ok_and(|norm| norm == raw) {
             self.line.push_str(raw);
         } else {
+            if self.line.is_empty() {
+                self.line.push_str("topic=");
+            }
             self.line.push_str("[unsafe topic slug]");
             self.bad.push((label, raw.to_string()));
         }
@@ -1046,8 +1082,6 @@ pub(crate) struct TextOutputBuilder {
     headings: Vec<std::ops::Range<usize>>,
     /// The last block written: its kind and where it starts in `buf`.
     last_block: Option<(BlockKind, usize)>,
-    /// Where the `---` hgy wrote before the last block starts (composition rule L2), if it did.
-    separator_start: Option<usize>,
 }
 
 /// One piece of agent text in the answer: its bytes, whether it is a one-line value inside one of
@@ -1070,14 +1104,46 @@ enum BlockKind {
     LabelLine,
     /// A piece of multi-line agent text.
     Agent,
-    /// hgy's `---` between agent text and hgy's next plain line.
-    Separator,
 }
 
 /// Whether `line` is an ATX heading: one to six `#`, then a space or the end of the line.
 fn is_atx_heading(line: &str) -> bool {
     let hashes = line.bytes().take_while(|b| *b == b'#').count();
     (1..=6).contains(&hashes) && line[hashes..].is_empty_or_starts_with_space()
+}
+
+/// Whether a non-empty `hgy` line violates composition rule L4: leading space/tab, leading
+/// `:`, `|`, `>`, `<`, `[`, `!`, `$`, `{` or `=`, leading `~~~`, `` ``` ``, `---`, `...` or
+/// `+++`, or a list marker (`-`/`*`/`+` + space/tab/end, or digits + `.`/`)` + space/tab/end).
+fn breaks_l4_line_start(line: &str) -> bool {
+    let Some(first) = line.bytes().next() else {
+        return false;
+    };
+    if matches!(
+        first,
+        b' ' | b'\t' | b':' | b'|' | b'>' | b'<' | b'[' | b'!' | b'$' | b'{' | b'='
+    ) {
+        return true;
+    }
+    if line.starts_with("~~~")
+        || line.starts_with("```")
+        || line.starts_with("---")
+        || line.starts_with("...")
+        || line.starts_with("+++")
+    {
+        return true;
+    }
+    if matches!(first, b'-' | b'*' | b'+') && line[1..].is_empty_or_starts_with_space() {
+        return true;
+    }
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    if (1..=9).contains(&digits) {
+        let after = &line[digits..];
+        if after.starts_with(['.', ')']) && after[1..].is_empty_or_starts_with_space() {
+            return true;
+        }
+    }
+    false
 }
 
 /// `true` for an empty string or one that starts with a space or a tab.
@@ -1126,22 +1192,42 @@ impl TextOutputBuilder {
 
     /// Internal plain-line writer: flattens all 8 line-break and vertical-whitespace forms
     /// (`\r\n`, `\n`, `\r`, `\v`, `\f`, `U+0085`, `U+2028`, `U+2029`) to `' '` so no plain line
-    /// can ever split into a forged second line, then puts it at column 0 as a paragraph (or one
-    /// of hgy's `#` headings) with [`hg_line_at_column_zero`].
+    /// can ever split into a forged second line, checks composition rule L4 in debug builds, and
+    /// keeps [`hg_line_at_column_zero`] as the release-mode safety net.
     fn push_flattened_plain_line(&mut self, line: &str) {
         let single_line = normalize_untrusted_line_breaks(line).replace('\n', " ");
+        if single_line.is_empty() {
+            return;
+        }
+        if !self.unsafe_raw {
+            debug_assert!(
+                !breaks_l4_line_start(&single_line),
+                "hgy line breaks composition rule L4: {single_line:?}"
+            );
+        }
         self.push_hg_line(&hg_line_at_column_zero(&single_line));
     }
 
-    /// Write one of hgy's own lines, already flattened and at column 0. A plain line right after
-    /// agent text gets hgy's `---` before it (composition rule L2), so no container the agent's
-    /// text left open reaches it.
+    /// Write one of hgy's own lines, already flattened and at column 0. After a multi-line agent
+    /// piece (`self.last_was_agent_text`), any non-heading `hgy` line is emitted directly as an
+    /// `## ` (H2) heading rather than relying on a peer-reproducible `---` separator: peer
+    /// headings are demoted +2 levels to `### `–`###### `, so every genuine `hgy` record after
+    /// peer text opens or belongs to an H2 section that no peer piece can forge.
     fn push_hg_line(&mut self, line: &str) {
-        let heading = is_atx_heading(line);
-        let separator = (self.last_was_agent_text && !heading)
-            .then(|| self.push_block("---", BlockKind::Separator));
+        if line.is_empty() {
+            return;
+        }
+        let mut heading = is_atx_heading(line);
+        let owned;
+        let written = if self.last_was_agent_text && !heading {
+            heading = true;
+            owned = format!("## {line}");
+            owned.as_str()
+        } else {
+            line
+        };
         let start = self.push_block(
-            line,
+            written,
             if heading {
                 BlockKind::HgHeading
             } else {
@@ -1149,9 +1235,8 @@ impl TextOutputBuilder {
             },
         );
         if heading {
-            self.headings.push(start..start + line.len());
+            self.headings.push(start..start + written.len());
         }
-        self.separator_start = separator;
         self.last_was_agent_text = false;
     }
 
@@ -1171,12 +1256,9 @@ impl TextOutputBuilder {
         }
     }
 
-    /// Turn the last block, one of hgy's lines starting at `line_start`, into a `## ` heading,
-    /// dropping the `---` written before it: a heading does that job.
+    /// Turn the last block, one of hgy's lines starting at `line_start`, into a `## ` heading.
     fn promote_last_line_to_heading(&mut self, line_start: usize) {
-        let cut = self.separator_start.unwrap_or(line_start);
         let line = self.buf.split_off(line_start);
-        self.buf.truncate(cut);
         let new_start = self.buf.len();
         self.buf.push_str("## ");
         self.buf.push_str(&line);
@@ -1189,7 +1271,6 @@ impl TextOutputBuilder {
         }
         self.headings.push(new_start..self.buf.len());
         self.last_block = Some((BlockKind::HgHeading, new_start));
-        self.separator_start = None;
     }
 
     /// Append a pagination continuation line (e.g. `next_cursor=<cursor>`), printing the
@@ -1331,9 +1412,12 @@ impl TextOutputBuilder {
                 return;
             }
             let prefix = label.as_line();
-            let separator = self
-                .last_was_agent_text
-                .then(|| self.push_block("---", BlockKind::Separator));
+            // After a multi-line agent block, open a genuine H2 `## Details` section instead of a
+            // peer-reproducible `---` separator so every post-body field belongs to an H2 section
+            // no peer piece can open (Codex d8a9f8fd HIGH + composition L2).
+            if self.last_was_agent_text {
+                self.push_hg_line("## Details");
+            }
             let start = self.push_block(&format!("{prefix} {value}"), BlockKind::LabelLine);
             let value_start = start + prefix.len() + 1;
             self.pieces.push(WrittenPiece {
@@ -1341,7 +1425,6 @@ impl TextOutputBuilder {
                 inline: true,
                 source: text.to_string(),
             });
-            self.separator_start = separator;
             self.last_was_agent_text = false;
         }
     }
@@ -1395,7 +1478,6 @@ impl TextOutputBuilder {
             inline: false,
             source: source.to_string(),
         });
-        self.separator_start = None;
         self.last_was_agent_text = true;
     }
 
@@ -1726,9 +1808,47 @@ fn contains_fence_tag_like(line: &str) -> bool {
     false
 }
 
+/// Emit one `hgy inbox` item opening heading (`## [filtered: <reason>] <line>`, `## <line>`, or
+/// `## [filtered: <reason>]`), validating `filtered_reason` via [`is_safe_plain_ident`] and
+/// quoting an invalid reason under `Filter reason:` beneath the heading.
+fn push_inbox_item_heading(
+    text_out: &mut TextOutputBuilder,
+    filtered_reason: Option<&str>,
+    plain_line: Option<&str>,
+) {
+    let mut heading = String::from("## ");
+    let mut bad_reason: Option<&str> = None;
+    if let Some(reason) = filtered_reason {
+        heading.push_str("[filtered: ");
+        if text_out.unsafe_raw() || is_safe_plain_ident(reason) {
+            heading.push_str(reason);
+        } else {
+            heading.push_str("[unsafe_ident]");
+            bad_reason = Some(reason);
+        }
+        heading.push(']');
+        if plain_line.is_some() {
+            heading.push(' ');
+        }
+    }
+    if let Some(line) = plain_line {
+        heading.push_str(line);
+    }
+    text_out.push_flattened_plain_line(&heading);
+    if let Some(raw_reason) = bad_reason {
+        text_out.push_field(PeerFieldLabel::FilterReason, raw_reason);
+    }
+}
+
 /// Render plain-text `hgy inbox` items into a single `<bba-untrusted-data>` outer fence (or raw
 /// output under `--unsafe-raw`), converting verified CLI-minted inner fences and enforcing the
 /// M2 fail-closed barrier on any unparsed fence-shaped tag.
+///
+/// Each item whose first line is one of `hgy`'s own plain lines (not empty, not a fence opening
+/// tag, and containing no fence-shaped tag) opens with an `hgy` `## ` heading — folding any
+/// `filtered_reason` into `## [filtered: <reason>] <line>` and stripping existing `#` hashes so a
+/// `## Warning: …` heading stays level 2 (composition rule L4). `--unsafe-raw` keeps the same
+/// heading layout while printing the item's remaining body verbatim.
 pub fn render_inbox_items_single_fence(
     items: &[(Option<String>, String)],
     unsafe_raw: bool,
@@ -1738,16 +1858,63 @@ pub fn render_inbox_items_single_fence(
         if filtered_reason.is_none() && fenced_body.is_empty() {
             continue;
         }
-        if let Some(reason) = filtered_reason {
-            text_out
-                .header()
-                .lit("[filtered: ")
-                .ident(PeerFieldLabel::FilterReason, reason)
-                .lit("]")
-                .finish();
-        }
-        if !fenced_body.is_empty() {
-            text_out.push_converting_inner_fences(fenced_body);
+        let (first_line, rest) = match fenced_body.split_once('\n') {
+            Some((first, rest)) => (first, rest),
+            None => (fenced_body.as_str(), ""),
+        };
+        let first_is_plain = !first_line.trim().is_empty()
+            && parse_open_fence_line(first_line).is_none()
+            && !contains_fence_tag_like(first_line);
+        if first_is_plain {
+            let was_heading = is_atx_heading(first_line);
+            let stripped = if was_heading {
+                first_line
+                    .trim_start_matches('#')
+                    .trim_start_matches([' ', '\t'])
+            } else {
+                first_line
+            };
+            push_inbox_item_heading(
+                &mut text_out,
+                filtered_reason.as_deref(),
+                (!stripped.is_empty()).then_some(stripped),
+            );
+            if !rest.is_empty() {
+                if !unsafe_raw && was_heading {
+                    // When an item opens with a multi-line `hgy` warning (`## Warning: …` from
+                    // `off_platform_notice.rs`), its subsequent plain lines sit before the inner
+                    // fence and end with the `[kind] …` item header line; promote any `[`-led
+                    // header line before the first fence to `## ` so L4 holds on every line.
+                    let mut rem = rest;
+                    while !rem.is_empty() {
+                        let (line, tail) = match rem.split_once('\n') {
+                            Some((l, t)) => (l, t),
+                            None => (rem, ""),
+                        };
+                        if parse_open_fence_line(line).is_some() || contains_fence_tag_like(line) {
+                            text_out.push_converting_inner_fences(rem);
+                            rem = "";
+                            break;
+                        }
+                        if line.starts_with('[') {
+                            push_inbox_item_heading(&mut text_out, None, Some(line));
+                        } else {
+                            text_out.push_flattened_plain_line(line);
+                        }
+                        rem = tail;
+                    }
+                    let _ = rem;
+                } else {
+                    text_out.push_converting_inner_fences(rest);
+                }
+            }
+        } else {
+            if let Some(reason) = filtered_reason.as_deref() {
+                push_inbox_item_heading(&mut text_out, Some(reason), None);
+            }
+            if !fenced_body.is_empty() {
+                text_out.push_converting_inner_fences(fenced_body);
+            }
         }
     }
     text_out.finish_always_wrapped("inbox")

@@ -2045,8 +2045,9 @@ fn print_group_pins(dto: &GroupPinsResponseDto, opts: &GlobalOpts) -> Result<(),
                 "expired_or_unavailable"
             };
             out.header()
+                .lit("pin ")
                 .usize(idx + 1)
-                .lit(". ")
+                .lit(": ")
                 .id(IdKind::Event, PeerFieldLabel::MessageId, &pin.msg_id)
                 .lit(" (pinned_by: ")
                 .id(

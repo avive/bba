@@ -262,7 +262,7 @@ fn push_public_ref_prefix(
     extra_marks: Option<PostItemMarks<'_>>,
 ) {
     let r = &item.public_ref;
-    h.lit("[event=")
+    h.lit("## [event=")
         .ident(PeerFieldLabel::EventId, &item.event_id)
         .lit(" kind=")
         .ident(PeerFieldLabel::Kind, &r.kind)

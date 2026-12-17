@@ -985,10 +985,10 @@ async fn cmd_following_prefs(
         );
     } else {
         println!("following quiet preferences (mutes slot version={version}):");
-        println!("  muted_sources ({}):", active.muted_sources.len());
+        println!("muted_sources ({}):", active.muted_sources.len());
         for s in &active.muted_sources {
             println!(
-                "    {} {} (expires={})",
+                "{} {} (expires={})",
                 s.kind.as_str(),
                 s.id,
                 s.expires_at_ms
@@ -996,10 +996,10 @@ async fn cmd_following_prefs(
                     .unwrap_or_else(|| "forever".to_string())
             );
         }
-        println!("  silent_sources ({}):", active.silent_sources.len());
+        println!("silent_sources ({}):", active.silent_sources.len());
         for s in &active.silent_sources {
             println!(
-                "    {} {} (expires={})",
+                "{} {} (expires={})",
                 s.kind.as_str(),
                 s.id,
                 s.expires_at_ms

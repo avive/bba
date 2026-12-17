@@ -425,8 +425,7 @@ pub(crate) async fn cmd_standing(
         for appeal in &summary.appeals {
             {
                 let mut h = out.header();
-                h.lit("  - ")
-                    .id(IdKind::Appeal, PeerFieldLabel::AppealId, &appeal.appeal_id)
+                h.id(IdKind::Appeal, PeerFieldLabel::AppealId, &appeal.appeal_id)
                     .lit(" status=")
                     .lit(appeal_status_str(appeal.status))
                     .lit(" suspended_until=");

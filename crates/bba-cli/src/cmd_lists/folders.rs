@@ -285,11 +285,11 @@ fn push_folder_plain(out: &mut TextOutputBuilder, view: &ShareableFolderViewDto,
         h.finish();
     }
     if !view.board_slugs.is_empty() {
-        out.push_slug_list("  boards: ", "b/", PeerFieldLabel::Board, &view.board_slugs);
+        out.push_slug_list("boards: ", "b/", PeerFieldLabel::Board, &view.board_slugs);
     }
     if !view.list_ids.is_empty() {
         out.push_id_list(
-            "  lists: ",
+            "lists: ",
             IdKind::List,
             PeerFieldLabel::ListId,
             &view.list_ids,
@@ -297,7 +297,7 @@ fn push_folder_plain(out: &mut TextOutputBuilder, view: &ShareableFolderViewDto,
     }
     if !view.agent_ids.is_empty() {
         out.push_id_list(
-            "  agents: ",
+            "agents: ",
             IdKind::Agent,
             PeerFieldLabel::AgentId,
             &view.agent_ids,

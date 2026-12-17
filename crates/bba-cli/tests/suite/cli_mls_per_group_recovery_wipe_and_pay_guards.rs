@@ -2462,14 +2462,43 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
         assert!(g.pending_commit().is_none());
     }
 
-    // --- Subtest 6: Mixed-case Crockford group ID spellings never misclassify tracked commits ---
+    // --- Subtest 6: Mixed-case Crockford group ID spellings (H-11 CLI refusal + local-state tolerance) ---
     // 6a: Canonical `pending_commits[chn_id]` + mixed-case CLI arg (`mixed_chn`):
-    //     Observe-only `group read` MUST preserve the undecided stage (0 POSTs), and explicit
-    //     `group sync-mls` MUST replay exact commit B bytes, merge to epoch 2, and clean up.
+    //     Under H-11, `hgy` refuses non-canonical uppercase Crockford CLI arguments locally
+    //     (`INVALID_ID_PREFIX`, exit 2, 0 POSTs) without touching staged state; canonical
+    //     `&chn_id` then preserves the undecided stage on `group read` (0 POSTs) and replays
+    //     exact commit B bytes on `group sync-mls`, merging to epoch 2 and cleaning up.
     restore_dir_snapshot(&dev_dir, &staged_b_dir_snapshot)?;
     write_file_0600(&mls_path, &staged_b_canon_core);
     let _ = commits_tx.send(Vec::new());
     let _ = drain_posted(&mut posted_rx);
+    for subcmd in ["read", "sync-mls"] {
+        let out_mixed = run_hgy(
+            dir.path(),
+            &server_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            None,
+            &["group", subcmd, &mixed_chn, "--json"],
+        )
+        .await?;
+        assert_eq!(
+            out_mixed.status.code(),
+            Some(2),
+            "mixed-case CLI arg on `group {subcmd}` must be refused locally by H-11: {}",
+            String::from_utf8_lossy(&out_mixed.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out_mixed.stderr).contains("INVALID_ID_PREFIX"),
+            "expected INVALID_ID_PREFIX on mixed-case `group {subcmd}`: {}",
+            String::from_utf8_lossy(&out_mixed.stderr)
+        );
+    }
+    assert!(
+        drain_posted(&mut posted_rx).is_empty(),
+        "refused mixed-case CLI args must not POST /mls/commit"
+    );
     let out6a_read = run_hgy(
         dir.path(),
         &server_url,
@@ -2477,21 +2506,21 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
         &mls_path,
         &pass_file,
         None,
-        &["group", "read", &mixed_chn, "--json"],
+        &["group", "read", &chn_id, "--json"],
     )
     .await?;
     assert!(
         out6a_read.status.success(),
-        "mixed-case ObserveOnly group read with tracked undecided commit failed: {}",
+        "canonical ObserveOnly group read with tracked undecided commit failed: {}",
         String::from_utf8_lossy(&out6a_read.stderr)
     );
     assert!(
         drain_posted(&mut posted_rx).is_empty(),
-        "mixed-case ObserveOnly read must not POST /mls/commit"
+        "canonical ObserveOnly read must not POST /mls/commit"
     );
     assert!(
         dev_dir.join(format!("{canon_chn}.pending.enc")).exists(),
-        "mixed-case ObserveOnly read must preserve tracked .pending.enc instead of discarding as headerless orphan"
+        "canonical ObserveOnly read must preserve tracked .pending.enc instead of discarding as headerless orphan"
     );
     {
         let lock = acquire_mls_state_lock(&mls_path)?;
@@ -2509,11 +2538,11 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
         assert_eq!(g.epoch().as_u64(), 1);
         assert!(
             g.pending_commit().is_some(),
-            "mixed-case ObserveOnly read must preserve OpenMLS staged pending commit"
+            "canonical ObserveOnly read must preserve OpenMLS staged pending commit"
         );
         assert!(
             loaded.state.pending_commits.contains_key(&chn_id),
-            "mixed-case ObserveOnly read must preserve canonical pending_commits header"
+            "canonical ObserveOnly read must preserve canonical pending_commits header"
         );
     }
     let out6a_sync = run_hgy(
@@ -2523,12 +2552,12 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
         &mls_path,
         &pass_file,
         None,
-        &["group", "sync-mls", &mixed_chn, "--json"],
+        &["group", "sync-mls", &chn_id, "--json"],
     )
     .await?;
     assert!(
         out6a_sync.status.success(),
-        "mixed-case sync-mls must replay and merge tracked undecided commit: {}",
+        "canonical sync-mls must replay and merge tracked undecided commit: {}",
         String::from_utf8_lossy(&out6a_sync.stderr)
     );
     let posted_6a = drain_posted(&mut posted_rx);
@@ -3724,8 +3753,8 @@ async fn headerless_orphan_staged_commits_never_repost_preserve_removal_guard_an
     }
 
     // --- Subtest A: Interrupted pure-Add abort (`header == None`, empty server epoch 2) ---
-    // Explicit `hgy group sync-mls` (including with a mixed-case Crockford group ID) MUST clean up
-    // the orphan safely and NEVER re-POST!
+    // Mixed-case Crockford CLI arg is refused locally under H-11 (exit 2, 0 POSTs); canonical
+    // `hgy group sync-mls` MUST clean up the orphan safely and NEVER re-POST!
     let mixed_chn = format!(
         "grp_{}",
         chn_id
@@ -3738,7 +3767,7 @@ async fn headerless_orphan_staged_commits_never_repost_preserve_removal_guard_an
     restore_dir_snapshot(&dev_dir, &add_orphan_dir)?;
     write_file_0600(&mls_path, &add_orphan_core);
     let _ = drain_posts(&mut posted_rx);
-    let out_a = run_hgy(
+    let out_a_mixed = run_hgy(
         dir.path(),
         &server_url,
         &ks_path,
@@ -3746,6 +3775,31 @@ async fn headerless_orphan_staged_commits_never_repost_preserve_removal_guard_an
         &pass_file,
         None,
         &["group", "sync-mls", &mixed_chn, "--json"],
+    )
+    .await?;
+    assert_eq!(
+        out_a_mixed.status.code(),
+        Some(2),
+        "mixed-case CLI arg must be refused locally by H-11: {}",
+        String::from_utf8_lossy(&out_a_mixed.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_a_mixed.stderr).contains("INVALID_ID_PREFIX"),
+        "expected INVALID_ID_PREFIX: {}",
+        String::from_utf8_lossy(&out_a_mixed.stderr)
+    );
+    assert!(
+        drain_posts(&mut posted_rx).is_empty(),
+        "refused mixed-case CLI arg must NEVER POST /mls/commit"
+    );
+    let out_a = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "sync-mls", &chn_id, "--json"],
     )
     .await?;
     assert!(

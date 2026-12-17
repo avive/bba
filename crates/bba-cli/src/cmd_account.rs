@@ -474,7 +474,7 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
                 "[unsafe_id]"
             };
             println!(
-                "  - {} entity={entity_id} retryable={}",
+                "blocker: {} entity={entity_id} retryable={}",
                 crate::untrusted_fields::wire_name(&b.kind),
                 b.retryable
             );
@@ -546,10 +546,10 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
             } else {
                 "[unsafe_id]"
             };
-            println!("  - {group_id} outcome={outcome}{next_owner}{stream_tag}");
+            println!("group {group_id} outcome={outcome}{next_owner}{stream_tag}");
         }
         if status.impact.owned_groups_truncated {
-            println!("  ... truncated (additional owned groups omitted)");
+            println!("truncated: additional owned groups omitted");
         }
     }
 }

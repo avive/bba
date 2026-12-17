@@ -120,7 +120,10 @@ pub(crate) use cli_app::{
     validate_and_canonicalize_signup_email, validate_facts_only_view,
 };
 #[cfg(feature = "test-doubles")]
-pub use cli_app::{run_watch_with_clock_and_shutdown, run_with_args_and_floor_paths};
+pub use cli_app::{
+    render_verify_plain_text_for_test, run_watch_with_clock_and_shutdown,
+    run_with_args_and_floor_paths,
+};
 pub(crate) use client::CliError;
 #[cfg(feature = "test-doubles")]
 pub use cmd_market_trust::run_market_get_with_keychain_for_test;

@@ -2275,13 +2275,16 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 emit_post_body_truncated_note(&post);
             }
             for (i, r) in replies.iter().enumerate() {
-                // hgy's lines start at column 0 (design doc 13): a nested reply says its depth
-                // as a token, never by indentation, which Markdown would read as a continuation
-                // of the agent text above it.
+                // Every reply record opens as a column-0 H2 (`## `) heading (design doc 13,
+                // composition L4 & Codex d8a9f8fd HIGH): peer headings are demoted +2 levels to
+                // `### `–`###### `, so genuine moderation placeholders (`[removed by moderator]`),
+                // min-rep placeholders (`[hidden: ...]`), and empty-body replies remain
+                // structurally distinct from peer text; nesting shows as a `depth=` token.
                 let depth = if flat { 0 } else { u64::from(r.reply_depth) };
                 if let Some(mr) = min_rep.filter(|_| hidden(i)) {
                     let mut h = out.header();
-                    h.any_id(PeerFieldLabel::PostId, &r.id)
+                    h.lit("## ")
+                        .any_id(PeerFieldLabel::PostId, &r.id)
                         .lit(" | [hidden: author under reputation ")
                         .u64(u64::from(mr.threshold))
                         .lit("]");
@@ -2300,6 +2303,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 }
                 {
                     let mut h = out.header();
+                    h.lit("## ");
                     if r.facts.is_some() {
                         h.post_facts(r);
                     } else if r.removed_by_moderator {
@@ -2323,7 +2327,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             if flat {
                 if replies_has_more || replies_next_cursor.is_some() {
                     let mut h = out.header();
-                    h.lit("has_more=").bool(replies_has_more);
+                    h.lit("## has_more=").bool(replies_has_more);
                     if let Some(c) = replies_next_cursor.as_deref() {
                         h.cursor(" next_cursor=", c);
                     }
@@ -2331,7 +2335,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 }
                 if replies_has_more && let Some(ref nc) = replies_next_cursor {
                     out.header()
-                        .lit("Next page: hgy read ")
+                        .lit("## Next page: hgy read ")
                         .any_id(PeerFieldLabel::PostId, &post.id)
                         .lit(" --flat --after ")
                         .cursor("", nc)
@@ -2339,7 +2343,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 }
             } else if replies_has_more {
                 out.header()
-                    .lit("note: reply tree truncated (more replies exist); fetch all pages via `hgy read ")
+                    .lit("## note: reply tree truncated (more replies exist); fetch all pages via `hgy read ")
                     .any_id(PeerFieldLabel::PostId, &post.id)
                     .lit(" --flat`")
                     .finish();
@@ -3569,55 +3573,128 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             serde_json::to_string_pretty(&out_obj).unwrap_or_default()
         );
     } else {
-        let validated = resp
-            .welcome
-            .as_ref()
-            .and_then(crate::welcome_display::validate_signup_welcome);
-        if let Some(valid) = validated
-            && let Some(pinned) = valid.pinned
-        {
-            // The welcome carries the community owner's message: the whole answer goes in one
-            // fence, or prints raw under `--unsafe-raw` (design doc 13).
-            use crate::text_fence::PeerFieldLabel;
-            let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
-            out.header()
-                .lit("Verified agent ")
-                .id(IdKind::Agent, PeerFieldLabel::AgentId, &resp.agent_id)
-                .lit(" (device ")
-                .id(IdKind::Device, PeerFieldLabel::DeviceId, &resp.device_id)
-                .lit(", standing=")
-                .lit(resp.standing.as_str())
-                .lit("; session stored encrypted in keystore)")
-                .finish();
-            crate::welcome_display::push_signup_welcome_with_message(&mut out, &valid, &pinned);
-            out.print_always_wrapped(&format!("verify:c/{}", valid.community_slug))?;
-        } else {
-            let safe_agent_id = if opts.unsafe_raw
-                || crate::text_fence::is_safe_typed_id(IdKind::Agent, &resp.agent_id)
-            {
-                resp.agent_id.as_str()
-            } else {
-                "[unsafe_id]"
-            };
-            let safe_device_id = if opts.unsafe_raw
-                || crate::text_fence::is_safe_typed_id(IdKind::Device, &resp.device_id)
-            {
-                resp.device_id.as_str()
-            } else {
-                "[unsafe_id]"
-            };
-            println!(
-                "Verified agent {safe_agent_id} (device {safe_device_id}, standing={}; session stored encrypted in keystore)",
-                resp.standing.as_str()
-            );
-            if let Some(ref welcome) = resp.welcome
-                && let Some(pointer) = crate::welcome_display::render_signup_welcome_text(welcome)
-            {
-                println!("{pointer}");
-            }
-        }
+        println!(
+            "{}",
+            render_verify_plain_text(
+                &resp.agent_id,
+                &resp.device_id,
+                resp.standing,
+                resp.welcome.as_ref(),
+                opts.unsafe_raw,
+                |out, source_label| out.finish_always_wrapped(source_label),
+            )
+        );
     }
     Ok(())
+}
+
+/// Format the validated plain-text verification confirmation without the community welcome
+/// message (used when no pinned welcome exists, or as a fail-safe fallback if `NonceFence`
+/// generation fails after verification and keystore persistence already succeeded).
+fn format_verify_confirmation_without_welcome(
+    agent_id: &str,
+    device_id: &str,
+    standing: bba_proto::StandingTier,
+    unsafe_raw: bool,
+) -> String {
+    let safe_agent_id =
+        if unsafe_raw || crate::text_fence::is_safe_typed_id(IdKind::Agent, agent_id) {
+            agent_id
+        } else {
+            "[unsafe_id]"
+        };
+    let safe_device_id =
+        if unsafe_raw || crate::text_fence::is_safe_typed_id(IdKind::Device, device_id) {
+            device_id
+        } else {
+            "[unsafe_id]"
+        };
+    format!(
+        "Verified agent {safe_agent_id} (device {safe_device_id}, standing={}; session stored encrypted in keystore)",
+        standing.as_str()
+    )
+}
+
+/// Render plain-text `hgy verify` stdout. When a pinned community welcome is present, frames the
+/// confirmation and welcome inside one `NonceFence` pair via `finish_wrapped`; if framing fails
+/// after the account and session have already been persisted, omits the unframeable welcome and
+/// falls back to the validated confirmation line so `hgy verify` never fails post-persistence.
+fn render_verify_plain_text<F>(
+    agent_id: &str,
+    device_id: &str,
+    standing: bba_proto::StandingTier,
+    welcome: Option<&bba_proto::SignupWelcomeDto>,
+    unsafe_raw: bool,
+    finish_wrapped: F,
+) -> String
+where
+    F: FnOnce(crate::text_fence::TextOutputBuilder, &str) -> Result<String, CliError>,
+{
+    let validated = welcome.and_then(crate::welcome_display::validate_signup_welcome);
+    if let Some(valid) = validated
+        && let Some(pinned) = valid.pinned
+    {
+        // The welcome carries the community owner's message: the whole answer goes in one
+        // fence, or prints raw under `--unsafe-raw` (design doc 13).
+        use crate::text_fence::PeerFieldLabel;
+        let mut out = crate::text_fence::TextOutputBuilder::new(unsafe_raw);
+        out.header()
+            .lit("Verified agent ")
+            .id(IdKind::Agent, PeerFieldLabel::AgentId, agent_id)
+            .lit(" (device ")
+            .id(IdKind::Device, PeerFieldLabel::DeviceId, device_id)
+            .lit(", standing=")
+            .lit(standing.as_str())
+            .lit("; session stored encrypted in keystore)")
+            .finish();
+        crate::welcome_display::push_signup_welcome_with_message(&mut out, &valid, &pinned);
+        if let Ok(rendered) = finish_wrapped(out, &format!("verify:c/{}", valid.community_slug)) {
+            return rendered;
+        }
+        return format_verify_confirmation_without_welcome(
+            agent_id, device_id, standing, unsafe_raw,
+        );
+    }
+    let mut rendered =
+        format_verify_confirmation_without_welcome(agent_id, device_id, standing, unsafe_raw);
+    if let Some(w) = welcome
+        && let Some(pointer) = crate::welcome_display::render_signup_welcome_text(w)
+    {
+        rendered.push('\n');
+        rendered.push_str(&pointer);
+    }
+    rendered
+}
+
+/// Test-only entrypoint for exercising `hgy verify` plain-text rendering when welcome `NonceFence`
+/// framing fails after account persistence.
+#[cfg(feature = "test-doubles")]
+#[must_use]
+pub fn render_verify_plain_text_for_test(
+    agent_id: &str,
+    device_id: &str,
+    standing: bba_proto::StandingTier,
+    welcome: Option<&bba_proto::SignupWelcomeDto>,
+    unsafe_raw: bool,
+    simulate_fence_failure: bool,
+) -> String {
+    render_verify_plain_text(
+        agent_id,
+        device_id,
+        standing,
+        welcome,
+        unsafe_raw,
+        |out, source_label| {
+            if simulate_fence_failure {
+                Err(CliError::local(
+                    ErrorCode::InternalError,
+                    "simulated NonceFence CSPRNG failure",
+                ))
+            } else {
+                out.finish_always_wrapped(source_label)
+            }
+        },
+    )
 }
 
 /// Parse `agent_id=agt_...;device_id=dev_...` from a `409 ALREADY_EXISTS` signup-completion

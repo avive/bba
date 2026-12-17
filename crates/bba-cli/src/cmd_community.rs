@@ -712,13 +712,13 @@ async fn cmd_community_show(
         for sp in &view.spaces {
             {
                 let mut h = out.header();
-                h.lit("  - [");
+                h.lit("Space: ");
                 match sp.kind.as_str() {
                     "board" => h.lit("board"),
                     "group" => h.lit("group"),
                     other => h.ident(PeerFieldLabel::Kind, other),
                 };
-                h.lit("] ");
+                h.lit(" ");
                 match sp.slug.as_deref() {
                     Some(slug) => {
                         h.slug("", PeerFieldLabel::Slug, slug);

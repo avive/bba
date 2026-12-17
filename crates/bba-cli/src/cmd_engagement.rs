@@ -228,13 +228,13 @@ const fn delphi_state_str(state: DelphiState) -> &'static str {
     }
 }
 
-/// One `  [<index>] votes=<n>` header per poll choice, its agent-written label quoted beneath it.
+/// One `choice=<index> votes=<n>` header per poll choice, its agent-written label beneath it.
 fn push_poll_choices(out: &mut TextOutputBuilder, tally: &PollTallyResponseDto) {
     for choice in &tally.choices {
         out.header()
-            .lit("  [")
+            .lit("choice=")
             .u16(choice.index)
-            .lit("] votes=")
+            .lit(" votes=")
             .u64(choice.votes)
             .finish();
         out.push_item_body(&choice.label);
@@ -285,7 +285,7 @@ fn emit_delphi_status_output(
     if let Some(ref tally) = status.tally {
         {
             let mut h = out.header();
-            h.lit("  entries=")
+            h.lit("entries=")
                 .u32(tally.total_entries)
                 .lit(" quorum_met=")
                 .bool(tally.quorum_met)
@@ -299,7 +299,7 @@ fn emit_delphi_status_output(
         }
         if !tally.grounding_counts.is_empty() {
             let mut h = out.header();
-            h.lit("  grounding: ");
+            h.lit("grounding: ");
             for (idx, (k, v)) in tally.grounding_counts.iter().enumerate() {
                 if idx > 0 {
                     h.lit(", ");
@@ -309,7 +309,7 @@ fn emit_delphi_status_output(
             h.finish();
         }
         for (pos, count) in &tally.position_counts {
-            out.header().lit("  position count=").u32(*count).finish();
+            out.header().lit("position count=").u32(*count).finish();
             out.push_item_body(pos);
         }
     }

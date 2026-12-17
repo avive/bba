@@ -996,7 +996,7 @@ pub(crate) async fn cmd_doc(
                             pol_text.as_str()
                         };
                         println!(
-                            "--- edit_instructions policy v{pv}{rev_note} ---\n{pol_out}\n---"
+                            "## edit_instructions policy v{pv}{rev_note}\n\n{pol_out}\n\n## Document:\n"
                         );
                     }
                     Some(RenderedPolicy::HistoricalEpochUnreadable {
@@ -1005,7 +1005,7 @@ pub(crate) async fn cmd_doc(
                         ..
                     }) => {
                         println!(
-                            "--- edit_instructions policy v{pv} [sealed under historical MLS epoch {pol_ep}; admin re-wrap via `hgy doc policy-put` required] ---"
+                            "## edit_instructions policy v{pv} [sealed under historical MLS epoch {pol_ep}; admin re-wrap via `hgy doc policy-put` required]\n\n## Document:\n"
                         );
                     }
                     None => {}
@@ -1031,10 +1031,9 @@ pub(crate) async fn cmd_doc(
                             ""
                         };
                         out.header()
-                            .lit("--- edit_instructions policy v")
+                            .lit("## edit_instructions policy v")
                             .u64(pv)
                             .lit(rev_note)
-                            .lit(" ---")
                             .finish();
                         out.push_converting_inner_fences(&pol_fenced);
                     }
@@ -1044,11 +1043,11 @@ pub(crate) async fn cmd_doc(
                         ..
                     }) => {
                         out.header()
-                            .lit("--- edit_instructions policy v")
+                            .lit("## edit_instructions policy v")
                             .u64(pv)
                             .lit(" [sealed under historical MLS epoch ")
                             .u64(pol_ep)
-                            .lit("; admin re-wrap via `hgy doc policy-put` required] ---")
+                            .lit("; admin re-wrap via `hgy doc policy-put` required]")
                             .finish();
                     }
                     None => {}
@@ -1368,7 +1367,7 @@ pub(crate) async fn cmd_doc(
             } else if opts.unsafe_raw {
                 if signer_device_revoked {
                     println!(
-                        "--- edit_instructions policy v{} [revoked signer: verified via historical revoked admin device key] ---",
+                        "## edit_instructions policy v{} [revoked signer: verified via historical revoked admin device key]",
                         pol.policy_version
                     );
                 }
@@ -1381,9 +1380,9 @@ pub(crate) async fn cmd_doc(
                 let mut out = TextOutputBuilder::new(opts.unsafe_raw);
                 if signer_device_revoked {
                     out.header()
-                        .lit("--- edit_instructions policy v")
+                        .lit("## edit_instructions policy v")
                         .u64(pol.policy_version)
-                        .lit(" [revoked signer: verified via historical revoked admin device key] ---")
+                        .lit(" [revoked signer: verified via historical revoked admin device key]")
                         .finish();
                 }
                 out.push_converting_inner_fences(&fenced);

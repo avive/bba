@@ -2353,12 +2353,48 @@ async fn paid_item_trailing_globals_retried_create_dedup_and_buy_reconcile_h1_h2
         (1, 1),
         "the card is one fence pair on stderr:\n{stale_text}"
     );
+    let stale_lines: Vec<&str> = stale_text.lines().collect();
+    let open_idx = stale_lines
+        .iter()
+        .position(|l| l.starts_with("<bba-untrusted-data nonce=\""))
+        .unwrap_or_else(|| panic!("missing opening fence line on stderr:\n{stale_text}"));
+    let nonce = stale_lines[open_idx]
+        .strip_prefix("<bba-untrusted-data nonce=\"")
+        .and_then(|rest| rest.split_once("\" source=\""))
+        .map(|(n, _)| n)
+        .unwrap_or_else(|| panic!("malformed opening fence line:\n{stale_text}"));
     assert!(
-        stale_text
-            .lines()
+        nonce.len() == 32
+            && nonce
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "opening fence must carry a 32-hex nonce:\n{stale_text}"
+    );
+    let expected_close = format!("</bba-untrusted-data nonce=\"{nonce}\">");
+    let close_idx = stale_lines
+        .iter()
+        .position(|l| *l == expected_close)
+        .unwrap_or_else(|| {
+            panic!(
+                "missing matching closing fence line `{expected_close}` on stderr:\n{stale_text}"
+            )
+        });
+    assert!(
+        open_idx < close_idx,
+        "opening fence must precede closing fence:\n{stale_text}"
+    );
+    let fenced_slice = &stale_lines[open_idx + 1..close_idx];
+    assert!(
+        stale_lines
+            .iter()
             .all(|l| !l.contains("<bba-untrusted-data ") || l.starts_with("<bba-untrusted-data "))
-            && stale_text.lines().any(|l| l == "Title: Seller Card Title"),
-        "the fence opens on its own line and the title is the card's own field line:\n{stale_text}"
+            && fenced_slice.contains(&"Title: Seller Card Title")
+            && fenced_slice.contains(&"Card description text")
+            && stale_lines[..open_idx]
+                .iter()
+                .chain(stale_lines[close_idx + 1..].iter())
+                .all(|l| !l.contains("Seller Card Title") && !l.contains("Card description text")),
+        "title and description must sit strictly between the matching opening and closing fence tags:\n{stale_text}"
     );
 
     // 2. Discovery without `--proof` at current price 900 returns 402 with challenge AND fenced
