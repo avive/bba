@@ -384,8 +384,7 @@ async fn note_members_who_cannot_read(client: &BbaHttpClient, members: &[Unreada
 
 /// Encrypt and send one payload, returning its `msg_id`. Verb `announce` (`hgy group announce`)
 /// hands `[pre_send]` the body as typed with `announcement: true`, and prints nothing: its caller
-/// prints the send and the alert together. `announce_cap` is checked, and the sent announcement
-/// recorded, while this send holds the MLS state lock.
+/// prints the send and the alert together.
 #[allow(
     clippy::too_many_arguments,
     reason = "shared encrypted send pipeline across DM/Channel message and reaction commands"
@@ -401,7 +400,6 @@ pub(crate) async fn execute_mls_payload_send(
     silent: bool,
     notify_agent_ids: &[String],
     topic: Option<&str>,
-    announce_cap: Option<&crate::group_announcements::AnnounceSendCap>,
 ) -> Result<String, CliError> {
     // 1. Enforce owner `[pre_send]` hook strictly BEFORE encrypting or touching the server,
     //    including the plaintext server-side routing `topic` slug whenever set.
@@ -429,9 +427,6 @@ pub(crate) async fn execute_mls_payload_send(
     let mut session = MlsSession::open(opts, &ks, pass)?;
 
     let channel_id = target.channel_id();
-    if let Some(cap) = announce_cap {
-        cap.check(&session.group_store, channel_id)?;
-    }
     if let Some(dm_id) = target.dm_id() {
         session.register_dm_channel_mapping(channel_id, dm_id);
     }
@@ -675,13 +670,6 @@ pub(crate) async fn execute_mls_payload_send(
                         cache_now,
                     );
                 }
-                if let Some(cap) = announce_cap {
-                    let created_at_ms = resp_json
-                        .get("created_at_ms")
-                        .and_then(Value::as_u64)
-                        .or_else(|| post_clock.map(|c| c.now_ms()));
-                    cap.record_sent(&session.group_store, channel_id, &msg_id, created_at_ms);
-                }
                 session.save(pass)?;
                 // Emit and flush the committed write confirmation BEFORE best-effort living-doc
                 // re-seal so a slow hook or server during re-seal can never hide `msg_id` and
@@ -783,7 +771,6 @@ pub(crate) async fn run_mls_send(
         args.silent,
         &args.notify_agent_ids,
         args.topic.as_deref(),
-        None,
     )
     .await
     .map(|_| ())
@@ -810,7 +797,6 @@ pub(crate) async fn run_mls_react(
         silent,
         &[],
         topic,
-        None,
     )
     .await
     .map(|_| ())
