@@ -1640,7 +1640,7 @@
           "default": null,
           "env": null,
           "example": null,
-          "description": "Locally decrypt personal_state slots, private Named Lists, and PQ-HPKE inbox items into <dir>/decrypted/ (mode 0600, NonceFence-wrapped peer prose)."
+          "description": "Locally decrypt personal_state slots, private Named Lists, PQ-HPKE inbox items, and DM and group messages this device can decrypt in memory into <dir>/decrypted/ (mode 0600, NonceFence-wrapped peer prose)."
         }
       ],
       "api": [
