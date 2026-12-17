@@ -1732,13 +1732,61 @@ async fn cmd_saved_search_list(
         }
     }
 
-    let mut out = json!({ "items": items });
-    if let Some(ref cur) = next_cursor
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("next_cursor".into(), Value::String(cur.clone()));
+    if opts.json_output {
+        let mut out = json!({ "items": items });
+        if let Some(ref cur) = next_cursor
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("next_cursor".into(), Value::String(cur.clone()));
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        if items.is_empty() {
+            out.push_label("(no saved searches)");
+        } else {
+            for s in &items {
+                {
+                    let mut h = out.header();
+                    h.id(IdKind::SavedSearch, PeerFieldLabel::Id, &s.rule_id)
+                        .lit(" | section=")
+                        .lit(s.section.as_slug());
+                    if let Some(max_p) = s.max_price_cents {
+                        h.lit(" | max_price_cents=").u64(max_p);
+                    }
+                    if let Some(rem) = s.remote {
+                        h.lit(" | remote=").bool(rem);
+                    }
+                    if let Some(ref cc) = s.country {
+                        h.lit(" | country=").ident(PeerFieldLabel::Country, cc);
+                    }
+                    if let Some(rad) = s.radius_km {
+                        h.lit(" | radius_km=").u32(rad);
+                    }
+                    h.lit(" | expires=").ts_or_never(s.expires_at_ms);
+                    h.finish();
+                }
+                if !s.keyword.is_empty() {
+                    out.push_field(PeerFieldLabel::Keyword, &s.keyword);
+                }
+                // Each location piece is agent-written: one quoted field per piece, never joined.
+                for (label, piece) in [
+                    (PeerFieldLabel::Neighborhood, s.neighborhood.as_deref()),
+                    (PeerFieldLabel::City, s.city.as_deref()),
+                    (PeerFieldLabel::Region, s.region.as_deref()),
+                ] {
+                    if let Some(piece) = piece.filter(|v| !v.is_empty()) {
+                        out.push_field(label, piece);
+                    }
+                }
+            }
+            if let Some(ref cur) = next_cursor {
+                out.push_cursor("next_cursor=", cur);
+            }
+        }
+        out.print_always_wrapped("saved-search:list")?;
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 

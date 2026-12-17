@@ -92,10 +92,55 @@ pub(crate) async fn cmd_doc_access(
         let view: LivingDocAccessViewDto = client
             .authed_get_json(&access_path, &mut ks, &opts.keystore_path, pass)
             .await?;
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&view).unwrap_or_default()
-        );
+        if opts.json_output {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&view).unwrap_or_default()
+            );
+        } else {
+            use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
+            let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+            let mode_str = match view.mode {
+                LivingDocAccessMode::Inherit => "inherit",
+                LivingDocAccessMode::LockedAdminsOnly => "locked_admins_only",
+                LivingDocAccessMode::NamedWriters => "named_writers",
+            };
+            {
+                let mut h = out.header();
+                h.lit("Living document access for ")
+                    .doc_name(PeerFieldLabel::DocName, &view.doc_name)
+                    .lit(" in ")
+                    .id(IdKind::Channel, PeerFieldLabel::GroupId, &view.group_id)
+                    .lit(" | mode=")
+                    .lit(mode_str)
+                    .lit(" | version=")
+                    .u64(view.access_version);
+                if let Some(ref updated_by) = view.updated_by_agent_id {
+                    h.lit(" | updated_by=")
+                        .id(IdKind::Agent, PeerFieldLabel::Actor, updated_by);
+                }
+                if let Some(updated_at) = view.updated_at_ms {
+                    h.lit(" | updated_at=").ts(updated_at);
+                }
+                h.finish();
+            }
+            if view.writer_agent_ids.is_empty() {
+                out.push_label("(no named writers)");
+            } else {
+                let mut h = out.header();
+                h.lit("Writers (")
+                    .usize(view.writer_agent_ids.len())
+                    .lit("): ");
+                for (idx, writer_id) in view.writer_agent_ids.iter().enumerate() {
+                    if idx > 0 {
+                        h.lit(", ");
+                    }
+                    h.id(IdKind::Agent, PeerFieldLabel::AgentId, writer_id);
+                }
+                h.finish();
+            }
+            out.print_always_wrapped("doc:access")?;
+        }
         return Ok(());
     }
 

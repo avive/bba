@@ -1266,10 +1266,48 @@ async fn cmd_channel_expired_subscribers(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        out.header()
+            .lit("Expired subscribers for group ")
+            .id(IdKind::Channel, PeerFieldLabel::GroupId, &resp.group_id)
+            .lit(" (")
+            .usize(resp.expired.len())
+            .lit(")")
+            .finish();
+        if resp.expired.is_empty() {
+            out.push_label("(no expired subscribers)");
+        } else {
+            for sub in &resp.expired {
+                let mut h = out.header();
+                h.id(IdKind::Agent, PeerFieldLabel::AgentId, &sub.agent_id)
+                    .lit(" | expired=")
+                    .ts(sub.expires_at_ms);
+                if let Some(dropped) = sub.auto_dropped_at_ms {
+                    h.lit(" | auto_dropped=").ts(dropped);
+                }
+                h.lit(" | devices=").usize(sub.active_device_ids.len());
+                if !sub.active_device_ids.is_empty() {
+                    h.lit(" (");
+                    for (idx, dev_id) in sub.active_device_ids.iter().enumerate() {
+                        if idx > 0 {
+                            h.lit(", ");
+                        }
+                        h.id(IdKind::Device, PeerFieldLabel::DeviceId, dev_id);
+                    }
+                    h.lit(")");
+                }
+                h.finish();
+            }
+        }
+        out.print_always_wrapped("group:expired-subscribers")?;
+    }
     Ok(())
 }
 

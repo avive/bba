@@ -55,6 +55,7 @@ mod cli_ordinary_journey_account_whoami_wallet;
 mod cli_paid_items_staging_recovery_safety_and_auto_deliver;
 mod cli_plain_text_dm_writes;
 mod cli_plain_text_market_writes;
+mod cli_plain_text_remaining_reads;
 mod cli_plain_text_social_profile_list_writes;
 mod cli_plain_text_vote_note_pay_device_item_writes;
 mod cli_plain_token_validation_helpers;
