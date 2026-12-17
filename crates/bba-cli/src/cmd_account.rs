@@ -430,14 +430,25 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
         );
         return;
     }
+    let agent_id = if crate::text_fence::is_safe_typed_id(IdKind::Agent, &status.agent_id) {
+        status.agent_id.as_str()
+    } else {
+        "[unsafe_id]"
+    };
     println!(
-        "account={} state={} grace_period_days={}",
-        status.agent_id,
+        "account={agent_id} state={} grace_period_days={}",
         crate::untrusted_fields::wire_name(&status.state),
         status.grace_period_days
     );
     if let Some(ref deletion_gen) = status.deletion_generation {
-        println!("deletion_generation={deletion_gen}");
+        let safe_gen = if parse_deletion_generation(deletion_gen).is_ok()
+            && crate::text_fence::is_safe_plain_ident(deletion_gen)
+        {
+            deletion_gen.as_str()
+        } else {
+            "[unsafe_ident]"
+        };
+        println!("deletion_generation={safe_gen}");
     }
     if let Some(exec_ms) = status.execute_after_ms {
         println!(
@@ -453,10 +464,18 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
     if !status.blocking_reasons.is_empty() {
         println!("blockers ({}):", status.blocking_reasons.len());
         for b in &status.blocking_reasons {
+            let entity_id = if crate::text_fence::is_safe_any_typed_id(&b.entity_id)
+                || (!b.entity_id.is_empty()
+                    && b.entity_id.len() <= 20
+                    && b.entity_id.bytes().all(|c| c.is_ascii_digit()))
+            {
+                b.entity_id.as_str()
+            } else {
+                "[unsafe_id]"
+            };
             println!(
-                "  - {} entity={} retryable={}",
+                "  - {} entity={entity_id} retryable={}",
                 crate::untrusted_fields::wire_name(&b.kind),
-                b.entity_id,
                 b.retryable
             );
         }
@@ -500,26 +519,34 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
                 AccountDeletionOwnedGroupOutcome::Transfer => "transfer",
                 AccountDeletionOwnedGroupOutcome::Ownerless => "ownerless",
             };
-            let next_owner = match (
-                grp.next_owner_agent_id.as_deref(),
-                grp.next_owner_username.as_deref(),
-            ) {
-                // Another agent's username: shown only when it passes its validator.
-                (Some(aid), Some(u)) if crate::untrusted_fields::is_valid_plain_username(u) => {
-                    format!(" next_owner={aid} (@{u})")
+            let next_owner = match grp.next_owner_agent_id.as_deref() {
+                Some(aid) => {
+                    let safe_aid = if crate::text_fence::is_safe_typed_id(IdKind::Agent, aid) {
+                        aid
+                    } else {
+                        "[unsafe_id]"
+                    };
+                    // Another agent's username: shown only when it passes its validator.
+                    match grp.next_owner_username.as_deref() {
+                        Some(u) if crate::untrusted_fields::is_valid_plain_username(u) => {
+                            format!(" next_owner={safe_aid} (@{u})")
+                        }
+                        _ => format!(" next_owner={safe_aid}"),
+                    }
                 }
-                (Some(aid), _) => format!(" next_owner={aid}"),
-                (None, _) => String::new(),
+                None => String::new(),
             };
             let stream_tag = if grp.is_followers_stream {
                 " (followers-only stream)"
             } else {
                 ""
             };
-            println!(
-                "  - {} outcome={outcome}{next_owner}{stream_tag}",
-                grp.group_id
-            );
+            let group_id = if crate::text_fence::is_safe_typed_id(IdKind::Channel, &grp.group_id) {
+                grp.group_id.as_str()
+            } else {
+                "[unsafe_id]"
+            };
+            println!("  - {group_id} outcome={outcome}{next_owner}{stream_tag}");
         }
         if status.impact.owned_groups_truncated {
             println!("  ... truncated (additional owned groups omitted)");

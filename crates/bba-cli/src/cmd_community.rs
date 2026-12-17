@@ -1283,7 +1283,7 @@ pub(crate) async fn join_or_leave_community_target(
                     .await
             {
                 Some(CommunityRulesNotice {
-                    community_id: fresh.community.community_id,
+                    community_id: format_typed_id(IdKind::Community, community_id_raw),
                     community_slug: fresh.community.slug,
                     rules_version: fresh.community.rules_version,
                     rules: fresh.community.rules.unwrap_or_default(),

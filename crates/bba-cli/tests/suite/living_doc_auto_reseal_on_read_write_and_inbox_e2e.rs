@@ -1058,6 +1058,13 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             .any(|l| l.contains("Auto re-seal on channel read")),
         "the doc body prints as Markdown:\n{doc_plain_s}"
     );
+    assert!(
+        doc_lines.iter().any(|l| {
+            l.contains("to edit, start from `hgy doc get --json`")
+                && l.contains("shifts headings two levels down")
+        }),
+        "doc get text view must point editors to --json:\n{doc_plain_s}"
+    );
 
     let bob_pol_ok = run_hgy(
         &bob_dir,

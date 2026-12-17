@@ -1053,6 +1053,9 @@ pub(crate) async fn cmd_doc(
                     out.push_label("Document:");
                 }
                 out.push_converting_inner_fences(&fenced);
+                out.push_label(
+                    "Note: to edit, start from `hgy doc get --json` (`fenced` field, or `body` with `--unsafe-raw`); this view shifts headings two levels down and escapes `<` outside code.",
+                );
                 out.print_always_wrapped(&doc_src)?;
             }
             Ok(())

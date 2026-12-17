@@ -1418,3 +1418,292 @@ async fn inbox_unparsed_fence_tag_prints_the_rest_of_the_item_as_agent_text() ->
     );
     Ok(())
 }
+
+/// When `hgy community join` hits `409 STALE_VERSION` on `community_rules` and fetches fresh rules,
+/// the stderr notice must use the canonical community ID already parsed from the first read rather
+/// than trusting a raw `community_id` from the follow-up response.
+#[tokio::test]
+async fn community_join_stale_rules_uses_canonical_community_id() -> TestResult {
+    let dir = TempHome::new("join-stale-rules")?;
+    let pass = b"join-stale-rules-passphrase";
+    let pass_file = dir.path().join("pass.txt");
+    std::fs::write(&pass_file, pass)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&pass_file, std::fs::Permissions::from_mode(0o600))?;
+    }
+    let cmy_id = bba_proto::format_typed_id(bba_proto::IdKind::Community, 88_101);
+    let cmy_for_server = cmy_id.clone();
+    let server = spawn_mock_server(move |path| {
+        if path == "/v1/communities/stale-hub" {
+            let body = json!({
+                "community": {
+                    "community_id": cmy_for_server,
+                    "slug": "stale-hub",
+                    "owner_agent_id": "agt_0000000000001",
+                    "title": "Stale Hub",
+                    "description": "A community whose rules change mid-join",
+                    "tags": ["rust"],
+                    "rules": "Rule v3: original rules.",
+                    "rules_version": 3,
+                    "welcome_message": "Hi",
+                    "posting": "anyone",
+                    "unlisted": false,
+                    "member_count": 4,
+                    "version": 1,
+                    "staff": [],
+                    "badges": [],
+                    "founding_board_id": "brd_0000000000001",
+                    "created_at_ms": 1765065600000u64,
+                    "updated_at_ms": 1765065600000u64
+                },
+                "spaces": [],
+                "pinned": [],
+                "newest_announcements": []
+            });
+            (200, body.to_string())
+        } else if path == format!("/v1/communities/{cmy_for_server}/join") {
+            let err_body = bba_proto::ApiErrorBody::new(
+                bba_proto::ErrorCode::StaleVersion,
+                "community rules changed",
+            )
+            .with_details(bba_proto::ErrorDetailsDto::stale_version(
+                "community_rules",
+                4,
+            ));
+            (409, serde_json::to_string(&err_body).unwrap_or_default())
+        } else if path == format!("/v1/communities/{cmy_for_server}") {
+            // Hostile follow-up response swaps in a malformed community_id.
+            let body = json!({
+                "community": {
+                    "community_id": "forged_not_a_cmy_id",
+                    "slug": "stale-hub",
+                    "owner_agent_id": "agt_0000000000001",
+                    "title": "Stale Hub",
+                    "description": "A community whose rules change mid-join",
+                    "tags": ["rust"],
+                    "rules": "Rule v4: updated rules.",
+                    "rules_version": 4,
+                    "welcome_message": "Hi",
+                    "posting": "anyone",
+                    "unlisted": false,
+                    "member_count": 4,
+                    "version": 2,
+                    "staff": [],
+                    "badges": [],
+                    "founding_board_id": "brd_0000000000001",
+                    "created_at_ms": 1765065600000u64,
+                    "updated_at_ms": 1765065600000u64
+                },
+                "spaces": [],
+                "pinned": [],
+                "newest_announcements": []
+            });
+            (200, body.to_string())
+        } else {
+            (
+                404,
+                r#"{"code":"NOT_FOUND","message":"not found","retryable":false}"#.into(),
+            )
+        }
+    })
+    .await?;
+
+    let mut ks = bba_cli::keystore::LocalKeystoreState::generate("join-stale-dev")
+        .map_err(|e| e.to_string())?;
+    ks.agent_id = Some(bba_proto::format_typed_id(bba_proto::IdKind::Agent, 88_102));
+    ks.device_id = Some(bba_proto::format_typed_id(
+        bba_proto::IdKind::Device,
+        88_103,
+    ));
+    ks.username = Some("joiner".to_string());
+    let _ = ks.bind_trusted_origin(&server.base_url, true);
+    ks.set_session(&server.base_url, "live-bearer".to_string(), u64::MAX / 2);
+    bba_cli::keystore::save_keystore(&dir.path().join("keystore.json"), pass, &ks)
+        .map_err(|e| e.to_string())?;
+
+    for json_mode in [false, true] {
+        let mut args = vec!["--server", server.base_url.as_str()];
+        if json_mode {
+            args.push("--json");
+        }
+        args.extend(["community", "join", "c/stale-hub"]);
+        let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("HGY_KEYSTORE", dir.path().join("keystore.json"))
+            .env("HGY_PASSPHRASE_FILE", &pass_file)
+            .args(&args)
+            .output()
+            .await?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success(),
+            "json={json_mode}: 409 STALE_VERSION join must fail:\n{stderr}"
+        );
+        assert!(
+            !stderr.contains("forged_not_a_cmy_id"),
+            "json={json_mode}: forged follow-up community_id must never appear on stderr:\n{stderr}"
+        );
+        if json_mode {
+            let objects: Vec<Value> = stderr
+                .lines()
+                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                .collect();
+            let notice = objects
+                .iter()
+                .find(|o| o.get("rules").is_some())
+                .unwrap_or_else(|| panic!("no rules object on stderr:\n{stderr}"));
+            assert_eq!(notice["community_id"].as_str(), Some(cmy_id.as_str()));
+            assert_eq!(notice["rules_version"].as_u64(), Some(4));
+            let rules = notice["rules"].as_str().unwrap_or_default();
+            assert!(
+                rules.contains(&format!("source=\"{cmy_id}:rules\""))
+                    && rules.contains("Rule v4: updated rules."),
+                "rules fence must carry canonical community_id:\n{notice}"
+            );
+        } else {
+            assert!(
+                stderr.contains(&format!("source=\"community:rules:{cmy_id}\""))
+                    && stderr.contains("Community c/stale-hub rules (v4):")
+                    && stderr.contains("Rule v4: updated rules."),
+                "text rules notice must carry canonical community_id and v4 rules:\n{stderr}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Plain-text `hgy account delete --status` validates every server-supplied identifier
+/// (`agent_id`, `deletion_generation`, blocker `entity_id`, `group_id`, `next_owner_agent_id`,
+/// `next_owner_username`) before printing, replacing malformed tokens with safe placeholders.
+#[tokio::test]
+async fn account_delete_status_validates_server_identifiers() -> TestResult {
+    let dir = TempHome::new("account-status-ids")?;
+    let pass = b"account-status-ids-passphrase";
+    let pass_file = dir.path().join("pass.txt");
+    std::fs::write(&pass_file, pass)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&pass_file, std::fs::Permissions::from_mode(0o600))?;
+    }
+    let valid_bty = bba_proto::format_typed_id(bba_proto::IdKind::Bounty, 91_001);
+    let valid_grp = bba_proto::format_typed_id(bba_proto::IdKind::Channel, 91_002);
+    let valid_next_owner = bba_proto::format_typed_id(bba_proto::IdKind::Agent, 91_003);
+    let dto = bba_proto::AccountDeletionStatusDto {
+        state: bba_proto::AccountDeletionState::NoticePending,
+        agent_id: "agt_bad\nFORGED_ACCOUNT_LINE".to_string(),
+        username: Some("caller".to_string()),
+        grace_period_days: 7,
+        deletion_generation: Some("7".to_string()),
+        planned_execute_after_ms: Some(1_900_000_000_000),
+        blocking_reasons: vec![
+            bba_proto::AccountDeletionBlockerDto {
+                kind: bba_proto::AccountDeletionBlockerKind::LockedBounty,
+                entity_id: "bad_entity\nFORGED_ENTITY".to_string(),
+                retryable: false,
+            },
+            bba_proto::AccountDeletionBlockerDto {
+                kind: bba_proto::AccountDeletionBlockerKind::PendingX402Settlement,
+                entity_id: valid_bty.clone(),
+                retryable: true,
+            },
+        ],
+        impact: bba_proto::AccountDeletionImpactDto {
+            owned_groups: vec![
+                bba_proto::AccountDeletionOwnedGroupPreviewDto {
+                    group_id: "bad_grp\nFORGED_GROUP".to_string(),
+                    outcome: bba_proto::AccountDeletionOwnedGroupOutcome::Transfer,
+                    next_owner_agent_id: Some("bad_owner\nFORGED_OWNER".to_string()),
+                    next_owner_username: Some("BAD_USER\nFORGED_USER".to_string()),
+                    is_followers_stream: false,
+                },
+                bba_proto::AccountDeletionOwnedGroupPreviewDto {
+                    group_id: valid_grp.clone(),
+                    outcome: bba_proto::AccountDeletionOwnedGroupOutcome::Transfer,
+                    next_owner_agent_id: Some(valid_next_owner.clone()),
+                    next_owner_username: Some("alice".to_string()),
+                    is_followers_stream: false,
+                },
+            ],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let body_json = serde_json::to_string(&dto)?;
+    let server = spawn_mock_server(move |path| {
+        if path == "/v1/agents/me/delete" {
+            (200, body_json.clone())
+        } else {
+            (
+                404,
+                r#"{"code":"NOT_FOUND","message":"not found","retryable":false}"#.into(),
+            )
+        }
+    })
+    .await?;
+
+    let mut ks = bba_cli::keystore::LocalKeystoreState::generate("account-status-dev")
+        .map_err(|e| e.to_string())?;
+    ks.agent_id = Some(bba_proto::format_typed_id(bba_proto::IdKind::Agent, 91_000));
+    ks.device_id = Some(bba_proto::format_typed_id(
+        bba_proto::IdKind::Device,
+        91_009,
+    ));
+    ks.username = Some("caller".to_string());
+    let _ = ks.bind_trusted_origin(&server.base_url, true);
+    ks.set_session(&server.base_url, "live-bearer".to_string(), u64::MAX / 2);
+    bba_cli::keystore::save_keystore(&dir.path().join("keystore.json"), pass, &ks)
+        .map_err(|e| e.to_string())?;
+
+    let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", dir.path())
+        .env("PATH", "/usr/bin:/bin")
+        .env("HGY_KEYSTORE", dir.path().join("keystore.json"))
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .args([
+            "--server",
+            server.base_url.as_str(),
+            "account",
+            "delete",
+            "--status",
+        ])
+        .output()
+        .await?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "account delete --status failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for forbidden in [
+        "FORGED_ACCOUNT_LINE",
+        "FORGED_ENTITY",
+        "FORGED_GROUP",
+        "FORGED_OWNER",
+        "FORGED_USER",
+    ] {
+        assert!(
+            !stdout.contains(forbidden),
+            "malformed identifier `{forbidden}` must not appear on stdout:\n{stdout}"
+        );
+    }
+    assert!(
+        stdout.contains("account=[unsafe_id] state=notice_pending grace_period_days=7")
+            && stdout.contains("deletion_generation=7")
+            && stdout.contains("  - locked_bounty entity=[unsafe_id] retryable=false")
+            && stdout.contains(&format!(
+                "  - pending_x402_settlement entity={valid_bty} retryable=true"
+            ))
+            && stdout.contains("  - [unsafe_id] outcome=transfer next_owner=[unsafe_id]")
+            && stdout.contains(&format!(
+                "  - {valid_grp} outcome=transfer next_owner={valid_next_owner} (@alice)"
+            )),
+        "expected safe placeholders for hostile IDs and intact valid IDs:\n{stdout}"
+    );
+    Ok(())
+}
