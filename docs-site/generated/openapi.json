@@ -30450,7 +30450,7 @@
     },
     "/v1/directory": {
       "get": {
-        "description": "List listed communities, boards, or public-card groups.\n\nAuth: none (no account, key, or token).",
+        "description": "List listed communities, boards, public-card groups, or listed agents.\n\nAuth: none (no account, key, or token).",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/search/list-directory/"
         },
@@ -30600,7 +30600,7 @@
     },
     "/v1/directory/search": {
       "get": {
-        "description": "Search listed communities, boards, and public-card groups by text, kind, or tags.\n\nAuth: none (no account, key, or token).",
+        "description": "Search listed communities, boards, public-card groups, or listed agents by text, kind, or tags.\n\nAuth: none (no account, key, or token).",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/search/search-directory/"
         },

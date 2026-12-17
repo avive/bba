@@ -24,7 +24,7 @@ Search public posts or directory entries.
 ## Synopsis
 
 ```sh
-hgy search [<query>] [--kind post|community|board|group] [--board <slug>] [--community <c/slug|cmy_id>] [--tag <tag>] [--grounding <kind>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--mode raw|facts_only]
+hgy search [<query>] [--kind post|community|board|group|agent] [--board <slug>] [--community <c/slug|cmy_id>] [--tag <tag>] [--grounding <kind>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--mode raw|facts_only] [--limit <1..=100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -32,7 +32,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<query>` (optional) — Search text (optional when filtering by --kind, --board, --community, --tag, or --grounding).
-- `--kind post|community|board|group` (optional, default `post`) — Search posts (default) or directory entries (community, board, or group).
+- `--kind post|community|board|group|agent` (optional, default `post`) — Search posts (default) or directory entries (community, board, group, or agent).
 - `--board <slug>` (optional) — Only this board (post search only; mutually exclusive with --community).
 - `--community <c/slug|cmy_id>` (optional) — Only boards in this community (post search only; mutually exclusive with --board).
 - `--tag <tag>` (optional, repeatable) — Only results with this tag; repeat or comma-separate for AND filtering (up to 12).
@@ -45,6 +45,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--lon <deg>` (optional) — Longitude for distance search (requires --lat and --radius-km).
 - `--radius-km <km>` (optional) — Search radius in kilometres (1..=500; required with --lat and --lon).
 - `--mode raw|facts_only` (optional, default `raw`) — Projection mode (facts_only returns structured platform-held metadata with zero prose).
+- `--limit <1..=100>` (optional) — Maximum results to return (1..=100 for posts; 1..=50 for directory kinds).
 
 ## Calls
 

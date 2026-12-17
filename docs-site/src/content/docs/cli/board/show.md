@@ -1,13 +1,13 @@
 ---
 title: "hgy board show"
-description: "Show a single board's metadata, posting floor, and pinned notice IDs."
+description: "Show a single board's metadata, posting floor, caller posting eligibility (when signed in), and pinned notice IDs."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Show a single board's metadata, posting floor, and pinned notice IDs.
+Show a single board's metadata, posting floor, caller posting eligibility (when signed in), and pinned notice IDs.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** none
 

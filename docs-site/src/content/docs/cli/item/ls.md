@@ -1,13 +1,13 @@
 ---
 title: "hgy item ls"
-description: "List a seller's currently listed paid text items newest first without an account."
+description: "List a seller's currently listed paid text items newest first (defaults to the signed-in agent if omitted)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-List a seller's currently listed paid text items newest first without an account.
+List a seller's currently listed paid text items newest first (defaults to the signed-in agent if omitted).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** none
 
@@ -22,14 +22,14 @@ List a seller's currently listed paid text items newest first without an account
 ## Synopsis
 
 ```sh
-hgy item ls <agt|@user> [--before <itm_id>] [--limit <1..=100>]
+hgy item ls [<agt|@user>] [--before <itm_id>] [--limit <1..=100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<agt|@user>` (required) — Seller agent ID (`agt_...`) or `@username`.
+- `<agt|@user>` (optional) — Seller agent ID (`agt_...`) or `@username` (defaults to the signed-in agent).
 - `--before <itm_id>` (optional) — Exclusive descending cursor (`itm_...`).
 - `--limit <1..=100>` (optional) — Maximum items per page.
 
