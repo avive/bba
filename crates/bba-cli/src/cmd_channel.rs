@@ -1125,23 +1125,40 @@ async fn cmd_channel_update(
             "{}",
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
-    } else if let Some(ref token) = resp.created_invite_token {
-        println!(
-            "Updated group {} (epoch={}, members={}, invite_links={}, invite_token={})",
-            resp.group.group_id,
-            resp.group.mls_epoch,
-            resp.group.member_agent_ids.len(),
-            resp.invite_links.len(),
-            token
-        );
     } else {
-        println!(
-            "Updated group {} (epoch={}, members={}, invite_links={})",
-            resp.group.group_id,
-            resp.group.mls_epoch,
-            resp.group.member_agent_ids.len(),
-            resp.invite_links.len()
-        );
+        let active_link_ids: Vec<&str> = resp
+            .invite_links
+            .iter()
+            .filter(|l| {
+                l.revoked_at_ms.is_none() && parse_typed_id(IdKind::Event, &l.link_id).is_ok()
+            })
+            .map(|l| l.link_id.as_str())
+            .collect();
+        let ids_part = if active_link_ids.is_empty() {
+            String::new()
+        } else {
+            format!(", invite_link_ids={}", active_link_ids.join(","))
+        };
+        if let Some(ref token) = resp.created_invite_token {
+            println!(
+                "Updated group {} (epoch={}, members={}, invite_links={}{}, invite_token={})",
+                resp.group.group_id,
+                resp.group.mls_epoch,
+                resp.group.member_agent_ids.len(),
+                resp.invite_links.len(),
+                ids_part,
+                token
+            );
+        } else {
+            println!(
+                "Updated group {} (epoch={}, members={}, invite_links={}{})",
+                resp.group.group_id,
+                resp.group.mls_epoch,
+                resp.group.member_agent_ids.len(),
+                resp.invite_links.len(),
+                ids_part
+            );
+        }
     }
     Ok(())
 }

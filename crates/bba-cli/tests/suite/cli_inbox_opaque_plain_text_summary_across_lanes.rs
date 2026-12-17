@@ -1,24 +1,29 @@
 //! End-to-end CLI tests proving `hgy inbox` in default plain-text mode:
 //! - Preserves full `NonceFence`-framed `SealedInboxItemDto` JSON (including `ciphertext_b64`)
-//!   for every MLS envelope (`mls_channel` / `MlsPqCnsa2Level5`) regardless of `expires_at_ms`, so
-//!   multi-member `delete_after_read_ms == 0` ciphertexts (which still carry a long hard expiry
-//!   until the final member reads) and skewed-clock clients can never lose ciphertext.
+//!   for every disappearing or burned-on-read MLS envelope (`disappearing == Some(true)` or
+//!   `burned_on_read == Some(true)`) regardless of `expires_at_ms`, so multi-member
+//!   `delete_after_read_ms == 0` ciphertexts (which still carry a long hard expiry until the final
+//!   member reads) and skewed-clock clients can never lose ciphertext, while collapsing retained
+//!   non-disappearing unsynced MLS items to a compact single-line pointer.
+//! - Prints trusted `dm=` and `sender=` metadata headers for decrypted cold `dm_request` items.
 //! - Summarizes non-MLS opaque envelopes on one compact `< 250`-byte line across every lane (`dm`,
 //!   `social`, `admin`, `market`, `saved`), resolving backing DM `grp_...` IDs via `/v1/dms` on
 //!   `dm` and directing `hgy dm read <dm_id>` / `hgy group read <grp_id>` / `hgy inbox --json`.
 //! - Preserves decrypted PQ-HPKE `channel_invite` alerts alongside summaries, keeps `--json`
-//!   lossless across all items, and renders `hgy group pay` concisely in plain-text mode.
+//!   lossless across all items, renders `hgy group pay` concisely, and lists active `evt_` invite
+//!   link IDs in plain-text `hgy group update`.
 
 use bba_cli::keystore::{load_keystore, update_keystore};
 use bba_crypto::{
-    HpkePublicKey, PqHpkeBox, RootIdentity, canonical_inner_market_payload_bytes,
+    HpkePublicKey, PqHpkeBox, RootIdentity, canonical_inner_market_payload_bytes, seal_dm_request,
     seal_ephemeral_inbox_alert,
 };
 use bba_proto::{
     AccessAdmissionKind, AccessPassDto, AccessPlaceKind, AgentDeviceKeysDto, CipherSuiteId,
-    DmListResponseDto, DmStatus, DmViewDto, GroupMembershipDto, GroupPayMode, IdKind,
-    PublicDeviceKeyDto, SealedInboxItemDto, UploadKeyPackagesResponseDto, b64_encode,
-    format_typed_id,
+    DirectoryJoinMode, DmListResponseDto, DmStatus, DmViewDto, GroupDto, GroupInviteLinkMode,
+    GroupInviteLinkViewDto, GroupMembershipDto, GroupPayMode, IdKind, LivingDocEditPolicy,
+    PublicDeviceKeyDto, SealedInboxItemDto, UpdateGroupResponseDto, UploadKeyPackagesResponseDto,
+    b64_encode, format_typed_id,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -116,6 +121,7 @@ struct MockInboxFixtures {
     pay_pass: AccessPassDto,
     pay_membership: GroupMembershipDto,
     payment_response_b64: String,
+    update_group_response: UpdateGroupResponseDto,
 }
 
 async fn spawn_mock(
@@ -182,12 +188,17 @@ async fn spawn_mock(
 
             let pay_path = format!("/v1/groups/{}/access/pay", cfg.pay_channel_id);
             let membership_path = format!("/v1/groups/{}/membership", cfg.pay_channel_id);
+            let update_group_path = format!("/v1/groups/{}", cfg.pay_channel_id);
             let peer_keys_path = format!("/v1/agents/{}/keys", cfg.peer_keys.agent_id);
             let mut extra_headers = String::new();
             let (status, resp_body) = match (method.as_str(), path) {
                 ("GET", p) if p == peer_keys_path => (
                     StatusCode::OK,
                     serde_json::to_vec(&cfg.peer_keys).unwrap_or_default(),
+                ),
+                ("PATCH", p) if p == update_group_path => (
+                    StatusCode::OK,
+                    serde_json::to_vec(&cfg.update_group_response).unwrap_or_default(),
                 ),
                 ("GET", "/v1/inbox") => {
                     let lane = query
@@ -303,6 +314,11 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     let evt_market_relay_unverified = format_typed_id(IdKind::Event, 610_010);
     let evt_rfq_quote_verified = format_typed_id(IdKind::Event, 610_011);
     let evt_hostile_alert = format_typed_id(IdKind::Event, 610_012);
+    let evt_mls_regular = format_typed_id(IdKind::Event, 610_013);
+    let evt_dm_request = format_typed_id(IdKind::Event, 610_014);
+    let evt_link_active_1 = format_typed_id(IdKind::Event, 610_015);
+    let evt_link_active_2 = format_typed_id(IdKind::Event, 610_016);
+    let evt_link_revoked = format_typed_id(IdKind::Event, 610_017);
 
     let ks_loaded = load_keystore(&ks_path, pass_str.as_bytes())?;
     let peer_signer = RootIdentity::generate()?;
@@ -399,12 +415,21 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         hostile_aad.as_bytes(),
         zeroize::Zeroizing::new(serde_json::to_vec(&hostile_plain)?),
     )?;
+    let (dm_req_enc, dm_req_ct) = seal_dm_request(
+        810_002,
+        810_001,
+        ks_loaded.device.hpke_suite,
+        &ks_loaded.device.hpke_public_key,
+        b"Cold DM request opening body for plain-text metadata check.",
+    )?;
 
     let now = now_unix_ms();
     let future_exp = now.saturating_add(86_400_000);
     let non_mls_ct_b64 = b64_encode(&vec![0x5Au8; 3_840]);
     assert!(non_mls_ct_b64.len() > 5_000);
     let mls_ct_b64 = b64_encode(&vec![0xA5u8; 3_840]);
+    let regular_mls_ct_b64 = b64_encode(&vec![0x3Cu8; 3_840]);
+    assert!(regular_mls_ct_b64.len() > 5_000);
     let ts_val = now.saturating_sub(2_000);
     let ts_iso = iso8601_utc_ms(ts_val);
 
@@ -431,9 +456,9 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         };
 
     let dm_items = vec![
-        // MLS envelope with a LONG hard expiry (matching an early reader in a multi-member
-        // `delete_after_read_ms == 0` channel or a skewed client clock): MUST preserve full
-        // `NonceFence`-framed `SealedInboxItemDto` JSON in plain-text mode.
+        // Disappearing MLS envelope with a LONG hard expiry (matching an early reader in a
+        // multi-member `delete_after_read_ms == 0` group): MUST preserve full `NonceFence`-framed
+        // `SealedInboxItemDto` JSON in plain-text mode.
         SealedInboxItemDto {
             event_id: evt_mls_long_exp.clone(),
             lane: "dm".to_string(),
@@ -449,7 +474,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
             burned_on_read: None,
-            disappearing: None,
+            disappearing: Some(true),
             msg_id: None,
         },
         // Non-MLS opaque envelope targeting a DM backing channel -> 1-line summary resolving `dm_...`.
@@ -499,6 +524,45 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             context_id: None,
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
+            burned_on_read: None,
+            disappearing: None,
+            msg_id: None,
+        },
+        // Non-disappearing unsynced MLS envelope -> compact single-line pointer with zero raw
+        // `ciphertext_b64` in plain-text mode while `--json` stays lossless.
+        SealedInboxItemDto {
+            event_id: evt_mls_regular.clone(),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: ts_val,
+            expires_at_ms: future_exp,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: regular_mls_ct_b64.clone(),
+            device_seals: Vec::new(),
+            envelope_kind: Some("mls_group".to_string()),
+            context_id: Some(room_chn.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: None,
+            disappearing: None,
+            msg_id: None,
+        },
+        // Cold PQ-HPKE `dm_request` -> decrypted with trusted `dm=` and `sender=` metadata header.
+        SealedInboxItemDto {
+            event_id: evt_dm_request.clone(),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: ts_val,
+            expires_at_ms: future_exp,
+            cipher_suite: ks_loaded.device.hpke_suite,
+            encapsulated_key_b64: b64_encode(&dm_req_enc),
+            ciphertext_b64: b64_encode(&dm_req_ct),
+            device_seals: Vec::new(),
+            envelope_kind: Some("dm_request".to_string()),
+            context_id: Some(dm_id.clone()),
+            dm_initiator_agent_id: Some(peer_agent_id.clone()),
+            dm_recipient_agent_id: Some(self_agent_id.clone()),
             burned_on_read: None,
             disappearing: None,
             msg_id: None,
@@ -638,6 +702,64 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         grandfathered: false,
     };
     let payment_response_b64 = b64_encode(br#"{"settled":true,"tx":"0xabc123payhash"}"#);
+    let update_group_response = UpdateGroupResponseDto {
+        group: GroupDto {
+            group_id: room_chn.clone(),
+            owner_agent_id: self_agent_id.clone(),
+            member_agent_ids: vec![self_agent_id.clone(), peer_agent_id.clone()],
+            pending_invite_agent_ids: Vec::new(),
+            active_device_leaves: 2,
+            mls_epoch: 3,
+            doc_edit_policy: LivingDocEditPolicy::AdminsOnly,
+            public_directory_title: None,
+            public_directory_description: None,
+        },
+        version: 2,
+        card_tags: Vec::new(),
+        card_charter: None,
+        admin_ids: vec![self_agent_id.clone()],
+        read_only_agent_ids: Vec::new(),
+        slow_mode_secs: 0,
+        auto_delete_ttl_ms: None,
+        directory_join_mode: DirectoryJoinMode::InviteOnly,
+        invite_links: vec![
+            GroupInviteLinkViewDto {
+                link_id: evt_link_active_1.clone(),
+                label: "invite-a".to_string(),
+                mode: GroupInviteLinkMode::DirectJoin,
+                max_uses: Some(5),
+                uses: 0,
+                expires_at_ms: None,
+                revoked_at_ms: None,
+                created_by_agent_id: self_agent_id.clone(),
+                created_at_ms: ts_val,
+            },
+            GroupInviteLinkViewDto {
+                link_id: evt_link_revoked.clone(),
+                label: "old-revoked".to_string(),
+                mode: GroupInviteLinkMode::DirectJoin,
+                max_uses: Some(1),
+                uses: 0,
+                expires_at_ms: None,
+                revoked_at_ms: Some(ts_val),
+                created_by_agent_id: self_agent_id.clone(),
+                created_at_ms: ts_val.saturating_sub(10_000),
+            },
+            GroupInviteLinkViewDto {
+                link_id: evt_link_active_2.clone(),
+                label: "invite-b".to_string(),
+                mode: GroupInviteLinkMode::RequestToJoin,
+                max_uses: None,
+                uses: 1,
+                expires_at_ms: None,
+                revoked_at_ms: None,
+                created_by_agent_id: self_agent_id.clone(),
+                created_at_ms: ts_val.saturating_sub(5_000),
+            },
+        ],
+        created_invite_token: Some("grpinv_mock_token_12345".to_string()),
+        pay_config: None,
+    };
 
     let (server_url, stop_tx, mut srv_tasks) = spawn_mock(MockInboxFixtures {
         device_id: device_id.clone(),
@@ -652,6 +774,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         pay_pass,
         pay_membership,
         payment_response_b64: payment_response_b64.clone(),
+        update_group_response,
     })
     .await?;
 
@@ -704,7 +827,26 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     );
     assert!(
         dm_stdout.contains(&mls_ct_b64) && dm_stdout.contains(&evt_mls_long_exp),
-        "plain-text dm inbox must preserve full MLS ciphertext when unsynced locally:\n{dm_stdout}"
+        "plain-text dm inbox must preserve full disappearing MLS ciphertext when unsynced locally:\n{dm_stdout}"
+    );
+    let expected_regular_mls_ptr = format!(
+        "[mls_group] group={room_chn} event={evt_mls_regular} ts={ts_iso} (encrypted; read with `hgy group read {room_chn}`)"
+    );
+    assert!(
+        dm_stdout.lines().any(|l| l == expected_regular_mls_ptr),
+        "missing compact pointer line `{expected_regular_mls_ptr}` for retained non-disappearing MLS item:\n{dm_stdout}"
+    );
+    assert!(
+        !dm_stdout.contains(&regular_mls_ct_b64),
+        "retained non-disappearing unsynced MLS item must NOT dump raw ciphertext_b64 in plain-text mode:\n{dm_stdout}"
+    );
+    let expected_dm_req_header = format!(
+        "[dm_request] dm={dm_id} event={evt_dm_request} sender={peer_agent_id} ts={ts_iso} — read/accept with `hgy dm read {dm_id}`"
+    );
+    assert!(
+        dm_stdout.lines().any(|l| l == expected_dm_req_header)
+            && dm_stdout.contains("Cold DM request opening body for plain-text metadata check."),
+        "cold dm_request must surface dm_id and sender in header alongside decrypted body:\n{dm_stdout}"
     );
     assert!(
         !dm_stdout.contains(&non_mls_ct_b64),
@@ -757,7 +899,15 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     .await?;
     assert_eq!(dm_json_out.status.code(), Some(0));
     let dm_json: Vec<Value> = serde_json::from_slice(&dm_json_out.stdout)?;
-    assert_eq!(dm_json.len(), 5);
+    assert_eq!(dm_json.len(), 7);
+    assert_eq!(
+        dm_json[5]["event_id"].as_str(),
+        Some(evt_mls_regular.as_str())
+    );
+    assert_eq!(
+        dm_json[5]["ciphertext_b64"].as_str(),
+        Some(regular_mls_ct_b64.as_str())
+    );
     assert_eq!(
         dm_json[0]["event_id"].as_str(),
         Some(evt_mls_long_exp.as_str())
@@ -1007,6 +1157,44 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     assert_eq!(
         pay_json["membership"]["group_id"].as_str(),
         Some(room_chn.as_str())
+    );
+
+    // 5. `hgy group update` plain-text lists active `evt_` invite link IDs alongside count and
+    //    one-time `invite_token`, omitting revoked link IDs, while `--json` stays lossless.
+    let upd_plain = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "group",
+            "update",
+            "--group",
+            &room_chn,
+            "--create-invite-label",
+            "invite-a",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        upd_plain.status.code(),
+        Some(0),
+        "group update plain failed: {}",
+        String::from_utf8_lossy(&upd_plain.stderr)
+    );
+    let upd_stdout = String::from_utf8(upd_plain.stdout)?;
+    assert_eq!(
+        upd_stdout.trim().lines().count(),
+        1,
+        "group update plain-text must stay on one line: {upd_stdout}"
+    );
+    let expected_ids = format!("invite_link_ids={evt_link_active_1},{evt_link_active_2}");
+    assert!(
+        upd_stdout.contains("invite_links=3")
+            && upd_stdout.contains(&expected_ids)
+            && upd_stdout.contains("invite_token=grpinv_mock_token_12345")
+            && !upd_stdout.contains(&evt_link_revoked),
+        "plain-text group update must list active evt_ invite link IDs (omitting revoked):\n{upd_stdout}"
     );
 
     let _ = stop_tx.send(()).await;

@@ -687,9 +687,11 @@ impl InboxDecryptContext {
 
     /// Format a concise single-line plain-text summary for a non-MLS opaque inbox item so
     /// `hgy inbox` without `--json` avoids flooding stdout with base64 ciphertext while directing
-    /// the caller to the right read or JSON inspect command. MLS envelopes (`mls_channel` /
-    /// `MlsPqCnsa2Level5`) are intentionally not summarized here so disappearing ciphertexts are
-    /// never dropped before the server adds a per-item disappearing marker.
+    /// the caller to the right read or JSON inspect command. MLS envelopes (`mls_group` /
+    /// `MlsPqCnsa2Level5`) are handled by `render_mls_channel_plain_text`, which decrypts them
+    /// read-only when local MLS state is present, summarizes non-disappearing unsynced items on a
+    /// single pointer line, and preserves the full `NonceFence`-framed envelope whenever the
+    /// server marks `disappearing == Some(true)` or `burned_on_read == Some(true)`.
     pub async fn format_opaque_inbox_summary(
         &mut self,
         item: &SealedInboxItemDto,
@@ -908,8 +910,11 @@ impl InboxDecryptContext {
     /// `render_inbound_mls_payload` + `[post_decrypt]` hook + `NonceFence` under a trusted
     /// metadata header. On local `SecretReuseError`/`CannotDecryptOwnMessage` (already decrypted
     /// or authored by this device), emits a concise single-line pointer. Otherwise preserves the
-    /// full `NonceFence`-framed `SealedInboxItemDto` JSON below a pointer header so multi-member
-    /// `delete_after_read_ms == 0` ciphertexts and unsynced/external clients never lose ciphertext.
+    /// full `NonceFence`-framed `SealedInboxItemDto` JSON below the pointer header whenever the
+    /// server marks `disappearing == Some(true)` or `burned_on_read == Some(true)` so disappearing
+    /// and zero-delay ciphertexts are never lost, and emits only the compact single-line pointer
+    /// for retained non-disappearing items (which remain readable via `hgy dm read` / `hgy group read`
+    /// or `--json`).
     #[allow(
         clippy::too_many_arguments,
         reason = "read-only MLS inbox decryption needs the optional snapshot, per-channel group clones, post_decrypt hook config, and DM-ID resolver"
@@ -1142,11 +1147,20 @@ impl InboxDecryptContext {
             ReadOnlyMlsDecryptOutcome::Unavailable => {}
         }
 
-        Ok(MlsPlainTextRender {
-            text: format!(
+        let preserve_ciphertext =
+            item.disappearing == Some(true) || item.burned_on_read == Some(true);
+        let text = if preserve_ciphertext {
+            format!(
                 "[mls_group] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)\n{}",
                 dec.fenced_body
-            ),
+            )
+        } else {
+            format!(
+                "[mls_group] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)"
+            )
+        };
+        Ok(MlsPlainTextRender {
+            text,
             mute_reason: None,
             matched_mute: None,
             ratchet_passed: false,
