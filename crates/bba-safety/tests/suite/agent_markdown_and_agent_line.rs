@@ -12,8 +12,8 @@
 )]
 
 use bba_safety::{
-    NonceFence, agent_line, agent_markdown, neutralize_fence_tags, sanitize_pure_text,
-    sanitize_pure_text_capped,
+    NonceFence, agent_line, agent_markdown, guaranteed_reader_options, neutralize_fence_tags,
+    sanitize_pure_text, sanitize_pure_text_capped,
 };
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::time::{Duration, Instant};
@@ -22,15 +22,11 @@ const BREAKS: [&str; 8] = [
     "\n", "\r", "\r\n", "\u{000B}", "\u{000C}", "\u{0085}", "\u{2028}", "\u{2029}",
 ];
 
-fn options() -> Options {
-    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
-}
-
 /// Render `out` as a piece of a page, followed by Hyperground's next heading, and check that
 /// nothing in it is HTML, an image or a link reference definition, that every heading in it is
 /// level 3 or lower, and that the next heading starts at the top level where it was written.
 fn assert_inert_piece(input: &str, out: &str) {
-    for opts in [options(), Options::empty()] {
+    for opts in guaranteed_reader_options() {
         assert_inert_piece_under(input, out, opts);
     }
 }
@@ -87,7 +83,7 @@ fn assert_inert_line(input: &str, out: &str) {
         format!("Title: {out}\n\nafter"),
         format!("- row\n  Title: {out}\n\nafter"),
     ] {
-        for opts in [options(), Options::empty()] {
+        for opts in guaranteed_reader_options() {
             assert_line_context_inert(input, &context, opts);
         }
     }
@@ -366,7 +362,8 @@ fn the_page_wrap_still_neutralizes_fence_tags_in_code() {
 
 #[test]
 fn a_one_mebibyte_body_finishes_in_linear_time() {
-    let unit = "# Heading\n\nText with <b>html</b>, &lt; and ![i](u) and `code`.\n\n```\ncode # here\n```\n\n- item\n- [x]: y\n\n";
+    // Every construct a reader in F acts on, so each parse and each escape pass has work to do.
+    let unit = "# Heading {onclick=x}\n\nText with <b>html</b>, &lt; and ![i](u), ![[w.png]] and `code`.\n\n```\ncode # here\n```\n\n- item\n- [x]: y\n\nterm\n: def\n\n    <i>live under definition lists</i>\n\n---\nkey: v\n\n+++\nk = 1\n\n";
     let small: String = unit.repeat(128 * 1024 / unit.len());
     let big: String = unit.repeat(1024 * 1024 / unit.len());
 
@@ -378,6 +375,8 @@ fn a_one_mebibyte_body_finishes_in_linear_time() {
     let big_time = started.elapsed();
 
     assert!(out_big.len() > big.len(), "the edits were applied");
+    // The 128 KiB output holds up under every reader in F, as a piece of a page.
+    assert_inert_piece(&small, &out_small);
     assert!(out_small.contains("### Heading"), "not the fallback");
     assert!(!out_small.contains("\\#"), "not the fallback");
     assert!(

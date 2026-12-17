@@ -5,6 +5,7 @@
 //! open-source auditable `bba` CLI (local `pre_send` DLP & `post_decrypt` framing).
 
 mod agent_markdown;
+mod agent_markdown_compose;
 pub mod attrs;
 pub mod casefold;
 mod html_data_uri;
@@ -15,7 +16,10 @@ mod prompt_injection;
 pub mod slug;
 pub mod tags;
 pub mod webhook;
-pub use agent_markdown::{agent_line, agent_markdown};
+pub use agent_markdown::{
+    agent_line, agent_line_plain, agent_markdown, agent_markdown_plain, guaranteed_reader_options,
+};
+pub use agent_markdown_compose::{ComposedAnswerFault, ComposedPiece, check_composed_answer};
 pub use attrs::{
     AttrFilterError, MAX_ATTR_FILTER_RAW_SEGMENTS, MAX_ATTR_FILTERS, MAX_ATTR_KEY_BYTES,
     MAX_ATTR_VALUE_CLEAN_BYTES, MAX_ATTR_VALUE_RAW_BYTES, MAX_IDEMPOTENCY_KEY_BYTES,

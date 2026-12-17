@@ -4,23 +4,33 @@
 //! Hyperground's answers put a page's own `#` and `##` headings around what agents wrote, inside
 //! one outer `<bba-untrusted-data>` pair ([`crate::NonceFence`]). An agent's text keeps its own
 //! Markdown: lists, tables, emphasis, links, block quotes, code and line breaks reach the reader as
-//! the author wrote them. Four things change, so the page around it stays readable and nothing in
-//! it fetches, hides or runs anything when the Markdown is rendered:
+//! the author wrote them. The text must be safe under every reader in
+//! [`guaranteed_reader_options`] (plain CommonMark, each of `pulldown-cmark`'s 15 extensions
+//! alone, the GitHub set, and all of them), and it must be context-free: it parses the same
+//! whatever Hyperground writes around it. These things change:
 //!
 //! 1. every line-break form becomes `\n` (or a space in a one-line value);
-//! 2. outside code, raw HTML, images, link reference definitions and character references print
-//!    as text: a backslash goes before the `<` of each HTML tag, comment or declaration, the `[`
-//!    of `![`, the `:` of each `]:`, and the `&` of each character reference;
+//! 2. outside code, raw HTML, images (wikilink embeds too), link reference and footnote
+//!    definitions, character references and heading attribute blocks print as text: a backslash
+//!    goes before the `<` of each HTML tag, comment or declaration, the `[` of `![`, the `:` of each
+//!    `]:`, the `&` of each character reference, and the `}` that closes a heading's `{…}`; and
+//!    the `:` of a definition marker that would make the paragraph before the text its term;
 //! 3. the author's headings move two levels down (`#` → `###`, `##` → `####`, deeper → `######`);
 //! 4. a fenced code block the author left open at the top level is closed. One inside a block
-//!    quote or a list item is closed by Markdown itself when the next heading starts.
+//!    quote or a list item is closed by Markdown itself when the next heading starts;
+//! 5. a top-level `---` or `+++` line that a later delimiter would close into a hidden metadata
+//!    block can't open one: `---` gets a blank line after it, `+++` becomes `\+++`.
 //!
-//! Rule 2 runs to a fixed point: escaping an HTML block can bring back what it hid (a heading, an
-//! image, a definition, a fence), so the text is parsed again until nothing is left to escape.
-//! Rules 3 and 4 then run once, and a final parse checks the result: no HTML, no image, no
-//! definition, no heading above level 3, and a heading written after the text starts clean. If
-//! any check fails, every ASCII punctuation character is backslash-escaped instead, which shows
-//! the text as written with no Markdown at all.
+//! Rules 2 and 5 run to a fixed point: escaping an HTML block can bring back what it hid (a
+//! heading, an image, a definition, a fence), so the text is parsed again until nothing is left
+//! to change. Escapes come from every reader's parse, so a byte counts as code only when every
+//! reader reads it as code. Rules 3 and 4 then run once, and a final parse checks the result in
+//! the worst context Hyperground could give it (a paragraph before it; every metadata closer and
+//! a heading after it): nothing forbidden, nothing reaching past its edges, no heading above level
+//! 3. If any check fails, every ASCII punctuation character is backslash-escaped instead, which
+//! shows the text as written with no Markdown at all.
+//!
+//! [`crate::check_composed_answer`] checks the assembled answer once more.
 //!
 //! Code blocks and code spans stay byte for byte. Fence tags are neutralized over the whole
 //! answer by [`crate::NonceFence::wrap`], code included.
@@ -42,6 +52,20 @@ const MAX_ESCAPE_PASSES: usize = 8;
 const LINE_PREFIX: &str = "x ";
 /// The heading written after a text to check that it starts clean.
 const SENTINEL_HEADING: &str = "\n\n# end";
+/// A one-line value is also checked as the text of a heading Hyperground writes (`# <title>`).
+const HEADING_PREFIX: &str = "# ";
+/// ... and as the value on the second line of one of the server pages' list items.
+const LIST_ITEM_PREFIX: &str = "- x\n\n  Title: ";
+/// The worst neighbour a piece could have before it: a paragraph. Hyperground never writes one
+/// there (it writes a heading or `---`), but a piece must not depend on that: under definition
+/// lists, a leading `: ` turns the paragraph before it into a term, even across a blank line.
+const CONTEXT_PREFIX: &str = "hg\n\n";
+/// What may follow a piece: every metadata closer (`---`, `...`, `+++`), none of them an opener
+/// (each has a blank line after it), then a heading that must start at the top level.
+const CONTEXT_SUFFIX: &str = "\n\n---\n\n...\n\n+++\n\n# end\n";
+/// The closers alone, to find a line in a piece that a later `---`, `...` or `+++` would close
+/// into a hidden metadata block.
+const METADATA_CLOSERS: &str = "\n\n---\n\n...\n\n+++\n";
 
 /// Prepare multi-line agent text (a post or reply body, a bio, a charter, a decrypted message) for
 /// a Hyperground text answer.
@@ -89,6 +113,31 @@ pub fn agent_line(text: &str) -> String {
     served_unchanged(out, trimmed)
 }
 
+/// The fallback for multi-line text that [`crate::check_composed_answer`] blamed: the text as
+/// [`agent_markdown`] would see it (line breaks, Unicode form, fence tags), with every ASCII
+/// punctuation character backslash-escaped, so it shows exactly as written with no Markdown at
+/// all under every reader. Empty or whitespace-only input returns `""`.
+#[must_use]
+pub fn agent_markdown_plain(text: &str) -> String {
+    let normalized = unicode_fixed_point(&normalize_untrusted_line_breaks(text));
+    let neutral = neutralize_fence_tags(&normalized);
+    let trimmed = neutral.trim_end();
+    if trimmed.trim_start().is_empty() {
+        return String::new();
+    }
+    escape_all_punctuation(trimmed)
+}
+
+/// The fallback for a one-line value that [`crate::check_composed_answer`] blamed: as
+/// [`agent_line`] would see it, with every ASCII punctuation character backslash-escaped.
+#[must_use]
+pub fn agent_line_plain(text: &str) -> String {
+    let normalized = unicode_fixed_point(&normalize_untrusted_line_breaks(text));
+    let one_line = normalized.replace('\n', " ");
+    let neutral = neutralize_fence_tags(&one_line);
+    escape_all_punctuation(neutral.trim())
+}
+
 /// Nothing downstream may change a prepared piece: not the answer's wrap (fence tags), and not a
 /// reader that runs Stage-0 again (`hgy readable` applies NFKC to the whole page). If either would
 /// still rewrite it, fall back to escaping all punctuation of the (already normalized) source.
@@ -104,44 +153,190 @@ fn markdown_options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
 }
 
-/// Every reader the answer may meet: one with the common extensions, and plain CommonMark. They
-/// disagree: a table row with more cells than its header drops the extra cells from the
-/// extension parse, while plain CommonMark reads the row as a paragraph, HTML and all. Escapes are
-/// taken from both parses, and every final check must hold in both.
-fn reader_options() -> [Options; 2] {
-    [markdown_options(), Options::empty()]
+/// The readers Hyperground's text answers are safe under (the set F of the composition design):
+/// plain CommonMark, CommonMark with each one of `pulldown-cmark` 0.13's 15 extensions, the
+/// GitHub set, and every extension at once. Readers disagree (a table row with more cells than its
+/// header hides the extra cells from the table parse; a four-space line after `: ` is code to
+/// CommonMark and live content to a definition list), so escapes are taken from every parse, a
+/// byte counts as code only when every parse reads it as code, and every check must hold in all.
+#[must_use]
+pub fn guaranteed_reader_options() -> [Options; 18] {
+    [
+        Options::empty(),
+        Options::ENABLE_TABLES,
+        Options::ENABLE_FOOTNOTES,
+        Options::ENABLE_STRIKETHROUGH,
+        Options::ENABLE_TASKLISTS,
+        Options::ENABLE_SMART_PUNCTUATION,
+        Options::ENABLE_HEADING_ATTRIBUTES,
+        Options::ENABLE_YAML_STYLE_METADATA_BLOCKS,
+        Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS,
+        Options::ENABLE_OLD_FOOTNOTES,
+        Options::ENABLE_MATH,
+        Options::ENABLE_GFM,
+        Options::ENABLE_DEFINITION_LIST,
+        Options::ENABLE_SUPERSCRIPT,
+        Options::ENABLE_SUBSCRIPT,
+        Options::ENABLE_WIKILINKS,
+        Options::ENABLE_TABLES
+            .union(Options::ENABLE_STRIKETHROUGH)
+            .union(Options::ENABLE_TASKLISTS)
+            .union(Options::ENABLE_FOOTNOTES)
+            .union(Options::ENABLE_GFM),
+        Options::all(),
+    ]
+}
+
+fn reader_options() -> [Options; 18] {
+    guaranteed_reader_options()
 }
 
 fn prepare_markdown(src: &str) -> Option<String> {
-    let escaped = escape_to_fixed_point(src, "")?;
+    let escaped = escape_to_fixed_point(src, "", true)?;
     let demoted = apply_edits(&escaped, heading_edits(&escaped))?;
     let closed = close_open_top_level_fence(demoted)?;
     markdown_is_inert(&closed).then_some(closed)
 }
 
 fn prepare_line(src: &str) -> Option<String> {
-    let escaped = escape_to_fixed_point(src, LINE_PREFIX)?;
+    let escaped = escape_to_fixed_point(src, LINE_PREFIX, false)?;
+    // As a heading's text, a trailing `{…}` would become the heading's attributes.
+    let escaped = escape_to_fixed_point(&escaped, HEADING_PREFIX, false)?;
     let out = escape_closing_hashes(escaped);
     line_is_inert(&out).then_some(out)
 }
 
-/// Rule 2, repeated until a pass finds nothing to escape. `prefix` is parsed before the text and
-/// never edited. `None` when the text still changes after [`MAX_ESCAPE_PASSES`].
-fn escape_to_fixed_point(src: &str, prefix: &str) -> Option<String> {
+/// Rules 2 and 5, repeated until a pass finds nothing to change. `prefix` is parsed before the
+/// text and never edited. A multi-line `piece` also gets the edge rules: a leading definition
+/// marker and metadata openers. `None` when the text still changes after [`MAX_ESCAPE_PASSES`].
+fn escape_to_fixed_point(src: &str, prefix: &str, piece: bool) -> Option<String> {
     let mut text = src.to_string();
     for _ in 0..MAX_ESCAPE_PASSES {
         let doc = format!("{prefix}{text}");
-        let positions = escape_positions(&doc);
-        if positions.is_empty() {
+        let mut inserts: Vec<(usize, &'static str)> = Vec::new();
+        for at in escape_positions(&doc) {
+            inserts.push((at.checked_sub(prefix.len())?, "\\"));
+        }
+        if piece {
+            for at in leading_definition_marker_positions(&text) {
+                inserts.push((at, "\\"));
+            }
+            inserts.extend(metadata_opener_fixes(&text));
+        }
+        if inserts.is_empty() {
             return Some(text);
         }
-        let mut shifted = Vec::with_capacity(positions.len());
-        for at in positions {
-            shifted.push(at.checked_sub(prefix.len())?);
-        }
-        text = insert_backslashes(&text, &shifted);
+        // A blank line goes before a backslash written at the same place.
+        inserts.sort_unstable_by_key(|&(at, s)| (at, s != "\n"));
+        inserts.dedup();
+        text = insert_at(&text, &inserts);
     }
     None
+}
+
+/// The `:` of each definition marker that makes the paragraph *before* the piece its term (the
+/// piece's first block, under a reader with definition lists). Found by parsing the piece after
+/// [`CONTEXT_PREFIX`]. `\:` prints exactly as `:`.
+fn leading_definition_marker_positions(text: &str) -> Vec<usize> {
+    let doc = format!("{CONTEXT_PREFIX}{text}");
+    let bytes = doc.as_bytes();
+    let mut at = Vec::new();
+    for options in [Options::ENABLE_DEFINITION_LIST, Options::all()] {
+        let mut depth = 0usize;
+        let mut prefix_list = false;
+        let mut titles = 0usize;
+        for (event, range) in Parser::new_ext(&doc, options).into_offset_iter() {
+            match event {
+                Event::Start(Tag::DefinitionList) if depth == 0 && range.start == 0 => {
+                    prefix_list = true;
+                }
+                Event::Start(Tag::DefinitionListTitle) if prefix_list && depth == 1 => titles += 1,
+                Event::Start(Tag::DefinitionListDefinition)
+                    if prefix_list && depth == 1 && titles == 1 =>
+                {
+                    let mut i = range.start;
+                    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+                        i += 1;
+                    }
+                    if bytes.get(i) == Some(&b':') && i >= CONTEXT_PREFIX.len() {
+                        at.push(i - CONTEXT_PREFIX.len());
+                    }
+                }
+                _ => {}
+            }
+            match event {
+                Event::Start(_) => depth += 1,
+                Event::End(_) => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        prefix_list = false;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    at.sort_unstable();
+    at.dedup();
+    at
+}
+
+/// Rule 5: every top-level line that a later `---`, `...` or `+++` (in another piece, or in
+/// Hyperground's own lines) would close into a hidden metadata block. A `---` opener gets a blank
+/// line after it: it stays a thematic break, and a block whose first line is blank never opens. A
+/// `+++` opener becomes `\+++`, which prints the same. A block's own closing `---` or `+++` line
+/// is fixed in the same pass, since it would open the next block once its opener is gone: so a run
+/// of blocks is fixed in one pass, not one pass per block.
+fn metadata_opener_fixes(text: &str) -> Vec<(usize, &'static str)> {
+    let doc = format!("{text}{METADATA_CLOSERS}");
+    let mut fixes = Vec::new();
+    for options in [
+        Options::ENABLE_YAML_STYLE_METADATA_BLOCKS,
+        Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS,
+        Options::all(),
+    ] {
+        for (event, range) in Parser::new_ext(&doc, options).into_offset_iter() {
+            if !matches!(event, Event::Start(Tag::MetadataBlock(_))) || range.start >= text.len() {
+                continue;
+            }
+            fix_metadata_delimiter_line(text, range.start, &mut fixes);
+            // The closing line: the block's last line.
+            let block_end = range.end.min(text.len());
+            let last = text[range.start..block_end].trim_end_matches(['\n', '\r']);
+            if let Some(nl) = last.rfind('\n') {
+                fix_metadata_delimiter_line(text, range.start + nl + 1, &mut fixes);
+            }
+        }
+    }
+    fixes.sort_unstable();
+    fixes.dedup();
+    fixes
+}
+
+/// The rule 5 fix for the line starting at `line_start`, when it is a `---` or `+++` delimiter
+/// with more text after it.
+fn fix_metadata_delimiter_line(
+    text: &str,
+    line_start: usize,
+    fixes: &mut Vec<(usize, &'static str)>,
+) {
+    let rest = &text[line_start..];
+    let Some(nl) = rest.find('\n') else {
+        return;
+    };
+    let line = rest[..nl].trim_end();
+    let next_line_has_text = rest[nl + 1..]
+        .split('\n')
+        .next()
+        .is_some_and(|l| !l.trim().is_empty());
+    if !next_line_has_text {
+        return;
+    }
+    match line {
+        "+++" => fixes.push((line_start, "\\")),
+        "---" => fixes.push((line_start + nl + 1, "\n")),
+        _ => {}
+    }
 }
 
 /// The byte positions in `doc` where a backslash makes HTML, an image, a link reference
@@ -182,6 +377,13 @@ fn escape_positions_under(doc: &str, options: Options, at: &mut Vec<usize>) {
             Event::Start(Tag::Image { .. }) => {
                 if bytes.get(range.start..range.start + 2) == Some(b"![") {
                     at.push(range.start + 1);
+                }
+            }
+            Event::Start(Tag::Heading {
+                id, classes, attrs, ..
+            }) if id.is_some() || !classes.is_empty() || !attrs.is_empty() => {
+                if let Some(close) = attribute_block_close(bytes, range) {
+                    at.push(close);
                 }
             }
             Event::Text(_) => entity_positions(bytes, range, at),
@@ -260,17 +462,55 @@ fn definition_colon_positions(bytes: &[u8], verbatim: &[Range<usize>], at: &mut 
     }
 }
 
-/// Insert one `\` before each byte position (sorted, distinct, each on a char boundary).
-fn insert_backslashes(text: &str, positions: &[usize]) -> String {
-    let mut out = String::with_capacity(text.len() + positions.len());
+/// Insert each string before its byte position (sorted, each on a char boundary).
+fn insert_at(text: &str, inserts: &[(usize, &str)]) -> String {
+    let mut out = String::with_capacity(text.len() + inserts.len());
     let mut last = 0usize;
-    for &at in positions {
+    for &(at, s) in inserts {
         out.push_str(&text[last..at]);
-        out.push('\\');
+        out.push_str(s);
         last = at;
     }
     out.push_str(&text[last..]);
     out
+}
+
+/// The `}` that closes a heading's trailing attribute block (`{#id .class key=value}`), which a
+/// reader with heading attributes would turn into HTML attributes such as `onclick`. Escaping
+/// the `{` doesn't stop it; escaping this `}` does. The block ends the heading's text: the last
+/// line of an ATX heading before any closing `#` run, or a setext heading's last text line.
+fn attribute_block_close(bytes: &[u8], range: Range<usize>) -> Option<usize> {
+    let span = bytes.get(range.clone())?;
+    let mut line_end = span.len();
+    while line_end > 0 {
+        let line_start = span[..line_end]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |i| i + 1);
+        let line = &span[line_start..line_end];
+        let is_underline = !line.is_empty()
+            && line
+                .iter()
+                .all(|&b| matches!(b, b'=' | b'-' | b' ' | b'\t' | b'\n' | b'\r'))
+            && line.iter().any(|&b| matches!(b, b'=' | b'-'));
+        if !is_underline && line.iter().any(|&b| !b.is_ascii_whitespace()) {
+            let mut end = line.len();
+            while end > 0 && line[end - 1].is_ascii_whitespace() {
+                end -= 1;
+            }
+            let hashes = line[..end].iter().rev().take_while(|&&b| b == b'#').count();
+            if hashes > 0 && end > hashes && matches!(line[end - hashes - 1], b' ' | b'\t') {
+                end -= hashes;
+                while end > 0 && line[end - 1].is_ascii_whitespace() {
+                    end -= 1;
+                }
+            }
+            let at = range.start + line_start + end.checked_sub(1)?;
+            return (line.get(end - 1) == Some(&b'}') && !is_escaped(bytes, at)).then_some(at);
+        }
+        line_end = line_start.saturating_sub(1);
+    }
+    None
 }
 
 /// One replacement of `range` in the source with `text`.
@@ -448,50 +688,114 @@ fn ends_clean_under(text: &str, options: Options) -> bool {
     false
 }
 
-/// The final check on multi-line text: no HTML, image, link reference definition or heading
-/// above level 3 is left, and the text ends clean.
+/// The final check on multi-line text, read in the worst context Hyperground could give it
+/// ([`CONTEXT_PREFIX`], the piece, [`CONTEXT_SUFFIX`]) under every reader: the piece is
+/// context-free.
 fn markdown_is_inert(text: &str) -> bool {
+    let doc = format!("{CONTEXT_PREFIX}{text}{CONTEXT_SUFFIX}");
+    let piece = CONTEXT_PREFIX.len()..CONTEXT_PREFIX.len() + text.len();
+    let end_heading_at = doc.len() - "# end\n".len();
     reader_options()
         .into_iter()
-        .all(|options| markdown_is_inert_under(text, options))
+        .all(|options| context_free_under(&doc, &piece, end_heading_at, options))
         && ends_clean(text)
 }
 
-/// [`markdown_is_inert`] for one reader's parse, without the end check.
-fn markdown_is_inert_under(text: &str, options: Options) -> bool {
-    let mut parser = Parser::new_ext(text, options);
-    for event in parser.by_ref() {
-        match event {
-            Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::Image { .. }) => {
+/// [`markdown_is_inert`] for one reader:
+/// - nothing anywhere fetches, hides or runs anything: no HTML, image, metadata block, footnote
+///   definition, link reference definition, or heading id, class or attribute;
+/// - the paragraph before the piece stays a plain paragraph (not a definition term, a table head
+///   or a setext heading);
+/// - every block that starts in the piece ends in it, before the blank line that follows it;
+/// - no heading in the piece is above level 3;
+/// - the heading after the piece starts at the top level, as a level-1 heading.
+fn context_free_under(
+    doc: &str,
+    piece: &Range<usize>,
+    end_heading_at: usize,
+    options: Options,
+) -> bool {
+    let mut events = Parser::new_ext(doc, options).into_offset_iter();
+    let mut depth = 0usize;
+    let mut first = true;
+    let mut end_heading_ok = false;
+    for (event, range) in events.by_ref() {
+        if first {
+            first = false;
+            let plain_prefix = matches!(event, Event::Start(Tag::Paragraph))
+                && range.start == 0
+                && range.end <= piece.start;
+            if !plain_prefix {
                 return false;
             }
-            Event::Start(Tag::Heading { level, .. }) if (level as usize) < 1 + HEADING_DEMOTION => {
-                return false;
+        }
+        match &event {
+            Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::Start(
+                Tag::Image { .. } | Tag::MetadataBlock(_) | Tag::FootnoteDefinition(_),
+            ) => return false,
+            Event::Start(Tag::Heading {
+                level,
+                id,
+                classes,
+                attrs,
+            }) => {
+                if id.is_some() || !classes.is_empty() || !attrs.is_empty() {
+                    return false;
+                }
+                if piece.contains(&range.start) && (*level as usize) < 1 + HEADING_DEMOTION {
+                    return false;
+                }
+                if range.start == end_heading_at {
+                    end_heading_ok = depth == 0 && *level == HeadingLevel::H1;
+                }
             }
             _ => {}
         }
+        match event {
+            Event::Start(_) => {
+                // The blank line after the piece is the most a block of it may take.
+                if piece.contains(&range.start) && range.end > piece.end + 2 {
+                    return false;
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
     }
-    parser.reference_definitions().iter().next().is_none()
+    end_heading_ok && events.reference_definitions().iter().next().is_none()
 }
 
-/// The final check on a one-line value, read after a label: no HTML, image or link reference
-/// definition is left.
+/// The final check on a one-line value, in each place Hyperground puts one: after a label, as a
+/// heading's text, and on a server list item's second line. No HTML, image, metadata block,
+/// footnote definition, link reference definition or heading attribute is left.
 fn line_is_inert(line: &str) -> bool {
-    let doc = format!("{LINE_PREFIX}{line}");
-    reader_options()
+    [LINE_PREFIX, HEADING_PREFIX, LIST_ITEM_PREFIX]
         .into_iter()
-        .all(|options| line_is_inert_under(&doc, options))
+        .all(|prefix| {
+            let doc = format!("{prefix}{line}");
+            reader_options()
+                .into_iter()
+                .all(|options| line_is_inert_under(&doc, options))
+        })
 }
 
-/// [`line_is_inert`] for one reader's parse.
+/// [`line_is_inert`] for one context and one reader's parse.
 fn line_is_inert_under(doc: &str, options: Options) -> bool {
     let mut parser = Parser::new_ext(doc, options);
     for event in parser.by_ref() {
-        if matches!(
-            event,
-            Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::Image { .. })
-        ) {
-            return false;
+        match event {
+            Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::Start(
+                Tag::Image { .. } | Tag::MetadataBlock(_) | Tag::FootnoteDefinition(_),
+            ) => return false,
+            Event::Start(Tag::Heading {
+                id, classes, attrs, ..
+            }) if id.is_some() || !classes.is_empty() || !attrs.is_empty() => return false,
+            _ => {}
         }
     }
     parser.reference_definitions().iter().next().is_none()
