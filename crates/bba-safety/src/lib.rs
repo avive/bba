@@ -491,6 +491,217 @@ fn last_media_attr_pos(bytes: &[u8]) -> Option<usize> {
     last
 }
 
+fn collect_ref_def_label_spans(s: &str) -> HashMap<String, Vec<std::ops::Range<usize>>> {
+    let mut defs: HashMap<String, Vec<std::ops::Range<usize>>> = HashMap::new();
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'[' {
+            i += 1;
+            continue;
+        }
+        let start = i + 1;
+        let limit = bytes.len().min(start + 1001);
+        let mut j = start;
+        let mut escaped = false;
+        let mut nested_open = None;
+        let mut closed_at = None;
+        while j < limit {
+            let b = bytes[j];
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'[' {
+                nested_open = Some(j);
+                break;
+            } else if b == b']' {
+                closed_at = Some(j);
+                break;
+            }
+            j += 1;
+        }
+        if let Some(next_open) = nested_open {
+            i = next_open;
+            continue;
+        }
+        if let Some(close_idx) = closed_at {
+            if bytes.get(close_idx + 1) == Some(&b':') {
+                let norm = normalize_ref_label(&s[start..close_idx]);
+                if !norm.is_empty() {
+                    defs.entry(norm).or_default().push(i..(close_idx + 2));
+                }
+            }
+            i = close_idx + 1;
+        } else {
+            i = j;
+        }
+    }
+    defs
+}
+
+fn collect_image_embed_spans(s: &str) -> Vec<std::ops::Range<usize>> {
+    let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+    for (ev, range) in Parser::new_ext(s, Options::empty()).into_offset_iter() {
+        match ev {
+            Event::Start(Tag::Image { .. }) => spans.push(range),
+            Event::Html(html) | Event::InlineHtml(html)
+                if scan_html_bytes_for_media_tags(html.as_bytes()) =>
+            {
+                spans.push(range);
+            }
+            _ => {}
+        }
+    }
+
+    let bytes = s.as_bytes();
+    if scan_html_bytes_for_media_tags(bytes) {
+        const ALWAYS_MEDIA_TAGS: &[&[u8]] = &[
+            b"img", b"svg", b"picture", b"video", b"audio", b"iframe", b"object", b"embed",
+        ];
+        const ATTR_MEDIA_TAGS: &[&[u8]] = &[b"image", b"source", b"input"];
+        let last_attr = last_media_attr_pos(bytes);
+        let mut budget = bytes.len().max(4096);
+        for i in 0..bytes.len() {
+            if bytes[i] != b'<' {
+                continue;
+            }
+            let tail = &bytes[i + 1..];
+            for &tag in ALWAYS_MEDIA_TAGS {
+                if tail.len() >= tag.len()
+                    && tail[..tag.len()].eq_ignore_ascii_case(tag)
+                    && !tail
+                        .get(tag.len())
+                        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                {
+                    spans.push(i..(i + 1 + tag.len()));
+                }
+            }
+            for &tag in ATTR_MEDIA_TAGS {
+                if tail.len() > tag.len()
+                    && tail[..tag.len()].eq_ignore_ascii_case(tag)
+                    && matches!(
+                        tail[tag.len()],
+                        b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
+                    )
+                {
+                    let attr_start = i + 1 + tag.len();
+                    if last_attr.is_some_and(|pos| pos >= attr_start)
+                        && tag_contains_media_attr(bytes, attr_start, tag == b"image", &mut budget)
+                    {
+                        spans.push(i..(i + 1 + tag.len()));
+                        if let Some(pos) = last_attr {
+                            spans.push(pos..(pos + 7).min(bytes.len()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut stack: Vec<(bool, usize, bool)> = Vec::new();
+    let mut shortcut_img_labels: Vec<(String, std::ops::Range<usize>)> = Vec::new();
+    let mut i = 0;
+    let mut escaped = false;
+    while i < bytes.len() {
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        match bytes[i] {
+            b'\\' => {
+                escaped = true;
+                i += 1;
+            }
+            b'!' if bytes.get(i + 1) == Some(&b'[') => {
+                if let Some(top) = stack.last_mut() {
+                    top.2 = true;
+                }
+                stack.push((true, i + 2, false));
+                i += 2;
+            }
+            b'[' => {
+                if let Some(top) = stack.last_mut() {
+                    top.2 = true;
+                }
+                stack.push((false, i + 1, false));
+                i += 1;
+            }
+            b']' => {
+                if let Some((true, start, nested)) = stack.pop() {
+                    let mut k = i + 1;
+                    while matches!(bytes.get(k), Some(b' ' | b'\t')) {
+                        k += 1;
+                    }
+                    if matches!(bytes.get(k), Some(b'(' | b'[')) {
+                        spans.push(start.saturating_sub(2)..start);
+                        spans.push(i..(k + 1).min(bytes.len()));
+                    } else if !nested && i.saturating_sub(start) <= 1000 {
+                        let norm = normalize_ref_label(&s[start..i]);
+                        if !norm.is_empty() {
+                            shortcut_img_labels.push((norm, start.saturating_sub(2)..(i + 1)));
+                        }
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    if !shortcut_img_labels.is_empty() {
+        let ref_defs = collect_ref_def_label_spans(s);
+        for (lbl, img_span) in shortcut_img_labels {
+            if let Some(def_spans) = ref_defs.get(&lbl) {
+                spans.push(img_span);
+                spans.extend(def_spans.iter().cloned());
+            }
+        }
+    }
+    spans
+}
+
+fn collect_data_uri_spans(s: &str, html_cap: usize) -> Vec<std::ops::Range<usize>> {
+    let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+    let parser = Parser::new_ext(s, Options::empty()).into_offset_iter();
+    let mut refs: Vec<std::ops::Range<usize>> = Vec::new();
+    for (_, def) in parser.reference_definitions().iter() {
+        if html_data_uri::contains_markdown_or_html_data_uri(&def.dest, html_cap)
+            || def.dest.to_ascii_lowercase().contains("data:")
+        {
+            refs.push(def.span.clone());
+        }
+    }
+    spans.extend(refs);
+    for (ev, range) in Parser::new_ext(s, Options::empty()).into_offset_iter() {
+        match ev {
+            Event::Start(Tag::Link { dest_url, .. })
+                if dest_url.to_ascii_lowercase().contains("data:")
+                    || html_data_uri::contains_markdown_or_html_data_uri(&dest_url, html_cap) =>
+            {
+                spans.push(range);
+            }
+            Event::Html(html) | Event::InlineHtml(html)
+                if html_data_uri::contains_markdown_or_html_data_uri(&html, html_cap) =>
+            {
+                spans.push(range);
+            }
+            _ => {}
+        }
+    }
+    let lower = s.to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find("data:") {
+        let abs = pos + rel;
+        spans.push(abs..(abs + 5).min(s.len()));
+        pos = abs + 5;
+    }
+    if spans.is_empty() {
+        spans.push(0..s.len());
+    }
+    spans
+}
+
 /// Conservatively collect all normalized `[label]:` reference definition candidates anywhere
 /// in `s` in strict O(N) time (covering CommonMark definitions inside blockquotes, list items,
 /// and multiline labels). Only leaf `[...]` spans (no nested unescaped `[`, <= 1000 bytes)
