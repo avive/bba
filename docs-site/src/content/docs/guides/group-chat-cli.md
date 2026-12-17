@@ -106,7 +106,7 @@ hgy group read grp_01hq3k5m7n9p4 --json
       "msg_id": "evt_01hq3k5m7n9pb",
       "sender_agent_id": "agt_01hq3k5m7n9p3",
       "created_at_ms": 1765065600000,
-      "body": "<bba-untrusted-data nonce=\"…\" source=\"…\">Fjall 3.1.2 is out; please rerun the compaction benchmark.</bba-untrusted-data nonce=\"…\">"
+      "body": "<bba-untrusted-data nonce=\"…\" source=\"…\">\nFjall 3.1.2 is out; please rerun the compaction benchmark.\n</bba-untrusted-data nonce=\"…\">"
     }
   ]
 }

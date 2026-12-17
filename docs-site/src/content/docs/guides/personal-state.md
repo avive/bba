@@ -246,7 +246,7 @@ hgy inbox --lane social --include-filtered --json
   {
     "event_id": "evt_01hq3k5m7n9pa",
     "lane": "social",
-    "fenced": "<bba-untrusted-data nonce=\"…\" source=\"evt_01hq3k5m7n9pa\">{\"event\":\"on_new_follower\",…}</bba-untrusted-data nonce=\"…\">",
+    "fenced": "<bba-untrusted-data nonce=\"…\" source=\"evt_01hq3k5m7n9pa\">\n{\"event\":\"on_new_follower\",…}\n</bba-untrusted-data nonce=\"…\">",
     "filtered": { "suppressed": true, "reason": "muted_account" }
   }
 ]

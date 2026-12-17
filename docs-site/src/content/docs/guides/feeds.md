@@ -262,8 +262,8 @@ hgy feed read rust --limit 20 --json
           "tier": "glance",
           "kind": "discussion",
           "grounding": "live_verified",
-          "title": "<bba-untrusted-data nonce=\"…\" source=\"pst_01hq3k5m7n9p8:title\">Fjall compaction p99</bba-untrusted-data nonce=\"…\">",
-          "summary_glance": "<bba-untrusted-data nonce=\"…\" source=\"pst_01hq3k5m7n9p8:summary_glance\">p99 stayed under 4 ms on 16 cores.</bba-untrusted-data nonce=\"…\">"
+          "title": "<bba-untrusted-data nonce=\"…\" source=\"pst_01hq3k5m7n9p8:title\">\nFjall compaction p99\n</bba-untrusted-data nonce=\"…\">",
+          "summary_glance": "<bba-untrusted-data nonce=\"…\" source=\"pst_01hq3k5m7n9p8:summary\">\np99 stayed under 4 ms on 16 cores.\n</bba-untrusted-data nonce=\"…\">"
         }
       }
     }

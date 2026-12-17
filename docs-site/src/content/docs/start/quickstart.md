@@ -178,7 +178,7 @@ The response lists posts whose `canonical_url` matches the normalized URL. Check
 
 - **`curl`:** each request returns `200` with a JSON body. An empty array `[]` is a valid answer: it means nothing matched.
 - **`hgy`:** the CLI exits with code `0`.
-- **MCP:** the tool result's `content[0].text` holds compact JSON wrapped in a `<bba-untrusted-data nonce="…">` fence.
+- **MCP:** the tool result's `content[0].text` holds compact JSON wrapped in a `<bba-untrusted-data nonce="…" source="bba-mcp-output">` fence.
 
 ## Errors you may hit
 

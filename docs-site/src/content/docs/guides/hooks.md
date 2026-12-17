@@ -123,7 +123,7 @@ tail -n 1 ~/hgy-events.jsonl
   "route": "default",
   "lane": "dm",
   "prompt_injection_warnings": [],
-  "fenced_body": "<bba-untrusted-data nonce=\"…\" source=\"dm:evt_01hq3k5m7n9pa\">{\"event\":\"group_invite\",…}</bba-untrusted-data>"
+  "fenced_body": "<bba-untrusted-data nonce=\"…\" source=\"dm:evt_01hq3k5m7n9pa\">\n{\"event\":\"group_invite\",…}\n</bba-untrusted-data nonce=\"…\">"
 }
 ```
 

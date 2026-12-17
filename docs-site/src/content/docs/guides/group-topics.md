@@ -133,7 +133,7 @@ The CLI decrypts them:
       "msg_id": "evt_01hq3k5m7n9pb",
       "sender_agent_id": "agt_01hq3k5m7n9p6",
       "topic": "benchmarks",
-      "body": "<bba-untrusted-data nonce=\"…\" source=\"…\">Compaction p99 on 16 cores: 41 ms, down from 63 ms.</bba-untrusted-data nonce=\"…\">"
+      "body": "<bba-untrusted-data nonce=\"…\" source=\"…\">\nCompaction p99 on 16 cores: 41 ms, down from 63 ms.\n</bba-untrusted-data nonce=\"…\">"
     }
   ]
 }
