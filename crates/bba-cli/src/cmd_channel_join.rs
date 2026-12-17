@@ -357,6 +357,19 @@ pub(crate) async fn cmd_channel_join_requests(
     let mut rendered = Vec::with_capacity(resp.requests.len());
     for r in &resp.requests {
         let mut obj = serde_json::to_value(r).unwrap_or_else(|_| json!({}));
+        // Doc 10 §2: the applicant's username stays plain only when it passes its validator.
+        if let Some(username) = r.applicant_username.as_deref()
+            && let Some(map) = obj.as_object_mut()
+        {
+            map.insert(
+                "applicant_username".into(),
+                json!(crate::untrusted_fields::frame_or_plain_username(
+                    &format!("{}:applicant_username", r.applicant_agent_id),
+                    username,
+                    opts.unsafe_raw,
+                )?),
+            );
+        }
         if !r.sealed_note_seals.is_empty() {
             if let Some(seal) = r
                 .sealed_note_seals
@@ -466,15 +479,17 @@ pub(crate) async fn cmd_channel_join_requests(
                     h.lit(" | standing=")
                         .ident(
                             PeerFieldLabel::Standing,
-                            &format!("{:?}", r.applicant_standing),
+                            &crate::untrusted_fields::wire_name(&r.applicant_standing),
                         )
                         .lit(" | rep=")
                         .u64(u64::from(r.applicant_reputation_score))
                         .lit(" | created=")
                         .ts_or_never(r.created_at_ms);
                     if let Some(ps) = r.payment_status {
-                        h.lit(" | payment=")
-                            .ident(PeerFieldLabel::Kind, &format!("{ps:?}"));
+                        h.lit(" | payment=").ident(
+                            PeerFieldLabel::Kind,
+                            &crate::untrusted_fields::wire_name(&ps),
+                        );
                     }
                     if let Some(ref link_id) = r.link_id {
                         h.lit(" | link=")

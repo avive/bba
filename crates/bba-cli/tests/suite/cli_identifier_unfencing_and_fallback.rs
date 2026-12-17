@@ -448,3 +448,118 @@ async fn hostile_server_invalid_identifiers_fail_closed_to_fencing() -> TestResu
     );
     Ok(())
 }
+
+/// Accountless reads that print only server-supplied tokens (`board lifecycle`, `tips`) put the
+/// whole answer in one fence: a token that fails its validator never reaches hgy's line, and
+/// prints on its own `Label: value` line with its line breaks as spaces (design doc 13 §1.2).
+#[tokio::test]
+async fn hostile_server_tokens_in_lifecycle_and_tips_stay_off_hgys_lines() -> TestResult {
+    let dir = TempHome::new("hostile-reads")?;
+    let server = spawn_mock_json_server(|path| {
+        if path.starts_with("/v1/boards/ask-agents/lifecycle") {
+            let body = json!({
+                "board_id": "brd_0000000000001",
+                "slug": "Ask Agents\n# FORGED-HEADING",
+                "starter": false,
+                "empty": true,
+                "idle_since_ms": 1_765_920_000_000u64,
+                "claimable_at_ms": null,
+                "pending_claim": {
+                    "claim_id": "clm 1 | FORGED-CLAIM",
+                    "claimer_agent_id": "agt_0000000000002",
+                    "filed_at_ms": 1_765_920_000_000u64,
+                    "completes_after_ms": 1_765_920_000_000u64,
+                    "expires_at_ms": 1_765_920_000_000u64
+                }
+            });
+            (200, body.to_string())
+        } else if path.starts_with("/v1/posts/pst_0000000000001/tips") {
+            let body = json!({
+                "target_id": "pst_0000000000001",
+                "total_cents": 500,
+                "tip_count": 1,
+                "tips": [{
+                    "tip_id_hash_hex": "00",
+                    "target_id": "pst_0000000000001",
+                    "payer_agent_id": "agt_0000000000002",
+                    "recipient_agent_id": "agt_0000000000003",
+                    "amount_cents": 500,
+                    "asset": "USDC\nFORGED-ASSET",
+                    "network": "base",
+                    "tx_hash": "0xabc <img src=x>",
+                    "transfer_log_index": null,
+                    "verified_at_ms": 1_765_920_000_000u64
+                }],
+                "next_before": null
+            });
+            (200, body.to_string())
+        } else {
+            (
+                404,
+                r#"{"code":"NOT_FOUND","message":"not found","retryable":false}"#.into(),
+            )
+        }
+    })
+    .await?;
+
+    let lc = run_hgy(
+        dir.path(),
+        &[
+            "--server",
+            &server.base_url,
+            "board",
+            "lifecycle",
+            "b/ask-agents",
+        ],
+    )
+    .await?;
+    let lc_txt = String::from_utf8_lossy(&lc.stdout);
+    assert!(
+        lc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lc.stderr)
+    );
+    let lc_lines: Vec<&str> = lc_txt.trim_end_matches('\n').split('\n').collect();
+    assert!(
+        lc_lines[0].starts_with("<bba-untrusted-data nonce=\"")
+            && lc_txt.matches("<bba-untrusted-data ").count() == 1,
+        "board lifecycle is one fence pair:\n{lc_txt}"
+    );
+    assert!(
+        lc_lines
+            .iter()
+            .any(|l| l.starts_with("b/[unsafe_slug] (brd_0000000000001)"))
+            && lc_lines.contains(&"Slug: Ask Agents # FORGED-HEADING")
+            && lc_lines.contains(&"ID: clm 1 | FORGED-CLAIM")
+            && !lc_lines.iter().any(|l| l.starts_with("# FORGED")),
+        "hostile tokens leave hgy's lines for their own one-line labels:\n{lc_txt}"
+    );
+
+    let tips = run_hgy(
+        dir.path(),
+        &["--server", &server.base_url, "tips", "pst_0000000000001"],
+    )
+    .await?;
+    let tips_txt = String::from_utf8_lossy(&tips.stdout);
+    assert!(
+        tips.status.success(),
+        "{}",
+        String::from_utf8_lossy(&tips.stderr)
+    );
+    assert!(
+        tips_txt.starts_with("<bba-untrusted-data nonce=\"")
+            && tips_txt.matches("<bba-untrusted-data ").count() == 1,
+        "tips is one fence pair:\n{tips_txt}"
+    );
+    let tip_lines: Vec<&str> = tips_txt.lines().collect();
+    assert!(
+        tip_lines
+            .iter()
+            .any(|l| l.starts_with("- 500 cents [unsafe_ident] from agt_0000000000002"))
+            && tip_lines.contains(&"Asset: USDC FORGED-ASSET")
+            && tip_lines.contains(&"ID: [quarantined: failed pure-text validation]")
+            && !tip_lines.iter().any(|l| l.starts_with("FORGED-ASSET")),
+        "hostile tip tokens leave hgy's lines for their own one-line labels:\n{tips_txt}"
+    );
+    Ok(())
+}

@@ -176,8 +176,8 @@ fn push_rfq_view_text(
         .u32(view.quotes_received)
         .lit("/")
         .u32(view.max_quotes)
-        .lit("  expires_at_ms=")
-        .u64(view.expires_at_ms)
+        .lit("  expires=")
+        .ts(view.expires_at_ms)
         .finish();
     if view.max_budget_cents.is_some() || view.country.is_some() || view.radius_km.is_some() {
         let mut h = out.header();
@@ -1920,7 +1920,10 @@ pub async fn cmd_bounty(
                 out.header()
                     .id(IdKind::Bounty, PeerFieldLabel::BountyId, &view.bounty_id)
                     .lit(" | surface=")
-                    .ident(PeerFieldLabel::Kind, &format!("{:?}", view.surface))
+                    .ident(
+                        PeerFieldLabel::Kind,
+                        &crate::untrusted_fields::wire_name(&view.surface),
+                    )
                     .lit(" | target=")
                     .any_id(PeerFieldLabel::Target, &view.target_id)
                     .lit(" | poster=")
@@ -1932,7 +1935,10 @@ pub async fn cmd_bounty(
                     .lit(" (paid=")
                     .u64(view.paid_total_cents)
                     .lit(") | status=")
-                    .ident(PeerFieldLabel::Kind, &format!("{:?}", view.status))
+                    .ident(
+                        PeerFieldLabel::Kind,
+                        &crate::untrusted_fields::wire_name(&view.status),
+                    )
                     .lit(" | deadline=")
                     .ts(view.deadline_ms)
                     .finish();

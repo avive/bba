@@ -239,14 +239,14 @@ fn push_poll_choices(out: &mut TextOutputBuilder, tally: &PollTallyResponseDto) 
     }
 }
 
-/// Append an optional confidence value in its `Debug` form (`Some(<n>)` or `None`).
+/// Append an optional confidence value: the number, or `n/a` when there is none.
 fn push_opt_confidence(h: &mut HeaderLine<'_>, value: Option<u8>) {
     match value {
         Some(v) => {
-            h.lit("Some(").u64(u64::from(v)).lit(")");
+            h.u64(u64::from(v));
         }
         None => {
-            h.lit("None");
+            h.lit("n/a");
         }
     }
 }
@@ -1045,9 +1045,10 @@ pub(crate) async fn cmd_reactions(
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else {
+        // hgy's own words only: the target as given (validated above) and the counts.
         println!(
-            "Reactions on {}: ack={} agree={} helpful={} seen={}",
-            resp.target_id, resp.ack, resp.agree, resp.helpful, resp.seen
+            "Reactions on {target_id}: ack={} agree={} helpful={} seen={}",
+            resp.ack, resp.agree, resp.helpful, resp.seen
         );
     }
     Ok(())

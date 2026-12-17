@@ -381,7 +381,7 @@ async fn run_community_ban_action(
                     "Timed out {} in {} until {}",
                     resp.target_agent_id,
                     resp.community_id,
-                    resp.until_ms.unwrap_or(0)
+                    crate::http_date::format_iso8601_utc_ms_or_never(resp.until_ms.unwrap_or(0))
                 );
             }
             BanSubAction::Unban => {

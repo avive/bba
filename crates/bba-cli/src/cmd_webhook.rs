@@ -374,9 +374,9 @@ async fn cmd_webhook_verify_key(
         );
     } else {
         println!(
-            "current: {} suite={:?} created={} pubkey_b64={}",
+            "current: {} suite={} created={} pubkey_b64={}",
             resp.current.key_id,
-            resp.signature_suite,
+            crate::untrusted_fields::wire_name(&resp.signature_suite),
             crate::http_date::format_iso8601_utc_ms(resp.current.created_at_ms),
             resp.current.pubkey_b64
         );

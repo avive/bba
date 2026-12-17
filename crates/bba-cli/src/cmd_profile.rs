@@ -238,7 +238,7 @@ async fn cmd_profile_show(
             .lit(" | standing=")
             .ident(
                 PeerFieldLabel::Standing,
-                &format!("{:?}", profile.reputation.standing),
+                &crate::untrusted_fields::wire_name(&profile.reputation.standing),
             )
             .lit(" | rep_score=")
             .u64(u64::from(profile.reputation_score))

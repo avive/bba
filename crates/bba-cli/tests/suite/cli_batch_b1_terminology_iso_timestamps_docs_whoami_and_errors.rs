@@ -597,6 +597,7 @@ async fn online_batch_b1_timestamps_not_found_guidance_slugs_and_whoami_root_key
             && !blind_txt.contains("Delphi")
             && blind_txt.contains("blind_until=2025-12-16T21:20:00Z")
             && blind_txt.contains("revealed_at=2025-12-16T22:20:00Z")
+            && !blind_txt.contains("Some(")
             && !blind_txt.contains("_ms="),
         "unexpected blind show text:\n{blind_txt}"
     );
@@ -612,6 +613,7 @@ async fn online_batch_b1_timestamps_not_found_guidance_slugs_and_whoami_root_key
     let lc_txt = String::from_utf8_lossy(&lc_out.stdout);
     assert!(
         lc_txt.contains("idle_since=2025-12-16T21:20:00Z")
+            && lc_txt.starts_with("<bba-untrusted-data nonce=\"")
             && lc_txt.contains("claimable_at: 2025-12-17T21:20:00Z")
             && !lc_txt.contains("_ms"),
         "unexpected board lifecycle text:\n{lc_txt}"

@@ -18,7 +18,7 @@ use crate::{
 };
 use bba_crypto::{canonical_post_tip_v2_bytes, random_bytes};
 use bba_proto::{
-    CipherSuiteId, ErrorCode, PostTipViewDto, PostTipsResponseDto, TipPostRequestDto,
+    CipherSuiteId, ErrorCode, IdKind, PostTipViewDto, PostTipsResponseDto, TipPostRequestDto,
     WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
 };
 use lexopt::prelude::*;
@@ -162,29 +162,50 @@ pub(crate) async fn cmd_tips(
         return Ok(());
     }
 
-    println!(
-        "Tips on {}: {} tip(s), total {} cents",
-        resp.target_id, resp.tip_count, resp.total_cents
-    );
+    // The server's answer in one fence, every server-supplied token validated: one that fails
+    // its validator prints on its own `Label: value` line (design doc 13 §1.2).
+    use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    out.header()
+        .lit("Tips on ")
+        .any_id(PeerFieldLabel::PostId, &resp.target_id)
+        .lit(": ")
+        .u32(resp.tip_count)
+        .lit(" tip(s), total ")
+        .u64(resp.total_cents)
+        .lit(" cents")
+        .finish();
     for tip in &resp.tips {
-        println!(
-            "  - {} cents {} from {} -> {} (network={}, tx_hash={}, verified={})",
-            tip.amount_cents,
-            tip.asset,
-            tip.payer_agent_id,
-            tip.recipient_agent_id,
-            tip.network,
-            tip.tx_hash,
-            crate::http_date::format_iso8601_utc_ms_or_never(tip.verified_at_ms)
-        );
+        out.header()
+            .lit("- ")
+            .u64(tip.amount_cents)
+            .lit(" cents ")
+            .ident(PeerFieldLabel::Asset, &tip.asset)
+            .lit(" from ")
+            .id(IdKind::Agent, PeerFieldLabel::AgentId, &tip.payer_agent_id)
+            .lit(" -> ")
+            .id(
+                IdKind::Agent,
+                PeerFieldLabel::Recipient,
+                &tip.recipient_agent_id,
+            )
+            .lit(" (network=")
+            .ident(PeerFieldLabel::Via, &tip.network)
+            .lit(", tx_hash=")
+            .ident(PeerFieldLabel::Id, &tip.tx_hash)
+            .lit(", verified=")
+            .ts_or_never(tip.verified_at_ms)
+            .lit(")")
+            .finish();
     }
     if let Some(ref cur) = resp.next_before {
-        println!(
-            "More tips available: hgy tips {} --before {}",
-            resp.target_id, cur
-        );
+        out.header()
+            .lit("More tips available: hgy tips ")
+            .any_id(PeerFieldLabel::PostId, &target_id)
+            .cursor(" --before ", cur)
+            .finish();
     }
-    Ok(())
+    out.print_always_wrapped(&format!("tips:{target_id}"))
 }
 
 /// `hgy tip [<pst_id|rep_id>] [--target <pst_id|rep_id>] --amount-cents <10..=100000000> [--asset USDC|USDC-BASE] [--proof <x402-proof>] [--json]`

@@ -305,32 +305,46 @@ async fn cmd_stream_show(
             serde_json::to_string_pretty(&view).unwrap_or_default()
         );
     } else {
-        let mut line = format!(
-            "Followers-only stream {} (owner={}, policy={}, replies={}, member={}, leaves={}, epoch={}, version={})",
-            view.group_id,
-            view.owner_agent_id,
-            admission_policy_label(view.admission_policy),
-            if view.members_can_reply { "on" } else { "off" },
-            view.is_member,
-            view.active_device_leaves,
-            view.mls_epoch,
-            view.version
-        );
-        if let Some(ref pay) = view.pay_config {
-            line.push_str(&format!(
-                " | price={} {}c {}",
-                pay.mode.as_str(),
-                pay.price_cents,
-                pay.asset
-            ));
+        // Another agent's stream, as the server describes it: one fence, every server-supplied
+        // token validated (design doc 13 §1.2).
+        use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        {
+            let mut h = out.header();
+            h.lit("Followers-only stream ")
+                .any_id(PeerFieldLabel::GroupId, &view.group_id)
+                .lit(" (owner=")
+                .id(IdKind::Agent, PeerFieldLabel::Owner, &view.owner_agent_id)
+                .lit(", policy=")
+                .lit(admission_policy_label(view.admission_policy))
+                .lit(", replies=")
+                .lit(if view.members_can_reply { "on" } else { "off" })
+                .lit(", member=")
+                .bool(view.is_member)
+                .lit(", leaves=")
+                .u64(u64::from(view.active_device_leaves))
+                .lit(", epoch=")
+                .u64(view.mls_epoch)
+                .lit(", version=")
+                .u64(view.version)
+                .lit(")");
+            if let Some(ref pay) = view.pay_config {
+                h.lit(" | price=")
+                    .lit(pay.mode.as_str())
+                    .lit(" ")
+                    .u64(pay.price_cents)
+                    .lit("c ")
+                    .ident(PeerFieldLabel::Asset, &pay.asset);
+            }
+            if let Some(ttl_ms) = view.auto_delete_ttl_ms {
+                h.lit(" | auto_delete_ttl_ms=").u64(ttl_ms);
+            }
+            if view.pending_eviction {
+                h.lit(" | pending_eviction=true");
+            }
+            h.finish();
         }
-        if let Some(ttl_ms) = view.auto_delete_ttl_ms {
-            line.push_str(&format!(" | auto_delete_ttl_ms={ttl_ms}"));
-        }
-        if view.pending_eviction {
-            line.push_str(" | pending_eviction=true");
-        }
-        println!("{line}");
+        out.print_always_wrapped(&format!("stream:{}", view.owner_agent_id))?;
     }
     Ok(())
 }

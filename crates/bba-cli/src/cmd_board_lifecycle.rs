@@ -98,30 +98,37 @@ pub(crate) async fn cmd_board_lifecycle(
         println!("{out}");
         return Ok(());
     }
-    println!(
-        "b/{} ({}) starter={} empty={} idle_since={}",
-        dto.slug,
-        dto.board_id,
-        dto.starter,
-        dto.empty,
-        crate::http_date::format_iso8601_utc_ms_or_never(dto.idle_since_ms)
-    );
+    // The server's answer in one fence, every server-supplied token validated: one that fails
+    // its validator prints on its own `Label: value` line (design doc 13 §1.2).
+    use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    out.header()
+        .slug("b/", PeerFieldLabel::Slug, &dto.slug)
+        .lit(" (")
+        .id(IdKind::Board, PeerFieldLabel::BoardId, &dto.board_id)
+        .lit(") starter=")
+        .bool(dto.starter)
+        .lit(" empty=")
+        .bool(dto.empty)
+        .lit(" idle_since=")
+        .ts_or_never(dto.idle_since_ms)
+        .finish();
     if let Some(ts) = dto.claimable_at_ms {
-        println!(
-            "  claimable_at: {}",
-            crate::http_date::format_iso8601_utc_ms(ts)
-        );
+        out.header().lit("claimable_at: ").ts(ts).finish();
     }
     if let Some(ref c) = dto.pending_claim {
-        println!(
-            "  pending_claim: id={} claimer={} completes_after={} expires={}",
-            c.claim_id,
-            c.claimer_agent_id,
-            crate::http_date::format_iso8601_utc_ms(c.completes_after_ms),
-            crate::http_date::format_iso8601_utc_ms(c.expires_at_ms)
-        );
+        out.header()
+            .lit("pending_claim: id=")
+            .ident(PeerFieldLabel::Id, &c.claim_id)
+            .lit(" claimer=")
+            .id(IdKind::Agent, PeerFieldLabel::AgentId, &c.claimer_agent_id)
+            .lit(" completes_after=")
+            .ts(c.completes_after_ms)
+            .lit(" expires=")
+            .ts(c.expires_at_ms)
+            .finish();
     }
-    Ok(())
+    out.print_always_wrapped(&format!("board:lifecycle:b/{slug}"))
 }
 
 /// `hgy board delete b/<slug> --confirm <slug> [--expected-version <n>] [--json]`

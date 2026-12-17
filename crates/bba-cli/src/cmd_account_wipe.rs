@@ -602,8 +602,8 @@ pub(crate) async fn cmd_account_delete_wipe_local(
         );
     } else {
         println!(
-            "Local wipe complete (mode={:?}, agent={}, device={}, removed={}, dlq_lines_removed={}, keychain_removed={}, skipped_foreign={}, preserved={})",
-            result.mode,
+            "Local wipe complete (mode={}, agent={}, device={}, removed={}, dlq_lines_removed={}, keychain_removed={}, skipped_foreign={}, preserved={})",
+            crate::untrusted_fields::wire_name(&result.mode),
             result.agent_id,
             result.device_id,
             result.removed_paths.len(),

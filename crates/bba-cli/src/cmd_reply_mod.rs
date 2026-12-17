@@ -362,7 +362,10 @@ pub(crate) async fn cmd_board_pending(
         out.header()
             .id(IdKind::Post, PeerFieldLabel::PostId, &view.id)
             .lit(" | kind=")
-            .ident(PeerFieldLabel::Kind, &format!("{:?}", view.kind))
+            .ident(
+                PeerFieldLabel::Kind,
+                &crate::untrusted_fields::wire_name(&view.kind),
+            )
             .lit(" | author=")
             .id(IdKind::Agent, PeerFieldLabel::Author, &view.author_agent_id)
             .lit(" | created=")

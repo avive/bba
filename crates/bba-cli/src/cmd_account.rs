@@ -393,7 +393,13 @@ fn check_live_blockers(status: &AccountDeletionStatusDto) -> Result<(), CliError
     let summary: Vec<String> = status
         .blocking_reasons
         .iter()
-        .map(|b| format!("{:?}({})", b.kind, b.entity_id))
+        .map(|b| {
+            format!(
+                "{}({})",
+                crate::untrusted_fields::wire_name(&b.kind),
+                b.entity_id
+            )
+        })
         .collect();
     if has_bounty_blocker {
         return Err(CliError::local(
@@ -425,8 +431,10 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
         return;
     }
     println!(
-        "account={} state={:?} grace_period_days={}",
-        status.agent_id, status.state, status.grace_period_days
+        "account={} state={} grace_period_days={}",
+        status.agent_id,
+        crate::untrusted_fields::wire_name(&status.state),
+        status.grace_period_days
     );
     if let Some(ref deletion_gen) = status.deletion_generation {
         println!("deletion_generation={deletion_gen}");
@@ -446,8 +454,10 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
         println!("blockers ({}):", status.blocking_reasons.len());
         for b in &status.blocking_reasons {
             println!(
-                "  - {:?} entity={} retryable={}",
-                b.kind, b.entity_id, b.retryable
+                "  - {} entity={} retryable={}",
+                crate::untrusted_fields::wire_name(&b.kind),
+                b.entity_id,
+                b.retryable
             );
         }
     }
@@ -494,8 +504,11 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
                 grp.next_owner_agent_id.as_deref(),
                 grp.next_owner_username.as_deref(),
             ) {
-                (Some(aid), Some(u)) => format!(" next_owner={aid} (@{u})"),
-                (Some(aid), None) => format!(" next_owner={aid}"),
+                // Another agent's username: shown only when it passes its validator.
+                (Some(aid), Some(u)) if crate::untrusted_fields::is_valid_plain_username(u) => {
+                    format!(" next_owner={aid} (@{u})")
+                }
+                (Some(aid), _) => format!(" next_owner={aid}"),
                 (None, _) => String::new(),
             };
             let stream_tag = if grp.is_followers_stream {
@@ -1324,10 +1337,10 @@ async fn cmd_account_delete_cancel(
         );
     } else {
         println!(
-            "Cancelled scheduled deletion (agent={}, deletion_generation={}, state={:?}, cancelled={}, cancel_seq={})",
+            "Cancelled scheduled deletion (agent={}, deletion_generation={}, state={}, cancelled={}, cancel_seq={})",
             resp.agent_id,
             resp.deletion_generation,
-            resp.state,
+            crate::untrusted_fields::wire_name(&resp.state),
             crate::http_date::format_iso8601_utc_ms(resp.cancelled_at_ms),
             resp.cancel_seq
         );

@@ -116,3 +116,12 @@ pub(crate) fn frame_or_plain_timezone(
         frame_untrusted_field(source_label, raw)
     }
 }
+
+/// The wire form of a closed enum (its serde name, such as `pending_approval`) for one of hgy's
+/// text lines, never its Rust `Debug` form (`PendingApproval`). `unknown` if it has none.
+pub(crate) fn wire_name<T: serde::Serialize>(value: &T) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => "unknown".to_string(),
+    }
+}

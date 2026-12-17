@@ -34,6 +34,7 @@ use crate::hooks_runtime::now_unix_ms;
 use crate::keystore::load_keystore;
 use crate::mls_state::LocalMlsStateV2;
 use crate::mls_sync::MlsSession;
+use crate::text_fence::{HeaderLine, PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
     parse_arg_err, require_passphrase, unexpected_arg_err,
@@ -55,29 +56,56 @@ fn warn_if_future_version(doc: &NamedFeedsDocV1) {
     }
 }
 
-fn print_feed_details_plain(feed: &NamedFeedV1) {
-    println!(
-        "feed={} id={} sources={}",
-        feed.name,
-        feed.id,
-        feed.sources.len()
-    );
+/// Append a feed source's label to hgy's line: `c/<slug>`, `b/<slug>` or `@<username>`, each
+/// validated. The label was copied from a server's answer when the source was added, so any other
+/// form goes on its own `Label: value` line instead (design doc 13 §1.2).
+pub(crate) fn push_feed_source_label(h: &mut HeaderLine<'_>, label: &str) {
+    if let Some(slug) = label.strip_prefix("c/") {
+        h.slug("c/", PeerFieldLabel::Label, slug);
+    } else if let Some(slug) = label.strip_prefix("b/") {
+        h.slug("b/", PeerFieldLabel::Label, slug);
+    } else if let Some(username) = label.strip_prefix('@') {
+        h.opt_username("@", PeerFieldLabel::Label, username);
+    } else {
+        h.lit("[unsafe_label]")
+            .queue_invalid(PeerFieldLabel::Label, label);
+    }
+}
+
+/// `hgy feed show` in text mode: one answer in one fence, every stored token validated.
+fn print_feed_details_plain(opts: &GlobalOpts, feed: &NamedFeedV1) -> Result<(), CliError> {
+    let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+    out.header()
+        .lit("feed=")
+        .ident(PeerFieldLabel::FeedName, &feed.name)
+        .lit(" id=")
+        .ident(PeerFieldLabel::Id, &feed.id)
+        .lit(" sources=")
+        .usize(feed.sources.len())
+        .finish();
     if feed.sources.is_empty() {
-        println!("  (no sources)");
-        return;
+        out.push_label("(no sources)");
     }
     for src in &feed.sources {
-        let display_label = src.label.as_deref().unwrap_or("-");
-        println!(
-            "  {} {} {} label={} pos={} read_at={}",
-            src.sid,
-            src.kind.as_str(),
-            src.target_ref,
-            display_label,
-            src.pos,
-            src.read_at
-        );
+        let mut h = out.header();
+        h.ident(PeerFieldLabel::Source, &src.sid)
+            .lit(" ")
+            .lit(src.kind.as_str())
+            .lit(" ")
+            .any_id(PeerFieldLabel::Target, &src.target_ref)
+            .lit(" label=");
+        match src.label.as_deref() {
+            Some(label) => push_feed_source_label(&mut h, label),
+            None => {
+                h.lit("-");
+            }
+        }
+        h.cursor(" pos=", &src.pos)
+            .lit(" read_at=")
+            .ts_or_never(src.read_at)
+            .finish();
     }
+    out.print_always_wrapped(&format!("feed:{}", feed.id))
 }
 
 /// Top-level dispatcher for `hgy feed <ls|show|create|add|remove|rename|delete|mark-read> ...`.
@@ -195,7 +223,7 @@ async fn cmd_feed_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        print_feed_details_plain(feed);
+        print_feed_details_plain(opts, feed)?;
     }
     Ok(())
 }

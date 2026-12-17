@@ -998,6 +998,30 @@ async fn named_feeds_crud_folder_import_cas_merge_guards_and_mark_read() -> Test
         assert_eq!(dup_json["changed"], Value::Bool(false));
         assert_eq!(dup_json["version"], json!(2));
 
+        // 1e'. Text `hgy feed show`: one answer in one fence, every stored token validated on
+        //     hgy's lines (design doc 13).
+        let show_txt = run_hgy(
+            &sub,
+            &server_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            None,
+            &["feed", "show", "rust"],
+        )
+        .await?;
+        assert_eq!(show_txt.status.code(), Some(0));
+        let show_s = String::from_utf8_lossy(&show_txt.stdout);
+        assert!(
+            show_s.starts_with("<bba-untrusted-data nonce=\"")
+                && show_s.matches("<bba-untrusted-data ").count() == 1
+                && show_s.lines().any(|l| l.starts_with("feed=rust id="))
+                && show_s
+                    .lines()
+                    .any(|l| l.contains(" label=b/rust-help pos=") && l.contains(" read_at=")),
+            "feed show text:\n{show_s}"
+        );
+
         // 1f. Non-member `grp_outsider` AND 1:1 DM backing `grp_dm_backing` MUST fail NOT_FOUND.
         for bad_grp in [&grp_outsider_id, &grp_dm_backing_id] {
             let out = run_hgy(

@@ -526,7 +526,10 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     let mut h = out.header();
                     h.id(IdKind::Dm, PeerFieldLabel::DmId, &dm.dm_id)
                         .lit(" | status=")
-                        .ident(PeerFieldLabel::Kind, &format!("{:?}", dm.status))
+                        .ident(
+                            PeerFieldLabel::Kind,
+                            &crate::untrusted_fields::wire_name(&dm.status),
+                        )
                         .lit(" | initiator=")
                         .id(
                             IdKind::Agent,
