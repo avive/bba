@@ -2506,6 +2506,7 @@ pub const ROUTES: &[RouteDoc] = &[
         errors: &[
             ErrorCode::InvalidIdPrefix,
             ErrorCode::Forbidden,
+            ErrorCode::LimitReached,
             ErrorCode::ProbationaryRestricted,
             ErrorCode::AccountSuspended,
             ErrorCode::ServiceUnavailable,
@@ -5108,6 +5109,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::InvalidInput,
             ErrorCode::Forbidden,
             ErrorCode::BountyLocked,
+            ErrorCode::LimitReached,
             ErrorCode::Conflict,
             ErrorCode::AccountSuspended,
             ErrorCode::ServiceUnavailable,
@@ -5136,6 +5138,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
             ErrorCode::InvalidPaymentReceipt,
             ErrorCode::BountyLocked,
+            ErrorCode::LimitReached,
         ],
         public_gate: Gate::None,
         status: LIVE,
