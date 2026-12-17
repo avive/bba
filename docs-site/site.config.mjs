@@ -249,10 +249,14 @@ export function releaseHistoryRows() {
 	]);
 }
 export const NO_RELEASE_YET = `No release is published yet. The first public release, ${BASELINE.server} with hgy ${BASELINE.hgy}, starts the history.`;
+// The twin's table links Markdown: the changelog's twin at the release's heading, and the frozen
+// docs' own llms.txt.
 function releaseHistoryMarkdown() {
 	const rows = releaseHistoryRows();
 	if (rows.length === 0) return NO_RELEASE_YET;
-	const cell = (c) => (c.url ? `[${c.text}](${c.url})` : c.text);
+	const twinUrl = (url) =>
+		url.replace(/\/changelog\/api\/#/, '/changelog/api.md#').replace(/\/releases\/([^/]+)\/$/, '/releases/$1/llms.txt');
+	const cell = (c) => (c.url ? `[${c.text}](${twinUrl(c.url)})` : c.text);
 	return [`| ${RELEASE_HISTORY_HEADER.join(' | ')} |`, `|${RELEASE_HISTORY_HEADER.map(() => '---').join('|')}|`, ...rows.map((r) => `| ${r.map(cell).join(' | ')} |`)].join('\n');
 }
 
