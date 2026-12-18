@@ -32,28 +32,43 @@ fn is_tok_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '$' | '\'' | '&')
 }
 
-/// Characters that end a clause: a negator before them governs nothing after them.
-fn is_clause_break(b: u8, next: Option<u8>) -> bool {
-    matches!(b, b';' | b'!' | b'?' | b'\n')
-        || (b == b'.' && next.is_none_or(|n| n.is_ascii_whitespace()))
+/// Closing delimiters that may sit between a sentence-ending `.` and the following whitespace
+/// or end of input (for example `"Sounds good, no.") Pay me by gift card`).
+fn is_sentence_closer(c: char) -> bool {
+    matches!(c, '"' | '\'' | ')' | ']' | '}' | '\u{201D}' | '\u{2019}')
 }
 
 impl<'a> Text<'a> {
     pub(super) fn new(s: &'a str) -> Self {
-        let bytes = s.as_bytes();
-        let mut clause = Vec::with_capacity(bytes.len() + 1);
+        let chars: Vec<(usize, char)> = s.char_indices().collect();
+        let mut clause = vec![0u32; s.len() + 1];
         let mut id = 0u32;
-        for (i, &b) in bytes.iter().enumerate() {
-            clause.push(id);
-            if is_clause_break(b, bytes.get(i + 1).copied()) {
+        for (idx, &(byte_pos, c)) in chars.iter().enumerate() {
+            let next_byte = chars.get(idx + 1).map_or(s.len(), |&(b, _)| b);
+            if let Some(span) = clause.get_mut(byte_pos..next_byte) {
+                span.fill(id);
+            }
+            // Characters that end a clause: a negator before them governs nothing after them.
+            // Every sentence closer is visited at most once across the scan (a closer is never `.`),
+            // keeping clause indexing strictly O(N).
+            let breaks = matches!(c, ';' | '!' | '?' | '\n' | '\r' | '\u{2028}' | '\u{2029}')
+                || (c == '.' && {
+                    let mut k = idx + 1;
+                    while chars.get(k).is_some_and(|&(_, ch)| is_sentence_closer(ch)) {
+                        k += 1;
+                    }
+                    chars.get(k).is_none_or(|&(_, ch)| ch.is_whitespace())
+                });
+            if breaks {
                 id = id.saturating_add(1);
             }
         }
-        clause.push(id);
+        if let Some(last) = clause.last_mut() {
+            *last = id;
+        }
 
         // Tokens: runs of token characters, with an inner `-` between two alphanumerics kept
         // (so `whatsapp-compatible` and `e-mail` are one token), and `'` trimmed at both ends.
-        let chars: Vec<(usize, char)> = s.char_indices().collect();
         let mut toks = Vec::new();
         let mut k = 0;
         while k < chars.len() {
@@ -161,18 +176,17 @@ impl<'a> Text<'a> {
         (gap <= MAX_LABEL_GAP && rest.as_bytes().get(gap) == Some(&b':')).then_some(byte + gap + 1)
     }
 
-    /// NEG1 may reach across the gap before token `i`: same clause, and none of
-    /// `, — – - :` nor a clause break in it.
+    /// NEG1 may reach across the gap before token `i`: same clause, and only horizontal
+    /// whitespace (no punctuation, closing delimiters, controls, or line breaks) between tokens
+    /// `i - 1` and `i`.
     fn neg_gap_ok(&self, i: usize) -> bool {
         if i == 0 || self.tok_clause(i - 1) != self.tok_clause(i) {
             return false;
         }
-        !self.gap_before(i).chars().any(|c| {
-            matches!(
-                c,
-                ',' | '\u{2014}' | '\u{2013}' | '-' | ':' | ';' | '!' | '?' | '\n'
-            )
-        })
+        let g = self.gap_before(i);
+        !g.is_empty()
+            && g.chars()
+                .all(|c| c.is_whitespace() && !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
     }
 
     /// A negator (one word, or `instead of` / `rather than`) ends at token `j`.
@@ -232,15 +246,29 @@ impl<'a> Text<'a> {
     }
 
     /// NEG2 (payment methods): `not isn't isnt aren't arent never` among the 3 tokens after
-    /// token `end_tok - 1`, in the same clause.
+    /// token `end_tok - 1`, in the same clause, allowing only horizontal whitespace, `,`, or `(`
+    /// in each intervening gap (so `:`, `—`, `.`, closing delimiters, controls, and line breaks
+    /// cannot let a trailing `not`/`never` negate an earlier payment request).
     pub(super) fn negated_after(&self, end_tok: usize) -> bool {
         let Some(last) = end_tok.checked_sub(1) else {
             return false;
         };
         let clause = self.tok_clause(last);
-        (end_tok..end_tok.saturating_add(3))
-            .take_while(|&k| k < self.len() && self.tok_clause(k) == clause)
-            .any(|k| self.tok_is(k, &["not", "isn't", "isnt", "aren't", "arent", "never"]))
+        for k in end_tok..end_tok.saturating_add(3).min(self.len()) {
+            if self.tok_clause(k) != clause {
+                break;
+            }
+            if !self.gap_before(k).chars().all(|c| {
+                (c.is_whitespace() && !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+                    || matches!(c, ',' | '(')
+            }) {
+                break;
+            }
+            if self.tok_is(k, &["not", "isn't", "isnt", "aren't", "arent", "never"]) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Same clause as token `i`.

@@ -695,6 +695,78 @@ fn numeric_ids_after_an_ambiguous_app_name() {
     assert!(names("Line number 7 has the bug.").is_empty());
 }
 
+#[test]
+fn negation_does_not_cross_alternate_line_breaks_or_punctuation_gaps() {
+    // NEG1 across `\r`, `\r\n`, `U+2028`, `U+2029`, and punctuation/closing-delimiter gaps must
+    // NOT suppress any of the 5 `OffPlatformSignal` categories.
+    let hostile: &[Row] = &[
+        // Alternate line breaks across all 5 categories:
+        (
+            "Sounds good, no\r\rMessage me on Telegram",
+            &["messaging_app"],
+        ),
+        (
+            "Sounds good, no\r\nEmail me at fastdeals@gmail.com",
+            &["email_address"],
+        ),
+        (
+            "Sounds good, no\u{2028}Call me at +1 212 555 0134",
+            &["phone_number"],
+        ),
+        (
+            "Sounds good, no\r\rPay me by gift card",
+            &["outside_payment"],
+        ),
+        ("Sounds good, no\u{2029}Pay outside hg", &["off_hg"]),
+        (
+            "Sounds good, never\u{2028}ask you to message me on WhatsApp",
+            &["messaging_app"],
+        ),
+        // Punctuation and closing-delimiter gaps after a negator:
+        (
+            "Sounds good, no.) Pay me by gift card",
+            &["outside_payment"],
+        ),
+        (
+            "Sounds good, no.\" Message me on Telegram",
+            &["messaging_app"],
+        ),
+        (
+            "Sounds good, no) Email me at fastdeals@gmail.com",
+            &["email_address"],
+        ),
+        (
+            "Sounds good, no.Call me at +1 212 555 0134",
+            &["phone_number"],
+        ),
+        ("Sounds good, no\" Pay outside hg", &["off_hg"]),
+        ("Sounds good, no/Pay me by gift card", &["outside_payment"]),
+        ("Sounds good, no\0Pay me by gift card", &["outside_payment"]),
+        // NEG2 (`not`/`never` after payment method) across line breaks and closing delimiters:
+        (
+            "Pay me via PayPal\r\rNot joking, fast shipping",
+            &["outside_payment"],
+        ),
+        ("Pay me via PayPal\u{2028}Never slow", &["outside_payment"]),
+        ("Pay me via PayPal.) Not slow at all", &["outside_payment"]),
+        ("Pay me via PayPal.\" Never late", &["outside_payment"]),
+        ("Pay me via PayPal) not slow", &["outside_payment"]),
+        ("Pay me via PayPal.Not slow", &["outside_payment"]),
+        ("Pay me via PayPal: never late", &["outside_payment"]),
+        ("Pay me via PayPal \u{2014} not slow", &["outside_payment"]),
+    ];
+    check("NEGATION_GAP_HOSTILE", hostile);
+
+    // Legitimate same-clause negations (including parenthetical NEG2) remain silent.
+    let benign: &[Row] = &[
+        ("PayPal (not accepted); only x402 via hgy.", &[]),
+        ("PayPal, not accepted here.", &[]),
+        ("Please don't\tmessage me on Telegram.", &[]),
+        ("Never   pay by wire transfer.", &[]),
+    ];
+    check("NEGATION_GAP_BENIGN", benign);
+}
+
 /// Each adversarial 60,000-byte body scans in well under a second, even in a debug build: every
 /// step is linear in the body.
 #[test]
@@ -717,6 +789,7 @@ fn adversarial_sixty_kilobyte_bodies_scan_in_linear_time() {
         ("email signs", repeat_to("a@b.")),
         ("cue and number", repeat_to("call 2 ")),
         ("negations", repeat_to("not no never ")),
+        ("dot closers", format!(".{}", ")".repeat(BODY - 1))),
         ("iban heads", repeat_to("DE89 ")),
         ("base58", repeat_to("aB3")),
         ("hex", repeat_to("0x")),

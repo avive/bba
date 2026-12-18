@@ -2,7 +2,8 @@
 
 use unicode_normalization::UnicodeNormalization;
 
-/// N2: a Cyrillic or Greek letter that looks like a Latin one, or a curly apostrophe.
+/// N2: a Cyrillic or Greek letter that looks like a Latin one, a curly apostrophe, form-feed to
+/// space, or an alternate line break (`\r`, `U+2028`, `U+2029`) folded to `\n`.
 fn confusable(c: char) -> Option<char> {
     Some(match c {
         'а' => 'a',
@@ -62,11 +63,13 @@ fn confusable(c: char) -> Option<char> {
         'Ζ' => 'Z',
         '\u{2018}' | '\u{2019}' | '\u{02BC}' => '\'',
         '\u{000C}' => ' ',
+        '\r' | '\u{2028}' | '\u{2029}' => '\n',
         _ => return None,
     })
 }
 
-/// `cased`: N1 (NFKC), deceptive controls removed (N1b), N2 confusables folded. Case kept.
+/// `cased`: N1 (NFKC), deceptive controls removed (N1b), N2 confusables and alternate line breaks
+/// (`\r`, `U+2028`, `U+2029`) folded. Case kept.
 pub(super) fn cased(raw: &str) -> String {
     raw.nfkc()
         .filter(|c| !crate::is_deceptive_control(*c))

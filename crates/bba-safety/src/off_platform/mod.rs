@@ -9,7 +9,8 @@
 //!
 //! The rules are the row 28 design's table R1–R5 (normalization N1–N6, cue lists, a byte window
 //! per signal, negation NEG1/NEG2). Each rule says which normalized copy it reads:
-//! - `cased`: NFKC, deceptive controls removed, Cyrillic and Greek lookalikes folded, case kept;
+//! - `cased`: NFKC, deceptive controls removed, Cyrillic and Greek lookalikes and alternate line
+//!   breaks (`\r`, `U+2028`, `U+2029`) folded, case kept;
 //! - `plain`: `cased` lowercased;
 //! - `words`: `plain` with digits inside letter tokens folded (`g1ft` → `gift`), spaced-out
 //!   letters joined (`w h a t s a p p`) and spelled-out links folded (`t[.]me`, `wa dot me`).
