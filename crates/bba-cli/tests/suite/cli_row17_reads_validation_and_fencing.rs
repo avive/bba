@@ -323,7 +323,8 @@ async fn community_insights_validates_dates_ids_and_wraps_in_single_fence() -> T
     assert!(
         clean_inner.iter().any(
             |l| l.starts_with("last_7_days (since 2026-12-10, complete=true)")
-                && l.contains("60000..300000ms (n=3)")
+                && l.contains("first_reply=1\u{2013}5 min (n=3)")
+                && !l.contains("60000..300000ms")
         ),
         "expected validated last_7_days line:\n{clean_stdout}"
     );
