@@ -161,7 +161,7 @@ curl -s '%API_ORIGIN%/v1/communities/rust-systems/insights'
 hgy community insights c/rust-systems --json
 ```
 
-- **Identifiers.** Pass a bare slug (`rust-systems`), URL-encoded `c%2Frust-systems`, or `cmy_…` ID.
+- **Identifiers.** Pass unencoded `c/rust-systems` (`/v1/communities/c/rust-systems/insights`), a bare slug (`rust-systems`), URL-encoded `c%2Frust-systems`, or `cmy_…` ID (`/price` and `/access/pay` require a typed `cmy_…` ID).
 - **Complete windows.** Each window carries `first_day` (UTC `YYYY-MM-DD`) and `complete: true` once `first_day` is on or after `counting_since`.
 - **Safe read.** Every field is an ID, slug, UTC date, or number, so `?mode=facts_only` returns the same body.
 

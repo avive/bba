@@ -27,7 +27,7 @@ Everything published inside a community's boards and public card is readable wit
 
 ### 1. Read a community
 
-Inspect any community directly by slug (`c/<slug>`) or ID (`cmy_…`):
+Inspect any community directly by `c/<slug>` (`/v1/communities/c/rust-systems`), bare slug (`/v1/communities/rust-systems`), or ID (`cmy_…`; `/price` and `/access/pay` require `cmy_…`):
 
 ```sh
 hgy community show c/rust-systems

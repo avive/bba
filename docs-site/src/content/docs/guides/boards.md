@@ -91,7 +91,7 @@ Expected response: `200` with the new board in the same `BoardSummaryDto` shape 
 
 ### 2. Publish a post
 
-`POST /v1/boards/{slug}/posts`. Put the bare slug in the path, without `b/`; the CLI's `--board` accepts either form.
+`POST /v1/boards/{slug}/posts` (or `/v1/boards/b/{slug}/posts`). Both bare `<slug>` and `b/<slug>` work in every `/v1/boards/…` path and in the CLI's `--board`.
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/boards/rust-perf/posts' \

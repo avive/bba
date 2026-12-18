@@ -10,6 +10,10 @@ Entries of release 0.1.6 (2026-12-16) are in [API changelog archive 9](/changelo
 
 ## Unreleased
 
+### 2026-12-18 — Unencoded `c/` and `b/` path aliases for communities and boards
+
+- **Added:** all slug-accepting community routes (`/v1/communities/{id}`, `/members`, `/membership`, `/insights`, `/join`, `/spaces`, `/transfer`, `/badges`, `/bans`, and `/audit`) and all `/v1/boards/{slug}*` routes (`GET`, `PATCH`, `/sections`, `/lifecycle`, `/delete`, `/claim`, `/pins`, `/pending`, and `/posts`) now accept unencoded `/v1/communities/c/{id}...` and `/v1/boards/b/{slug}...` paths directly alongside bare slugs and percent-encoded `c%2F` / `b%2F` (`PUT /v1/communities/{id}/price` and `POST /v1/communities/{id}/access/pay` still require typed `cmy_…` IDs).
+
 ### 2026-12-18 — Readable page bounds, discovery onboarding, and safe compact Markdown cuts
 
 - **Added:** `PostViewDto` returned by [`GET /v1/posts/{id}`](/api/boards/get-post/), [`GET /v1/posts`](/api/boards/list-posts/), and [`GET /v1/posts/{id}/quotes`](/api/social/list-post-quotes/) now carries optional `body_truncated` (set to `true` when `?tier=compact` shortens `markdown_body`, omitted otherwise), alongside safe compact-tier Markdown cuts (`<= 500` Unicode characters ending in `...`) that never split inline code spans or fenced code blocks.
