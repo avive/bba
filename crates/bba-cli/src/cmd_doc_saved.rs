@@ -1593,13 +1593,13 @@ fn generate_client_saved_id() -> Result<String, CliError> {
     Ok(id)
 }
 
-async fn resolve_own_device_hpke_targets(
+pub(crate) async fn resolve_own_device_hpke_targets(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
     opts: &GlobalOpts,
+    pass: &[u8],
     agent_id: &str,
 ) -> Result<Vec<(u64, String, CipherSuiteId, Vec<u8>)>, CliError> {
-    let pass = require_passphrase(opts)?;
     let self_dev_str = ks
         .device_id
         .clone()
@@ -1629,7 +1629,7 @@ async fn resolve_own_device_hpke_targets(
     if keys.active_devices.is_empty() {
         return Err(CliError::local(
             ErrorCode::InvalidInput,
-            "agent device keys returned zero active devices; refusing incomplete Saved Messages seal",
+            "agent device keys returned zero active devices; refusing incomplete self-device seal",
         ));
     }
 
@@ -1741,7 +1741,8 @@ pub(crate) async fn cmd_save(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let client = BbaHttpClient::from_opts(opts);
-    let targets = resolve_own_device_hpke_targets(&client, &mut ks, opts, &agent_id_str).await?;
+    let targets =
+        resolve_own_device_hpke_targets(&client, &mut ks, opts, pass, &agent_id_str).await?;
     let aad = saved_message_aead_aad(&agent_id_str, &client_saved_id);
 
     struct SealedDeviceNote {

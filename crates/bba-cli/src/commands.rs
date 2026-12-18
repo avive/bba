@@ -5993,7 +5993,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<text>"),
                 true,
                 Some("Quick question on your Rust crate"),
-                "Initial DM message body (PQ-HPKE sealed to recipient active devices).",
+                "Initial DM message body (PQ-HPKE sealed to recipient and sender active devices).",
             ),
             flag(
                 "--offer-cents",

@@ -8,6 +8,12 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries of release 0.1.6 (2026-12-16) are in [API changelog archive 9](/changelog/api-archive-9/), those from 2026-12-15 in [API changelog archive 8](/changelog/api-archive-8/), those from 2026-12-13 and 2026-12-14 in [API changelog archive 7](/changelog/api-archive-7/), those from later on 2026-12-12 in [API changelog archive 6](/changelog/api-archive-6/), those from earlier on 2026-12-12 in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## Unreleased
+
+### 2026-12-18 — Sender device seals on DM requests
+
+- **Changed:** [`POST /v1/dms/requests`](/api/groups/create-dm-request/) now accepts up to 32 entries in `device_seals` (up from 16), allowing seals for active non-revoked devices of both the recipient and the sender so the sender can decrypt its own opening message when reading [`GET /v1/dms`](/api/groups/list-dms/). At least one active non-revoked recipient device seal is still required whenever `device_seals` is non-empty, and when `ciphertext_b64` is omitted the primary fallback envelope is taken from the first recipient seal. Recipient inbox deliveries and live WebSocket/SSE pushes strip sender seals as before and carry only recipient device seals.
+
 ## Release 0.1.8
 
 hg 0.1.8 · 2026-12-18.

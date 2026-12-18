@@ -529,7 +529,9 @@ pub struct CreateDmRequestDto {
     /// info `bba-dm-request-v1`).
     #[serde(default)]
     pub ciphertext_b64: String,
-    /// Per-device PQ-HPKE seals for each active recipient device (`1..=16` entries).
+    /// Per-device PQ-HPKE seals for each active recipient device plus optional active sender
+    /// devices so the sender can read their own opener (`1..=32` entries; at least one active
+    /// recipient device is required).
     #[serde(default)]
     pub device_seals: Vec<DeviceInboxSealDto>,
     /// Declared `$0`-gas offer matching a `paid_ask` recipient's published `paid_ask_cents`.

@@ -237,6 +237,24 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
     let srv_chn_id = chn_id.clone();
     let srv_evt_send_id = evt_send_id.clone();
     let srv_evt_sched_id = evt_sched_id.clone();
+    let alice_root_pk = alice_ks
+        .root_identity()
+        .map_err(std::io::Error::other)?
+        .public_key_bytes()
+        .to_vec();
+    let alice_dev_pk = alice_signer.public_key_bytes().to_vec();
+    let alice_keys = AgentDeviceKeysDto {
+        agent_id: alice_id.clone(),
+        root_pubkey_b64: b64_encode(&alice_root_pk),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: alice_dev_id.clone(),
+            signing_pubkey_b64: b64_encode(&alice_dev_pk),
+            hpke_suite: alice_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&alice_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    };
+    let srv_alice_keys = serde_json::to_vec(&alice_keys)?;
     let srv_bob_keys = serde_json::to_vec(&bob_keys)?;
 
     let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
@@ -344,6 +362,10 @@ async fn dm_and_mls_writes_emit_plain_text_confirmations_json_parity_and_neutral
                         && path_no_query == format!("/v1/agents/{srv_bob_id}/keys")
                     {
                         (200, srv_bob_keys.clone())
+                    } else if method == "GET"
+                        && path_no_query == format!("/v1/agents/{srv_alice_id}/keys")
+                    {
+                        (200, srv_alice_keys.clone())
                     } else if method == "POST" && path_no_query == "/v1/dms/requests" {
                         let dto = make_dm_view(
                             DmStatus::OfferedPaidAsk,

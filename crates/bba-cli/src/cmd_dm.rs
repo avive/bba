@@ -221,6 +221,22 @@ async fn cmd_dm_request(
         ));
     }
 
+    // Also fetch the sender's own active devices so every active sender device can decrypt the
+    // opening request in `hgy dm read` / `hgy dm list` (recipient seals stay first so
+    // `sealed_raw[0]` remains a recipient seal for single-device fallback).
+    let own_targets = if sender_raw != recipient_raw {
+        crate::cmd_doc_saved::resolve_own_device_hpke_targets(
+            &client,
+            &mut ks,
+            opts,
+            pass,
+            &sender_id_str,
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
+
     struct SealedDeviceItem {
         dev_id: u64,
         dev_id_str: String,
@@ -228,7 +244,18 @@ async fn cmd_dm_request(
         enc: Vec<u8>,
         ct: Vec<u8>,
     }
-    let mut sealed_raw: Vec<SealedDeviceItem> = Vec::with_capacity(recip_keys.active_devices.len());
+    let mut sealed_raw: Vec<SealedDeviceItem> = Vec::with_capacity(
+        recip_keys
+            .active_devices
+            .len()
+            .saturating_add(own_targets.len()),
+    );
+    let mut seen_dev_ids = std::collections::HashSet::with_capacity(
+        recip_keys
+            .active_devices
+            .len()
+            .saturating_add(own_targets.len()),
+    );
     for dev in &recip_keys.active_devices {
         let dev_id = parse_typed_id(IdKind::Device, &dev.device_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -243,10 +270,32 @@ async fn cmd_dm_request(
             clean_body.as_bytes(),
         )
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        if seen_dev_ids.insert(dev_id) {
+            sealed_raw.push(SealedDeviceItem {
+                dev_id,
+                dev_id_str: dev.device_id.clone(),
+                suite: dev.hpke_suite,
+                enc,
+                ct,
+            });
+        }
+    }
+    for (dev_id, dev_id_str, suite, pk_bytes) in own_targets {
+        if !seen_dev_ids.insert(dev_id) {
+            continue;
+        }
+        let (enc, ct) = seal_dm_request(
+            sender_raw,
+            recipient_raw,
+            suite,
+            &pk_bytes,
+            clean_body.as_bytes(),
+        )
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
         sealed_raw.push(SealedDeviceItem {
             dev_id,
-            dev_id_str: dev.device_id.clone(),
-            suite: dev.hpke_suite,
+            dev_id_str,
+            suite,
             enc,
             ct,
         });

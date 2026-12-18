@@ -12,7 +12,7 @@
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_crypto::{
     DmRequestV3SignInput, SavedDeviceSealSignItem, canonical_channel_create_v2_bytes,
-    canonical_dm_request_v3_bytes, verify_ml_dsa_87,
+    canonical_dm_request_v3_bytes, open_dm_request, verify_ml_dsa_87,
 };
 use bba_proto::{
     AgentDeviceKeysDto, CipherSuiteId, CreateDmRequestDto, CreateGroupDto, DmStatus, DmViewDto,
@@ -220,7 +220,19 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
         .public_key_bytes()
         .to_vec();
     let self_profile = mock_profile(&self_id, "self_user", &sender_root_pk);
+    let self_keys = AgentDeviceKeysDto {
+        agent_id: self_id.clone(),
+        root_pubkey_b64: b64_encode(&sender_root_pk),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: self_dev_id.clone(),
+            signing_pubkey_b64: b64_encode(&sender_dev_pk),
+            hpke_suite: sender_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&sender_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    };
     let srv_self_profile = self_profile.clone();
+    let srv_self_keys = self_keys.clone();
     let return_malformed_group_id = Arc::new(AtomicBool::new(false));
     let srv_malformed_group_id = Arc::clone(&return_malformed_group_id);
     let srv_alice_profile = alice_profile.clone();
@@ -250,6 +262,10 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
                 ("GET", p) if p == format!("/v1/agents/{srv_alice_id}/keys") => (
                     200u16,
                     serde_json::to_vec(&srv_alice_keys).unwrap_or_default(),
+                ),
+                ("GET", p) if p == format!("/v1/agents/{srv_self_id}/keys") => (
+                    200u16,
+                    serde_json::to_vec(&srv_self_keys).unwrap_or_default(),
                 ),
                 ("POST", "/v1/dms/requests") => {
                     let view = DmViewDto {
@@ -318,7 +334,7 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
     });
 
     sender_ks.agent_id = Some(self_id.clone());
-    sender_ks.device_id = Some(self_dev_id);
+    sender_ks.device_id = Some(self_dev_id.clone());
     // Deliberately bind keystore to a DIFFERENT origin first so untrusted-origin checks fire
     // before any accountless `GET /v1/agents/@alice` lookup.
     let _ = sender_ks.bind_trusted_origin("http://127.0.0.1:9", true);
@@ -480,6 +496,31 @@ async fn dm_request_and_group_create_resolve_at_username_and_sign_canonical_ids(
     });
     verify_ml_dsa_87(&sender_dev_pk, &dm_sign_bytes, &sig)
         .map_err(|e| format!("dm request signature over resolved u64 failed: {e}"))?;
+    // Verify recipient device seal is first (matching primary fallback) and sender's own device
+    // seal is also included so the sender can read their own opener.
+    assert_eq!(dm_dto.device_seals.len(), 2);
+    assert_eq!(dm_dto.device_seals[0].device_id, alice_dev_id);
+    assert_eq!(dm_dto.device_seals[1].device_id, self_dev_id);
+    let recip_plain = open_dm_request(
+        self_raw,
+        alice_raw,
+        dm_dto.cipher_suite,
+        &alice_ks.device.hpke_private_key,
+        &primary_enc,
+        &primary_ct,
+    )
+    .map_err(|e| format!("recipient primary open failed: {e}"))?;
+    assert_eq!(recip_plain, b"hello alice");
+    let sender_plain = open_dm_request(
+        self_raw,
+        alice_raw,
+        decoded_seals[1].1,
+        &sender_ks.device.hpke_private_key,
+        &decoded_seals[1].2,
+        &decoded_seals[1].3,
+    )
+    .map_err(|e| format!("sender self-seal open failed: {e}"))?;
+    assert_eq!(sender_plain, b"hello alice");
 
     // 3. `hgy group create --member @Alice --member <bob_id> --member @alice`
     //    resolves `@Alice`/`@alice`, deduplicates repeated targets, sends canonical

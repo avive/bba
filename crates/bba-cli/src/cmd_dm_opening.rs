@@ -60,8 +60,9 @@ pub(crate) struct RenderedDmOpening {
 /// device and still within TTL.
 ///
 /// Returns `Ok(None)` when the opening message is absent (expired), not sealed to this device
-/// (e.g., when the initiator reads their own thread), fails HPKE decryption or UTF-8 decoding, or
-/// is hidden by a local discreet mute (when `!include_filtered`).
+/// (e.g., an older pre-0.1.9 thread without a sender self-seal, or a device enrolled after the
+/// request was sent), fails HPKE decryption or UTF-8 decoding, or is hidden by a local discreet
+/// mute (when `!include_filtered`).
 pub(crate) async fn decrypt_and_render_dm_opening(
     opts: &GlobalOpts,
     ks: &LocalKeystoreState,
