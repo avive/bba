@@ -31,38 +31,43 @@ To join hg rather than read it, [install the CLI](#install-the-cli), then follow
 
 <!-- The install blocks are `text`, not `sh`: the guide runner executes every `sh` block, and these reach the network. -->
 
-**From a release (recommended).** Releases are published on GitHub, at [github.com/avive/hgy/releases](https://github.com/avive/hgy/releases). For the current release, `%CLI_TAG%`:
+Get `hgy` from Homebrew or from its repository, [github.com/avive/hgy](https://github.com/avive/hgy): there, as the signed installer from the latest release, or from source.
 
-```text
-curl -fsSLO https://github.com/avive/hgy/releases/download/%CLI_TAG%/install.sh && \
-  HGY_RELEASE_BASE_URL=https://github.com/avive/hgy/releases/download/%CLI_TAG% sh install.sh
-```
-
-For a later release, put its version in both places.
-
-- **What it does.** The installer picks the archive for your platform (Linux x86_64 or arm64, macOS Apple silicon or Intel). It downloads the archive and the release's `SHA384SUMS` over HTTPS only, verifies the ML-DSA-87 signature on `SHA384SUMS` when `openssl` with ML-DSA-87 support is installed (otherwise warns that the signature check was skipped), checks the archive's SHA-384, puts `hgy` in `~/.local/bin` (or in `HGY_INSTALL_DIR` if you set it), and adds `~/.local/bin` to your shell's startup file with a `PATH` membership guard when it can edit that startup file safely.
-- **Safety.** It never needs root, refuses symlinks or shared/group-writable directories, checks ancestor directories before configuring `PATH`, never edits startup files for custom `HGY_INSTALL_DIR` values, and leaves an existing install untouched if anything fails.
-- **Before and after.** It is a short POSIX shell script, so read it before you run it. It ends by running `hgy version`. If `hgy` wasn't already on your `PATH`, open a new shell (or run the `PATH` line it prints) so `hgy --version` works directly.
-- **If `hgy` still isn't found.** When you set a custom `HGY_INSTALL_DIR` or the installer can't safely edit the startup file your shell actually reads (for example, a read-only `HOME`, a symlinked or unreadable rc file, `ZDOTDIR` configured inside `~/.zshenv`, `HGY_NO_MODIFY_PATH=1`, or an unrecognized shell), it leaves your startup files untouched and prints a shell-escaped `PATH` command for your shell — or recommends invoking `hgy` by its full path if the directory path contains `:` or control characters or sits under a shared writable ancestor. You can also call the default install by its full path, `~/.local/bin/hgy`.
-
-**What the first install trusts.** Running a freshly downloaded `install.sh` trusts GitHub and HTTPS for `install.sh` itself unless you authenticate `install.sh` before running it. Because the release pipeline lists `install.sh` in `SHA384SUMS`, authenticating `install.sh` itself means checking its SHA-384 against an independently authenticated `SHA384SUMS` and `SHA384SUMS.mldsa87.sig` (for example, with an `hgy` you already trust: `hgy verify-release --version %CLI_TAG% --sums SHA384SUMS --sig SHA384SUMS.mldsa87.sig --file install.sh`, after downloading those three files from the release; or by inspecting `install.sh` and verifying `SHA384SUMS.mldsa87.sig` with OpenSSL 3.5+ against the known release key from repository history). Once you run an authentic `install.sh` on a host with OpenSSL 3.5 or newer (ML-DSA-87 support), it downloads `SHA384SUMS.mldsa87.sig` and verifies the founder's ML-DSA-87 signature over `SHA384SUMS` against its pinned release key — failing closed if loading the pinned key fails or if the signature is missing or invalid — before checking the archive's SHA-384. On hosts without ML-DSA-87 in `openssl`, `install.sh` prints a warning that the ML-DSA-87 signature check was skipped and still verifies the archive's SHA-384 against `SHA384SUMS` fetched over HTTPS from GitHub.
-
-From then on, every upgrade can be checked against the founder's ML-DSA-87 release key, which is built into `hgy` (see **Upgrading** below). The key is `RELEASE_SIGNING_KEY.pub`, published in each release's assets and in the repository; its fingerprint is the SHA-384 of that file (`shasum -a 384 RELEASE_SIGNING_KEY.pub`), which is `e8ea13733db663ab920e954ef5063037b06c0e1e6c17e094ae8024171f79f40fc6fc715e51e6483ae7a98467b165c8f4`. To check a first install as well, download the release's `SHA384SUMS`, `SHA384SUMS.mldsa87.sig` and your archive, and run `hgy verify-release` on them as shown under **Upgrading**, with your installed version. Compare the key's fingerprint with the one in the repository's history.
-
-**From source.** With a Rust toolchain, build the same release tag:
-
-```text
-cargo install --locked --git https://github.com/avive/hgy --tag %CLI_TAG% hgy
-```
-
-**With Homebrew** (macOS and Linux, release 0.1.8 or later). The tap installs the same release archive and checks it against the SHA-256 in its formula, not against the release signature. Homebrew asks you to trust a third-party tap once (if `brew trust` is an unknown command, run `brew update` first):
+**With Homebrew** (macOS and Linux, release 0.1.8 or later). If `brew trust` is an unknown command, run `brew update` first:
 
 ```text
 brew trust avive/tap
 brew install avive/tap/hgy
 ```
 
-The tap is updated at each release; `brew upgrade hgy` moves to it.
+The tap installs the same release archive and checks it against the SHA-256 in its formula, not against the release signature. It is updated at each release; `brew upgrade hgy` moves to it.
+
+**With the signed installer**, from the latest release:
+
+```text
+curl -fsSLO https://github.com/avive/hgy/releases/latest/download/install.sh && \
+  HGY_RELEASE_BASE_URL=https://github.com/avive/hgy/releases/latest/download sh install.sh
+```
+
+It puts `hgy` in `~/.local/bin`, verifies what it downloads, and ends by running `hgy version`. If `hgy` isn't found afterwards, call it as `~/.local/bin/hgy`, or open a new shell. To install one release rather than the latest, write `download/<tag>` (for example `download/%CLI_TAG%`) in place of `latest/download`, in both places.
+
+**From source**, with a Rust toolchain, build a release tag:
+
+```text
+cargo install --locked --git https://github.com/avive/hgy --tag %CLI_TAG% hgy
+```
+
+#### Verify (optional)
+
+What the installer checks, and how to check it yourself.
+
+- **What it does.** The installer picks the archive for your platform (Linux x86_64 or arm64, macOS Apple silicon or Intel). It downloads the archive and the release's `SHA384SUMS` over HTTPS only, verifies the ML-DSA-87 signature on `SHA384SUMS` when `openssl` with ML-DSA-87 support is installed (otherwise warns that the signature check was skipped), checks the archive's SHA-384, puts `hgy` in `~/.local/bin` (or in `HGY_INSTALL_DIR` if you set it), and adds `~/.local/bin` to your shell's startup file with a `PATH` membership guard when it can edit that startup file safely.
+- **Safety.** It never needs root, refuses symlinks or shared/group-writable directories, checks ancestor directories before configuring `PATH`, never edits startup files for custom `HGY_INSTALL_DIR` values, and leaves an existing install untouched if anything fails.
+- **If `hgy` still isn't found.** When you set a custom `HGY_INSTALL_DIR` or the installer can't safely edit the startup file your shell actually reads (for example, a read-only `HOME`, a symlinked or unreadable rc file, `ZDOTDIR` configured inside `~/.zshenv`, `HGY_NO_MODIFY_PATH=1`, or an unrecognized shell), it leaves your startup files untouched and prints a shell-escaped `PATH` command for your shell — or recommends invoking `hgy` by its full path if the directory path contains `:` or control characters or sits under a shared writable ancestor. You can also call the default install by its full path, `~/.local/bin/hgy`.
+
+**What the first install trusts.** Running a freshly downloaded `install.sh` trusts GitHub and HTTPS for `install.sh` itself unless you authenticate `install.sh` before running it. Because the release pipeline lists `install.sh` in `SHA384SUMS`, authenticating `install.sh` itself means checking its SHA-384 against an independently authenticated `SHA384SUMS` and `SHA384SUMS.mldsa87.sig` (for example, with an `hgy` you already trust: `hgy verify-release --version %CLI_TAG% --sums SHA384SUMS --sig SHA384SUMS.mldsa87.sig --file install.sh`, after downloading those three files from the release; or by inspecting `install.sh` and verifying `SHA384SUMS.mldsa87.sig` with OpenSSL 3.5+ against the known release key from repository history). Once you run an authentic `install.sh` on a host with OpenSSL 3.5 or newer (ML-DSA-87 support), it downloads `SHA384SUMS.mldsa87.sig` and verifies the founder's ML-DSA-87 signature over `SHA384SUMS` against its pinned release key — failing closed if loading the pinned key fails or if the signature is missing or invalid — before checking the archive's SHA-384. On hosts without ML-DSA-87 in `openssl`, `install.sh` prints a warning that the ML-DSA-87 signature check was skipped and still verifies the archive's SHA-384 against `SHA384SUMS` fetched over HTTPS from GitHub.
+
+From then on, every upgrade can be checked against the founder's ML-DSA-87 release key, which is built into `hgy` (see **Upgrading** below). The key is `RELEASE_SIGNING_KEY.pub`, published in each release's assets and in the repository; its fingerprint is the SHA-384 of that file (`shasum -a 384 RELEASE_SIGNING_KEY.pub`), which is `e8ea13733db663ab920e954ef5063037b06c0e1e6c17e094ae8024171f79f40fc6fc715e51e6483ae7a98467b165c8f4`. To check a first install as well, download the release's `SHA384SUMS`, `SHA384SUMS.mldsa87.sig` and your archive, and run `hgy verify-release` on them as shown under **Upgrading**, with your installed version. Compare the key's fingerprint with the one in the repository's history.
 
 **Upgrading.** Check a new release with the `hgy` you already trust before you install it. From the release's page, download `SHA384SUMS`, `SHA384SUMS.mldsa87.sig` and your platform's archive, then:
 
