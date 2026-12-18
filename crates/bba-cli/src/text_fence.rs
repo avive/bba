@@ -1302,9 +1302,11 @@ impl TextOutputBuilder {
     fn ensure_heading_before_body(&mut self) {
         match self.last_block {
             Some((BlockKind::HgHeading, _)) => {}
-            Some((BlockKind::HgLine | BlockKind::LabelLine, start)) => {
+            Some((BlockKind::HgLine, start)) => {
                 self.promote_last_line_to_heading(start);
             }
+            // A label line carries a peer's value (such as a group's `Name:`): it is never made
+            // a heading, so the body gets hgy's own `## Body` heading after it.
             _ => {
                 let heading = format!("## {}", PeerFieldLabel::Body.heading());
                 self.push_hg_line(&heading);

@@ -300,9 +300,16 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
             vec![7u8; 48],
             Some("Name under key A".to_string()),
             false,
+            false,
             10_000,
         )?;
     }
+
+    // An interrupted group-name record write leaves its temp file behind; the next open sweeps it.
+    let orphan_name_tmp = dev_dir.join(format!(
+        ".bba-gnm-{canon_a}-00112233445566778899aabbccddeeff.tmp"
+    ));
+    write_file_0600(&orphan_name_tmp, b"half-written name record");
 
     // 2. Remove `mls-state.enc` and reinitialize under a fresh external_store_key B so key A's
     //    files are quarantined to `*.foreign-20000`.
@@ -379,6 +386,7 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
             vec![8u8; 48],
             Some("Name under key B".to_string()),
             false,
+            false,
             20_060,
         )?;
     }
@@ -395,6 +403,10 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
             .exists()
             && !dev_dir.join(format!("{canon_a}.name.enc")).exists(),
         "a group name record sealed under the prior key is quarantined, never left in place"
+    );
+    assert!(
+        !orphan_name_tmp.exists(),
+        "an orphaned group-name temp file is swept on open"
     );
     let foreign_index_bytes = fs::read(&foreign_index_path)?;
     let foreign_a_bytes = fs::read(&foreign_a_path)?;

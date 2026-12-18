@@ -68,7 +68,10 @@ async fn run_bba(
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HGY_SERVER", server_url)
         .env("HGY_KEYSTORE", keystore)
-        .env("HGY_PASSPHRASE_FILE", pass_file);
+        .env("HGY_PASSPHRASE_FILE", pass_file)
+        // This mock serves no Living Document routes: create groups without the private-name
+        // doc (design doc 16), as `hgy` 0.1.9 did; the suite tests the MLS setup steps.
+        .env("HGY_TEST_SKIP_GROUP_NAME_SETUP", "1");
     cmd.output().await
 }
 

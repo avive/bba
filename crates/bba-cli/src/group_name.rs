@@ -83,6 +83,13 @@ pub(crate) fn doc_get_caches(name: &str) -> bool {
     !is_reserved_doc_name(name) || allow_reserved_doc_write_for_tests()
 }
 
+/// Whether a pre-advance capture checks the name doc's author first (§1.1). Test builds can turn
+/// it off with the 0.1.9 switch below, to leave a never-trusted head cached at an older epoch the
+/// way an older release's advance could, so a suite can show the re-seal retry refusing it.
+pub(crate) fn capture_checks_name_author() -> bool {
+    !allow_reserved_doc_write_for_tests()
+}
+
 /// Test builds only: the reserved docs behave as `hgy` 0.1.9's doc commands treated them,
 /// written by `doc put` and cached by `doc get`, so suites can cover a member's squat on a group
 /// created before release 0.1.10 and an older release's cache of it (design doc 16 §2.1, §4).
@@ -191,6 +198,11 @@ pub fn decode_group_name_body(body: &str) -> DecodedGroupName {
     DecodedGroupName::Set(name.to_string())
 }
 
+/// What text shows for a name that waits for a re-seal: a member who joined after the name was
+/// written can read it once the group owner or an admin re-seals it (§1.4).
+const PENDING_NAME_LINE: &str =
+    "Name: (pending until the group owner or an admin next uses hgy on this group)";
+
 /// A group's name as one command knows it (§3.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupNameStatus {
@@ -257,10 +269,13 @@ impl GroupNameStatus {
         Ok(())
     }
 
-    /// Print the name as a peer field (`Name: …`) when it is set.
+    /// Print the name as a peer field (`Name: …`) when it is set, and hgy's own plain line when
+    /// it waits for a re-seal (§1.4).
     pub(crate) fn push_text(&self, out: &mut TextOutputBuilder) {
-        if let Self::Set(n) = self {
-            out.push_field(PeerFieldLabel::GroupName, n);
+        match self {
+            Self::Set(n) => out.push_field(PeerFieldLabel::GroupName, n),
+            Self::Pending => out.push_label(PENDING_NAME_LINE),
+            _ => {}
         }
     }
 
@@ -303,6 +318,9 @@ fn status_of_record(rec: &GroupNameRecordFileV1) -> GroupNameStatus {
     if rec.unreadable {
         return GroupNameStatus::Unreadable;
     }
+    if rec.pending {
+        return GroupNameStatus::Pending;
+    }
     match rec.name {
         Some(ref n) => GroupNameStatus::Set(n.clone()),
         None => GroupNameStatus::None,
@@ -333,11 +351,12 @@ fn record_status(
     envelope_sha384: Option<Vec<u8>>,
     status: &GroupNameStatus,
 ) {
-    let (name, unreadable) = match status {
-        GroupNameStatus::Set(n) => (Some(n.clone()), false),
-        GroupNameStatus::None => (None, false),
-        GroupNameStatus::Unreadable => (None, true),
-        GroupNameStatus::Pending | GroupNameStatus::Unknown => return,
+    let (name, unreadable, pending) = match status {
+        GroupNameStatus::Set(n) => (Some(n.clone()), false, false),
+        GroupNameStatus::None => (None, false, false),
+        GroupNameStatus::Unreadable => (None, true, false),
+        GroupNameStatus::Pending => (None, false, true),
+        GroupNameStatus::Unknown => return,
     };
     if store
         .write_group_name_record(
@@ -347,6 +366,7 @@ fn record_status(
             envelope_sha384.unwrap_or_default(),
             name,
             unreadable,
+            pending,
             now_unix_ms(),
         )
         .is_err()
@@ -365,7 +385,7 @@ pub(crate) fn reseal_body(
     cached_plain: &str,
 ) -> Option<String> {
     let rec = store.read_group_name_record(group_id).ok().flatten()?;
-    if rec.unreadable {
+    if rec.unreadable || rec.pending {
         return None;
     }
     let cached = match decode_group_name_body(cached_plain) {
@@ -578,22 +598,45 @@ async fn open_head(
     group_id: &str,
     group_raw: u64,
     head: &LivingDocViewDto,
-) -> Result<Option<String>, CliError> {
+) -> Result<OpenedHead, CliError> {
     let (nonce, ct) = decode_envelope(head)?;
     let aad = living_doc_aead_aad(group_raw, GROUP_NAME_DOC, head.version, head.mls_epoch);
     let Ok(plain) = aes256_gcm_open(key, &nonce, &aad, &ct) else {
-        return Ok(None);
+        return Ok(OpenedHead::Refused);
     };
     let Ok(text) = std::str::from_utf8(&plain) else {
-        return Ok(None);
+        return Ok(OpenedHead::Refused);
     };
     let Ok(clean) = sanitize_pure_text(text) else {
-        return Ok(None);
+        return Ok(OpenedHead::Refused);
     };
-    if !screen_name_body(opts, group_id, head.version, &clean).await? {
-        return Ok(None);
-    }
-    Ok(Some(clean))
+    Ok(
+        match screen_name_body(opts, group_id, head.version, &clean).await? {
+            Screening::Passed => OpenedHead::Clean(clean),
+            Screening::Quarantined => OpenedHead::Refused,
+            Screening::Unscreened => OpenedHead::Unscreened,
+        },
+    )
+}
+
+/// What reading a head at this device's epoch gave.
+enum OpenedHead {
+    /// Decrypted, valid pure text, and screened.
+    Clean(String),
+    /// Undecryptable, not pure text, or quarantined by the `[post_decrypt]` hook.
+    Refused,
+    /// The hook failed to run: not shown, and nothing this device verified earlier is replaced.
+    Unscreened,
+}
+
+/// What the owner's `[post_decrypt]` hook said of a name body.
+enum Screening {
+    Passed,
+    /// An explicit verdict: the name is recorded `unreadable`.
+    Quarantined,
+    /// The hook failed to run (crashed, timed out, bad output): the name is withheld this time,
+    /// and a recorded name stays as it was, for a later screening.
+    Unscreened,
 }
 
 /// Run the owner's `[post_decrypt]` hook and the local prompt-injection scan on a name body, as
@@ -604,10 +647,11 @@ async fn screen_name_body(
     group_id: &str,
     version: u64,
     body: &str,
-) -> Result<bool, CliError> {
+) -> Result<Screening, CliError> {
     let warnings = scan_local_prompt_injection(body);
     let cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
-    let src = crate::mls_doc_rewrap::living_doc_post_decrypt_source(group_id, GROUP_NAME_DOC, version);
+    let src =
+        crate::mls_doc_rewrap::living_doc_post_decrypt_source(group_id, GROUP_NAME_DOC, version);
     let pd = crate::hooks_runtime::apply_post_decrypt_hook(
         cfg.as_ref(),
         &src,
@@ -617,7 +661,13 @@ async fn screen_name_body(
         &warnings,
     )
     .await?;
-    Ok(!pd.quarantined && !pd.hook_failed)
+    Ok(if pd.hook_failed {
+        Screening::Unscreened
+    } else if pd.quarantined {
+        Screening::Quarantined
+    } else {
+        Screening::Passed
+    })
 }
 
 /// Read, verify and decrypt a group's name for `hgy group read`, and cache it (§3.3). Never fails
@@ -724,20 +774,41 @@ async fn read_verified_name_inner(
             head.version,
             envelope_sha384.as_deref(),
         ) else {
-            return Ok(GroupNameStatus::Pending);
-        };
-        if let GroupNameStatus::Set(ref name) = recorded
-            && !screen_name_body(opts, group_id, head.version, &encode_group_name_body(Some(name)))
-                .await?
-        {
-            record_unreadable_head(
+            // Sealed under an epoch this device doesn't hold and never read here: it waits for
+            // the group owner or an admin to re-seal it (§1.4), and `group list` says so too.
+            record_status(
                 &session.group_store,
                 group_id,
                 head.version,
                 head.mls_epoch,
                 envelope_sha384,
+                &GroupNameStatus::Pending,
             );
-            return Ok(GroupNameStatus::Unreadable);
+            return Ok(GroupNameStatus::Pending);
+        };
+        if let GroupNameStatus::Set(ref name) = recorded {
+            match screen_name_body(
+                opts,
+                group_id,
+                head.version,
+                &encode_group_name_body(Some(name)),
+            )
+            .await?
+            {
+                Screening::Passed => {}
+                Screening::Quarantined => {
+                    record_unreadable_head(
+                        &session.group_store,
+                        group_id,
+                        head.version,
+                        head.mls_epoch,
+                        envelope_sha384,
+                    );
+                    return Ok(GroupNameStatus::Unreadable);
+                }
+                // Withheld this time; the record stays for a later screening and re-seal.
+                Screening::Unscreened => return Ok(GroupNameStatus::Unreadable),
+            }
         }
         return Ok(recorded);
     }
@@ -749,7 +820,7 @@ async fn read_verified_name_inner(
         .derive_living_doc_key(&group, group_raw, GROUP_NAME_DOC)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
     let status = match open_head(opts, &key, group_id, group_raw, &head).await? {
-        Some(clean) => {
+        OpenedHead::Clean(clean) => {
             let status = GroupNameStatus::from_decoded(decode_group_name_body(&clean));
             if !matches!(status, GroupNameStatus::Unreadable) {
                 let (nonce, ct) = decode_envelope(&head)?;
@@ -768,7 +839,10 @@ async fn read_verified_name_inner(
         }
         // Undecryptable, or the `[post_decrypt]` hook quarantined it: a name it showed before
         // is no longer shown (§3.4).
-        None => GroupNameStatus::Unreadable,
+        OpenedHead::Refused => GroupNameStatus::Unreadable,
+        // The hook failed to run: withheld this time, and what this device verified earlier
+        // stays recorded for a later screening.
+        OpenedHead::Unscreened => return Ok(GroupNameStatus::Unreadable),
     };
     record_status(
         &session.group_store,
@@ -826,9 +900,10 @@ async fn read_kept_head(
                 KeptTrust::Untrusted
             } else if head.mls_epoch == resolved.mls_epoch {
                 KeptTrust::Trusted(
-                    open_head(opts, &resolved.key, group_id, group_raw, &head)
-                        .await?
-                        .map(|clean| decode_group_name_body(&clean)),
+                    match open_head(opts, &resolved.key, group_id, group_raw, &head).await? {
+                        OpenedHead::Clean(clean) => Some(decode_group_name_body(&clean)),
+                        OpenedHead::Refused | OpenedHead::Unscreened => None,
+                    },
                 )
             } else {
                 let recorded = resolved.session.as_ref().and_then(|s| {

@@ -960,6 +960,9 @@ pub struct GroupNameRecordFileV1 {
     pub name: Option<String>,
     /// The head failed the author check, the name rules or the `[post_decrypt]` hook.
     pub unreadable: bool,
+    /// The head is sealed under an epoch this device doesn't hold: it waits for the group owner
+    /// or an admin to re-seal it (design doc 16 §1.4).
+    pub pending: bool,
     pub recorded_at_ms: u64,
 }
 

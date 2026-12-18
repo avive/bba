@@ -865,6 +865,7 @@ impl MlsGroupStore {
         ciphertext_sha384: Vec<u8>,
         name: Option<String>,
         unreadable: bool,
+        pending: bool,
         recorded_at_ms: u64,
     ) -> Result<(), MlsStateError> {
         let canon = canonical_group_id(group_id)?;
@@ -879,6 +880,7 @@ impl MlsGroupStore {
             ciphertext_sha384,
             name,
             unreadable,
+            pending,
             recorded_at_ms,
         };
         self.ensure_device_dirs()?;

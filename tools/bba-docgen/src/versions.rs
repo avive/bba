@@ -578,7 +578,7 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("group list"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Each group adds `name` and `name_status` (`set`, `none`, `pending`, `unreadable` or `unknown`): its private name as this device last read it. The text view prints `Name:` under each group.",
+        line: "Each group adds `name` and `name_status` (`set`, `none`, `pending`, `unreadable` or `unknown`): its private name as this device last read it. The text view prints `Name:` under each group, and a plain `Name: (pending until the group owner or an admin next uses hgy on this group)` while a name waits to be re-sealed for this device.",
     },
     Change {
         item: Item::Command("group read"),

@@ -713,8 +713,12 @@ impl MlsSession {
                         // Design doc 16 §1.1: a group-name head that readers wouldn't trust (a
                         // member's squat) is never captured, so it is never re-sealed under this
                         // device's signature.
-                        let untrusted_name = doc_name == crate::group_name::GROUP_NAME_DOC
-                            && !crate::group_name::head_is_trusted(
+                        // A failed lookup is not distrust: the capture stops with the error and
+                        // keeps any cached copy. A definite failure records `unreadable` too.
+                        let untrusted_name = if doc_name == crate::group_name::GROUP_NAME_DOC
+                            && crate::group_name::capture_checks_name_author()
+                        {
+                            match crate::group_name::head_is_trusted(
                                 client,
                                 ks,
                                 &opts.keystore_path,
@@ -723,10 +727,28 @@ impl MlsSession {
                                 &doc,
                             )
                             .await
-                            .unwrap_or(false);
+                            {
+                                Ok(trusted) => !trusted,
+                                Err(err) => {
+                                    if cache_updated && self.state.doc_cache_within_bounds() {
+                                        let _ = self.save(passphrase);
+                                    }
+                                    return Err(err);
+                                }
+                            }
+                        } else {
+                            false
+                        };
                         if untrusted_name {
                             cache_updated |=
                                 self.state.evict_doc_snapshots_only(channel_id, &doc_name);
+                            crate::group_name::record_unreadable_head(
+                                &self.group_store,
+                                channel_id,
+                                doc.version,
+                                doc.mls_epoch,
+                                living_doc_envelope_b64_sha384(&doc.nonce_b64, &doc.ciphertext_b64),
+                            );
                         } else if doc.mls_epoch == cur_epoch {
                             let live_digest =
                                 living_doc_envelope_b64_sha384(&doc.nonce_b64, &doc.ciphertext_b64);
@@ -1813,8 +1835,12 @@ impl MlsSession {
                         .unwrap_or(live_pol_ver);
                     // Design doc 16 §1.1: a group-name head that readers wouldn't trust is never
                     // re-sealed, from the live head or from this device's cache.
-                    let untrusted_name = doc_name == crate::group_name::GROUP_NAME_DOC
-                        && !crate::group_name::head_is_trusted(
+                    // A failed lookup is not distrust: it fails the commit (or, during a removal,
+                    // skips this doc) and keeps any cached copy. A definite failure records
+                    // `unreadable` too.
+                    let mut name_trust_err: Option<CliError> = None;
+                    let untrusted_name = if doc_name == crate::group_name::GROUP_NAME_DOC {
+                        match crate::group_name::head_is_trusted(
                             client,
                             ks,
                             &opts.keystore_path,
@@ -1823,9 +1849,38 @@ impl MlsSession {
                             &doc,
                         )
                         .await
-                        .unwrap_or(false);
-                    if untrusted_name {
+                        {
+                            Ok(trusted) => !trusted,
+                            Err(err) => {
+                                name_trust_err = Some(err);
+                                false
+                            }
+                        }
+                    } else {
+                        false
+                    };
+                    if let Some(err) = name_trust_err {
+                        if !best_effort_for_remove {
+                            if cache_updated {
+                                let _ = self.save(passphrase);
+                            }
+                            return Err(err);
+                        }
+                        doc_skipped = true;
+                        crate::cli_eprintln!(
+                            "hgy doc: skipping group name re-wrap for {channel_id} during member removal: couldn't check who wrote it ({}: {}); the cached copy stays for `hgy group sync-mls --group {channel_id}`",
+                            err.body.code.wire_name(),
+                            err.body.message
+                        );
+                    } else if untrusted_name {
                         cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
+                        crate::group_name::record_unreadable_head(
+                            &self.group_store,
+                            channel_id,
+                            doc.version,
+                            doc.mls_epoch,
+                            living_doc_envelope_b64_sha384(&doc.nonce_b64, &doc.ciphertext_b64),
+                        );
                     } else if doc.mls_epoch == cur_epoch {
                         match self
                             .verify_and_decrypt_live_doc(
@@ -2005,6 +2060,20 @@ impl MlsSession {
                                             .await;
                                         if best_effort_for_remove && has_pd_hook {
                                             active_breaker.record_hook_elapsed(hook_elapsed);
+                                        }
+                                        // An explicit quarantine of the cached name records
+                                        // `unreadable` (design doc 16 §3.4).
+                                        if let Err(ref err) = res
+                                            && doc_name == crate::group_name::GROUP_NAME_DOC
+                                            && crate::group_name::is_screening_refusal(err)
+                                        {
+                                            crate::group_name::record_unreadable_head(
+                                                &self.group_store,
+                                                channel_id,
+                                                doc.version,
+                                                doc.mls_epoch,
+                                                cached.ciphertext_sha384.clone(),
+                                            );
                                         }
                                         match res {
                                             Ok(()) => {
@@ -2767,9 +2836,14 @@ impl MlsSession {
                         // Design doc 16 §1.1: a group-name head whose author readers would no
                         // longer trust (demoted, on a doc that was never locked) is never re-sealed
                         // from cache, even when it matches this device's name record.
-                        let untrusted_name = doc_name == crate::group_name::GROUP_NAME_DOC
+                        // A failed lookup (a network error, a 429) is not distrust: the cached copy
+                        // stays, the retry stays open and the error is reported. A definite
+                        // failure records `unreadable` too, so list and send stop showing it.
+                        let mut name_trust_err: Option<CliError> = None;
+                        let untrusted_name = if doc_name == crate::group_name::GROUP_NAME_DOC
                             && live_doc.mls_epoch < cur_epoch
-                            && !crate::group_name::head_is_trusted(
+                        {
+                            match crate::group_name::head_is_trusted(
                                 client,
                                 ks,
                                 &opts.keystore_path,
@@ -2778,12 +2852,32 @@ impl MlsSession {
                                 &live_doc,
                             )
                             .await
-                            .unwrap_or(false);
-                        if untrusted_name {
+                            {
+                                Ok(trusted) => !trusted,
+                                Err(err) => {
+                                    name_trust_err = Some(err);
+                                    false
+                                }
+                            }
+                        } else {
+                            false
+                        };
+                        if let Some(err) = name_trust_err {
+                            if first_get_err.is_none() {
+                                first_get_err = Some(err);
+                            }
+                        } else if untrusted_name {
                             cache_updated |=
                                 self.state.evict_doc_snapshots_only(channel_id, &doc_name);
                             cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
                                 channel_id, &doc_name, false, cur_epoch,
+                            );
+                            crate::group_name::record_unreadable_head(
+                                &self.group_store,
+                                channel_id,
+                                live_doc.version,
+                                live_doc.mls_epoch,
+                                live_digest.clone(),
                             );
                         } else if live_doc.mls_epoch >= cur_epoch {
                             // Live head is already sealed at or ahead of `cur_epoch`; stop
@@ -2924,6 +3018,20 @@ impl MlsSession {
                 )
                 .await
                 {
+                    // An explicit quarantine of the cached name records `unreadable`.
+                    if doc_name == crate::group_name::GROUP_NAME_DOC
+                        && crate::group_name::is_screening_refusal(&err)
+                        && let Some(snap) =
+                            self.state.get_doc_snapshot(channel_id, &doc_name, doc_ver)
+                    {
+                        crate::group_name::record_unreadable_head(
+                            &self.group_store,
+                            channel_id,
+                            doc_ver,
+                            snap.mls_epoch,
+                            snap.ciphertext_sha384.clone(),
+                        );
+                    }
                     if is_doc_content_or_policy_refusal(&err) {
                         cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
                             channel_id, &doc_name, false, cur_epoch,

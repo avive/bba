@@ -782,7 +782,7 @@ impl InboxDecryptContext {
         ks_path: &Path,
         pass: &[u8],
         mls_snapshot: Option<&ReadOnlyMlsSnapshot>,
-        unsafe_raw: bool,
+        opts: &crate::GlobalOpts,
     ) -> String {
         let kind = crate::text_fence::plain_ident(
             item.envelope_kind.as_deref().unwrap_or("opaque"),
@@ -810,8 +810,15 @@ impl InboxDecryptContext {
                 }
                 // The group's private name from this device's cache, on its own line (design doc
                 // 16 §3.3); a name that can't be fenced is left out, never printed bare.
-                let name_nl = mls_snapshot
-                    .and_then(|snap| snap.group_name(ctx).inline_line(ctx, unsafe_raw).ok())
+                let name = match mls_snapshot {
+                    Some(snap) => snap.group_name(ctx),
+                    // No MLS item shared this inbox read, so no snapshot was opened: the record
+                    // alone, as an announcement alert reads it.
+                    None => crate::group_name::cached_status_offline(opts, ks, pass, ctx),
+                };
+                let name_nl = name
+                    .inline_line(ctx, opts.unsafe_raw)
+                    .ok()
                     .flatten()
                     .map(|line| format!("\n{line}"))
                     .unwrap_or_default();
