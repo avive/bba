@@ -5357,6 +5357,46 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                 }
                 (dec_app.plaintext, sender_aid, sender_did, false)
             }
+            Err(bba_crypto::CryptoError::MlsGenerationTooDistantInFuture) => {
+                // Keep the staged burned ciphertext intact under its existing 15-minute
+                // first-receipt window so catching up via `hgy dm read` / `hgy group read`
+                // materializes its plaintext once the sender's ratchet advances within
+                // OpenMLS's forward generation window, and a subsequent `hgy inbox --json`
+                // can emit and drain it.
+                let catchup_cmd = view
+                    .get("dm_id")
+                    .and_then(Value::as_str)
+                    .filter(|id| parse_typed_id(IdKind::Dm, id).is_ok())
+                    .map(|dm_id| format!("hgy dm read {dm_id}"))
+                    .unwrap_or_else(|| format!("hgy group read {channel_id}"));
+                let hint = if step1_failed_write_err.is_none() {
+                    format!(
+                        "Burned-on-read message is too far ahead of this device's MLS keys and was kept locally within its 15-minute window; run `{catchup_cmd}` to catch up on earlier messages, then rerun `hgy inbox --json`"
+                    )
+                } else {
+                    format!(
+                        "Burned-on-read message is too far ahead of this device's MLS keys and could not be kept locally; preserve this JSON envelope and run `{catchup_cmd}` to catch up on earlier messages"
+                    )
+                };
+                if let Some(obj) = view.as_object_mut() {
+                    obj.remove("next_command");
+                    obj.insert(
+                        "decrypt_status".into(),
+                        json!("deferred_ratchet_forward_distance"),
+                    );
+                    obj.insert("hint".into(), json!(hint));
+                }
+                return Ok(BurnedInboxIngestResult {
+                    output_deadline,
+                    expired_dropped: false,
+                    decrypted_usable_plaintext: false,
+                    used_kept_plaintext: false,
+                    screened_text_parts: Vec::new(),
+                    hook_quarantined: false,
+                    pending_flush_drop: None,
+                    save_error: step1_failed_write_err,
+                });
+            }
             Err(err) => {
                 let err_s = err.to_string();
                 let status = if err_s.contains("SecretReuseError")

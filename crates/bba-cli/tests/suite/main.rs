@@ -103,6 +103,7 @@ mod help_json_matches_committed_docs_cli_table;
 mod hooks_no_floor_warning_reads_vs_writes;
 mod hooks_stdin_size_cap_and_fail_closed;
 mod hooks_toml_validation_and_guardrails;
+mod inbox_burned_ratchet_forward_distance_deferral;
 mod inbox_burned_unstaged_recovery_expiry;
 mod living_doc_auto_reseal_on_read_write_and_inbox_e2e;
 mod market_get_never_prompts_and_rewords_not_found_hint;
