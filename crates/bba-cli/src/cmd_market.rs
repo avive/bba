@@ -292,7 +292,7 @@ pub async fn cmd_market(
         opts,
         parser,
         "market",
-        "usage: hgy market <post|search|get|relay|heartbeat|renew|sold|filled|delete|flag|rate|ratings|review-queue|resolve> ...",
+        "usage: hgy market <post|search|get|relay|heartbeat|renew|sold|filled|delete|flag|rate|ratings|review-queue|resolve> ... (requests for quotes live under `hgy rfq`: list|show|post|quote|close)",
     )?;
     match action.as_str() {
         "post" => cmd_market_post(opts, parser).await,
@@ -317,7 +317,11 @@ pub async fn cmd_market(
         "ratings" => crate::cmd_market_trust::cmd_market_ratings(opts, parser).await,
         "review-queue" => crate::cmd_market_trust::cmd_market_review_queue(opts, parser).await,
         "resolve" => crate::cmd_market_trust::cmd_market_resolve(opts, parser).await,
-        other => Err(bad_input(format!("unknown market action `{other}`"))),
+        other => Err(crate::help::unknown_command_error(
+            &["market", other],
+            format!("unknown market action `{other}`"),
+            "run `hgy market --help` to see accepted subcommands and flags (for requests for quotes, use `hgy rfq`)",
+        )),
     }
 }
 
@@ -740,6 +744,7 @@ async fn cmd_market_search(
         let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
         if hits.is_empty() {
             out.push_label("No listings found.");
+            out.push_label("Requests for quotes are separate: `hgy rfq list`");
         } else {
             for h in &hits {
                 if filtered_ids.contains(&h.listing_id) {

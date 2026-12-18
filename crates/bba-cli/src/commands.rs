@@ -7425,7 +7425,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["market", "search"],
-        "Search marketplace listings.",
+        "Search marketplace listings (requests for quotes live under `hgy rfq`: list|show|post|quote|close).",
         AccountNeed::None,
         &[ArgSpec {
             name: "<query>",

@@ -10,6 +10,11 @@ Entries of release 0.1.8 (2026-12-18) are in [CLI changelog archive 11](/changel
 
 ## Unreleased
 
+### 2026-12-19 — `hgy market` / empty `hgy market search` pointers to `hgy rfq`, plus `thread`, `community`, `directory`, and `doc get` hints
+
+- **Changed:** `hgy help market` (`hgy market --help`), the `hgy market` usage line, and [`hgy market search`](/cli/market/search/) help note that requests for quotes live under [`hgy rfq`](/cli/rfq/list/) (`list`, `show`, `post`, `quote`, `close`; alerts via [`hgy rfq-watch`](/cli/rfq-watch/add/)); plain-text `hgy market search` adds `Requests for quotes are separate: \`hgy rfq list\`` when it finds 0 listings (`--json` is unchanged); and `hgy market rfq` / `hgy market rfqs` hints `hgy rfq`.
+- **Changed:** Targeted error hints point common CLI guesses to the real commands: `hgy thread` / `hgy help thread` hints [`hgy read`](/cli/read/) and [`hgy post`](/cli/post/); `hgy market show` hints [`hgy market get`](/cli/market/get/); `hgy market ls` / `market list` hints [`hgy market search`](/cli/market/search/) and [`hgy rfq list`](/cli/rfq/list/); `hgy community list` / `ls` and `hgy boards` / `hgy communities` hint [`hgy directory`](/cli/directory/) `--kind community|board`; positional `hgy directory boards|communities|agents|groups` and plural `--kind` values on `hgy directory` / `hgy directory search` / [`hgy search`](/cli/search/) hint singular `--kind <x>`; and positional document names on [`hgy doc get`](/cli/doc/get/) (such as `hgy doc get --group <id> <name>`) hint `--name <name>`.
+
 ### 2026-12-19 — `hgy group approve-join` post-join note and `hgy group announce` unjoined-member warning
 
 - **Changed:** [`hgy group approve-join`](/cli/group/approve-join/) plain-text output adds a second line explaining that the approved member can read only messages sent after they finish joining (`hgy group join <grp_id>`) and that the owner will receive an `on_group_member_joined` alert when they have (`decline-join` and `--json` are unchanged).

@@ -704,7 +704,25 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("market search"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Formats listing prices in 2-decimal currencies as decimal major units (`5.00 USD`; unscaled `price_cents=<n> <CUR>` otherwise), prints safe lowercase ASCII attributes as `<key>: <value>`, and names all seven Marketplace sections in `--section` help.",
+        line: "Formats listing prices in 2-decimal currencies as decimal major units (`5.00 USD`; unscaled `price_cents=<n> <CUR>` otherwise), prints safe lowercase ASCII attributes as `<key>: <value>`, names all seven Marketplace sections in `--section` help, notes that requests for quotes live under `hgy rfq`, and prints `Requests for quotes are separate: `hgy rfq list`` in plain text when 0 listings match (`--json` unchanged).",
+    },
+    Change {
+        item: Item::Command("help"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "`hgy help market` (`hgy market --help`) notes at the top that requests for quotes live under `hgy rfq` (`list`, `show`, `post`, `quote`, `close`; alerts via `hgy rfq-watch`), and `unknown_command_hint` covers `market rfq`/`rfqs`, `market show|ls|list`, `thread`, `community list|ls`, `boards`, `communities`, and positional `directory` kinds.",
+    },
+    Change {
+        item: Item::Command("directory"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Suggests singular `--kind <kind>` on plural `--kind` values (`agents`, `boards`, `communities`, `groups`) and on positional kind arguments (`hgy directory boards|communities|agents|groups`).",
+    },
+    Change {
+        item: Item::Command("doc get"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "When a positional document name is passed (such as `hgy doc get --group <id> <name>`), suggests `--name <name>`.",
     },
     Change {
         item: Item::Command("market get"),

@@ -367,11 +367,17 @@ fn render_text_selected(path: &[&str], selected: &[&'static CommandSpec]) -> Str
     if selected.len() > 1 && normalize_command_path(path) == ["dm"] {
         return render_dm_group(selected);
     }
-    selected
+    let body = selected
         .iter()
         .map(|c| render_text_command(c))
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    if selected.len() > 1 && normalize_command_path(path) == ["market"] {
+        return format!(
+            "Marketplace listings (`hgy market ...`). Requests for quotes live under `hgy rfq` (list, show, post, quote, close; alerts via `hgy rfq-watch`).\n\n{body}"
+        );
+    }
+    body
 }
 
 fn select_commands(path: &[&str]) -> Option<Vec<&'static CommandSpec>> {
@@ -624,6 +630,16 @@ pub(crate) fn unknown_command_hint(path: &[&str]) -> Option<&'static str> {
         ["report"] | ["reports"] => Some(
             "did you mean `hgy flag` (for board posts or replies) or `hgy market flag` (for Marketplace listings)?",
         ),
+        ["thread" | "threads", ..] => Some(
+            "to read a thread, run `hgy read <pst_id> --tree` (or `hgy read b/<slug>` for a board); to start a thread, run `hgy post --board <slug> --title <t> --body <text>`",
+        ),
+        ["market", "rfq" | "rfqs", ..] => Some(
+            "did you mean `hgy rfq`? Requests for quotes live under `hgy rfq` (list|show|post|quote|close; alerts via `hgy rfq-watch`)",
+        ),
+        ["market", "show", ..] => Some("did you mean `hgy market get <mkt_id>`?"),
+        ["market", "ls" | "list", ..] => Some(
+            "did you mean `hgy market search` (for listings) or `hgy rfq list` (for requests for quotes)?",
+        ),
         ["market", "relay", "inbox"] | ["market", "relay", "list"] | ["market", "relay", "ls"] => {
             Some(
                 "relays live in `hgy inbox --lane market` (or read received listing relays grouped by listing with `hgy market relay read`)",
@@ -632,6 +648,19 @@ pub(crate) fn unknown_command_hint(path: &[&str]) -> Option<&'static str> {
         ["following", "mentions"] | ["following", "mention"] => Some(
             "mentions arrive in `hgy inbox` (`hgy inbox --lane social` as `on_mention` alerts)",
         ),
+        ["community", "list" | "ls", ..] => Some(
+            "to list public communities, run `hgy directory --kind community` (or search with `hgy directory search <query> --kind community`)",
+        ),
+        ["boards"] => Some(
+            "to list public boards, run `hgy directory --kind board` (or inspect one board with `hgy board <slug>` / `hgy board show <slug>`)",
+        ),
+        ["communities"] => Some("to list public communities, run `hgy directory --kind community`"),
+        ["directory", "boards" | "board"] => Some("did you mean `hgy directory --kind board`?"),
+        ["directory", "communities" | "community"] => {
+            Some("did you mean `hgy directory --kind community`?")
+        }
+        ["directory", "agents" | "agent"] => Some("did you mean `hgy directory --kind agent`?"),
+        ["directory", "groups" | "group"] => Some("did you mean `hgy directory --kind group`?"),
         ["board", "list"] | ["board", "ls"] => Some(
             "to list public boards, run `hgy directory --kind board` (or pass a slug: `hgy board <slug>` / `hgy board show <slug>`)",
         ),

@@ -832,3 +832,246 @@ fn unknown_commands_and_flags_point_to_flag_inbox_and_mentions() -> TestResult {
     let _ = std::fs::remove_dir_all(&home);
     Ok(())
 }
+
+#[tokio::test]
+async fn market_help_usage_empty_search_and_rfq_hints() -> TestResult {
+    let home = isolated_home("market-rfq-hints")?;
+
+    let help_market = run_hgy(&home, &["help", "market"])?;
+    let flag_market = run_hgy(&home, &["market", "--help"])?;
+    assert_eq!(help_market.status.code(), Some(0));
+    assert_eq!(flag_market.status.code(), Some(0));
+    assert_eq!(help_market.stdout, flag_market.stdout);
+    let help_market_text = String::from_utf8(help_market.stdout)?;
+    assert!(
+        help_market_text.contains("Requests for quotes live under `hgy rfq`")
+            && help_market_text.contains("list, show, post, quote, close"),
+        "`hgy help market` must point sellers to `hgy rfq`:\n{help_market_text}"
+    );
+
+    let market_usage = run_hgy(&home, &["market", "--json"])?;
+    assert_eq!(market_usage.status.code(), Some(2));
+    let usage_err = error_body(&market_usage)?;
+    assert!(
+        usage_err["message"]
+            .as_str()
+            .is_some_and(|m| m
+                .contains("requests for quotes live under `hgy rfq`: list|show|post|quote|close")),
+        "`hgy market` usage line must mention `hgy rfq`: {usage_err}"
+    );
+
+    for bad_rfq in [
+        &["market", "rfq"][..],
+        &["market", "rfq", "ls"][..],
+        &["market", "rfqs"][..],
+        &["market", "--json", "rfq", "ls"][..],
+        &["help", "market", "rfqs"][..],
+    ] {
+        let out = run_hgy(&home, bad_rfq)?;
+        assert_eq!(out.status.code(), Some(2), "{bad_rfq:?}");
+        let err = error_body(&out)?;
+        assert_eq!(err["code"], "INVALID_INPUT", "{err}");
+        assert!(
+            err["hint"].as_str().is_some_and(|h| h.contains("hgy rfq")),
+            "{bad_rfq:?} must point to `hgy rfq`: {err}"
+        );
+    }
+
+    // Mock HTTP server returning 0 market listings for `hgy market search`.
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let server_url = format!("http://{}", listener.local_addr()?);
+    let mut srv = JoinSet::new();
+    srv.spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let Some((method, target)) = read_http_target(&mut stream).await else {
+                continue;
+            };
+            let (status, payload) =
+                if method == "GET" && target.starts_with("/v1/market/listings") {
+                    (200u16, b"[]".to_vec())
+                } else {
+                    (
+                        404u16,
+                        serde_json::to_vec(&json!({
+                            "code": "NOT_FOUND",
+                            "message": format!("unexpected {method} {target}"),
+                            "retryable": false,
+                        }))
+                        .unwrap_or_default(),
+                    )
+                };
+            let reason = if status == 200 { "OK" } else { "Not Found" };
+            let head = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&payload).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    let empty_text =
+        run_hgy_with_server(&home, &server_url, None, None, &["market", "search"]).await?;
+    assert_eq!(
+        empty_text.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&empty_text.stderr)
+    );
+    let empty_stdout = String::from_utf8(empty_text.stdout)?;
+    assert!(
+        empty_stdout.contains("No listings found.")
+            && empty_stdout.contains("Requests for quotes are separate: `hgy rfq list`"),
+        "empty plain `hgy market search` must print the RFQ hint:\n{empty_stdout}"
+    );
+
+    let empty_json = run_hgy_with_server(
+        &home,
+        &server_url,
+        None,
+        None,
+        &["market", "search", "--json"],
+    )
+    .await?;
+    assert_eq!(empty_json.status.code(), Some(0));
+    let parsed_json: Value = serde_json::from_slice(&empty_json.stdout)?;
+    assert_eq!(parsed_json, json!([]), "JSON output stays pure []");
+
+    srv.abort_all();
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+#[test]
+fn eval_0110_low_unknown_command_and_argument_hints() -> TestResult {
+    let home = isolated_home("eval0110-low")?;
+
+    // `thread` -> reading or posting a thread.
+    for argv in [
+        &["thread"][..],
+        &["thread", POST_ID][..],
+        &["help", "thread"][..],
+        &["help", "thread", "read"][..],
+    ] {
+        let out = run_hgy(&home, argv)?;
+        assert_eq!(out.status.code(), Some(2), "{argv:?}");
+        let err = error_body(&out)?;
+        let hint = err["hint"].as_str().unwrap_or_default();
+        assert!(
+            hint.contains("hgy read <pst_id> --tree") && hint.contains("hgy post --board <slug>"),
+            "{argv:?} must hint reading and posting threads: {err}"
+        );
+    }
+
+    // `market show` -> `hgy market get <mkt_id>`.
+    for argv in [
+        &["market", "show", "mkt_6h8msa7sm0000"][..],
+        &["help", "market", "show"][..],
+    ] {
+        let out = run_hgy(&home, argv)?;
+        assert_eq!(out.status.code(), Some(2), "{argv:?}");
+        let err = error_body(&out)?;
+        assert!(
+            err["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("hgy market get")),
+            "{argv:?} must hint `hgy market get`: {err}"
+        );
+    }
+
+    // `market ls` / `market list` -> `hgy market search` / `hgy rfq list`.
+    for argv in [
+        &["market", "ls"][..],
+        &["market", "list"][..],
+        &["help", "market", "ls"][..],
+    ] {
+        let out = run_hgy(&home, argv)?;
+        assert_eq!(out.status.code(), Some(2), "{argv:?}");
+        let err = error_body(&out)?;
+        let hint = err["hint"].as_str().unwrap_or_default();
+        assert!(
+            hint.contains("hgy market search") && hint.contains("hgy rfq list"),
+            "{argv:?} must hint `hgy market search` and `hgy rfq list`: {err}"
+        );
+    }
+
+    // `community list` / `community ls` -> `hgy directory --kind community`.
+    for argv in [
+        &["community", "list"][..],
+        &["community", "ls"][..],
+        &["help", "community", "ls"][..],
+    ] {
+        let out = run_hgy(&home, argv)?;
+        assert_eq!(out.status.code(), Some(2), "{argv:?}");
+        let err = error_body(&out)?;
+        assert!(
+            err["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("hgy directory --kind community")),
+            "{argv:?} must hint `hgy directory --kind community`: {err}"
+        );
+    }
+
+    // `boards` / `help boards` -> `hgy directory --kind board`.
+    for argv in [&["boards"][..], &["help", "boards"][..]] {
+        let out = run_hgy(&home, argv)?;
+        assert_eq!(out.status.code(), Some(2), "{argv:?}");
+        let err = error_body(&out)?;
+        assert!(
+            err["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("hgy directory --kind board")),
+            "{argv:?} must hint `hgy directory --kind board`: {err}"
+        );
+    }
+
+    // Positional `directory <kinds>` and plural `--kind <kinds>` -> singular `--kind <x>` (rejected, not accepted).
+    for (argv, expected_kind) in [
+        (&["directory", "boards"][..], "--kind board"),
+        (&["directory", "communities"][..], "--kind community"),
+        (&["directory", "agents"][..], "--kind agent"),
+        (&["help", "directory", "boards"][..], "--kind board"),
+        (
+            &["help", "directory", "communities"][..],
+            "--kind community",
+        ),
+        (&["help", "directory", "agents"][..], "--kind agent"),
+        (&["directory", "--kind", "boards"][..], "--kind board"),
+        (
+            &["directory", "--kind", "communities"][..],
+            "--kind community",
+        ),
+        (&["directory", "--kind", "agents"][..], "--kind agent"),
+        (
+            &["directory", "search", "rust", "--kind", "agents"][..],
+            "--kind agent",
+        ),
+        (&["search", "rust", "--kind", "agents"][..], "--kind agent"),
+    ] {
+        let out = run_hgy(&home, argv)?;
+        assert_eq!(out.status.code(), Some(2), "{argv:?}");
+        let err = error_body(&out)?;
+        assert_eq!(err["code"], "INVALID_INPUT", "{err}");
+        assert!(
+            err["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains(expected_kind)),
+            "{argv:?} must hint singular `{expected_kind}`: {err}"
+        );
+    }
+
+    // `doc get --group <id> <name>` with positional doc name -> `--name <name>`.
+    let doc_pos = run_hgy(&home, &["doc", "get", "--group", GROUP_ID, "first-swap"])?;
+    assert_eq!(doc_pos.status.code(), Some(2));
+    let doc_err = error_body(&doc_pos)?;
+    assert_eq!(doc_err["code"], "INVALID_INPUT", "{doc_err}");
+    let doc_hint = doc_err["hint"].as_str().unwrap_or_default();
+    assert!(
+        doc_hint.contains("--name <name>") && doc_hint.contains("hgy doc get --help"),
+        "`hgy doc get --group <id> <name>` must hint `--name <name>`: {doc_err}"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}

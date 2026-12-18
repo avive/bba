@@ -356,10 +356,16 @@ pub(crate) async fn cmd_community(
             .await
         }
         Some("memberships") => crate::cmd_access_pay::cmd_community_memberships(opts, parser).await,
-        other => Err(bad_input(format!(
-            "unknown community subcommand `{}` (use: create|show|insights|update|space|transfer|badge|ban|timeout|unban|bans|audit|members|join|leave|price|pay|membership|memberships)",
-            other.unwrap_or("<missing>")
-        ))),
+        Some(other) => Err(crate::help::unknown_command_error(
+            &["community", other],
+            format!(
+                "unknown community subcommand `{other}` (use: create|show|insights|update|space|transfer|badge|ban|timeout|unban|bans|audit|members|join|leave|price|pay|membership|memberships)"
+            ),
+            "run `hgy community --help` to see accepted subcommands and flags",
+        )),
+        None => Err(bad_input(
+            "unknown community subcommand `<missing>` (use: create|show|insights|update|space|transfer|badge|ban|timeout|unban|bans|audit|members|join|leave|price|pay|membership|memberships)",
+        )),
     }
 }
 

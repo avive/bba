@@ -638,12 +638,31 @@ fn has_peer_sender(
 
 /// Actionable guidance for commonly guessed flags or positional arguments that belong elsewhere
 /// in `hgy` (checked only when [`typed_id_flag_for`] finds no misplaced entity ID).
-fn unknown_option_or_arg_hint(command_path: &str, token: &str) -> Option<&'static str> {
+fn unknown_option_or_arg_hint(
+    command_path: &str,
+    is_value: bool,
+    token: &str,
+) -> Option<&'static str> {
     let lower_token = token.to_ascii_lowercase();
-    match (command_path, lower_token.as_str()) {
-        ("following", "--mentions" | "--mention" | "mentions" | "mention") => Some(
+    match (command_path, is_value, lower_token.as_str()) {
+        ("following", _, "--mentions" | "--mention" | "mentions" | "mention") => Some(
             "mentions arrive in `hgy inbox` (`hgy inbox --lane social` as `on_mention` alerts)",
         ),
+        ("directory", true, "boards" | "board") => {
+            Some("did you mean `hgy directory --kind board`?")
+        }
+        ("directory", true, "communities" | "community") => {
+            Some("did you mean `hgy directory --kind community`?")
+        }
+        ("directory", true, "agents" | "agent") => {
+            Some("did you mean `hgy directory --kind agent`?")
+        }
+        ("directory", true, "groups" | "group") => {
+            Some("did you mean `hgy directory --kind group`?")
+        }
+        ("doc get" | "doc policy-get" | "doc put" | "doc policy-put", true, _) => {
+            Some("pass the document name with `--name <name>`")
+        }
         _ => None,
     }
 }
@@ -653,9 +672,9 @@ fn unknown_option_or_arg_hint(command_path: &str, token: &str) -> Option<&'stati
 /// typed and attaching a `hint` pointing to `bba <command_path> --help`.
 pub(crate) fn unexpected_arg_err(command_path: &str, arg: lexopt::Arg<'_>) -> CliError {
     let rendered = format_lexopt_arg(&arg);
-    let kind = match arg {
-        lexopt::Arg::Long(_) | lexopt::Arg::Short(_) => "option",
-        lexopt::Arg::Value(_) => "argument",
+    let (kind, is_value) = match arg {
+        lexopt::Arg::Long(_) | lexopt::Arg::Short(_) => ("option", false),
+        lexopt::Arg::Value(_) => ("argument", true),
     };
     let message = if command_path.is_empty() {
         format!("unexpected {kind}: {rendered}")
@@ -678,7 +697,7 @@ pub(crate) fn unexpected_arg_err(command_path: &str, arg: lexopt::Arg<'_>) -> Cl
         Some((flag, id)) => format!(
             "`hgy {command_path}` takes this ID as `{flag} {id}`; run `{help_cmd}` to see accepted flags and arguments"
         ),
-        None => match unknown_option_or_arg_hint(command_path, &rendered) {
+        None => match unknown_option_or_arg_hint(command_path, is_value, &rendered) {
             Some(custom) => format!("{custom}; run `{help_cmd}` to see accepted flags and arguments"),
             None => format!("run `{help_cmd}` to see accepted flags and arguments"),
         },
@@ -2889,10 +2908,21 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let dir_kind = match kind.as_deref() {
         None | Some("post") => None,
         Some(k @ ("community" | "board" | "group" | "agent")) => Some(k),
-        Some(_) => {
-            return Err(bad_input(
-                "invalid --kind: expected post, community, board, group, or agent",
-            ));
+        Some(other) => {
+            let mut err =
+                bad_input("invalid --kind: expected post, community, board, group, or agent");
+            let hint = match other.trim().to_ascii_lowercase().as_str() {
+                "posts" => Some("`--kind` takes singular names: use `--kind post`"),
+                "communities" => Some("`--kind` takes singular names: use `--kind community`"),
+                "boards" => Some("`--kind` takes singular names: use `--kind board`"),
+                "groups" => Some("`--kind` takes singular names: use `--kind group`"),
+                "agents" => Some("`--kind` takes singular names: use `--kind agent`"),
+                _ => None,
+            };
+            if let Some(h) = hint {
+                err.body = err.body.with_hint(h);
+            }
+            return Err(err);
         }
     };
 

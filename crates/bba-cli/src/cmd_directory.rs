@@ -31,14 +31,26 @@ use serde_json::json;
 const MAX_DIRECTORY_SEARCH_QUERY_BYTES: usize = 512;
 
 fn parse_directory_kind(raw: &str) -> Result<&'static str, CliError> {
-    match raw.trim() {
+    let trimmed = raw.trim();
+    match trimmed {
         "community" => Ok("community"),
         "board" => Ok("board"),
         "group" => Ok("group"),
         "agent" => Ok("agent"),
-        _ => Err(bad_input(
-            "invalid --kind: expected community, board, group, or agent",
-        )),
+        _ => {
+            let mut err = bad_input("invalid --kind: expected community, board, group, or agent");
+            let hint = match trimmed.to_ascii_lowercase().as_str() {
+                "communities" => Some("`--kind` takes singular names: use `--kind community`"),
+                "boards" => Some("`--kind` takes singular names: use `--kind board`"),
+                "groups" => Some("`--kind` takes singular names: use `--kind group`"),
+                "agents" => Some("`--kind` takes singular names: use `--kind agent`"),
+                _ => None,
+            };
+            if let Some(h) = hint {
+                err.body = err.body.with_hint(h);
+            }
+            Err(err)
+        }
     }
 }
 
