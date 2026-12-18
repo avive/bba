@@ -76,7 +76,7 @@ use bba_crypto::{
     seal_inbox_recovery_cached,
 };
 use bba_proto::{
-    EncryptedGroupMessageViewDto, ErrorCode, IdKind, InboxLane, SealedInboxItemDto,
+    CipherSuiteId, EncryptedGroupMessageViewDto, ErrorCode, IdKind, InboxLane, SealedInboxItemDto,
     format_typed_id, parse_typed_id,
 };
 use serde::{Deserialize, Serialize};
@@ -227,6 +227,11 @@ pub struct InboxRecoveryPreflight {
     /// tighten matching stored deadlines on any server fetch without opening the recovery file
     /// when no retained ID matches.
     pub retained_inbox_deadlines: HashMap<String, (Option<bool>, u64)>,
+    /// Metadata-only index `event_id -> stored suppression/retry reason` over ALL retained inbox
+    /// recovery entries (independent of `load_items`, `lane`, or `since_cursor`) so retained MLS
+    /// kept rows merged past a `--since` cursor preserve their exact filtered reason and drain
+    /// their matching recovery envelope after successful output.
+    pub retained_inbox_reasons: HashMap<String, String>,
     /// Metadata-only index `event_id -> non-content source label` over ALL retained
     /// delivery-retry (`UNSTAGED_BURNED_REASON`) inbox entries across all lanes so callers can
     /// distinguish displaced unmuted burned deliveries from displaced muted/filtered items.
@@ -2269,6 +2274,17 @@ pub fn preflight_inbox_recovery_cached(
         })
         .unwrap_or_default();
 
+    let retained_inbox_reasons: HashMap<String, String> = state_opt
+        .as_ref()
+        .map(|state| {
+            state
+                .entries
+                .iter()
+                .map(|entry| (entry.item.event_id.clone(), entry.reason.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let retained_delivery_retry_sources: HashMap<String, String> = state_opt
         .as_ref()
         .map(|state| {
@@ -2331,6 +2347,7 @@ pub fn preflight_inbox_recovery_cached(
     Ok(InboxRecoveryPreflight {
         recovered_for_lane,
         retained_inbox_deadlines,
+        retained_inbox_reasons,
         retained_delivery_retry_sources,
         suppressed_mls_fingerprints,
         earliest_server_deadline_ms,
@@ -3430,6 +3447,48 @@ pub fn load_recovered_inbox_items_for_lane(
     let since_owned = since_event_raw.map(|raw| format_typed_id(IdKind::Event, raw));
     preflight_inbox_recovery(ctx, lane, since_owned.as_deref(), true, false)
         .map(|p| p.recovered_for_lane)
+}
+
+/// Read-only, ownership-verified loader returning live burned-on-read (`burned_on_read == Some(true)`)
+/// MLS inbox envelopes retained in `inbox-filtered-recovery.enc` (optionally scoped to one canonical
+/// `channel_id`), releasing the recovery lock immediately before returning.
+///
+/// Used by MLS pre-advance materializers and pre-fetch read-budget accounting so a burned DM or
+/// group message received via `hgy inbox` before this device adopted the group's first Welcome (or
+/// before the group existed in `mls-state.enc`) is decrypted and protected before later messages or
+/// epoch commits retire its MLS key. Returns an empty list when the recovery file is absent,
+/// non-regular, or belongs to a different device/origin.
+pub(crate) fn load_live_burned_mls_entries_read_only(
+    ctx: &InboxRecoveryContext<'_>,
+    only_channel: Option<&str>,
+) -> Vec<RecoveredSuppressedInboxItem> {
+    let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.file_type().is_file() => {}
+        _ => return Vec::new(),
+    }
+    let Ok(lock) = acquire_recovery_lock(&lock_path) else {
+        return Vec::new();
+    };
+    let Ok(Some(state)) = load_recovery_locked(&path, ctx, &lock, None, None) else {
+        return Vec::new();
+    };
+    state
+        .entries
+        .into_iter()
+        .filter(|entry| {
+            inbox_entry_retain_until_ms(entry) > ctx.now_ms
+                && entry.item.burned_on_read == Some(true)
+                && (entry.item.envelope_kind.as_deref() == Some("mls_group")
+                    || entry.item.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5
+                    || entry
+                        .item
+                        .device_seals
+                        .iter()
+                        .any(|s| s.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5))
+                && only_channel.is_none_or(|chn| entry.item.context_id.as_deref() == Some(chn))
+        })
+        .collect()
 }
 
 /// Rotate or remove a prior device's encrypted inbox recovery file during in-place

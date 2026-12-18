@@ -9,17 +9,21 @@
 //!   `.bba-mls-state.lock` BEFORE acquiring `<mls-state>.burned-watch.lock`, never the reverse.
 
 use super::caches::{
-    BURNED_INBOX_FILTERED_SIGNING_DOMAIN, BURNED_WATCH_SIGNING_DOMAIN,
+    BURNED_INBOX_FILTERED_SIGNING_DOMAIN, BURNED_INBOX_SIGNING_DOMAIN, BURNED_WATCH_SIGNING_DOMAIN,
     is_burned_inbox_pending_entry, is_burned_watch_pending_entry, is_staged_burned_pending_entry,
 };
 use super::group_store::canonical_group_id;
 use super::io::{apply_safe_secret_open_flags, ensure_private_parent_dir, sync_parent_dir};
-use super::types::{LocalMlsStateV2, PersistedPendingUndecryptedMessage};
+use super::types::{
+    LocalMlsStateV2, MAX_PENDING_UNDECRYPTED_PER_CHANNEL,
+    MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES, MAX_PENDING_UNDECRYPTED_TOTAL_BYTES,
+    PersistedPendingUndecryptedMessage,
+};
 use crate::hooks_state::normalize_origin_key;
 use bba_crypto::{
     InboxRecoveryKeyCache, MlsAgentClient, PersistedMlsGroupSnapshot, SealedKeystore,
-    inspect_private_application_message_header, open_watch_dlq_copy_cached, random_bytes,
-    seal_watch_dlq_copy_cached,
+    inspect_private_application_message_header, is_scheduled_dm_exporter_wire,
+    open_watch_dlq_copy_cached, random_bytes, seal_watch_dlq_copy_cached,
 };
 use bba_proto::{
     EncryptedGroupMessageViewDto, IdKind, SealedInboxItemDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
@@ -27,7 +31,7 @@ use bba_proto::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -47,6 +51,7 @@ pub const MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES: usize = 12 * 1024 * 1024;
 pub const MAX_BURNED_WATCH_SPOOL_FILE_BYTES: u64 = 20 * 1024 * 1024;
 const BURNED_WATCH_SPOOL_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 const KEPT_GROUP_MSG_ID_KEY: &str = "group_msg_id";
+const KEPT_SERVER_RETAIN_UNTIL_MS_KEY: &str = "hgy_server_retain_until_ms";
 
 #[cfg(feature = "test-doubles")]
 fn configured_spool_caps() -> (usize, usize, u64) {
@@ -105,12 +110,19 @@ struct BurnedWatchSpoolV1 {
 
 /// Summary of entries absorbed from `<mls-state>.burned-watch.enc` into `LocalMlsStateV2` so
 /// `MlsGroupStore::persist_dirty_groups_and_state` cleans up the spool strictly AFTER
-/// `mls-state.enc` commits on disk.
+/// `mls-state.enc` commits on disk, and refuses advancing any group whose current epoch still has
+/// an unabsorbed live entry blocked by the per-channel or global kept-set ceiling.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct AbsorbedBurnedWatchSpool {
     pub watch_event_ids: HashSet<String>,
     pub filtered_event_ids: HashSet<String>,
     pub saw_expired: bool,
+    /// Unabsorbed live spool entries `(canonical_channel_id, msg_epoch, optional_mls_group_id)`
+    /// that remained safely in `<mls-state>.burned-watch.enc` because absorbing them would have
+    /// exceeded `MAX_PENDING_UNDECRYPTED_PER_CHANNEL` (256),
+    /// `MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES` (8 MiB), or
+    /// `MAX_PENDING_UNDECRYPTED_TOTAL_BYTES` (24 MiB) and risked evicting live irreplaceable rows.
+    pub unabsorbed_overflow_entries: Vec<(String, u64, Option<Vec<u8>>)>,
 }
 
 impl AbsorbedBurnedWatchSpool {
@@ -118,6 +130,33 @@ impl AbsorbedBurnedWatchSpool {
     pub(crate) fn is_empty(&self) -> bool {
         self.watch_event_ids.is_empty() && self.filtered_event_ids.is_empty() && !self.saw_expired
     }
+
+    /// Returns `true` when at least one live spool entry for `(canon_channel, group_id, group_epoch)`
+    /// could not be absorbed within kept-set capacity and would lose its MLS key if this epoch
+    /// advanced.
+    #[must_use]
+    pub(crate) fn has_overflow_for_group_epoch(
+        &self,
+        canon_channel: &str,
+        group_id: &[u8],
+        group_epoch: u64,
+    ) -> bool {
+        self.unabsorbed_overflow_entries
+            .iter()
+            .any(|(chn, ep, gid)| {
+                chn == canon_channel
+                    && (*ep == group_epoch || *ep == 0)
+                    && gid.as_deref().is_none_or(|g| g == group_id)
+            })
+    }
+}
+
+/// Outcome of importing live burned MLS entries from `inbox-filtered-recovery.enc` at one group's
+/// current epoch prior to ratchet or epoch advancement.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct ImportedBurnedRecoveryOutcome {
+    pub imported_any: bool,
+    pub overflowed_current_epoch: bool,
 }
 
 /// Path to `<mls-state-filename>.burned-watch.enc`.
@@ -833,14 +872,155 @@ fn cleanup_temp_spool_files(mls_state_path: &Path) {
     }
 }
 
+/// Push a staged burned entry into `state.pending_undecrypted_messages[canon]` ONLY when it fits
+/// strictly inside `MAX_PENDING_UNDECRYPTED_PER_CHANNEL` (256),
+/// `MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES` (8 MiB), and
+/// `MAX_PENDING_UNDECRYPTED_TOTAL_BYTES` (24 MiB) — reserving `estimated_extra_plaintext_bytes`
+/// for imminent pre-advance materialization so later `prune_pending_undecrypted_messages` calls
+/// can never evict an older live irreplaceable row.
+///
+/// May evict ONLY disposable non-irreplaceable entries (`!state.is_irreplaceable_pending(m)` —
+/// `--topic` forward-distance deferrals and refetchable ordinary rows); NEVER evicts live timed
+/// disappearing or burned rows. Returns `false` without mutating `canon` when no safe capacity
+/// remains.
+fn try_push_staged_burned_entry_within_caps(
+    state: &mut LocalMlsStateV2,
+    canon: &str,
+    entry: PersistedPendingUndecryptedMessage,
+    estimated_extra_plaintext_bytes: usize,
+) -> bool {
+    let needed_bytes = crate::mls_read_budget::pending_entry_kept_bytes(&entry)
+        .saturating_add(estimated_extra_plaintext_bytes);
+    if needed_bytes > MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES
+        || needed_bytes > MAX_PENDING_UNDECRYPTED_TOTAL_BYTES
+    {
+        return false;
+    }
+
+    let channel_usage = |st: &LocalMlsStateV2| -> (usize, usize) {
+        st.pending_undecrypted_messages
+            .get(canon)
+            .map(|list| {
+                let bytes = list
+                    .iter()
+                    .map(crate::mls_read_budget::pending_entry_kept_bytes)
+                    .sum();
+                (list.len(), bytes)
+            })
+            .unwrap_or((0, 0))
+    };
+    let global_bytes_used = |st: &LocalMlsStateV2| -> usize {
+        st.pending_undecrypted_messages
+            .values()
+            .flat_map(|v| v.iter())
+            .map(crate::mls_read_budget::pending_entry_kept_bytes)
+            .sum()
+    };
+
+    // Free disposable rows within `canon` first if needed for channel slot or byte headroom.
+    loop {
+        let (ch_slots, ch_bytes) = channel_usage(state);
+        if ch_slots.saturating_add(1) <= MAX_PENDING_UNDECRYPTED_PER_CHANNEL
+            && ch_bytes.saturating_add(needed_bytes) <= MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES
+        {
+            break;
+        }
+        let victim_idx = state
+            .pending_undecrypted_messages
+            .get(canon)
+            .and_then(|list| {
+                list.iter()
+                    .enumerate()
+                    .filter(|(_, m)| !state.is_irreplaceable_pending(m))
+                    .min_by_key(|(idx, m)| {
+                        let is_fd = state.pending_forward_distance_msg_ids.contains(&m.msg_id);
+                        (u8::from(!is_fd), m.retain_until_ms, m.created_at_ms, *idx)
+                    })
+                    .map(|(idx, _)| idx)
+            });
+        let Some(idx) = victim_idx else {
+            return false;
+        };
+        if let Some(list) = state.pending_undecrypted_messages.get_mut(canon) {
+            let removed = list.remove(idx);
+            let _ = state
+                .pending_forward_distance_msg_ids
+                .remove(&removed.msg_id);
+        }
+    }
+
+    // Free disposable rows globally if needed for aggregate byte headroom.
+    loop {
+        let global_bytes = global_bytes_used(state);
+        if global_bytes.saturating_add(needed_bytes) <= MAX_PENDING_UNDECRYPTED_TOTAL_BYTES {
+            break;
+        }
+        let state_ref: &LocalMlsStateV2 = state;
+        let victim = state_ref
+            .pending_undecrypted_messages
+            .iter()
+            .flat_map(|(chn, list)| {
+                list.iter()
+                    .enumerate()
+                    .filter(|(_, m)| !state_ref.is_irreplaceable_pending(m))
+                    .map(move |(idx, m)| {
+                        let is_fd = state_ref
+                            .pending_forward_distance_msg_ids
+                            .contains(&m.msg_id);
+                        (
+                            u8::from(!is_fd),
+                            m.retain_until_ms,
+                            m.created_at_ms,
+                            chn.clone(),
+                            idx,
+                        )
+                    })
+            })
+            .min();
+        let Some((_, _, _, chn, idx)) = victim else {
+            return false;
+        };
+        if let Some(list) = state.pending_undecrypted_messages.get_mut(&chn) {
+            if idx < list.len() {
+                let removed = list.remove(idx);
+                let _ = state
+                    .pending_forward_distance_msg_ids
+                    .remove(&removed.msg_id);
+            }
+            if list.is_empty() {
+                let _ = state.pending_undecrypted_messages.remove(&chn);
+            }
+        }
+    }
+
+    let (ch_slots, ch_bytes) = channel_usage(state);
+    let global_bytes = global_bytes_used(state);
+    if ch_slots.saturating_add(1) > MAX_PENDING_UNDECRYPTED_PER_CHANNEL
+        || ch_bytes.saturating_add(needed_bytes) > MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES
+        || global_bytes.saturating_add(needed_bytes) > MAX_PENDING_UNDECRYPTED_TOTAL_BYTES
+    {
+        return false;
+    }
+
+    state
+        .pending_undecrypted_messages
+        .entry(canon.to_string())
+        .or_default()
+        .push(entry);
+    true
+}
+
 /// Absorb any live spooled `hgy watch` burned MLS envelopes (both active callback deliveries under
 /// [`BURNED_WATCH_SIGNING_DOMAIN`] and suppressed deliveries under
 /// [`BURNED_INBOX_FILTERED_SIGNING_DOMAIN`]) for `known_channels` into
-/// `state.pending_undecrypted_messages`.
+/// `state.pending_undecrypted_messages` WITHOUT exceeding per-channel or global kept-set ceilings
+/// and WITHOUT evicting any live irreplaceable row.
 ///
 /// Returns the absorbed watch and filtered `event_id` sets (plus whether expired entries were
-/// seen) so the caller removes them from `<mls-state>.burned-watch.enc` strictly AFTER
-/// `mls-state.enc` commits on disk. Fast-path returns empty immediately when no spool file exists.
+/// seen and any unabsorbed overflow entries left safely in `<mls-state>.burned-watch.enc`) so the
+/// caller removes absorbed entries strictly AFTER `mls-state.enc` commits on disk and refuses to
+/// advance any group epoch that still has an unabsorbed overflow entry. Fast-path returns empty
+/// immediately when no spool file exists.
 #[allow(
     clippy::too_many_arguments,
     reason = "verifies spool ownership against the live MlsGroupStore before merging into state"
@@ -876,6 +1056,7 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
     ) else {
         return AbsorbedBurnedWatchSpool::default();
     };
+    state.prune_expired_pending_undecrypted_messages(now_ms);
     let mut absorbed = AbsorbedBurnedWatchSpool::default();
     let mut absorb_one = |entry: BurnedWatchSpoolEntry, filtered: bool| {
         if entry.retain_until_ms <= now_ms {
@@ -893,49 +1074,49 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
         if !known_channels.contains(&canon) {
             return;
         }
-        let list = state
-            .pending_undecrypted_messages
-            .entry(canon.clone())
-            .or_default();
-        if filtered {
-            // Keep watch-filtered rows distinct from `hgy-watch-burned` rows, while tightening
-            // and retagging any matching `hgy-inbox-burned*` row in place.
-            if let Some(existing) = list
+        if let Some(list) = state.pending_undecrypted_messages.get_mut(&canon) {
+            if filtered {
+                // Keep watch-filtered rows distinct from `hgy-watch-burned` rows, while tightening
+                // and retagging any matching `hgy-inbox-burned*` row in place.
+                if let Some(existing) = list
+                    .iter_mut()
+                    .find(|m| m.msg_id == entry.event_id && is_burned_inbox_pending_entry(m))
+                {
+                    existing.retain_until_ms = existing.retain_until_ms.min(entry.retain_until_ms);
+                    if let Ok(Value::Object(mut map)) =
+                        serde_json::from_slice::<Value>(&existing.wire_dto_json)
+                        && map.get("signing_domain").and_then(Value::as_str)
+                            != Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN)
+                    {
+                        map.insert(
+                            "signing_domain".into(),
+                            json!(BURNED_INBOX_FILTERED_SIGNING_DOMAIN),
+                        );
+                        if let Ok(encoded) = serde_json::to_vec(&Value::Object(map)) {
+                            existing.wire_dto_json = encoded;
+                        }
+                    }
+                    absorbed.filtered_event_ids.insert(entry.event_id);
+                    return;
+                }
+            } else if let Some(existing) = list
                 .iter_mut()
-                .find(|m| m.msg_id == entry.event_id && is_burned_inbox_pending_entry(m))
+                .find(|m| m.msg_id == entry.event_id && is_burned_watch_pending_entry(m))
             {
                 existing.retain_until_ms = existing.retain_until_ms.min(entry.retain_until_ms);
-                if let Ok(Value::Object(mut map)) =
-                    serde_json::from_slice::<Value>(&existing.wire_dto_json)
-                    && map.get("signing_domain").and_then(Value::as_str)
-                        != Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN)
-                {
-                    map.insert(
-                        "signing_domain".into(),
-                        json!(BURNED_INBOX_FILTERED_SIGNING_DOMAIN),
-                    );
-                    if let Ok(encoded) = serde_json::to_vec(&Value::Object(map)) {
-                        existing.wire_dto_json = encoded;
-                    }
-                }
-                absorbed.filtered_event_ids.insert(entry.event_id);
+                absorbed.watch_event_ids.insert(entry.event_id);
                 return;
             }
-        } else if let Some(existing) = list
-            .iter_mut()
-            .find(|m| m.msg_id == entry.event_id && is_burned_watch_pending_entry(m))
-        {
-            existing.retain_until_ms = existing.retain_until_ms.min(entry.retain_until_ms);
-            absorbed.watch_event_ids.insert(entry.event_id);
-            return;
         }
         let ct_bytes = b64_decode(&entry.item.ciphertext_b64).unwrap_or_default();
         if ct_bytes.is_empty() {
             return;
         }
-        let msg_epoch = inspect_private_application_message_header(&ct_bytes)
-            .map(|(_, ep)| ep)
-            .unwrap_or(0);
+        let header_info = inspect_private_application_message_header(&ct_bytes);
+        let (header_gid, msg_epoch) = match header_info {
+            Some((gid, ep)) => (Some(gid.to_vec()), ep),
+            None => (None, 0),
+        };
         let domain = if filtered {
             BURNED_INBOX_FILTERED_SIGNING_DOMAIN
         } else {
@@ -973,9 +1154,9 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
         let Ok(wire_dto_json) = serde_json::to_vec(&val) else {
             return;
         };
-        list.push(PersistedPendingUndecryptedMessage {
+        let new_row = PersistedPendingUndecryptedMessage {
             msg_id: entry.event_id.clone(),
-            channel_id: canon,
+            channel_id: canon.clone(),
             mls_epoch: msg_epoch,
             created_at_ms: entry.item.created_at_ms,
             retain_until_ms: entry.retain_until_ms,
@@ -983,11 +1164,17 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
             decrypted_plaintext: None,
             decrypted_sender_device_id: None,
             hook_deferred: false,
-        });
-        if filtered {
-            absorbed.filtered_event_ids.insert(entry.event_id);
+        };
+        if try_push_staged_burned_entry_within_caps(state, &canon, new_row, ct_bytes.len()) {
+            if filtered {
+                absorbed.filtered_event_ids.insert(entry.event_id);
+            } else {
+                absorbed.watch_event_ids.insert(entry.event_id);
+            }
         } else {
-            absorbed.watch_event_ids.insert(entry.event_id);
+            absorbed
+                .unabsorbed_overflow_entries
+                .push((canon, msg_epoch, header_gid));
         }
     };
     for entry in spool.entries {
@@ -997,6 +1184,267 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
         absorb_one(entry, true);
     }
     absorbed
+}
+
+/// Import any live burned-on-read MLS envelopes retained in `inbox-filtered-recovery.enc` that
+/// belong to `(canon_channel, group_id, group_epoch)` into `state.pending_undecrypted_messages`
+/// within the per-channel and global kept-set limits, so a burned DM or group message received
+/// via `hgy inbox` before this device adopted the group's first Welcome (or before staging knew
+/// the group) is materialized before ratchet or epoch advancement retires its MLS key.
+///
+/// Entries for future epochs remain untouched in `inbox-filtered-recovery.enc` until that epoch is
+/// entered. Existing live irreplaceable rows are never evicted; if a matching current-epoch entry
+/// cannot fit, `overflowed_current_epoch` is set to `true` so callers refuse advancement cleanly.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "verifies inbox-recovery ownership and binds imported rows to one exact group epoch"
+)]
+pub(crate) fn import_live_burned_inbox_recovery_for_epoch_within_caps(
+    keystore_path: &Path,
+    passphrase: &[u8],
+    agent_id: &str,
+    device_id: &str,
+    trusted_origin: &str,
+    state: &mut LocalMlsStateV2,
+    canon_channel: &str,
+    group_id: &[u8],
+    group_epoch: u64,
+    now_ms: u64,
+) -> ImportedBurnedRecoveryOutcome {
+    let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
+        keystore_path,
+        passphrase,
+        agent_id,
+        device_id,
+        trusted_origin,
+        now_ms,
+    };
+    let entries = crate::inbox_recovery::load_live_burned_mls_entries_read_only(
+        &rec_ctx,
+        Some(canon_channel),
+    );
+    if entries.is_empty() {
+        return ImportedBurnedRecoveryOutcome::default();
+    }
+    state.prune_expired_pending_undecrypted_messages(now_ms);
+    let mut out = ImportedBurnedRecoveryOutcome::default();
+    for entry in entries {
+        let retain_until_ms = crate::inbox_recovery::inbox_entry_retain_until_ms(&entry);
+        if retain_until_ms <= now_ms {
+            continue;
+        }
+        let ct_bytes = b64_decode(&entry.item.ciphertext_b64).unwrap_or_default();
+        if ct_bytes.is_empty() || is_scheduled_dm_exporter_wire(&ct_bytes) {
+            continue;
+        }
+        let Some((gid, msg_epoch)) = inspect_private_application_message_header(&ct_bytes) else {
+            continue;
+        };
+        if gid != group_id || msg_epoch != group_epoch {
+            continue;
+        }
+        let is_filtered = !crate::inbox_recovery::is_delivery_retry_reason(&entry.reason);
+        let domain = if is_filtered {
+            BURNED_INBOX_FILTERED_SIGNING_DOMAIN
+        } else {
+            BURNED_INBOX_SIGNING_DOMAIN
+        };
+        let server_retain_until_ms =
+            crate::inbox_recovery::inbox_entry_server_retain_until_ms(&entry);
+
+        if let Some(list) = state.pending_undecrypted_messages.get_mut(canon_channel)
+            && let Some(existing) = list
+                .iter_mut()
+                .find(|m| m.msg_id == entry.item.event_id && is_burned_inbox_pending_entry(m))
+        {
+            let tightened = existing.retain_until_ms.min(retain_until_ms);
+            if tightened != existing.retain_until_ms {
+                existing.retain_until_ms = tightened;
+                out.imported_any = true;
+            }
+            if is_filtered
+                && let Ok(Value::Object(mut map)) =
+                    serde_json::from_slice::<Value>(&existing.wire_dto_json)
+                && map.get("signing_domain").and_then(Value::as_str)
+                    != Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN)
+            {
+                map.insert(
+                    "signing_domain".into(),
+                    json!(BURNED_INBOX_FILTERED_SIGNING_DOMAIN),
+                );
+                if let Ok(encoded) = serde_json::to_vec(&Value::Object(map)) {
+                    existing.wire_dto_json = encoded;
+                    out.imported_any = true;
+                }
+            }
+            continue;
+        }
+
+        let wire = EncryptedGroupMessageViewDto {
+            msg_id: entry.item.event_id.clone(),
+            mls_epoch: msg_epoch,
+            sender_agent_id: String::new(),
+            silent: entry.item.silent,
+            cipher_suite: entry.item.cipher_suite,
+            ciphertext_b64: entry.item.ciphertext_b64.clone(),
+            author_signature_b64: String::new(),
+            created_at_ms: entry.item.created_at_ms,
+            expires_at_ms: entry.item.expires_at_ms,
+            expires_in_ms: None,
+            delete_after_read_ms: Some(0),
+            protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            topic: None,
+            signing_domain: Some(domain.to_string()),
+            scheduled_id: None,
+            deliver_at_ms: None,
+        };
+        let Ok(mut val) = serde_json::to_value(&wire) else {
+            continue;
+        };
+        if let Some(map) = val.as_object_mut() {
+            if let Some(ref gmid) = entry.item.msg_id
+                && parse_typed_id(IdKind::Event, gmid).is_ok()
+            {
+                map.insert(KEPT_GROUP_MSG_ID_KEY.into(), json!(gmid));
+            }
+            if let Some(srv_dl) = server_retain_until_ms {
+                map.insert(KEPT_SERVER_RETAIN_UNTIL_MS_KEY.into(), json!(srv_dl));
+            }
+        }
+        let Ok(wire_dto_json) = serde_json::to_vec(&val) else {
+            continue;
+        };
+        let new_row = PersistedPendingUndecryptedMessage {
+            msg_id: entry.item.event_id.clone(),
+            channel_id: canon_channel.to_string(),
+            mls_epoch: msg_epoch,
+            created_at_ms: entry.item.created_at_ms,
+            retain_until_ms,
+            wire_dto_json,
+            decrypted_plaintext: None,
+            decrypted_sender_device_id: None,
+            hook_deferred: false,
+        };
+        if try_push_staged_burned_entry_within_caps(state, canon_channel, new_row, ct_bytes.len()) {
+            out.imported_any = true;
+        } else {
+            out.overflowed_current_epoch = true;
+        }
+    }
+    out
+}
+
+/// Count live unabsorbed burned MLS entries across `<mls-state>.burned-watch.enc` and
+/// `inbox-filtered-recovery.enc` that are not already represented in
+/// `state.pending_undecrypted_messages`, returning conservative `(extra_msgs, extra_kept_bytes)`
+/// per canonical channel ID so `hgy dm read` / `hgy group read` / `hgy feed read` reserve space
+/// across all stores before fetching or advancing.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "verifies spool and inbox-recovery ownership read-only before budget reservation"
+)]
+pub(crate) fn count_unabsorbed_burned_usage_by_channel(
+    mls_state_path: &Path,
+    keystore_path: &Path,
+    passphrase: &[u8],
+    agent_id: &str,
+    device_id: &str,
+    trusted_origin: &str,
+    state: &LocalMlsStateV2,
+    now_ms: u64,
+) -> BTreeMap<String, (usize, usize)> {
+    let mut by_channel: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut seen_keys: HashSet<(String, bool, String)> = HashSet::new();
+
+    let mut account_entry = |canon: String,
+                             event_id: &str,
+                             is_watch: bool,
+                             ciphertext_b64: &str| {
+        let already_in_state = state
+            .pending_undecrypted_messages
+            .get(&canon)
+            .is_some_and(|list| {
+                list.iter().any(|m| {
+                    m.retain_until_ms > now_ms
+                        && m.msg_id == event_id
+                        && if is_watch {
+                            is_burned_watch_pending_entry(m)
+                        } else {
+                            is_burned_inbox_pending_entry(m)
+                        }
+                })
+            });
+        if already_in_state || !seen_keys.insert((canon.clone(), is_watch, event_id.to_string())) {
+            return;
+        }
+        // Conservative wire JSON + materialized plaintext byte estimate: base64 ciphertext
+        // plus fixed DTO JSON envelope (~512 B) plus decoded plaintext (<= raw ciphertext).
+        let raw_ct_est = ciphertext_b64.len() * 3 / 4;
+        let est_bytes = ciphertext_b64
+            .len()
+            .saturating_add(raw_ct_est)
+            .saturating_add(512);
+        let slot = by_channel.entry(canon).or_insert((0, 0));
+        slot.0 = slot.0.saturating_add(1);
+        slot.1 = slot.1.saturating_add(est_bytes);
+    };
+
+    // 1. Live entries in `<mls-state>.burned-watch.enc`.
+    let spool_path = burned_watch_spool_path(mls_state_path);
+    if std::fs::symlink_metadata(&spool_path).is_ok_and(|m| m.file_type().is_file()) {
+        let lock_path = burned_watch_spool_lock_path(mls_state_path);
+        if let Ok(_lock) = acquire_spool_lock(&lock_path)
+            && let Ok(Some(spool)) = read_spool_locked(
+                &spool_path,
+                passphrase,
+                agent_id,
+                device_id,
+                trusted_origin,
+                None,
+            )
+        {
+            for entry in spool.entries {
+                if entry.retain_until_ms > now_ms
+                    && let Ok(canon) = canonical_group_id(&entry.channel_id)
+                {
+                    account_entry(canon, &entry.event_id, true, &entry.item.ciphertext_b64);
+                }
+            }
+            for entry in spool.filtered_entries {
+                if entry.retain_until_ms > now_ms
+                    && let Ok(canon) = canonical_group_id(&entry.channel_id)
+                {
+                    account_entry(canon, &entry.event_id, false, &entry.item.ciphertext_b64);
+                }
+            }
+        }
+    }
+
+    // 2. Live burned MLS entries in `inbox-filtered-recovery.enc`.
+    let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
+        keystore_path,
+        passphrase,
+        agent_id,
+        device_id,
+        trusted_origin,
+        now_ms,
+    };
+    for entry in crate::inbox_recovery::load_live_burned_mls_entries_read_only(&rec_ctx, None) {
+        if let Some(chn) = entry.item.context_id.as_deref()
+            && let Ok(canon) = canonical_group_id(chn)
+        {
+            account_entry(
+                canon,
+                &entry.item.event_id,
+                false,
+                &entry.item.ciphertext_b64,
+            );
+        }
+    }
+
+    by_channel
 }
 
 /// Returns `true` when `state` holds at least one live ciphertext-only staged burned row

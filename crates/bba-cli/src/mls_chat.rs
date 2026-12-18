@@ -1679,10 +1679,27 @@ pub(crate) async fn ingest_mls_channel_page(
         None
     };
 
-    // Reserve device-wide space in `<mls-state-filename>.budget` across both stores (kept set and,
-    // when active filtering can mute incoming messages, the muted store) while holding
-    // `.bba-mls-state.lock`, releasing `.budget.lock` strictly before any HTTP call.
-    let kept_usage_pre = recount_kept_usage_from_state(&session.state, now_pre);
+    // Reserve device-wide space in `<mls-state-filename>.budget` across both stores (kept set —
+    // including live unabsorbed burned deliveries waiting in `<mls-state>.burned-watch.enc` and
+    // `inbox-filtered-recovery.enc` — and, when active filtering can mute incoming messages, the
+    // muted store) while holding `.bba-mls-state.lock`, releasing `.budget.lock` strictly before
+    // any HTTP call.
+    let mut kept_usage_pre = recount_kept_usage_from_state(&session.state, now_pre);
+    let extra_burned_usage = crate::mls_state::count_unabsorbed_burned_usage_by_channel(
+        session.state_path(),
+        session.keystore_path(),
+        pass,
+        &session.self_agent_id,
+        &session.self_device_id,
+        &session.state.trusted_origin,
+        &session.state,
+        now_pre,
+    );
+    for (chn, (extra_msgs, extra_bytes)) in extra_burned_usage {
+        let slot = kept_usage_pre.entry(chn).or_insert((0, 0));
+        slot.0 = slot.0.saturating_add(extra_msgs);
+        slot.1 = slot.1.saturating_add(extra_bytes);
+    }
     let (muted_usage_pre, other_muted_pre_items, other_muted_pre_bytes) = mls_rec_preflight
         .as_ref()
         .map(|pf| {
@@ -2732,11 +2749,11 @@ pub(crate) async fn ingest_mls_channel_page(
                 }
             }
         } else {
-            // Materialize any staged burned inbox/watch deliveries at `local_group`'s current
-            // epoch BEFORE `drain_epoch` decrypts later messages and advances `local_group`'s
-            // receive ratchet in memory.
+            // Materialize any staged burned inbox/watch deliveries (plus live burned inbox-recovery
+            // envelopes) at `local_group`'s current epoch BEFORE `drain_epoch` decrypts later
+            // messages and advances `local_group`'s receive ratchet in memory.
             if step1_failed_write_err.is_none()
-                && session.materialize_staged_burned_for_group(channel_id, &local_group, pass)
+                && session.materialize_staged_burned_for_group(channel_id, &local_group, pass)?
             {
                 state_mutated = true;
             }
@@ -4595,6 +4612,7 @@ pub(crate) struct KeptBurnedInboxItem {
     pub(crate) item: SealedInboxItemDto,
     pub(crate) retain_until_ms: u64,
     pub(crate) server_retain_until_ms: Option<u64>,
+    pub(crate) is_filtered: bool,
 }
 
 /// Load any non-expired burned-on-read inbox items previously retained in `mls-state.enc`'s
@@ -4630,10 +4648,10 @@ pub(crate) fn load_kept_burned_inbox_items(
             else {
                 continue;
             };
-            let matches_domain = match wire.signing_domain.as_deref() {
-                Some(BURNED_INBOX_SIGNING_DOMAIN) => true,
-                Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN) => include_filtered_entries,
-                _ => false,
+            let (matches_domain, is_filtered) = match wire.signing_domain.as_deref() {
+                Some(BURNED_INBOX_SIGNING_DOMAIN) => (true, false),
+                Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN) => (include_filtered_entries, true),
+                _ => (false, false),
             };
             if !matches_domain {
                 continue;
@@ -4660,6 +4678,7 @@ pub(crate) fn load_kept_burned_inbox_items(
                 },
                 retain_until_ms: entry.retain_until_ms,
                 server_retain_until_ms: kept_server_dl,
+                is_filtered,
             });
         }
     }

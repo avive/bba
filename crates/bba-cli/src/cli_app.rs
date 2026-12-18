@@ -5145,6 +5145,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         acc.recovered_for_lane.push(entry);
                     }
                 }
+                acc.retained_inbox_reasons.extend(pf.retained_inbox_reasons);
                 acc.suppressed_mls_fingerprints
                     .extend(pf.suppressed_mls_fingerprints);
             } else {
@@ -5736,11 +5737,14 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             inbox_recovery::UNSTAGED_BURNED_REASON.to_string(),
         );
     }
+    let mut retained_inbox_reasons: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
     let mut persisted_suppressed_mls_fps: std::collections::HashMap<
         String,
         inbox_recovery::SuppressedMlsFingerprintRecord,
     > = std::collections::HashMap::new();
     if let Some(pf) = preflight {
+        retained_inbox_reasons = pf.retained_inbox_reasons;
         persisted_suppressed_mls_fps = pf.suppressed_mls_fingerprints;
         let display_check_now = hooks_runtime::now_unix_ms();
         let cur_srv_now = server_clock.map(|a| a.now_ms());
@@ -5923,6 +5927,22 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 items.iter().map(|i| i.event_id.clone()).collect();
             let mut added_kept_burned = false;
             for kept in kept_burned {
+                // Preserve the filtered status (and exact recovery reason when known) for any
+                // retained MLS row merged past a `--since` cursor so output carries its filtered
+                // metadata and drains any matching `inbox-filtered-recovery.enc` envelope too.
+                if kept.is_filtered {
+                    let reason = retained_inbox_reasons
+                        .get(&kept.item.event_id)
+                        .cloned()
+                        .unwrap_or_else(|| "filtered_burned".to_string());
+                    recovered_reasons
+                        .entry(kept.item.event_id.clone())
+                        .or_insert(reason);
+                } else if let Some(reason) = retained_inbox_reasons.get(&kept.item.event_id) {
+                    recovered_reasons
+                        .entry(kept.item.event_id.clone())
+                        .or_insert_with(|| reason.clone());
+                }
                 if seen_ids.insert(kept.item.event_id.clone()) {
                     kept_merged_ids.insert(kept.item.event_id.clone());
                     recovered_deadlines
@@ -5972,6 +5992,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             .iter()
             .filter(|item| {
                 recovered_reasons.contains_key(&item.event_id)
+                    && !kept_merged_ids.contains(&item.event_id)
                     && !staged_burned_page.staged_ids.contains_key(&item.event_id)
                     && !staged_burned_page
                         .per_item_errors

@@ -38,7 +38,9 @@ pub use burned_spool::{
     remove_burned_watch_spool_filtered_entries,
 };
 pub(crate) use burned_spool::{
-    absorb_burned_watch_spool_into_state, has_ciphertext_only_staged_burned_for_channel,
+    absorb_burned_watch_spool_into_state, count_unabsorbed_burned_usage_by_channel,
+    has_ciphertext_only_staged_burned_for_channel,
+    import_live_burned_inbox_recovery_for_epoch_within_caps,
     materialize_staged_burned_rows_from_snapshot, remove_burned_watch_pending_entries,
 };
 pub use caches::{

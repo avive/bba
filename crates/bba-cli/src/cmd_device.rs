@@ -1801,10 +1801,12 @@ async fn cmd_device_recover(
 
     // When an in-place recovery rotated an existing enrolled device (`prev_device_id = Some(old)`)
     // to a different `device_id`, verify under `.bba-mls-state.lock` that any sibling `mls-state.enc`
+    // (or standalone `<mls-state>.burned-watch.enc` spool when `mls-state.enc` was not yet created)
     // belongs strictly to `(prev_agent_id, old_device_id, prev_origin)` before moving it aside and
     // seeding a fresh state carrying forward prior channel IDs for `hgy group sync-mls`.
-    // Never move foreign MLS state (including `--out-keystore` or unbound staged retries sharing a
-    // directory with another active device), and never silently swallow lock/rename errors.
+    // Never move foreign MLS state or spools (including `--out-keystore` or unbound staged retries
+    // sharing a directory with another active device), and never silently swallow lock/rename
+    // errors.
     let mut rotated_mls_state_backup: Option<String> = None;
     let mut prior_channels_to_rejoin: Vec<String> = Vec::new();
     let mut mls_state_note: Option<String> = None;
@@ -1812,9 +1814,11 @@ async fn cmd_device_recover(
         opts.mls_state_path.as_deref(),
         &target_keystore_path,
     );
-    if std::fs::symlink_metadata(&mls_path).is_ok_and(|m| m.file_type().is_file())
-        && prev_device_id.as_deref() != Some(resp.device_id.as_str())
-    {
+    let burned_spool_path = crate::mls_state::burned_watch_spool_path(&mls_path);
+    let mls_exists = std::fs::symlink_metadata(&mls_path).is_ok_and(|m| m.file_type().is_file());
+    let spool_exists =
+        std::fs::symlink_metadata(&burned_spool_path).is_ok_and(|m| m.file_type().is_file());
+    if (mls_exists || spool_exists) && prev_device_id.as_deref() != Some(resp.device_id.as_str()) {
         if in_place_keystore
             && let (Some(old_agt), Some(old_dev)) =
                 (prev_agent_id.as_deref(), prev_device_id.as_deref())
@@ -1831,7 +1835,24 @@ async fn cmd_device_recover(
                 &new_device_signer,
                 now_unix_ms(),
             ) {
-                Ok(crate::mls_state::MlsStateRotationOutcome::NotPresent) => {}
+                Ok(crate::mls_state::MlsStateRotationOutcome::NotPresent) => {
+                    if !mls_exists && spool_exists {
+                        if std::fs::symlink_metadata(&burned_spool_path).is_ok() {
+                            let note = format!(
+                                "existing burned-watch spool {} was left untouched because it may belong to another device; pass `--mls-state PATH` before running group, DM, or watch commands with {}",
+                                burned_spool_path.display(),
+                                target_keystore_path.display()
+                            );
+                            crate::cli_eprintln!("hgy device recover: {note}");
+                            mls_state_note = Some(note);
+                        } else {
+                            crate::cli_eprintln!(
+                                "hgy device recover: moved previous device burned-watch spool {} aside for {safe_device_id}",
+                                burned_spool_path.display()
+                            );
+                        }
+                    }
+                }
                 Ok(crate::mls_state::MlsStateRotationOutcome::Rotated {
                     backup_path,
                     prior_channels,
@@ -1884,9 +1905,13 @@ async fn cmd_device_recover(
                 }
             }
         } else {
+            let untouched_label = if mls_exists {
+                format!("MLS state {}", mls_path.display())
+            } else {
+                format!("burned-watch spool {}", burned_spool_path.display())
+            };
             let note = format!(
-                "existing MLS state {} was left untouched because it may belong to another device; pass `--mls-state PATH` (or move it aside if unused) before running group, DM, or doc commands with {}",
-                mls_path.display(),
+                "existing {untouched_label} was left untouched because it may belong to another device; pass `--mls-state PATH` (or move it aside if unused) before running group, DM, or doc commands with {}",
                 target_keystore_path.display()
             );
             crate::cli_eprintln!("hgy device recover: {note}");

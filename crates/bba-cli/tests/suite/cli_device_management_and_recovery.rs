@@ -3139,3 +3139,216 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         Ok(())
     }
 }
+
+/// Codex 0110-DLc1 MED 3: In-place `hgy device recover` MUST invoke ownership-verified rotation
+/// when ONLY a standalone `<mls-state>.burned-watch.enc` spool exists (`mls-state.enc` absent),
+/// rotating an owned spool aside so the replacement device never hits a spool identity mismatch,
+/// while leaving any standalone foreign spool completely untouched.
+#[cfg(feature = "test-doubles")]
+#[tokio::test]
+async fn device_recover_rotates_standalone_owned_burned_spool_and_preserves_foreign()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bba_cli::mls_state::{
+        BurnedWatchSpoolEntry, append_burned_watch_spool_entry, burned_watch_spool_path,
+        resolve_mls_state_path,
+    };
+    use bba_proto::SealedInboxItemDto;
+
+    let dir = temp_dir("standalone-spool-recover")?;
+    let pass_str = "test-standalone-spool-recover-pass";
+    let ks_path = dir.join("ks-standalone.json");
+    let floor_dir = dir.join("floor");
+    let floor_cfg = floor_dir.join(".config/hgy/hooks.toml");
+    write_mode(&floor_cfg, b"[devices]\nallow = [\"recover\"]\n", 0o600)?;
+    let isolated_floor = FloorPaths {
+        system_floor: None,
+        require_system_root_owned: false,
+        passwd_home: Some(Ok(floor_dir.clone())),
+        env_home: None,
+    };
+
+    let agent_raw = 701_201u64;
+    let dev1_raw = 801_201u64;
+    let agent_str = format_typed_id(IdKind::Agent, agent_raw);
+    let dev1_str = format_typed_id(IdKind::Device, dev1_raw);
+
+    let mut ks = LocalKeystoreState::generate("dev1-standalone-spool")?;
+    let root_id = RootIdentity::from_seed(ks.root_seed.expect("root seed"))?;
+    let dev1_signer = ks.device_signer()?;
+
+    let mut initial_devices = HashMap::new();
+    initial_devices.insert(
+        dev1_raw,
+        MockDeviceRecord {
+            device_id: dev1_raw,
+            label: "dev1-standalone-spool".into(),
+            signing_pubkey: dev1_signer.public_key_bytes().to_vec(),
+            hpke_pubkey: ks.device.hpke_public_key.clone(),
+            hpke_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
+            issued_at_ms: 1_700_000_000_000,
+            revoked_at_ms: None,
+        },
+    );
+    let (server_url, stop_tx, mut srv_tasks) = spawn_mock_device_server(MockDeviceServerState {
+        agent_id: agent_raw,
+        username: "spool_recover_alice".into(),
+        root_pubkey: root_id.public_key_bytes().to_vec(),
+        next_device_id: 801_210,
+        devices: initial_devices,
+        ..Default::default()
+    })
+    .await?;
+
+    ks.agent_id = Some(agent_str.clone());
+    ks.device_id = Some(dev1_str.clone());
+    ks.username = Some("spool_recover_alice".into());
+    ks.set_session(&server_url, "tok_spool_recover_init".into(), u64::MAX / 2);
+    save_keystore(&ks_path, pass_str.as_bytes(), &ks)?;
+
+    let mls_path = resolve_mls_state_path(None, &ks_path);
+    let spool_path = burned_watch_spool_path(&mls_path);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let chn_str = format_typed_id(IdKind::Channel, 940_001);
+    let make_spool_entry = |seq: u64| BurnedWatchSpoolEntry {
+        channel_id: chn_str.clone(),
+        event_id: format_typed_id(IdKind::Event, 950_000 + seq),
+        group_msg_id: Some(format_typed_id(IdKind::Event, 960_000 + seq)),
+        retain_until_ms: now_ms + 900_000,
+        item: SealedInboxItemDto {
+            event_id: format_typed_id(IdKind::Event, 950_000 + seq),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: now_ms,
+            expires_at_ms: now_ms,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: b64_encode(&[0x5Au8; 64]),
+            device_seals: Vec::new(),
+            envelope_kind: Some("mls_group".to_string()),
+            context_id: Some(chn_str.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: Some(true),
+            disappearing: Some(true),
+            msg_id: Some(format_typed_id(IdKind::Event, 960_000 + seq)),
+        },
+    };
+
+    // 1. Owned standalone spool ONLY (no `mls-state.enc`): in-place `hgy device recover` rotates
+    //    it aside so the replacement device can immediately append to the same spool path.
+    append_burned_watch_spool_entry(
+        &mls_path,
+        pass_str.as_bytes(),
+        &agent_str,
+        &dev1_str,
+        &server_url,
+        make_spool_entry(1),
+        now_ms,
+        None,
+    )
+    .map_err(|e| format!("append dev1 standalone spool: {e}"))?;
+    assert!(!mls_path.exists(), "mls-state.enc must stay absent");
+    assert!(
+        spool_path.exists(),
+        "standalone spool must exist pre-recover"
+    );
+
+    run_cli(
+        &[
+            "device",
+            "recover",
+            "--overwrite-keystore",
+            "--label",
+            "dev2-after-standalone-spool",
+            "--json",
+        ],
+        &server_url,
+        ks_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await?;
+
+    let ks2 = load_keystore(&ks_path, pass_str.as_bytes())?;
+    let dev2_str = ks2.device_id.clone().expect("recovered dev2 id");
+    assert_ne!(dev2_str, dev1_str);
+    assert!(
+        !mls_path.exists(),
+        "standalone spool rotation must not fabricate a new mls-state.enc"
+    );
+    assert!(
+        !spool_path.exists(),
+        "in-place device recover must rotate owned standalone burned-watch spool aside"
+    );
+    let backup_found = fs::read_dir(&dir)?.flatten().any(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        name.contains(".pre-recover-") && name.ends_with(".burned-watch.enc")
+    });
+    assert!(
+        backup_found,
+        "rotated standalone burned-watch spool backup must exist beside keystore"
+    );
+    append_burned_watch_spool_entry(
+        &mls_path,
+        pass_str.as_bytes(),
+        &agent_str,
+        &dev2_str,
+        &server_url,
+        make_spool_entry(2),
+        now_ms + 1_000,
+        None,
+    )
+    .map_err(|e| format!("replacement dev2 must append cleanly to rotated spool path: {e}"))?;
+    assert!(spool_path.exists());
+
+    // 2. Foreign standalone spool ONLY (owned by another device, no `mls-state.enc`): in-place
+    //    `hgy device recover` MUST leave the foreign spool completely untouched.
+    fs::remove_file(&spool_path)?;
+    let foreign_dev = format_typed_id(IdKind::Device, 999_888);
+    append_burned_watch_spool_entry(
+        &mls_path,
+        pass_str.as_bytes(),
+        &agent_str,
+        &foreign_dev,
+        &server_url,
+        make_spool_entry(3),
+        now_ms + 2_000,
+        None,
+    )
+    .map_err(|e| format!("append foreign standalone spool: {e}"))?;
+    let foreign_bytes_before = fs::read(&spool_path)?;
+
+    run_cli(
+        &[
+            "device",
+            "recover",
+            "--overwrite-keystore",
+            "--label",
+            "dev3-preserves-foreign-spool",
+            "--json",
+        ],
+        &server_url,
+        ks_path.clone(),
+        Some(pass_str),
+        isolated_floor,
+    )
+    .await?;
+
+    assert!(
+        spool_path.exists(),
+        "in-place device recover must leave a foreign standalone spool untouched"
+    );
+    assert_eq!(
+        fs::read(&spool_path)?,
+        foreign_bytes_before,
+        "foreign standalone spool bytes must not be modified by recovery"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = srv_tasks.join_next().await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

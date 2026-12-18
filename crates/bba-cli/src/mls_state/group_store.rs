@@ -2605,18 +2605,32 @@ impl MlsGroupStore {
             }
         }
 
-        // Absorb any lock-independent burned-watch spool entries into `state` AND materialize
-        // every live ciphertext-only staged burned row (`hgy-inbox-burned*` and
-        // `hgy-watch-burned`) for groups about to advance on disk, reading the pre-advance
-        // `<grp>.enc` + `<grp>.secrets.enc` files strictly BEFORE `core-tx.enc` staging and
-        // Phase 2 key retirement so neither ratchet advancement (>5 generations) nor epoch
-        // transitions can ever strand an undelivered burned message.
+        // Absorb any lock-independent burned-watch spool entries into `state` (strictly within
+        // kept-set limits, never evicting live irreplaceable rows) AND materialize every live
+        // ciphertext-only staged burned row (`hgy-inbox-burned*` and `hgy-watch-burned`) for
+        // groups about to advance on disk, reading the pre-advance `<grp>.enc` + `<grp>.secrets.enc`
+        // files strictly BEFORE `core-tx.enc` staging and Phase 2 key retirement so neither ratchet
+        // advancement (>5 generations) nor epoch transitions can ever strand an undelivered burned
+        // message. If an advancing group still has an unabsorbed live current-epoch spool entry
+        // blocked by kept-set capacity, restore `state` and refuse advancement before touching disk.
         let known_channels: BTreeSet<String> = index
             .groups
             .iter()
             .filter(|(_, e)| !e.forgetting)
             .map(|(chn, _)| chn.clone())
             .collect();
+        let spool_exists_pre = std::fs::symlink_metadata(
+            super::burned_spool::burned_watch_spool_path(&self.mls_state_path),
+        )
+        .is_ok();
+        let pre_absorb_pending = if spool_exists_pre {
+            Some((
+                state.pending_undecrypted_messages.clone(),
+                state.pending_forward_distance_msg_ids.clone(),
+            ))
+        } else {
+            None
+        };
         let absorbed_watch_spool = super::burned_spool::absorb_burned_watch_spool_into_state(
             &self.mls_state_path,
             passphrase,
@@ -2628,18 +2642,43 @@ impl MlsGroupStore {
             now_ms,
         );
         for pw in &planned_writes {
-            let canon = match pw {
-                PlannedGroupWrite::SecretsOverlay { canon, .. }
-                | PlannedGroupWrite::FullGroup { canon, .. } => canon.as_str(),
+            let (canon, pw_gid, pw_epoch) = match pw {
+                PlannedGroupWrite::SecretsOverlay {
+                    canon, gid, file, ..
+                } => (canon.as_str(), gid.as_slice(), file.mls_epoch),
+                PlannedGroupWrite::FullGroup {
+                    canon,
+                    gid,
+                    live_epoch,
+                    ..
+                } => (canon.as_str(), gid.as_slice(), *live_epoch),
             };
+            let pre_group_file = match self.read_group_state_file_raw(canon) {
+                Ok(Some(ContainerOpenOutcome::Ok(gf))) => Some(gf),
+                _ => None,
+            };
+            let (check_gid, check_epoch) = match pre_group_file.as_ref() {
+                Some(gf) => (gf.group.group_id.as_slice(), gf.mls_epoch),
+                None => (pw_gid, pw_epoch),
+            };
+            if absorbed_watch_spool.has_overflow_for_group_epoch(canon, check_gid, check_epoch) {
+                if let Some((prev_pending, prev_fd)) = pre_absorb_pending {
+                    state.pending_undecrypted_messages = prev_pending;
+                    state.pending_forward_distance_msg_ids = prev_fd;
+                }
+                return Err(MlsStateError::new(
+                    ErrorCode::ServiceUnavailable,
+                    format!(
+                        "refusing to advance MLS state for {canon} at epoch {check_epoch}: kept-set capacity is full with unabsorbed burned watch deliveries waiting in the encrypted spool; drain existing kept messages with `hgy inbox` or `hgy watch --replay-dlq` before advancing this group"
+                    ),
+                ));
+            }
             if !super::burned_spool::has_ciphertext_only_staged_burned_for_channel(
                 state, canon, now_ms,
             ) {
                 continue;
             }
-            let Ok(Some(ContainerOpenOutcome::Ok(group_file))) =
-                self.read_group_state_file_raw(canon)
-            else {
+            let Some(group_file) = pre_group_file else {
                 continue;
             };
             let Ok((_, overlay, _)) = self.resolve_secrets_overlay(canon, &group_file) else {
