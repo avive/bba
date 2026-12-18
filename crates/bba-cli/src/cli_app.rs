@@ -6814,6 +6814,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let save_mls_fps = !newly_suppressed_mls_fps.is_empty();
     let mut end_run_filtered_warned_ids: std::collections::HashSet<String> =
         std::collections::HashSet::new();
+    let newly_suppressed_ids: std::collections::HashSet<&str> = newly_suppressed
+        .iter()
+        .map(|(item, _)| item.event_id.as_str())
+        .collect();
     if (save_envelopes || save_mls_fps) && !self_device_id.is_empty() {
         let save_now_ms = eval_now_ms.max(hooks_runtime::now_unix_ms());
         let save_server_now_ms = server_clock.map(|a| a.now_ms());
@@ -6890,7 +6894,13 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 let mut filtered_displaced_ids: Vec<String> = Vec::new();
                 for displaced_id in &outcome.displaced_ids {
                     recovery_not_retained_ids.insert(displaced_id.clone());
-                    if let Some(src) = live_delivery_retry_sources.remove(displaced_id) {
+                    if newly_suppressed_ids.contains(displaced_id.as_str()) {
+                        // Item was temporarily saved as a delivery retry during fetch, then
+                        // classified as muted on this run and trimmed under the per-source
+                        // muted cap: report under filtered drops and keep anti-harassment exit 0.
+                        live_delivery_retry_sources.remove(displaced_id);
+                        filtered_displaced_ids.push(displaced_id.clone());
+                    } else if let Some(src) = live_delivery_retry_sources.remove(displaced_id) {
                         if !unstaged_burned_displaced_ids
                             .iter()
                             .any(|x| x == displaced_id)
@@ -6974,11 +6984,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
 
     // Muted burned items suppressed into `newly_suppressed` are already handled by the filtered
     // recovery path above (preserving anti-harassment exit 0 on muted floods). Only unmuted
-    // burned MLS items dropped from local recovery fail the command with exit non-zero.
-    let newly_suppressed_ids: std::collections::HashSet<&str> = newly_suppressed
-        .iter()
-        .map(|(item, _)| item.event_id.as_str())
-        .collect();
+    // burned MLS items dropped from local recovery fail the command with exit non-zero (built
+    // after `stdout_ok` is known so a broken stdout pipe never emits a false "keep this output"
+    // notice).
     unstaged_burned_displaced_ids.retain(|id| !newly_suppressed_ids.contains(id.as_str()));
     unstaged_burned_refused_ids.retain(|id| !newly_suppressed_ids.contains(id.as_str()));
     unstaged_displaced_filtered_ids.retain(|id| !end_run_filtered_warned_ids.contains(id));
@@ -7001,40 +7009,6 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 "pass --include-filtered to inspect & drain retained items",
             )
         );
-    }
-    if !unstaged_burned_displaced_ids.is_empty() || !unstaged_burned_refused_ids.is_empty() {
-        let mut sources: Vec<String> = Vec::new();
-        for id in &unstaged_burned_displaced_ids {
-            if let Some(src) = unstaged_burned_displaced_sources.get(id)
-                && !sources.iter().any(|s| s == src)
-            {
-                sources.push(src.clone());
-            }
-        }
-        for id in &unstaged_burned_refused_ids {
-            if let Some(src) = unstaged_burned_refused_sources.get(id)
-                && !sources.iter().any(|s| s == src)
-            {
-                sources.push(src.clone());
-            }
-        }
-        let msg = inbox_recovery::format_burned_recovery_capacity_drop_message(
-            &unstaged_burned_displaced_ids,
-            &unstaged_burned_refused_ids,
-            &sources,
-            &lane_label,
-        );
-        let mut cap_err = CliError::local(ErrorCode::InternalError, msg);
-        cap_err.body.retryable = false;
-        cap_err.body = cap_err.body.with_hint(
-            "free local recovery capacity (for example by inspecting retained items with --include-filtered or initializing/syncing MLS state) before re-reading",
-        );
-        if burned_save_err.is_some() {
-            let clean_msg = cap_err.body.message.replace(['\r', '\n'], " ");
-            crate::cli_eprintln!("warning: {clean_msg}");
-        } else {
-            burned_save_err = Some(cap_err);
-        }
     }
 
     let total_suppressed = suppressed_muted + suppressed_quality;
@@ -7162,6 +7136,73 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     }
 
     let safe_resume_cursor = resume_cursor.as_deref().filter(|s| is_safe_inbox_cursor(s));
+    let has_burned_recovery_drops =
+        !unstaged_burned_displaced_ids.is_empty() || !unstaged_burned_refused_ids.is_empty();
+    let burned_drop_sources: Vec<String> = if has_burned_recovery_drops {
+        let mut sources: Vec<String> = Vec::new();
+        for id in &unstaged_burned_displaced_ids {
+            if let Some(src) = unstaged_burned_displaced_sources.get(id)
+                && !sources.iter().any(|s| s == src)
+            {
+                sources.push(src.clone());
+            }
+        }
+        for id in &unstaged_burned_refused_ids {
+            if let Some(src) = unstaged_burned_refused_sources.get(id)
+                && !sources.iter().any(|s| s == src)
+            {
+                sources.push(src.clone());
+            }
+        }
+        sources
+    } else {
+        Vec::new()
+    };
+    if !stdout_ok {
+        if has_burned_recovery_drops {
+            let summary = inbox_recovery::format_burned_recovery_capacity_drop_summary(
+                &unstaged_burned_displaced_ids,
+                &unstaged_burned_refused_ids,
+                &burned_drop_sources,
+                &lane_label,
+            );
+            crate::cli_eprintln!("warning: {summary}; stdout write also failed");
+        }
+        if let Some(stage_err) = burned_save_err {
+            let msg = stage_err.body.message.replace(['\r', '\n'], " ");
+            crate::cli_eprintln!(
+                "warning: burned MLS inbox item(s) could not be retained locally ({msg}); stdout write also failed"
+            );
+        }
+        let mut err = CliError::local(
+            ErrorCode::InternalError,
+            "failed writing inbox output to stdout",
+        );
+        err.body.retryable = false;
+        err.body = err.body.with_hint(
+            "stdout write or flush failed; any recovered filtered items were preserved in local recovery",
+        );
+        return Err(err);
+    }
+    if has_burned_recovery_drops {
+        let msg = inbox_recovery::format_burned_recovery_capacity_drop_message(
+            &unstaged_burned_displaced_ids,
+            &unstaged_burned_refused_ids,
+            &burned_drop_sources,
+            &lane_label,
+        );
+        let mut cap_err = CliError::local(ErrorCode::InternalError, msg);
+        cap_err.body.retryable = false;
+        cap_err.body = cap_err.body.with_hint(
+            "save this output now; run `hgy group sync-mls` so this device holds the group (or decrypt on a device that already holds it), then re-read (or wait for the 15-minute recovery window to expire)",
+        );
+        if burned_save_err.is_some() || recovery_save_err.is_some() || continuation_err.is_some() {
+            let clean_msg = cap_err.body.message.replace(['\r', '\n'], " ");
+            crate::cli_eprintln!("warning: {clean_msg}");
+        } else {
+            burned_save_err = Some(cap_err);
+        }
+    }
     if let Some(mut err) = recovery_save_err {
         if let Some(stage_err) = burned_save_err {
             let msg = stage_err.body.message.replace(['\r', '\n'], " ");
@@ -7202,17 +7243,6 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 _ => resume_hint,
             });
         }
-        return Err(err);
-    }
-    if !stdout_ok {
-        let mut err = CliError::local(
-            ErrorCode::InternalError,
-            "failed writing inbox output to stdout",
-        );
-        err.body.retryable = false;
-        err.body = err.body.with_hint(
-            "stdout write or flush failed; any recovered filtered items were preserved in local recovery",
-        );
         return Err(err);
     }
     mls_sync::MlsSession::best_effort_auto_reseal_channels_from_inbox(opts, &client, &mut ks, pass)

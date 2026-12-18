@@ -340,12 +340,12 @@ pub fn format_capacity_drop_stderr(
     )
 }
 
-/// Format the metadata-only error/warning message emitted when burned-on-read MLS inbox item(s)
-/// could not be retained in local encrypted recovery because Tier-1 capacity is full, reporting
-/// separate displaced and refused counts plus capped IDs and source labels (`+N more` when
-/// truncated) with zero message content.
+/// Format the metadata-only summary (without the stdout-preservation suffix) emitted when
+/// burned-on-read MLS inbox item(s) could not be retained in local encrypted recovery because
+/// global Tier-1 capacity is full, reporting separate displaced and refused counts plus capped
+/// IDs and source labels (`+N more` when truncated) with zero message content.
 #[must_use]
-pub fn format_burned_recovery_capacity_drop_message(
+pub fn format_burned_recovery_capacity_drop_summary(
     displaced_ids: &[String],
     refused_ids: &[String],
     sources: &[String],
@@ -361,10 +361,31 @@ pub fn format_burned_recovery_capacity_drop_message(
         format_capped_metadata_list(sources, 8)
     };
     format!(
-        "burned MLS inbox item(s) not retained in local encrypted recovery (local recovery tier full; dropped={}, displaced={}, refused={}; ids: {ids_text}; sources: {sources_text}); keep this output, it may be the only copy",
+        "burned MLS inbox item(s) not retained in local encrypted recovery (local recovery tier full; dropped={}, displaced={}, refused={}; ids: {ids_text}; sources: {sources_text})",
         combined.len(),
         displaced_ids.len(),
         refused_ids.len(),
+    )
+}
+
+/// Format the metadata-only error/warning message emitted when burned-on-read MLS inbox item(s)
+/// could not be retained in local encrypted recovery because global Tier-1 capacity is full and
+/// stdout succeeded, appending the preservation notice with zero message content.
+#[must_use]
+pub fn format_burned_recovery_capacity_drop_message(
+    displaced_ids: &[String],
+    refused_ids: &[String],
+    sources: &[String],
+    fallback_source: &str,
+) -> String {
+    format!(
+        "{}; keep this output, it may be the only copy",
+        format_burned_recovery_capacity_drop_summary(
+            displaced_ids,
+            refused_ids,
+            sources,
+            fallback_source,
+        )
     )
 }
 
@@ -1753,11 +1774,19 @@ fn prune_and_bound_at_server_time(
         }
     }
 
-    // Apply per-source Tier-1 fairness caps (`<= 32` items, `<= 2 MiB` per source, keeping at
-    // least the single newest valid entry per source up to `MAX_INBOX_RECOVERY_ITEM_BYTES`) AND
-    // cross-source round-robin ranking `(rank_in_source ASC, saved_at_ms DESC)` inside the global
-    // Tier-1 budget (`256` items, `12 MiB`) so one muted spammer can never fill global Tier 1 or
-    // crowd out unrelated threads.
+    // Tier-1 priority ordering inside the global 256-item / 12 MiB budget:
+    // - Priority 0: unmuted delivery retries (`UNSTAGED_BURNED_REASON`) are exempt from the
+    //   32-item / 2 MiB per-source share and rank strictly ahead of muted/suppressed entries so a
+    //   burst of >32 burned messages from one DM (or muted items in the same or another source)
+    //   never drops or evicts unmuted burned deliveries while global Tier 1 has room. Round-robin
+    //   across sources `(rank_in_source ASC, saved_at_ms DESC)` still shares the global budget
+    //   fairly when total delivery retries exceed 256 items / 12 MiB.
+    // - Priority 1: muted / quality-filtered irreplaceable items (`Inbox` + `Mls`) keep the strict
+    //   per-source fairness caps (`<= 32` items, `<= 2 MiB` per source, keeping at least the
+    //   single newest valid entry per source up to `MAX_INBOX_RECOVERY_ITEM_BYTES`) AND
+    //   cross-source round-robin ranking `(rank_in_source ASC, saved_at_ms DESC)` inside whatever
+    //   global Tier-1 headroom remains so one muted spammer can never fill global Tier 1 or crowd
+    //   out unrelated threads or unmuted burned deliveries.
     enum Tier1Candidate {
         Inbox(RecoveredSuppressedInboxItem),
         Mls(RecoveredSuppressedMlsMessage),
@@ -1783,24 +1812,43 @@ fn prune_and_bound_at_server_time(
         }
     }
 
-    let mut per_source: HashMap<String, Vec<(Tier1Candidate, usize)>> = HashMap::new();
+    let mut delivery_retry_per_source: HashMap<String, Vec<(Tier1Candidate, usize)>> =
+        HashMap::new();
+    let mut suppressed_per_source: HashMap<String, Vec<(Tier1Candidate, usize)>> = HashMap::new();
     for (entry, sz) in tier1_inbox_all {
         let key = inbox_source_key(&entry.item);
-        per_source
-            .entry(key)
-            .or_default()
-            .push((Tier1Candidate::Inbox(entry), sz));
+        if is_delivery_retry_reason(&entry.reason) {
+            delivery_retry_per_source
+                .entry(key)
+                .or_default()
+                .push((Tier1Candidate::Inbox(entry), sz));
+        } else {
+            suppressed_per_source
+                .entry(key)
+                .or_default()
+                .push((Tier1Candidate::Inbox(entry), sz));
+        }
     }
     for (entry, sz) in mls_by_id.into_values() {
         let key = mls_source_key(&entry);
-        per_source
+        suppressed_per_source
             .entry(key)
             .or_default()
             .push((Tier1Candidate::Mls(entry), sz));
     }
 
-    let mut ranked_tier1: Vec<(usize, Tier1Candidate, usize)> = Vec::new();
-    for (_, mut group) in per_source {
+    let mut ranked_tier1: Vec<(u8, usize, Tier1Candidate, usize)> = Vec::new();
+    for (_, mut group) in delivery_retry_per_source {
+        group.sort_by(|(a, _), (b, _)| {
+            b.saved_at_ms()
+                .cmp(&a.saved_at_ms())
+                .then_with(|| b.id_str().cmp(a.id_str()))
+        });
+        for (rank_in_source, (cand, sz)) in group.into_iter().enumerate() {
+            ranked_tier1.push((0u8, rank_in_source, cand, sz));
+        }
+    }
+    for (_, mut group) in suppressed_per_source {
         group.sort_by(|(a, _), (b, _)| {
             b.saved_at_ms()
                 .cmp(&a.saved_at_ms())
@@ -1817,14 +1865,15 @@ fn prune_and_bound_at_server_time(
             {
                 continue;
             }
-            ranked_tier1.push((src_count, cand, sz));
+            ranked_tier1.push((1u8, src_count, cand, sz));
             src_count += 1;
             src_bytes = src_bytes.saturating_add(sz);
         }
     }
 
-    ranked_tier1.sort_by(|(ra, a, _), (rb, b, _)| {
-        ra.cmp(rb)
+    ranked_tier1.sort_by(|(pa, ra, a, _), (pb, rb, b, _)| {
+        pa.cmp(pb)
+            .then_with(|| ra.cmp(rb))
             .then_with(|| b.saved_at_ms().cmp(&a.saved_at_ms()))
             .then_with(|| b.id_str().cmp(a.id_str()))
             .then_with(|| a.source_key().cmp(&b.source_key()))
@@ -1834,7 +1883,7 @@ fn prune_and_bound_at_server_time(
     let mut kept_mls: Vec<RecoveredSuppressedMlsMessage> = Vec::new();
     let mut retained_irreplaceable_items = 0usize;
     let mut retained_irreplaceable_bytes = 0usize;
-    for (_, cand, sz) in ranked_tier1 {
+    for (_, _, cand, sz) in ranked_tier1 {
         if retained_irreplaceable_items >= MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS {
             break;
         }
