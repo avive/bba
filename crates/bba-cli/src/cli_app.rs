@@ -1848,16 +1848,18 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             );
             println!("Keystore saved to {}.", opts.keystore_path.display());
         } else {
+            let offline_cmd =
+                format_init_move_offline_command(opts, label_set, &clean_label, save_keychain);
             println!(
                 "Keys created. Keystore saved to {}.",
                 opts.keystore_path.display()
             );
             println!(
-                "Back up this keystore and its passphrase — it holds your Root key, which hg can't replace. To keep the Root key offline instead (before signup), run `hgy init --force --device-only --root-backup-file <path>`."
+                "Back up this keystore and its passphrase — it holds your Root key, which hg can't replace. To keep the Root key offline instead (before signup), run `{offline_cmd}`."
             );
         }
         println!(
-            "Device: {clean_label} · Root key fingerprint: {hex} · Root key: {root_location}{keychain_note}"
+            "Device: {clean_label} · Root key fingerprint: {hex}… · Root key: {root_location}{keychain_note}"
         );
     }
     Ok(())
@@ -3433,6 +3435,88 @@ fn format_signup_next_command_globals(opts: &GlobalOpts) -> (String, Vec<&'stati
         format!("{} ", parts.join(" "))
     };
     (prefix, omitted)
+}
+
+/// Format the copy-pasteable `hgy ... init ... --force --device-only --root-backup-file <path>`
+/// command printed after a default `hgy init`, carrying over the run's non-secret global and init
+/// flags (`--server` when explicit or non-default, `--keystore` when passed via `--keystore` or
+/// `HGY_KEYSTORE`, `--mls-state` when explicit, `--passphrase-file` / `--passphrase-fd` /
+/// `HGY_PASSPHRASE_FILE` / `--keychain`, plus `--label` and `--save-keychain` when set).
+///
+/// Never echoes raw `HGY_PASSPHRASE` secrets, and replaces any path that is non-UTF-8 or contains
+/// ASCII control characters with a safe placeholder so `--force` never silently targets the
+/// default keystore.
+fn format_init_move_offline_command(
+    opts: &GlobalOpts,
+    label_set: bool,
+    clean_label: &str,
+    save_keychain: bool,
+) -> String {
+    let mut globals: Vec<String> = Vec::new();
+    if !opts.server_url.trim().is_empty() {
+        let bound_origin = crate::keystore::normalize_server_origin(&opts.server_url);
+        if opts.explicit_server_arg
+            || bound_origin
+                != crate::keystore::normalize_server_origin(crate::commands::DEFAULT_SERVER_URL)
+        {
+            globals.push(format!(
+                "--server {}",
+                posix_shell_quote_if_needed(&bound_origin)
+            ));
+        }
+    }
+    let has_env_keystore = std::env::var_os("HGY_KEYSTORE")
+        .is_some_and(|p| !p.as_encoded_bytes().iter().all(|b| b.is_ascii_whitespace()));
+    if let Some(explicit) = opts.explicit_keystore_arg.as_deref() {
+        globals.push(
+            format_explicit_path_flag("--keystore", explicit)
+                .unwrap_or_else(|_| "--keystore <keystore>".to_string()),
+        );
+    } else if has_env_keystore {
+        globals.push(
+            format_explicit_path_flag("--keystore", &opts.keystore_path)
+                .unwrap_or_else(|_| "--keystore <keystore>".to_string()),
+        );
+    }
+    if let Some(mls) = opts.mls_state_path.as_deref()
+        && let Ok(flag) = format_explicit_path_flag("--mls-state", mls)
+    {
+        globals.push(flag);
+    }
+    if let Some(pf) = opts.explicit_passphrase_file_arg.as_deref() {
+        globals.push(
+            format_explicit_path_flag("--passphrase-file", pf)
+                .unwrap_or_else(|_| "--passphrase-file <passphrase-file>".to_string()),
+        );
+    } else if let Some(fd) = opts.explicit_passphrase_fd_arg {
+        globals.push(format!("--passphrase-fd {fd}"));
+    } else if let Some(pf) = opts.env_passphrase_file_path.as_deref() {
+        globals.push(
+            format_explicit_path_flag("--passphrase-file", pf)
+                .unwrap_or_else(|_| "--passphrase-file <passphrase-file>".to_string()),
+        );
+    } else if opts.use_keychain {
+        globals.push("--keychain".to_string());
+    }
+    let global_prefix = if globals.is_empty() {
+        String::new()
+    } else {
+        format!("{} ", globals.join(" "))
+    };
+    let mut init_flags: Vec<String> = Vec::new();
+    if label_set {
+        init_flags.push(format!(
+            "--label {}",
+            posix_shell_quote_if_needed(clean_label)
+        ));
+    }
+    init_flags.push("--force".to_string());
+    init_flags.push("--device-only".to_string());
+    if save_keychain {
+        init_flags.push("--save-keychain".to_string());
+    }
+    init_flags.push("--root-backup-file <path>".to_string());
+    format!("hgy {global_prefix}init {}", init_flags.join(" "))
 }
 
 fn validate_signup_token(raw: &str) -> Result<String, CliError> {

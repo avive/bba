@@ -537,10 +537,7 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
             .open_mutable_bounties_to_cancel
     );
     println!("Will be kept:");
-    println!(
-        "  x402 payment receipts: {}",
-        status.impact.keep.x402_receipts
-    );
+    println!("  Payment receipts: {}", status.impact.keep.x402_receipts);
     println!(
         "  Historical bounties: {}",
         status.impact.keep.historical_bounties

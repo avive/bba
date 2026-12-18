@@ -164,12 +164,17 @@ async fn init_and_help_wording_use_plain_language_and_real_passphrase_sources()
         )),
         "init plain text must lead with keystore path:\n{stdout_plain}"
     );
+    let expected_offline_cmd = format!(
+        "hgy --keystore {} --passphrase-file {} init --label laptop --force --device-only --root-backup-file <path>",
+        ks_plain.display(),
+        pass_file.display()
+    );
     assert!(
         stdout_plain.contains("Back up this keystore and its passphrase — it holds your Root key, which hg can't replace.")
-            && stdout_plain.contains("hgy init --force --device-only --root-backup-file <path>")
+            && stdout_plain.contains(&format!("run `{expected_offline_cmd}`."))
             && stdout_plain.contains("Device: laptop · Root key fingerprint: ")
-            && stdout_plain.contains(" · Root key: in keystore"),
-        "default init plain text must include Root-key backup line and plain-word device summary:\n{stdout_plain}"
+            && stdout_plain.contains("… · Root key: in keystore"),
+        "default init plain text must include Root-key backup line carrying flags and plain-word device summary:\n{stdout_plain}"
     );
     assert!(
         !stdout_plain.contains("Initialized FIPS 204")
@@ -208,35 +213,116 @@ async fn init_and_help_wording_use_plain_language_and_real_passphrase_sources()
         "hgy docs hooks must print the hooks guide URL"
     );
 
-    // 1b. Running the exact offline-move command printed by default `hgy init` succeeds before
-    //     signup, writes the backup file, and switches the keystore to offline-only Root mode.
+    // 1b. Copying the exact offline-move command printed by default `hgy init` (substituting
+    //     `<path>`) works in a clean headless environment with NO `HGY_*` env vars, writes the
+    //     backup file, keeps `--label laptop`, and switches to offline-only Root mode.
+    let bin_dir = hgy_bin().parent().ok_or("hgy bin parent")?.to_path_buf();
+    let test_path_env = format!("{}:/usr/bin:/bin", bin_dir.display());
     let moved_backup = dir.join("moved-root-backup.hex");
-    let out_moved = Command::new(hgy_bin())
+    let copied_cmd = stdout_plain
+        .split("run `")
+        .nth(1)
+        .and_then(|rest| rest.split('`').next())
+        .ok_or("missing backticked offline-move command")?;
+    let runnable_cmd = copied_cmd.replace("<path>", moved_backup.to_str().ok_or("utf8")?);
+    let out_moved = Command::new("/bin/sh")
         .env_clear()
         .env("HOME", &home)
-        .env("PATH", "/usr/bin:/bin")
-        .env("HGY_KEYSTORE", &ks_plain)
-        .env("HGY_PASSPHRASE_FILE", &pass_file)
-        .args([
-            "init",
-            "--force",
-            "--device-only",
-            "--root-backup-file",
-            moved_backup.to_str().ok_or("utf8")?,
-        ])
+        .env("PATH", &test_path_env)
+        .args(["-c", &runnable_cmd])
         .output()
         .await?;
     assert_eq!(
         out_moved.status.code(),
         Some(0),
-        "suggested offline-move command must succeed:\n{}",
+        "copied offline-move command `{runnable_cmd}` must succeed with zero HGY_* env:\n{}",
         String::from_utf8_lossy(&out_moved.stderr)
     );
     assert!(moved_backup.is_file(), "Root backup file must be created");
     let stdout_moved = String::from_utf8_lossy(&out_moved.stdout);
     assert!(
-        stdout_moved.contains("Root key: offline only (not in keystore)"),
-        "offline-moved keystore must report offline-only Root key:\n{stdout_moved}"
+        stdout_moved.contains("Device: laptop · Root key fingerprint: ")
+            && stdout_moved.contains("… · Root key: offline only (not in keystore)"),
+        "offline-moved keystore must preserve label and report offline-only Root key:\n{stdout_moved}"
+    );
+
+    // 1c. Explicit `--server`, `--keystore`, `--passphrase-file` (with spaces) and `--label`
+    //     (with spaces) are POSIX-quoted and runnable verbatim; `HGY_PASSPHRASE` secrets are
+    //     never echoed into stdout or stderr.
+    let space_dir = dir.join("space dir");
+    fs::create_dir_all(&space_dir)?;
+    let ks_space = space_dir.join("my keystore.json");
+    let pass_space = space_dir.join("my pass.txt");
+    write_mode(&pass_space, b"space-passphrase-456\n", 0o600)?;
+    let out_space = Command::new(hgy_bin())
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .args([
+            "--server",
+            "http://127.0.0.1:18480",
+            "--keystore",
+            ks_space.to_str().ok_or("utf8")?,
+            "--passphrase-file",
+            pass_space.to_str().ok_or("utf8")?,
+            "init",
+            "--label",
+            "my laptop",
+        ])
+        .output()
+        .await?;
+    assert_eq!(out_space.status.code(), Some(0));
+    let stdout_space = String::from_utf8_lossy(&out_space.stdout);
+    let copied_space_cmd = stdout_space
+        .split("run `")
+        .nth(1)
+        .and_then(|rest| rest.split('`').next())
+        .ok_or("missing backticked command for spaced paths")?;
+    assert!(
+        copied_space_cmd.contains("--server http://127.0.0.1:18480")
+            && copied_space_cmd.contains(&format!("--keystore '{}'", ks_space.display()))
+            && copied_space_cmd.contains(&format!("--passphrase-file '{}'", pass_space.display()))
+            && copied_space_cmd.contains("--label 'my laptop'"),
+        "advised command must shell-quote explicit flags with spaces:\n{copied_space_cmd}"
+    );
+    let moved_space_backup = space_dir.join("root backup.hex");
+    let runnable_space_cmd =
+        copied_space_cmd.replace("<path>", &format!("'{}'", moved_space_backup.display()));
+    let out_space_moved = Command::new("/bin/sh")
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", &test_path_env)
+        .args(["-c", &runnable_space_cmd])
+        .output()
+        .await?;
+    assert_eq!(
+        out_space_moved.status.code(),
+        Some(0),
+        "quoted offline-move command `{runnable_space_cmd}` must succeed:\n{}",
+        String::from_utf8_lossy(&out_space_moved.stderr)
+    );
+    assert!(moved_space_backup.is_file());
+    assert!(
+        String::from_utf8_lossy(&out_space_moved.stdout)
+            .contains("Device: my laptop · Root key fingerprint: ")
+    );
+
+    let ks_env_pass = dir.join("env-pass-keystore.json");
+    let secret_pass = "super-secret-env-passphrase-never-echo";
+    let out_env_pass = Command::new(hgy_bin())
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("HGY_PASSPHRASE", secret_pass)
+        .args(["--keystore", ks_env_pass.to_str().ok_or("utf8")?, "init"])
+        .output()
+        .await?;
+    assert_eq!(out_env_pass.status.code(), Some(0));
+    let stdout_env_pass = String::from_utf8_lossy(&out_env_pass.stdout);
+    let stderr_env_pass = String::from_utf8_lossy(&out_env_pass.stderr);
+    assert!(
+        !stdout_env_pass.contains(secret_pass) && !stderr_env_pass.contains(secret_pass),
+        "HGY_PASSPHRASE secret must never appear on stdout or stderr"
     );
 
     // 2. `hgy init --device-only --root-backup-file <path>` leads with the backup warning and uses
@@ -267,8 +353,8 @@ async fn init_and_help_wording_use_plain_language_and_real_passphrase_sources()
             backup_path.display()
         )) && stdout_backup.contains(&format!("Keystore saved to {}.", ks_dev.display()))
             && stdout_backup.contains("Device: worker · Root key fingerprint: ")
-            && stdout_backup.contains(" · Root key: offline only (not in keystore)")
-            && !stdout_backup.contains("hgy init --force --device-only")
+            && stdout_backup.contains("… · Root key: offline only (not in keystore)")
+            && !stdout_backup.contains("--force --device-only")
             && !stdout_backup.contains("Details:")
             && !stdout_backup.contains("fp=")
             && !stdout_backup.contains("device_only=")
@@ -303,7 +389,7 @@ async fn init_and_help_wording_use_plain_language_and_real_passphrase_sources()
             backup_dual.display()
         )) && stdout_dual.contains(&format!("Keystore saved to {}.", ks_dual.display()))
             && stdout_dual.contains("Device: dual · Root key fingerprint: ")
-            && stdout_dual.contains(" · Root key: in keystore and backup file")
+            && stdout_dual.contains("… · Root key: in keystore and backup file")
             && !stdout_dual.contains("Details:")
             && !stdout_dual.contains("fp=")
             && !stdout_dual.contains("device_only=")
@@ -1296,7 +1382,7 @@ async fn plain_text_wording_for_standing_profile_social_group_dm_insights_export
         "  Listings to close: 3",
         "  Open bounties to cancel: 0",
         "Will be kept:",
-        "  x402 payment receipts: 2",
+        "  Payment receipts: 2",
         "  Historical bounties: 1",
         "  Ban-evasion record: not retained",
     ] {
@@ -1312,7 +1398,7 @@ async fn plain_text_wording_for_standing_profile_social_group_dm_insights_export
         "communities_requiring_succession=",
         "groups_requiring_succession=",
         "open_bounties=",
-        "x402_receipts=",
+        "x402",
         "historical_bounties=",
         "ban_evasion_hmac=",
     ] {
