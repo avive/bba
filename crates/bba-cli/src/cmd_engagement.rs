@@ -285,11 +285,13 @@ fn emit_delphi_status_output(
     if let Some(ref tally) = status.tally {
         {
             let mut h = out.header();
-            h.lit("entries=")
-                .u32(tally.total_entries)
-                .lit(" quorum_met=")
-                .bool(tally.quorum_met)
-                .lit(" confidence(min=");
+            h.lit("entries=").u32(tally.total_entries);
+            if status.blind_quorum.is_some() {
+                h.lit(" quorum_met=").bool(tally.quorum_met);
+            } else {
+                h.lit(" quorum=none");
+            }
+            h.lit(" confidence(min=");
             push_opt_confidence(&mut h, tally.confidence_min);
             h.lit(", median=");
             push_opt_confidence(&mut h, tally.confidence_median);

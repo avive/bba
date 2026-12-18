@@ -557,6 +557,8 @@ impl PeerFieldLabel {
             Some(Self::Message)
         } else if source_label.ends_with(":title") {
             Some(Self::Title)
+        } else if source_label.ends_with(":summary") {
+            Some(Self::Summary)
         } else {
             None
         }

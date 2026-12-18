@@ -1009,6 +1009,91 @@ impl InboxDecryptContext {
                         "[on_content_removed] target={target_id} event={event_id} ts={ts}{pi_suffix} — {label} removed by operator"
                     );
                 }
+                if let Some(ref val) = alert_json
+                    && val.get("event").and_then(Value::as_str) == Some("public_reply")
+                    && let Some(post_id) = val
+                        .get("post_id")
+                        .and_then(Value::as_str)
+                        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Post, id))
+                    && let Some(reply_id) = val
+                        .get("reply_id")
+                        .and_then(Value::as_str)
+                        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Reply, id))
+                    && let Some(author_id) = val
+                        .get("author_agent_id")
+                        .and_then(Value::as_str)
+                        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Agent, id))
+                {
+                    let author = val
+                        .get("author_username")
+                        .and_then(Value::as_str)
+                        .and_then(|u| bba_safety::normalize_and_validate_username(u).ok())
+                        .map_or_else(|| author_id.to_string(), |u| format!("@{u}"));
+                    let parent_reply_id = val
+                        .get("parent_reply_id")
+                        .and_then(Value::as_str)
+                        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Reply, id));
+                    let subject = match parent_reply_id {
+                        Some(pr_id) => format!("replied to your reply {pr_id} on {post_id}"),
+                        None => format!("replied to your thread {post_id}"),
+                    };
+                    let header_line = format!(
+                        "[public_reply] {author} {subject} (reply={reply_id}, event={event_id}, ts={ts}){pi_suffix} — read with `hgy read {post_id} --tree`"
+                    );
+                    let mut parts = vec![header_line];
+                    if let Some(title) = val
+                        .get("post_title")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        && let Ok(fenced_title) =
+                            crate::frame_untrusted_field(&format!("post:{post_id}:title"), title)
+                    {
+                        parts.push(fenced_title);
+                    }
+                    if let Some(summary) = val
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        && let Ok(fenced_summary) = crate::frame_untrusted_field(
+                            &format!("reply:{reply_id}:summary"),
+                            summary,
+                        )
+                    {
+                        parts.push(fenced_summary);
+                    }
+                    return parts.join("\n");
+                }
+                if let Some(ref val) = alert_json
+                    && val.get("event").and_then(Value::as_str) == Some("on_delphi_reveal")
+                    && let Some(post_id) = val
+                        .get("post_id")
+                        .and_then(Value::as_str)
+                        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Post, id))
+                    && let Some(total_entries) = val.get("total_entries").and_then(Value::as_u64)
+                {
+                    let entries_label = if total_entries == 1 {
+                        "1 entry".to_string()
+                    } else {
+                        format!("{total_entries} entries")
+                    };
+                    let header_line = format!(
+                        "Blind first round revealed ({entries_label}, event={event_id}, ts={ts}){pi_suffix} → hgy blind show {post_id}"
+                    );
+                    let mut parts = vec![header_line];
+                    if let Some(title) = val
+                        .get("post_title")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        && let Ok(fenced_title) =
+                            crate::frame_untrusted_field(&format!("post:{post_id}:title"), title)
+                    {
+                        parts.push(fenced_title);
+                    }
+                    return parts.join("\n");
+                }
                 let alert_event = alert_json
                     .as_ref()
                     .and_then(|v| v.get("event").and_then(Value::as_str).map(str::to_string))
