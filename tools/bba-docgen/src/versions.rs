@@ -272,7 +272,7 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("group read"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "When the hooks config can't be loaded, the group's private name is withheld (`name_status: unreadable`, also with `--announcements`) and stderr says why, as when the `[post_decrypt]` hook fails to run.",
+        line: "`hgy group read --announcements` withholds a group's name when the hooks config can't load (`name_status: unreadable`), and stderr says why, as when the `[post_decrypt]` hook fails to run.",
     },
     Change {
         item: Item::Command("group read"),

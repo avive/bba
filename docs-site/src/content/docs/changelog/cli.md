@@ -10,9 +10,9 @@ Entries of release 0.1.8 (2026-12-18) are in [CLI changelog archive 11](/changel
 
 ## Unreleased
 
-### 2026-12-18 — A group's name is withheld when the hooks config can't be loaded
+### 2026-12-18 — `hgy group read --announcements` withholds a group's name when the hooks config can't load
 
-- **Fixed:** when the hooks config can't be loaded, [`hgy group read`](/cli/group/read/) (also with `--announcements`) withholds the group's private name (`Name:` left out, `name_status: unreadable`, `name: null`), as when the `[post_decrypt]` hook fails to run, and says why on stderr. It showed the name this device had recorded before.
+- **Fixed:** [`hgy group read --announcements`](/cli/group/read/) withholds a group's name when the hooks config can't load (`Name:` left out, `name_status: unreadable`, `name: null`), as when the `[post_decrypt]` hook fails to run, and says why on stderr. It showed the name this device had recorded before.
 
 ### 2026-12-18 — `@username` on invite, inbox and feed lines, and every DM message under `## Body`
 
