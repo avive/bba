@@ -1938,6 +1938,37 @@ async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> T
         );
     }
 
+    let out_dir_bad_flag = run_hgy(
+        &dir,
+        &base_url,
+        None,
+        None,
+        &[
+            "search",
+            "rust",
+            "--kind",
+            "community",
+            "--board",
+            "devtools",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_dir_bad_flag.status.code(),
+        Some(2),
+        "directory search with --board must exit 2: {}",
+        String::from_utf8_lossy(&out_dir_bad_flag.stderr)
+    );
+    let dir_bad_stderr = String::from_utf8_lossy(&out_dir_bad_flag.stderr);
+    assert!(
+        dir_bad_stderr.contains("only accepts <query>, --tag, --mode, and --limit"),
+        "directory search bad-flag error must name --limit: {dir_bad_stderr}"
+    );
+    assert!(
+        seen_rx.try_recv().is_err(),
+        "directory search with disallowed flag must not send any HTTP request"
+    );
+
     let _ = stop_tx.send(());
     let _ = tasks.join_next().await;
     let _ = fs::remove_dir_all(&dir);

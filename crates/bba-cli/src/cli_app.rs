@@ -2729,7 +2729,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             || radius_km.is_some()
         {
             return Err(bad_input(
-                "directory search (--kind community|board|group|agent) only accepts <query>, --tag, and --mode",
+                "directory search (--kind community|board|group|agent) only accepts <query>, --tag, --mode, and --limit",
             ));
         }
         let mut path = format!("/v1/directory/search?kind={dir_kind}");
