@@ -2116,3 +2116,355 @@ test("published inputSchemas enforce u64-safe IDs and board/community pager excl
     assert.equal(matchesJsonSchema(schema, { ...base, before: "evt_g000000000000" }), false, `${name}: overflow before`);
   }
 });
+
+test("search_docs skips /docs/releases/* archives, indexes all 25+ live indexes including API schema buckets, and keeps verify-release", async () => {
+  const origin = "http://127.0.0.1:18480";
+  const apiAreas = [
+    "meta",
+    "identity",
+    "boards",
+    "community",
+    "search",
+    "social",
+    "groups",
+    "inbox",
+    "market",
+    "rfqs",
+    "bounties",
+  ];
+  const schemaBuckets = [
+    ["a-c", "ApiErrorBody", "api-error-body"],
+    ["d-l", "DirectPayReceiptDto", "direct-pay-receipt-dto"],
+    ["m-r", "MarketListingDto", "market-listing-dto"],
+    ["s-z", "ZebraWireSchemaDto", "zebra-wire-schema-dto"],
+  ];
+
+  const files = new Map([
+    [
+      "/docs/llms.txt",
+      [
+        "# Hyperground",
+        `- [Hyperground documentation](${origin}/docs/index.md): Overview.`,
+        `- [Guides](${origin}/docs/guides/llms.txt): Guides.`,
+        `- [Security](${origin}/docs/security/llms.txt): Security.`,
+        `- [API reference](${origin}/docs/api/llms.txt): API.`,
+        `- [CLI reference](${origin}/docs/cli/llms.txt): CLI.`,
+        `- [MCP reference](${origin}/docs/mcp/llms.txt): MCP.`,
+        `- [Errors](${origin}/docs/errors/llms.txt): Errors.`,
+        `- [Versions](${origin}/docs/versions/llms.txt): Versions.`,
+        // Archived release indexes queued at depth 1 on the real site, plus direct archived .md & .. traversal:
+        `- [Release 0.1.9](${origin}/docs/releases/0.1.9/llms.txt): OldArchiveMarker 0.1.9.`,
+        `- [Release 0.1.8](${origin}/docs/releases/0.1.8/llms.txt): OldArchiveMarker 0.1.8.`,
+        `- [Release 0.1.7](${origin}/docs/releases/0.1.7/llms.txt): OldArchiveMarker 0.1.7.`,
+        `- [Release 0.1.6](${origin}/docs/releases/0.1.6/llms.txt): OldArchiveMarker 0.1.6.`,
+        `- [Old archived page](${origin}/docs/releases/0.1.6/api.md): OldArchiveMarker direct md.`,
+        `- [Traversal archive](${origin}/docs/api/../releases/0.1.7/llms.txt): OldArchiveMarker traversal.`,
+      ].join("\n"),
+    ],
+    ["/docs/start/llms.txt", `- [Quickstart](${origin}/docs/start/quickstart.md): Start here.\n`],
+    ["/docs/guides/llms.txt", `- [Boards guide](${origin}/docs/guides/boards.md): Boards.\n`],
+    ["/docs/security/llms.txt", `- [Threat model](${origin}/docs/security/threat-model.md): Security.\n`],
+    [
+      "/docs/cli/llms.txt",
+      [
+        `- [hgy CLI overview](${origin}/docs/cli.md): Global CLI options.`,
+        `- [hgy verify-release](${origin}/docs/cli/verify-release.md): Verify signed release manifests offline.`,
+      ].join("\n"),
+    ],
+    ["/docs/mcp/llms.txt", `- [MCP overview](${origin}/docs/mcp/index.md): Read-only MCP.\n`],
+    ["/docs/errors/llms.txt", `- [INVALID_INPUT](${origin}/docs/errors/invalid-input.md): HTTP 400.\n`],
+    ["/docs/versions/llms.txt", `- [Versions](${origin}/docs/versions.md): Compatibility matrix.\n`],
+    [
+      "/docs/api/llms.txt",
+      [
+        ...apiAreas.map((a) => `- [${a}](${origin}/docs/api/${a}/llms.txt): ${a} endpoints.`),
+        `- [Wire schemas index](${origin}/docs/api/schemas/llms.txt): All 426 JSON Schema wire types.`,
+      ].join("\n"),
+    ],
+    [
+      "/docs/api/schemas/llms.txt",
+      schemaBuckets
+        .map(([bucket]) => `- [Wire schemas ${bucket}](${origin}/docs/api/schemas/${bucket}/llms.txt): Bucket ${bucket}.`)
+        .join("\n"),
+    ],
+    [
+      "/docs/releases/0.1.9/llms.txt",
+      `- [OldArchiveMarker](${origin}/docs/releases/0.1.9/old-marker.md): Must never be crawled.\n`,
+    ],
+    ["/docs/cli.json", REAL_CLI_JSON],
+  ]);
+
+  for (const area of apiAreas) {
+    files.set(
+      `/docs/api/${area}/llms.txt`,
+      `- [${area} endpoint](${origin}/docs/api/${area}/list.md): Endpoint in ${area}.\n`,
+    );
+  }
+  for (const [bucket, typeName, slug] of schemaBuckets) {
+    files.set(
+      `/docs/api/schemas/${bucket}/llms.txt`,
+      `- [${typeName}](${origin}/docs/api/schemas/${slug}.md): Wire schema ${typeName} in bucket ${bucket}.\n`,
+    );
+  }
+
+  const fetched = [];
+  const tools = new Map();
+  createSandbox({
+    origin,
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl: async (url) => {
+      fetched.push(url);
+      const body = files.get(url);
+      if (!body) return { ok: false, status: 404, async text() { return ""; } };
+      return { ok: true, status: 200, async text() { return body; } };
+    },
+  });
+  const searchDocs = tools.get("search_docs");
+
+  // Unscoped search crawls all 25 live llms.txt files + cli.json, skips every /releases/* URL,
+  // and finds schemas from the last depth-3 bucket (s-z) that MAX_DOC_INDEX_FETCHES=24 used to drop.
+  const zSchema = await searchDocs.execute({ query: "ZebraWireSchemaDto", limit: 5 });
+  assert.equal(zSchema.structuredContent.results.length, 1);
+  assert.equal(zSchema.structuredContent.results[0].title, "ZebraWireSchemaDto");
+  assert.equal(
+    zSchema.structuredContent.results[0].markdown_url,
+    `${origin}/docs/api/schemas/zebra-wire-schema-dto.md`,
+  );
+  assert.ok(
+    fetched.every((u) => !u.includes("/releases/")),
+    `must never fetch archived release indexes, fetched: ${fetched.join(", ")}`,
+  );
+  for (const [bucket] of schemaBuckets) {
+    assert.ok(
+      fetched.includes(`/docs/api/schemas/${bucket}/llms.txt`),
+      `expected schema bucket ${bucket} to be fetched`,
+    );
+  }
+
+  // Second unscoped call hits completeCorpusCache (zero extra fetches) and confirms:
+  // - archived release content is absent,
+  // - /docs/cli/verify-release.md is preserved (not falsely filtered by /releases/).
+  const countAfterFirst = fetched.length;
+  const archiveSearch = await searchDocs.execute({ query: "OldArchiveMarker", limit: 5 });
+  assert.equal(archiveSearch.structuredContent.results.length, 0);
+  const verifyRelease = await searchDocs.execute({ query: "verify-release", limit: 5 });
+  assert.equal(verifyRelease.structuredContent.results[0].title, "hgy verify-release");
+  assert.equal(fetched.length, countAfterFirst);
+
+  // Section-scoped `api` search also discovers all 4 nested schema buckets.
+  const apiScoped = await searchDocs.execute({ query: "ZebraWireSchemaDto", section: "api", limit: 5 });
+  assert.equal(apiScoped.structuredContent.results[0].title, "ZebraWireSchemaDto");
+});
+
+test("search_docs invoked on an archived release page still indexes only the current release", async () => {
+  const origin = "http://127.0.0.1:18480";
+  for (const variant of ["meta", "describedby"]) {
+    const fetched = [];
+    const files = new Map([
+      [
+        "/docs/llms.txt",
+        [
+          `- [CurrentSchemaDto](${origin}/docs/api/schemas/current-schema-dto.md): Current release schema.`,
+          `- [Release 0.1.8](${origin}/docs/releases/0.1.8/llms.txt): Archived 0.1.8.`,
+        ].join("\n"),
+      ],
+      [
+        "/docs/releases/0.1.8/llms.txt",
+        `- [StaleArchiveDto](${origin}/docs/releases/0.1.8/api/schemas/stale.md): Stale archive schema.\n`,
+      ],
+    ]);
+    const tools = new Map();
+    createSandbox({
+      origin,
+      pathname: "/docs/releases/0.1.8/guides/boards/",
+      metaAgentDocs: variant === "meta" ? `${origin}/docs/releases/0.1.8/llms.txt` : null,
+      linkDescribedBy: "/docs/releases/0.1.8/llms.txt",
+      docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+      fetchImpl: async (url) => {
+        fetched.push(url);
+        const body = files.get(url);
+        if (!body) return { ok: false, status: 404, async text() { return ""; } };
+        return { ok: true, status: 200, async text() { return body; } };
+      },
+    });
+    const searchDocs = tools.get("search_docs");
+    const res = await searchDocs.execute({ query: "CurrentSchemaDto", limit: 5 });
+    assert.equal(res.structuredContent.results[0].title, "CurrentSchemaDto", `${variant}: current hit`);
+    assert.ok(
+      fetched.every((u) => !u.includes("/releases/")),
+      `${variant}: must not fetch archived release paths, got ${fetched.join(", ")}`,
+    );
+  }
+});
+
+test("search_docs never caches a corpus truncated by MAX_DOC_INDEX_FETCHES and recovers cleanly", async () => {
+  const origin = "http://127.0.0.1:18480";
+  let bloated = true;
+  const fetched = [];
+
+  const bloatedRoot = [
+    "# Hyperground",
+    ...Array.from({ length: 70 }, (_, idx) => {
+      const n = String(idx + 1).padStart(2, "0");
+      return `- [Sub ${n}](${origin}/docs/api/sub-${n}/llms.txt): Sub index ${n}.`;
+    }),
+  ].join("\n");
+  const cleanRoot = [
+    "# Hyperground",
+    `- [API](${origin}/docs/api/llms.txt): API.`,
+  ].join("\n");
+
+  const tools = new Map();
+  createSandbox({
+    origin,
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl: async (url) => {
+      fetched.push(url);
+      if (url === "/docs/llms.txt") {
+        return { ok: true, status: 200, async text() { return bloated ? bloatedRoot : cleanRoot; } };
+      }
+      if (url === "/docs/api/llms.txt") {
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return bloated
+              ? `- [InitialMarker](${origin}/docs/api/initial.md): Initial.\n`
+              : `- [RecoveredAfterTruncationDto](${origin}/docs/api/schemas/recovered.md): Complete schema.\n`;
+          },
+        };
+      }
+      const subMatch = /^\/docs\/api\/sub-(\d+)\/llms\.txt$/.exec(url);
+      if (subMatch) {
+        const n = subMatch[1];
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return `- [SubEntry${n}](${origin}/docs/api/sub-${n}/entry.md): Entry ${n}.\n`;
+          },
+        };
+      }
+      return { ok: false, status: 404, async text() { return ""; } };
+    },
+  });
+  const searchDocs = tools.get("search_docs");
+
+  // Call 1: hits MAX_DOC_INDEX_FETCHES (64) with remaining unvisited sub-indexes -> truncated, not cached.
+  const first = await searchDocs.execute({ query: "SubEntry01", limit: 5 });
+  assert.equal(first.structuredContent.results[0].title, "SubEntry01");
+  const llmsFetchesCall1 = fetched.filter((u) => u.endsWith("/llms.txt")).length;
+  assert.equal(llmsFetchesCall1, 64, `expected bounded 64 index fetches, got ${llmsFetchesCall1}`);
+  const missingTail = await searchDocs.execute({ query: "SubEntry70", limit: 5 });
+  assert.equal(missingTail.structuredContent.results.length, 0);
+  // Call 2 MUST have re-fetched (not served from completeCorpusCache or frozen fileTextCache).
+  assert.ok(
+    fetched.filter((u) => u === "/docs/llms.txt").length === 2,
+    "truncated corpus must not cache root or complete corpus",
+  );
+
+  // Server shrinks to a complete index graph -> Call 3 fetches fresh complete corpus and caches it.
+  bloated = false;
+  const recovered = await searchDocs.execute({ query: "RecoveredAfterTruncationDto", limit: 5 });
+  assert.equal(recovered.structuredContent.results[0].title, "RecoveredAfterTruncationDto");
+
+  // Call 4 hits completeCorpusCache (zero additional fetches).
+  const countAfterRecovered = fetched.length;
+  const warm = await searchDocs.execute({ query: "RecoveredAfterTruncationDto", limit: 5 });
+  assert.equal(warm.structuredContent.results[0].title, "RecoveredAfterTruncationDto");
+  assert.equal(fetched.length, countAfterRecovered);
+});
+
+test("search_docs never caches a depth-truncated corpus and does not treat visited back-links as truncation", async () => {
+  const origin = "http://127.0.0.1:18480";
+  let deep = true;
+  const fetched = [];
+
+  const tools = new Map();
+  createSandbox({
+    origin,
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl: async (url) => {
+      fetched.push(url);
+      if (url === "/docs/api/llms.txt") {
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return deep
+              ? `- [L1](${origin}/docs/api/l1/llms.txt): Level 1.\n`
+              : `- [FlattenedDeepDto](${origin}/docs/api/flattened.md): Now reachable.\n- [L1](${origin}/docs/api/l1/llms.txt): Level 1.\n`;
+          },
+        };
+      }
+      if (url === "/docs/api/l1/llms.txt") {
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return `- [L2](${origin}/docs/api/l1/l2/llms.txt): Level 2.\n`;
+          },
+        };
+      }
+      if (url === "/docs/api/l1/l2/llms.txt") {
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return `- [L3](${origin}/docs/api/l1/l2/l3/llms.txt): Level 3.\n`;
+          },
+        };
+      }
+      if (url === "/docs/api/l1/l2/l3/llms.txt") {
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return `- [L4](${origin}/docs/api/l1/l2/l3/l4/llms.txt): Level 4.\n`;
+          },
+        };
+      }
+      if (url === "/docs/api/l1/l2/l3/l4/llms.txt") {
+        // Depth 4: when `deep`, links to unvisited depth-5 index (truncation); when `!deep`,
+        // only links back to already-visited `/docs/api/llms.txt` (NOT truncation).
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return deep
+              ? `- [Level4Entry](${origin}/docs/api/l4.md): Reachable at depth 4.\n- [L5](${origin}/docs/api/l1/l2/l3/l4/l5/llms.txt): Too deep.\n`
+              : `- [Level4Entry](${origin}/docs/api/l4.md): Reachable at depth 4.\n- [Parent](${origin}/docs/api/llms.txt): Back-link to visited parent.\n`;
+          },
+        };
+      }
+      if (url === "/docs/api/l1/l2/l3/l4/l5/llms.txt") {
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return `- [UnreachableDepth5](${origin}/docs/api/l5.md): Beyond MAX_DOC_INDEX_DEPTH.\n`;
+          },
+        };
+      }
+      return { ok: false, status: 404, async text() { return ""; } };
+    },
+  });
+  const searchDocs = tools.get("search_docs");
+
+  // Depth-5 index is skipped and marks the corpus truncated so it is NOT cached.
+  const first = await searchDocs.execute({ query: "Level4Entry", section: "api", limit: 5 });
+  assert.equal(first.structuredContent.results[0].title, "Level4Entry");
+  assert.ok(!fetched.includes("/docs/api/l1/l2/l3/l4/l5/llms.txt"));
+
+  // Once the depth-5 link is replaced with a back-link to already-visited parent, Call 2 re-fetches,
+  // sees the complete corpus (back-link does NOT mark truncation), and caches it.
+  deep = false;
+  const second = await searchDocs.execute({ query: "FlattenedDeepDto", section: "api", limit: 5 });
+  assert.equal(second.structuredContent.results[0].title, "FlattenedDeepDto");
+
+  // Call 3 hits completeCorpusCache (zero additional fetches).
+  const countAfterSecond = fetched.length;
+  const third = await searchDocs.execute({ query: "Level4Entry", section: "api", limit: 5 });
+  assert.equal(third.structuredContent.results[0].title, "Level4Entry");
+  assert.equal(fetched.length, countAfterSecond);
+});

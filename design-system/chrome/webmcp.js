@@ -20,14 +20,16 @@
 //   surface errors strictly as validated hg ErrorCode + optional retry_after_ms
 //   + client-derived same-origin docs URL (never echoing server message text or
 //   server doc_url).
-// - `search_docs` reads only same-origin public `llms.txt` indexes and
-//   `/docs/cli.json` flag metadata, never caches partial failed loads, and
-//   never exposes `/private/*` paths.
+// - `search_docs` reads only same-origin public `llms.txt` indexes for the
+//   current release (never crawling `/releases/*` archives) and `/docs/cli.json`
+//   flag metadata, never caches partial failed or truncated loads, and never
+//   exposes `/private/*` paths.
 
 (function initializeWebMcp() {
   "use strict";
 
   const PRIVATE_PATH_RE = /(?:^|\/)private(?:\/|$)/i;
+  const ARCHIVED_RELEASE_PATH_RE = /(?:^|\/)releases(?:\/|$)/i;
   // 13-char Crockford Base32 encodes 64 bits: the leading digit carries 4 bits ([0-9a-f]),
   // matching `bba_proto::parse_typed_id` (`id.rs`) so u64-overflowing IDs (`g`-`z` first digit)
   // are rejected before reaching `/mcp` or leaving a fence.
@@ -119,8 +121,8 @@
   const PAGER_SORTS = Object.freeze(["new", "unanswered"]);
   const PAGER_KINDS = Object.freeze(["announcement"]);
 
-  const MAX_DOC_INDEX_FETCHES = 24;
-  const MAX_DOC_INDEX_DEPTH = 3;
+  const MAX_DOC_INDEX_FETCHES = 64;
+  const MAX_DOC_INDEX_DEPTH = 4;
   const MAX_QUERY_LENGTH = 256;
   const MCP_FETCH_TIMEOUT_MS = 10_000;
   const DOCS_FETCH_TIMEOUT_MS = 5_000;
@@ -150,9 +152,10 @@
 
   let nextRpcId = 1;
   // Cache individual successfully-fetched index files (`path -> text`) and
-  // complete (zero-failure) assembled corpora (`cacheKey -> corpus`). Partial
-  // loads where any index failed (e.g. HTTP 503 or timeout) are NEVER cached as
-  // a complete corpus so the next search retries missing indexes cleanly.
+  // complete (zero-failure, non-truncated) assembled corpora (`cacheKey -> corpus`).
+  // Partial loads where any index failed (e.g. HTTP 503 or timeout) or where
+  // crawl caps truncated unvisited live indexes are NEVER cached as a complete
+  // corpus so the next search retries cleanly.
   const fileTextCache = new Map();
   const completeCorpusCache = new Map();
 
@@ -214,6 +217,10 @@
     }
   }
 
+  function stripArchivedReleaseBase(basePath) {
+    return basePath.replace(/\/releases(?:\/.*)?$/i, "");
+  }
+
   function detectDocsBase() {
     const origin = currentOrigin();
     if (typeof document === "object" && document && typeof document.querySelector === "function") {
@@ -221,18 +228,21 @@
       const metaHref = meta && typeof meta.getAttribute === "function" ? meta.getAttribute("content") : null;
       const metaUrl = metaHref ? resolveSameOriginUrl(metaHref) : null;
       if (metaUrl && metaUrl.pathname.endsWith("/llms.txt")) {
-        return metaUrl.pathname.slice(0, -"/llms.txt".length);
+        return stripArchivedReleaseBase(metaUrl.pathname.slice(0, -"/llms.txt".length));
       }
 
       const describedBy = document.querySelector('link[rel="describedby"]');
       const linkHref =
         describedBy && typeof describedBy.getAttribute === "function" ? describedBy.getAttribute("href") : null;
       const linkUrl = linkHref ? resolveSameOriginUrl(linkHref) : null;
-      if (linkUrl && linkUrl.pathname.endsWith("/docs/llms.txt")) {
-        return linkUrl.pathname.slice(0, -"/llms.txt".length);
-      }
-      if (linkUrl && linkUrl.pathname === "/llms.txt" && !currentPathname.startsWith("/docs/") && origin) {
-        return "/docs";
+      if (linkUrl && linkUrl.pathname.endsWith("/llms.txt")) {
+        const stripped = stripArchivedReleaseBase(linkUrl.pathname.slice(0, -"/llms.txt".length));
+        if (stripped === "/docs" || stripped.endsWith("/docs")) {
+          return stripped;
+        }
+        if (stripped === "" && !currentPathname.startsWith("/docs/") && origin) {
+          return "/docs";
+        }
       }
     }
     return "/docs";
@@ -1172,6 +1182,7 @@
       const parsed = resolveSameOriginUrl(rawHref);
       if (!parsed || parsed.origin !== baseOrigin) continue;
       if (PRIVATE_PATH_RE.test(parsed.pathname)) continue;
+      if (ARCHIVED_RELEASE_PATH_RE.test(parsed.pathname)) continue;
       if (parsed.pathname.endsWith("/llms.txt")) {
         childIndexes.push(parsed.pathname);
         continue;
@@ -1308,7 +1319,7 @@
       return { ok: false, aborted: true, status: 0, text: null };
     }
     const url = resolveSameOriginUrl(pathname);
-    if (!url || PRIVATE_PATH_RE.test(url.pathname)) {
+    if (!url || PRIVATE_PATH_RE.test(url.pathname) || ARCHIVED_RELEASE_PATH_RE.test(url.pathname)) {
       return { ok: false, aborted: false, status: 400, text: null };
     }
     if (fileTextCache.has(url.pathname)) {
@@ -1455,21 +1466,41 @@
       throwIfScopeAborted();
 
       const queue = [];
+      const visited = new Set();
+      const queued = new Set();
+      const newlyCachedPaths = [];
+      const enqueue = (rawPath, depth) => {
+        const resolved = resolveSameOriginUrl(rawPath);
+        if (!resolved || resolved.origin !== origin) return;
+        const path = resolved.pathname;
+        if (
+          visited.has(path) ||
+          queued.has(path) ||
+          PRIVATE_PATH_RE.test(path) ||
+          ARCHIVED_RELEASE_PATH_RE.test(path)
+        ) {
+          return;
+        }
+        queued.add(path);
+        queue.push({ path, depth });
+      };
+
       if (section) {
-        queue.push({ path: `${docsBase}/${section}/llms.txt`, depth: 0 });
+        enqueue(`${docsBase}/${section}/llms.txt`, 0);
       } else {
-        queue.push({ path: `${docsBase}/llms.txt`, depth: 0 });
+        enqueue(`${docsBase}/llms.txt`, 0);
         for (const sec of DOC_SECTIONS) {
-          queue.push({ path: `${docsBase}/${sec}/llms.txt`, depth: 1 });
+          enqueue(`${docsBase}/${sec}/llms.txt`, 1);
         }
       }
 
-      const visited = new Set();
       const byMarkdownUrl = new Map();
+      const docsPrefix = `${docsBase}/`;
       const sectionPrefix = section ? `${docsBase}/${section}/` : null;
       let fetchCount = 0;
       let okCount = 0;
       let hadFailure = false;
+      let truncated = false;
       let bestFailure = null;
 
       while (queue.length > 0 && fetchCount < MAX_DOC_INDEX_FETCHES) {
@@ -1477,10 +1508,17 @@
         const batch = [];
         while (queue.length > 0 && batch.length < 8 && fetchCount < MAX_DOC_INDEX_FETCHES) {
           const item = queue.shift();
-          if (!item || visited.has(item.path) || PRIVATE_PATH_RE.test(item.path)) continue;
+          if (
+            !item ||
+            visited.has(item.path) ||
+            PRIVATE_PATH_RE.test(item.path) ||
+            ARCHIVED_RELEASE_PATH_RE.test(item.path)
+          ) {
+            continue;
+          }
           visited.add(item.path);
           fetchCount++;
-          batch.push(item);
+          batch.push({ ...item, wasCached: fileTextCache.has(item.path) });
         }
         if (batch.length === 0) break;
 
@@ -1498,6 +1536,9 @@
             }
             continue;
           }
+          if (!batch[i].wasCached && fileTextCache.has(batch[i].path)) {
+            newlyCachedPaths.push(batch[i].path);
+          }
           okCount++;
           const { entries, childIndexes } = parseLlmsIndex(res.text, origin);
           for (const entry of entries) {
@@ -1505,14 +1546,37 @@
               byMarkdownUrl.set(entry.markdown_url, entry);
             }
           }
-          if (batch[i].depth < MAX_DOC_INDEX_DEPTH) {
-            for (const childPath of childIndexes) {
-              if (sectionPrefix && !childPath.startsWith(sectionPrefix)) continue;
-              if (!visited.has(childPath) && !PRIVATE_PATH_RE.test(childPath)) {
-                queue.push({ path: childPath, depth: batch[i].depth + 1 });
-              }
+          for (const childPath of childIndexes) {
+            if (!childPath.startsWith(docsPrefix)) continue;
+            if (sectionPrefix && !childPath.startsWith(sectionPrefix)) continue;
+            if (PRIVATE_PATH_RE.test(childPath) || ARCHIVED_RELEASE_PATH_RE.test(childPath)) {
+              continue;
+            }
+            if (visited.has(childPath) || queued.has(childPath)) continue;
+            if (batch[i].depth < MAX_DOC_INDEX_DEPTH) {
+              enqueue(childPath, batch[i].depth + 1);
+            } else {
+              truncated = true;
             }
           }
+        }
+      }
+
+      if (
+        queue.some(
+          (item) =>
+            item &&
+            !visited.has(item.path) &&
+            !PRIVATE_PATH_RE.test(item.path) &&
+            !ARCHIVED_RELEASE_PATH_RE.test(item.path),
+        )
+      ) {
+        truncated = true;
+      }
+
+      if (truncated) {
+        for (const path of newlyCachedPaths) {
+          fileTextCache.delete(path);
         }
       }
 
@@ -1532,7 +1596,9 @@
         throwIfScopeAborted();
         if (cliRes.ok && cliRes.text !== null) {
           if (mergeCliMetadata(cliRes.text, docsBase, origin, byMarkdownUrl)) {
-            fileTextCache.set(cliPath, cliRes.text);
+            if (!truncated) {
+              fileTextCache.set(cliPath, cliRes.text);
+            }
             okCount++;
           } else {
             fileTextCache.delete(cliPath);
@@ -1556,7 +1622,7 @@
       }
 
       const corpus = [...byMarkdownUrl.values()];
-      if (!hadFailure && corpus.length > 0) {
+      if (!hadFailure && !truncated && corpus.length > 0) {
         completeCorpusCache.set(cacheKey, corpus);
       }
       return corpus;
