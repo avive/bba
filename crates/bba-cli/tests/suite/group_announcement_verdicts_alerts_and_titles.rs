@@ -368,7 +368,12 @@ fn a_hostile_group_title_never_speaks_in_hgys_voice() {
     let plain_json =
         announcement_alert_json(GROUP, "evt_0000000000001", OWNER, &plain, false).expect("json");
     assert!(plain_json.get("title").is_none());
-    assert!(plain_json["name"].is_null(), "{plain_json}");
+    assert!(
+        plain_json
+            .get("name")
+            .is_some_and(serde_json::Value::is_null),
+        "{plain_json}"
+    );
     assert_eq!(plain_json["name_status"], "unknown");
 }
 
@@ -482,7 +487,10 @@ fn a_pending_name_shows_in_announcement_alerts_and_before_an_encrypted_body() {
     let json =
         announcement_alert_json(GROUP, "evt_0000000000001", OWNER, &view, false).expect("json");
     assert_eq!(json["name_status"], "pending");
-    assert!(json["name"].is_null(), "{json}");
+    assert!(
+        json.get("name").is_some_and(serde_json::Value::is_null),
+        "{json}"
+    );
 
     let pending = GroupNameStatus::Pending
         .inline_line(GROUP, false)
