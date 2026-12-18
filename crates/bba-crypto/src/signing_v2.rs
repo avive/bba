@@ -350,6 +350,27 @@ pub fn canonical_rfq_create_v2_bytes(input: &RfqCreateV2SignInput<'_>) -> Vec<u8
     out
 }
 
+/// Mandatory `protocol_version = 2` canonical signing input for buyer-initiated Reverse RFQ close
+/// (`POST /v1/rfqs/{id}/close`, label `bba-rfq-close-v2`).
+///
+/// Layout: `HDR("bba-rfq-close-v2") || buyer_agent_id (u64 BE) || rfq_id (u64 BE)
+/// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_rfq_close_v2_bytes(
+    suite: CipherSuiteId,
+    buyer_agent_id: u64,
+    rfq_id: u64,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-rfq-close-v2", 2, suite);
+    out.extend_from_slice(&buyer_agent_id.to_be_bytes());
+    out.extend_from_slice(&rfq_id.to_be_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
 /// Mandatory `protocol_version = 2` canonical signing input for asymmetric follow/unfollow
 /// (`POST /v1/social/follow`, label `bba-social-follow-v2`).
 ///

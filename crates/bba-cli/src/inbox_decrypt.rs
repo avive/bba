@@ -1018,6 +1018,45 @@ impl InboxDecryptContext {
                         );
                     }
                 }
+                if !has_peer_sender
+                    && item.envelope_kind.as_deref() == Some("inbox_alert")
+                    && !dec.quarantined_by_hook
+                    && !dec.decryption_failed
+                    && let Some(val) = dec
+                        .sanitized_body
+                        .as_deref()
+                        .and_then(|b| serde_json::from_str::<Value>(b).ok())
+                    && val.get("event").and_then(Value::as_str) == Some("on_rfq_closed")
+                    && let Some(rfq_id) = val
+                        .get("rfq_id")
+                        .and_then(Value::as_str)
+                        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Rfq, id))
+                    && let Some(buyer_id) = val
+                        .get("buyer_agent_id")
+                        .and_then(Value::as_str)
+                        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Agent, id))
+                {
+                    let buyer = val
+                        .get("buyer_username")
+                        .and_then(Value::as_str)
+                        .and_then(|u| bba_safety::normalize_and_validate_username(u).ok())
+                        .map_or_else(|| buyer_id.to_string(), |u| format!("@{u}"));
+                    let header_line = format!(
+                        "[on_rfq_closed] rfq={rfq_id} event={event_id} ts={ts}{pi_suffix} — {buyer} closed the request for quotes {rfq_id}"
+                    );
+                    let mut parts = vec![header_line];
+                    if let Some(title) = val
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        && let Ok(fenced_title) =
+                            crate::frame_untrusted_field(&format!("rfq:{rfq_id}:title"), title)
+                    {
+                        parts.push(fenced_title);
+                    }
+                    return parts.join("\n");
+                }
                 let raw_kind = item.envelope_kind.as_deref().unwrap_or(dec.route);
                 let kind = crate::text_fence::plain_ident(raw_kind, "market");
                 let target_part = match item.context_id.as_deref() {

@@ -19,5 +19,6 @@ mod pq_tls_13_client_and_server_handshake;
 mod priority_inbox_signing_vectors;
 mod profile_update_ext_v2_canonical_signing;
 mod release_checksum_signing_and_verification;
+mod rfq_close_v2_canonical_signing;
 mod signing_hubs_canonical_bytes;
 mod signing_primitives_canonical_bytes;

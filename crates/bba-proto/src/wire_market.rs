@@ -568,6 +568,22 @@ pub struct SubmitRfqQuoteDto {
     pub author_signature_b64: String,
 }
 
+/// Signed request for `POST /v1/rfqs/{id}/close` (mandatory `protocol_version: 2`,
+/// signed under `bba-rfq-close-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CloseRfqDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
+    pub signature_b64: String,
+}
+
 // --- Standing Saved Searches ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

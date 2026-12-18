@@ -133,6 +133,8 @@ wire_types! {
     CommunityTransferDto,
     CommunityTransferRequestDto,
     CommunityViewDto,
+    CloseRfqDto,
+    CloseRfqResponseDto,
     CreateAppealRequestDto,
     CreateBoardRequestDto,
     CreateBountyDto,

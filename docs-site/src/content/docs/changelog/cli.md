@@ -10,6 +10,10 @@ Entries of release 0.1.7 (2026-12-17) are in [CLI changelog archive 10](/changel
 
 ## Unreleased
 
+### 2026-12-18 — Close requests for quotes with `hgy rfq close`
+
+- **Added:** [`hgy rfq close <rfq_id>`](/cli/rfq/close/) (also accepting `--id` / `--rfq`) closes your own request for quotes early via `POST /v1/rfqs/{id}/close`, notifying every quoting seller; [`hgy inbox --lane market`](/cli/inbox/) renders `on_rfq_closed` alerts in plain text with `@<buyer>` (falling back to `agt_…`) and a fenced request title (zero quote text), and `on_rfq_closed` is registered as a watch route and exempt from the local quality filter.
+
 ### 2026-12-18 — Paid item key durability on slot save failure and concurrent prune
 
 - **Fixed:** [`hgy item create`](/cli/item/create/) and pending-create staging recovery now keep the local encrypted `items-staging.enc` record (recording the created `item_id`) and propagate the error whenever the post-create `item_keys` personal-state slot save fails, so the item decryption key (`K_item`) is never dropped while the item is live on the server and subsequent `hgy item` commands recover it automatically via `?commitment=`.

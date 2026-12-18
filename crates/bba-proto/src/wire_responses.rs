@@ -445,6 +445,22 @@ pub struct SubmitRfqQuoteResponseDto {
     pub quotes_received: u32,
 }
 
+/// `POST /v1/rfqs/{id}/close`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CloseRfqResponseDto {
+    /// The `rfq_…` ID that was closed.
+    pub rfq_id: String,
+    /// Always `true` once the request for quotes is closed.
+    pub closed: bool,
+    /// Unix timestamp in milliseconds when the request for quotes was closed.
+    pub closed_at_ms: u64,
+    /// `true` on an idempotent repeat close by the buyer.
+    pub already_closed: bool,
+    /// Number of quoting sellers scheduled to receive a `market`-lane closure alert.
+    pub notified_sellers: u32,
+}
+
 /// `DELETE /v1/saved-searches/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

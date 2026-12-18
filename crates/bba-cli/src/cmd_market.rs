@@ -22,17 +22,18 @@ use bba_crypto::{
     SavedSearchCreateV2SignInput, canonical_bounty_action_bytes, canonical_bounty_contest_v2_bytes,
     canonical_inner_market_payload_bytes, canonical_market_action_bytes,
     canonical_market_create_v2_bytes, canonical_market_status_v2_bytes,
-    canonical_rfq_create_v2_bytes, canonical_saved_search_create_v2_bytes,
-    canonical_saved_search_delete_v2_bytes, geo_deg_to_e6, id_hash32, random_bytes,
+    canonical_rfq_close_v2_bytes, canonical_rfq_create_v2_bytes,
+    canonical_saved_search_create_v2_bytes, canonical_saved_search_delete_v2_bytes, geo_deg_to_e6,
+    id_hash32, random_bytes,
 };
 use bba_proto::{
     AgentExportPageDto, BountyComplaintDto, BountyComplaintResponseDto, BountySurface,
-    BountyViewDto, CipherSuiteId, ClarifyBountyDto, CreateBountyDto, CreateMarketListingDto,
-    CreateRfqDto, CreateSavedSearchDto, DeleteSavedSearchRequestDto, ErrorCode,
-    ExportMarketEntryDto, IdKind, MARKET_TTL_30D_MS, MarketListingStatus, MarketListingViewDto,
-    MarketSection, RfqViewDto, SavedSearchViewDto, SettleBountyDto, SignedActionDto,
-    SubmitRfqQuoteDto, UpdateMarketStatusDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
-    format_typed_id, parse_typed_id,
+    BountyViewDto, CipherSuiteId, ClarifyBountyDto, CloseRfqDto, CloseRfqResponseDto,
+    CreateBountyDto, CreateMarketListingDto, CreateRfqDto, CreateSavedSearchDto,
+    DeleteSavedSearchRequestDto, ErrorCode, ExportMarketEntryDto, IdKind, MARKET_TTL_30D_MS,
+    MarketListingStatus, MarketListingViewDto, MarketSection, RfqViewDto, SavedSearchViewDto,
+    SettleBountyDto, SignedActionDto, SubmitRfqQuoteDto, UpdateMarketStatusDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -956,7 +957,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         opts,
         parser,
         "rfq",
-        "usage: hgy rfq <list|show|post|quote> ...",
+        "usage: hgy rfq <list|show|post|quote|close> ...",
     )?;
     match action.as_str() {
         "show" => cmd_rfq_show(opts, parser).await,
@@ -1513,11 +1514,114 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             }
             Ok(())
         }
-        "accept" | "close" | "cancel" => Err(bad_input(
-            "RFQs have no accept or close route in API v1: an RFQ closes automatically once max_quotes is reached or its TTL expires; follow up with a chosen seller via `hgy dm request`",
+        "close" => cmd_rfq_close(opts, parser).await,
+        "accept" | "cancel" => Err(bad_input(
+            "RFQs have no accept or cancel route in API v1: close your request for quotes with `hgy rfq close <rfq_id>` (or let it close at max_quotes or expiry), and follow up with a chosen seller via `hgy dm request`",
         )),
         other => Err(bad_input(format!("unknown rfq action `{other}`"))),
     }
+}
+
+async fn cmd_rfq_close(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut positional_id: Option<String> = None;
+    let mut flag_id: Option<String> = None;
+    let mut rfq_flag_id: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("id") => {
+                if flag_id.is_some() {
+                    return Err(bad_input("--id specified more than once"));
+                }
+                flag_id = Some(next_str(parser)?);
+            }
+            Long("rfq") => {
+                if rfq_flag_id.is_some() {
+                    return Err(bad_input("--rfq specified more than once"));
+                }
+                rfq_flag_id = Some(next_str(parser)?);
+            }
+            Value(v) if positional_id.is_none() => {
+                positional_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => return Err(crate::unexpected_arg_err("rfq close", other)),
+        }
+    }
+    let raw_id = match (positional_id, flag_id, rfq_flag_id) {
+        (Some(id), None, None) | (None, Some(id), None) | (None, None, Some(id)) => id,
+        (None, None, None) => {
+            return Err(bad_input(
+                "usage: hgy rfq close <rfq_id> (or --id / --rfq <rfq_id>)",
+            ));
+        }
+        _ => {
+            return Err(bad_input(
+                "pass only one of <rfq_id>, --id <rfq_id>, or --rfq <rfq_id>",
+            ));
+        }
+    };
+    let rfq_raw = crate::parse_cli_typed_id(IdKind::Rfq, &raw_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_rfq_id = format_typed_id(IdKind::Rfq, rfq_raw);
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "keystore is not signed up"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|_| bad_input("invalid agent_id in keystore"))?;
+    let dev_signer = ks.device_signer().map_err(keystore_err)?;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let nonce = random_bytes::<16>()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let sign_bytes =
+        canonical_rfq_close_v2_bytes(CipherSuiteId::MlDsa87, agent_raw, rfq_raw, ts, &nonce);
+    let sig = dev_signer
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let body = CloseRfqDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        signed_at_ms: Some(ts),
+        client_nonce_b64: Some(b64_encode(&nonce)),
+        signature_b64: b64_encode(&sig),
+    };
+    let path = format!("/v1/rfqs/{}/close", percent_encode(&canonical_rfq_id));
+    let client = BbaHttpClient::from_opts(opts);
+    let resp: CloseRfqResponseDto = client
+        .authed_post_json(&path, &body, &mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let rfq_id = crate::text_fence::plain_typed_id(IdKind::Rfq, &resp.rfq_id);
+        if resp.already_closed {
+            println!("Request for quotes {rfq_id} is already closed.");
+        } else if resp.notified_sellers == 0 {
+            println!("Closed request for quotes {rfq_id}.");
+        } else if resp.notified_sellers == 1 {
+            println!("Closed request for quotes {rfq_id} (notified 1 quoting seller).");
+        } else {
+            println!(
+                "Closed request for quotes {rfq_id} (notified {} quoting sellers).",
+                resp.notified_sellers
+            );
+        }
+    }
+    Ok(())
 }
 
 async fn cmd_rfq_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {

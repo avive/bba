@@ -1494,6 +1494,7 @@ fn is_quality_filter_exempt_event(
             | "on_dm_refunded"
             | "on_scheduled_dm_failed"
             | "on_listing_expiring"
+            | "on_rfq_closed"
     ) {
         return true;
     }
@@ -1524,6 +1525,8 @@ fn is_quality_filter_exempt_event(
                         | "scheduled_dm_failed"
                         | "on_listing_expiring"
                         | "listing_expiring"
+                        | "on_rfq_closed"
+                        | "rfq_closed"
                 )
             {
                 return true;

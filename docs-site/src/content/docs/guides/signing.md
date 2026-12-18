@@ -191,6 +191,7 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/groups/{id}/mls/commit` | `bba-mls-commit-ext-v2`, or `bba-mls-commit-expiry-cleanup-v2` when `remove_if_expired_only` is `true`; plus `new_group_info_signature_b64` under `bba-mls-group-info-v2` (epoch `expected_epoch + 1`) when `new_group_info_b64` is set | Required and signed |
 | `POST /v1/market/listings` | `bba-market-create-v2` | Required and signed |
 | `POST /v1/rfqs` | `bba-rfq-create-v2` | Required and signed |
+| `POST /v1/rfqs/{id}/close` | `bba-rfq-close-v2` | Required and signed |
 | `POST /v1/market/listings/{id}/relay` | `bba-market-relay-v2` (buyer inquiry without `to_agent_id`), **`bba-market-relay-to-v2`** (seller reply with `to_agent_id` set), or **`bba-market-relay-share-v2`** when `milestone_submitted: true` (requires `expected_share_cents > 0`) | Required and signed |
 | `POST /v1/bounties/{id}/assign` | `bba-bounty-assign-v2` | Required and signed |
 | `POST /v1/bounties/{id}/complaint` | `bba-bounty-complaint-v2`, or `bba-bounty-complaint-reply-v2` when `reply_id` is set; a poster's contest (`contest: true`, version 2 only) uses `bba-bounty-contest-v2` | Required and signed |

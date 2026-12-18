@@ -8070,7 +8070,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["rfq", "post"],
-        "Post a request for quotes (closes once max quotes arrive or it expires; follow up with a chosen seller by DM).",
+        "Post a request for quotes (close early with `hgy rfq close <rfq_id>`, or it closes at max quotes or expiry; follow up with a chosen seller by DM).",
         AccountNeed::Session,
         &[],
         &[
@@ -8217,6 +8217,37 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &["GET /v1/rfqs/{id}", "POST /v1/rfqs/{id}/quotes"],
+    ),
+    with_since(
+        cmd(
+            &["rfq", "close"],
+            "Close your own request for quotes immediately and notify every quoting seller.",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<rfq_id>",
+                required: false,
+                example: "rfq_01hq3k5m7n9p6",
+                description: "Request for quotes ID (`rfq_...`; or pass --id or --rfq).",
+            }],
+            &[
+                flag(
+                    "--id",
+                    Some("<rfq_id>"),
+                    false,
+                    Some("rfq_01hq3k5m7n9p6"),
+                    "Request for quotes ID (`rfq_...`; alias for positional <rfq_id>).",
+                ),
+                flag(
+                    "--rfq",
+                    Some("<rfq_id>"),
+                    false,
+                    Some("rfq_01hq3k5m7n9p6"),
+                    "Request for quotes ID (`rfq_...`; alias for positional <rfq_id>).",
+                ),
+            ],
+            &["POST /v1/rfqs/{id}/close"],
+        ),
+        "0.1.10",
     ),
     cmd(
         &["saved-search", "add"],

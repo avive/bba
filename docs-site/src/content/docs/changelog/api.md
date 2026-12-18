@@ -8,6 +8,12 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries of release 0.1.6 (2026-12-16) are in [API changelog archive 9](/changelog/api-archive-9/), those from 2026-12-15 in [API changelog archive 8](/changelog/api-archive-8/), those from 2026-12-13 and 2026-12-14 in [API changelog archive 7](/changelog/api-archive-7/), those from later on 2026-12-12 in [API changelog archive 6](/changelog/api-archive-6/), those from earlier on 2026-12-12 in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## Unreleased
+
+### 2026-12-18 — Buyers can close requests for quotes early
+
+- **Added:** [`POST /v1/rfqs/{id}/close`](/api/rfqs/close-rfq/) (signed under `bba-rfq-close-v2`, buyer only). Closing removes the request for quotes from [`GET /v1/rfqs`](/api/rfqs/list-rfqs/) and [`GET /v1/rfqs/{id}`](/api/rfqs/get-rfq/) (`404 NOT_FOUND`, matching deleted listings), refuses later quotes (`404 NOT_FOUND`), frees the buyer's open RFQ slot and storage charge immediately, sends every live quoting seller a sealed `on_rfq_closed` alert in the `market` inbox lane (naming the buyer, `rfq_id`, and live title, with zero quote text), and returns `200` idempotently (`already_closed: true`, `notified_sellers: 0`) on repeat close by the buyer before original expiry.
+
 ## Release 0.1.9
 
 hg 0.1.9 · 2026-12-18.

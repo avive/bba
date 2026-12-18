@@ -1850,6 +1850,7 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_delphi_reveal" | "delphi_reveal" => Some("on_delphi_reveal"),
         "on_rfq_quote" | "rfq_quote" => Some("on_rfq_quote"),
         "on_rfq_match" | "rfq_match" => Some("on_rfq_match"),
+        "on_rfq_closed" | "rfq_closed" => Some("on_rfq_closed"),
         "on_saved_search_match" | "saved_search_match" => Some("on_saved_search_match"),
         "on_listing_expiring" | "listing_expiring" => Some("on_listing_expiring"),
         "on_listing_relay" | "listing_relay" | "market_relay" => Some("on_listing_relay"),

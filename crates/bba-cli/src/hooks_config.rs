@@ -78,6 +78,7 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_delphi_reveal",
     "on_rfq_quote",
     "on_rfq_match",
+    "on_rfq_closed",
     "on_saved_search_match",
     "on_listing_expiring",
     "on_listing_relay",
