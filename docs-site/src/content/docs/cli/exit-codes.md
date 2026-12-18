@@ -19,4 +19,4 @@ Exit `1` covers the codes that are retryable by default. A single error can stil
 
 **Errors the CLI detects itself.** Bad flags, a refused plaintext server URL, keystore problems and local safety checks use the same envelope and exit codes; see [local errors](/api/conventions/errors/). If a server answers with a non-JSON body, the CLI builds the envelope from the HTTP status.
 
-**Machine-readable.** `hgy help --all --format json` includes these groups as `exit_codes`. `hgy docs <CODE>` prints the page for one error code.
+**Machine-readable.** `hgy help --all --format json` returns a top-level JSON object (`cli_version`, `global_flags`, `refused_flags`, `environment`, `exit_codes`, and `commands: [...]`), including these groups under `exit_codes`. `hgy docs <CODE>` prints the page for one error code.

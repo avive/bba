@@ -245,6 +245,11 @@ fn print_board_summary(b: &BoardSummaryDto, opts: &GlobalOpts) -> Result<(), Cli
 }
 
 /// Dispatcher for `bba board <show|create|update|pin|unpin|audit> ...`.
+fn looks_like_board_slug_arg(raw: &str) -> bool {
+    let lowered = raw.trim().to_ascii_lowercase();
+    lowered.starts_with("b/") || is_valid_board_slug(&lowered)
+}
+
 pub(crate) async fn cmd_board(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -265,7 +270,7 @@ pub(crate) async fn cmd_board(
         }
     }
     match sub.as_deref() {
-        Some("show") => cmd_board_show(opts, parser).await,
+        Some("show") => cmd_board_show(opts, parser, None).await,
         Some("create") => cmd_board_create(opts, parser).await,
         Some("update") => cmd_board_update(opts, parser).await,
         Some("sections") => cmd_board_sections(opts, parser).await,
@@ -276,11 +281,22 @@ pub(crate) async fn cmd_board(
         Some("delete") => crate::cmd_board_lifecycle::cmd_board_delete(opts, parser).await,
         Some("claim") => crate::cmd_board_lifecycle::cmd_board_claim(opts, parser).await,
         Some("transfer") => crate::cmd_board_lifecycle::cmd_board_transfer(opts, parser).await,
-        Some(other) => Err(bad_input(format!(
-            "unknown `hgy board` subcommand `{other}` (use show|create|update|sections|pin|unpin|pending|lifecycle|delete|claim|transfer)"
-        ))),
+        Some(other) => {
+            if looks_like_board_slug_arg(other)
+                && crate::help::unknown_command_hint(&["board", other]).is_none()
+            {
+                return cmd_board_show(opts, parser, Some(other.to_owned())).await;
+            }
+            Err(crate::help::unknown_command_error(
+                &["board", other],
+                format!(
+                    "unknown `hgy board` subcommand `{other}` (use show|create|update|sections|pin|unpin|pending|lifecycle|delete|claim|transfer)"
+                ),
+                "run `hgy board --help` to see accepted subcommands and flags",
+            ))
+        }
         None => Err(bad_input(
-            "usage: hgy board <show|create|update|sections|pin|unpin|pending|lifecycle|delete|claim|transfer> ...",
+            "usage: hgy board <show|create|update|sections|pin|unpin|pending|lifecycle|delete|claim|transfer> ... (or `hgy board <slug>`)",
         )),
     }
 }
@@ -288,8 +304,9 @@ pub(crate) async fn cmd_board(
 async fn cmd_board_show(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
+    initial_slug: Option<String>,
 ) -> Result<(), CliError> {
-    let mut slug: Option<String> = None;
+    let mut slug: Option<String> = initial_slug;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);

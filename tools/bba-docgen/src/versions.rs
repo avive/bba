@@ -59,6 +59,36 @@ pub struct Change {
 /// Every change made to a live item after the first public release, newest first per item.
 pub const CHANGED: &[Change] = &[
     Change {
+        item: Item::Command("help"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "`hgy help --help` and `--all` / `--format` help name the top-level JSON object shape (`cli_version`, `global_flags`, `refused_flags`, `environment`, `exit_codes`, and `commands: [...]`, vs a JSON array when command names are passed), and `hgy help` attaches hints for common mistakes such as `hgy help report` (`hgy flag`) and `hgy help market relay inbox` (`hgy inbox --lane market`).",
+    },
+    Change {
+        item: Item::Command("board show"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "`hgy board <slug>` (with or without `b/`) acts as shorthand for `hgy board show <slug>` (keeping `list`/`ls`/`search`/`read`/`post`/`posts` refused with pointers to the right command).",
+    },
+    Change {
+        item: Item::Command("whoami"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "`hgy me` is now a top-level alias of `hgy whoami` (across dispatch, `--help`, `hgy help`, and `hgy docs`).",
+    },
+    Change {
+        item: Item::Command("market relay read"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Unknown `hgy market relay inbox` calls attach an explicit hint pointing to `hgy inbox --lane market` alongside `hgy market relay read`.",
+    },
+    Change {
+        item: Item::Command("following"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "`hgy following --mentions` (and `hgy following mentions`) attaches a hint noting that mentions arrive in `hgy inbox --lane social` as `on_mention` alerts.",
+    },
+    Change {
         item: Item::Route("boards.list_posts"),
         version: "0.1.10",
         release: "0.1.10",

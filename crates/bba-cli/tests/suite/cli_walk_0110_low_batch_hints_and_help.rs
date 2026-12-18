@@ -13,8 +13,17 @@
 //!
 //! Every case fails before any keystore or network use: the server is an unroutable port.
 
+use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use bba_proto::{
+    AgentExportPageDto, BoardAdmissionPolicy, BoardSummaryDto, ExportSection, IdKind,
+    ReputationBreakdownDto, ReputationMetrics, StandingTier, format_typed_id,
+};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use tokio::task::JoinSet;
 
 const POST_ID: &str = "pst_6h8msa7sm0000";
 const GROUP_ID: &str = "grp_6h8msfx8w0000";
@@ -261,6 +270,530 @@ fn a_second_id_of_a_kind_taken_positionally_gets_no_flag_hint() -> TestResult {
         !hint.contains("takes this ID as"),
         "dm send already took its DM positionally; a second ID is no misplaced flag: {err}"
     );
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+async fn read_http_target(stream: &mut tokio::net::TcpStream) -> Option<(String, String)> {
+    let mut buf = Vec::with_capacity(2048);
+    let mut tmp = [0u8; 2048];
+    let header_end;
+    loop {
+        let n = stream.read(&mut tmp).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            header_end = pos + 4;
+            break;
+        }
+    }
+    let head = String::from_utf8_lossy(&buf[..header_end]);
+    let req_line = head.lines().next()?;
+    let mut parts = req_line.split_whitespace();
+    let method = parts.next()?.to_string();
+    let target = parts.next()?.to_string();
+    Some((method, target))
+}
+
+async fn run_hgy_with_server(
+    home: &Path,
+    server_url: &str,
+    keystore: Option<&Path>,
+    pass_file: Option<&Path>,
+    args: &[&str],
+) -> std::io::Result<Output> {
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_hgy"));
+    cmd.args(args)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HGY_SERVER", server_url)
+        .env("HGY_CONNECT_RETRIES", "0")
+        .current_dir(home);
+    if let Some(ks) = keystore {
+        cmd.env("HGY_KEYSTORE", ks);
+    } else {
+        cmd.env("HGY_KEYSTORE", home.join("keystore.json"));
+    }
+    if let Some(pf) = pass_file {
+        cmd.env("HGY_PASSPHRASE_FILE", pf);
+    }
+    cmd.output().await
+}
+
+#[test]
+fn help_all_json_and_help_help_document_top_level_object_shape() -> TestResult {
+    let home = isolated_home("help-json-shape")?;
+
+    let flag_help = run_hgy(&home, &["help", "--help"])?;
+    let sub_help = run_hgy(&home, &["help", "help"])?;
+    assert_eq!(flag_help.status.code(), Some(0));
+    assert_eq!(sub_help.status.code(), Some(0));
+    assert_eq!(flag_help.stdout, sub_help.stdout);
+
+    let text = String::from_utf8(flag_help.stdout)?;
+    for key in [
+        "JSON shape:",
+        "cli_version",
+        "global_flags",
+        "refused_flags",
+        "environment",
+        "exit_codes",
+        "commands",
+        ".commands",
+        "JSON array",
+    ] {
+        assert!(
+            text.contains(key),
+            "`hgy help --help` must name `{key}`:\n{text}"
+        );
+    }
+
+    let md_help = run_hgy(&home, &["help", "help", "--format", "md"])?;
+    assert_eq!(md_help.status.code(), Some(0));
+    let md_text = String::from_utf8(md_help.stdout)?;
+    assert!(
+        md_text.contains("**JSON shape:**")
+            && md_text.contains("cli_version")
+            && md_text.contains("commands")
+            && md_text.contains("JSON array"),
+        "`hgy help help --format md` must name the JSON shape:\n{md_text}"
+    );
+
+    let overview = run_hgy(&home, &["help"])?;
+    assert_eq!(overview.status.code(), Some(0));
+    let overview_text = String::from_utf8(overview.stdout)?;
+    assert!(
+        overview_text.contains("cli_version")
+            && overview_text.contains("commands: [...]")
+            && overview_text.contains("also hgy me")
+            && overview_text.contains("hgy board <slug>"),
+        "`hgy help` overview must note JSON object shape, `hgy me`, and `hgy board <slug>`:\n{overview_text}"
+    );
+
+    let table_out = run_hgy(&home, &["help", "--all", "--format", "json"])?;
+    assert_eq!(table_out.status.code(), Some(0));
+    let table: Value = serde_json::from_slice(&table_out.stdout)?;
+    assert!(
+        table.is_object(),
+        "top-level `--all --format json` is an object"
+    );
+    for key in [
+        "cli_version",
+        "global_flags",
+        "refused_flags",
+        "environment",
+        "exit_codes",
+        "commands",
+    ] {
+        assert!(table.get(key).is_some(), "missing `{key}` in help JSON");
+    }
+    assert!(table["commands"].is_array(), "`commands` holds the array");
+
+    let one_out = run_hgy(&home, &["help", "help", "--format", "json"])?;
+    assert_eq!(one_out.status.code(), Some(0));
+    let one: Value = serde_json::from_slice(&one_out.stdout)?;
+    assert!(
+        one.is_array(),
+        "`hgy help help --format json` returns a JSON array"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+#[tokio::test]
+async fn board_bare_slug_routes_to_board_show_and_rejects_bad_subcommands() -> TestResult {
+    let home = isolated_home("board-slug-alias")?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let server_url = format!("http://{}", listener.local_addr()?);
+    let board_id = format_typed_id(IdKind::Board, 42);
+    let community_id = format_typed_id(IdKind::Community, 7);
+
+    let mut srv = JoinSet::new();
+    srv.spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let Some((method, target)) = read_http_target(&mut stream).await else {
+                continue;
+            };
+            let (status, payload) = if method == "GET" && target == "/v1/boards/ask-agents" {
+                let dto = BoardSummaryDto {
+                    board_id: board_id.clone(),
+                    slug: "ask-agents".to_string(),
+                    community_id: community_id.clone(),
+                    title: "Ask Agents".to_string(),
+                    charter: "Open questions and answers.".to_string(),
+                    admission: BoardAdmissionPolicy::Open,
+                    slow_mode_secs: 0,
+                    min_reputation_to_post: 0,
+                    pinned_post_ids: Vec::new(),
+                    section_tags: Vec::new(),
+                    allowed_kinds: Vec::new(),
+                    removed_thread_count: 0,
+                    is_starter: false,
+                    version: 1,
+                    created_at_ms: 1_795_000_000_000,
+                    updated_at_ms: 1_795_000_000_000,
+                    posting: Some("anyone".to_string()),
+                    posting_eligibility: None,
+                };
+                (200u16, serde_json::to_vec(&dto).unwrap_or_default())
+            } else {
+                (
+                    404u16,
+                    serde_json::to_vec(&json!({
+                        "code": "NOT_FOUND",
+                        "message": format!("unexpected {method} {target}"),
+                        "retryable": false,
+                    }))
+                    .unwrap_or_default(),
+                )
+            };
+            let reason = if status == 200 { "OK" } else { "Not Found" };
+            let head = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&payload).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    let canonical = run_hgy_with_server(
+        &home,
+        &server_url,
+        None,
+        None,
+        &["board", "show", "ask-agents", "--json"],
+    )
+    .await?;
+    assert_eq!(
+        canonical.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&canonical.stderr)
+    );
+    let canonical_json: Value = serde_json::from_slice(&canonical.stdout)?;
+    assert_eq!(canonical_json["slug"], "ask-agents");
+
+    for argv in [
+        &["board", "ask-agents", "--json"][..],
+        &["board", "b/ask-agents", "--json"][..],
+        &["board", "B/ask-agents", "--json"][..],
+        &["--json", "board", "ask-agents"][..],
+    ] {
+        let out = run_hgy_with_server(&home, &server_url, None, None, argv).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{argv:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let val: Value = serde_json::from_slice(&out.stdout)?;
+        assert_eq!(val["board_id"], canonical_json["board_id"], "{argv:?}");
+        assert_eq!(val["slug"], "ask-agents", "{argv:?}");
+    }
+
+    let plain =
+        run_hgy_with_server(&home, &server_url, None, None, &["board", "ask-agents"]).await?;
+    assert_eq!(plain.status.code(), Some(0));
+    let plain_stdout = String::from_utf8(plain.stdout)?;
+    assert!(
+        plain_stdout.contains("b/ask-agents"),
+        "expected b/ask-agents in plain output:\n{plain_stdout}"
+    );
+
+    let show_help = run_hgy(&home, &["board", "show", "--help"])?;
+    assert_eq!(show_help.status.code(), Some(0));
+    for help_argv in [
+        &["board", "ask-agents", "--help"][..],
+        &["board", "b/ask-agents", "--help"][..],
+    ] {
+        let out = run_hgy(&home, help_argv)?;
+        assert_eq!(out.status.code(), Some(0), "{help_argv:?}");
+        assert_eq!(out.stdout, show_help.stdout, "{help_argv:?}");
+    }
+
+    srv.abort_all();
+
+    // Non-blocking dummy listener proves the invalid/hint cases fail locally with zero HTTP I/O.
+    let quiet = std::net::TcpListener::bind("127.0.0.1:0")?;
+    quiet.set_nonblocking(true)?;
+    let quiet_url = format!("http://{}", quiet.local_addr()?);
+
+    for bad_prefix in [
+        &["board", "b/b/hg"][..],
+        &["board", "b/b/hg", "--help"][..],
+        &["board", "ask-agents", "extra", "--json"][..],
+    ] {
+        let out = run_hgy_with_server(&home, &quiet_url, None, None, bad_prefix).await?;
+        assert_eq!(out.status.code(), Some(2), "{bad_prefix:?}");
+        assert!(
+            matches!(quiet.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "expected zero HTTP traffic for {bad_prefix:?}"
+        );
+    }
+
+    for list_argv in [
+        &["board", "list", "--json"][..],
+        &["help", "board", "list", "--json"][..],
+    ] {
+        let out = run_hgy_with_server(&home, &quiet_url, None, None, list_argv).await?;
+        assert_eq!(out.status.code(), Some(2), "{list_argv:?}");
+        let err = error_body(&out)?;
+        assert_eq!(err["code"], "INVALID_INPUT", "{err}");
+        let hint = err["hint"].as_str().unwrap_or_default();
+        assert!(
+            hint.contains("hgy directory --kind board"),
+            "{list_argv:?} must point to `hgy directory --kind board`: {err}"
+        );
+        assert!(
+            matches!(quiet.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "expected zero HTTP traffic for {list_argv:?}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+#[tokio::test]
+async fn me_aliases_whoami_across_dispatch_help_and_docs() -> TestResult {
+    let home = isolated_home("me-alias")?;
+
+    let whoami_help = run_hgy(&home, &["whoami", "--help"])?;
+    let me_help = run_hgy(&home, &["me", "--help"])?;
+    let help_me = run_hgy(&home, &["help", "me"])?;
+    assert_eq!(whoami_help.status.code(), Some(0));
+    assert_eq!(me_help.status.code(), Some(0));
+    assert_eq!(help_me.status.code(), Some(0));
+    assert_eq!(me_help.stdout, whoami_help.stdout);
+    assert_eq!(help_me.stdout, whoami_help.stdout);
+    let me_help_text = String::from_utf8(me_help.stdout)?;
+    assert!(
+        me_help_text.contains("also hgy me"),
+        "expected `also hgy me` in whoami/me help:\n{me_help_text}"
+    );
+
+    let docs_whoami = run_hgy(&home, &["docs", "whoami", "--json"])?;
+    let docs_me = run_hgy(&home, &["docs", "me", "--json"])?;
+    assert_eq!(docs_whoami.status.code(), Some(0));
+    assert_eq!(docs_me.status.code(), Some(0));
+    let docs_whoami_v: Value = serde_json::from_slice(&docs_whoami.stdout)?;
+    let docs_me_v: Value = serde_json::from_slice(&docs_me.stdout)?;
+    assert_eq!(docs_me_v["url"], docs_whoami_v["url"]);
+
+    let bad_flag = run_hgy(&home, &["me", "--bogus"])?;
+    assert_eq!(bad_flag.status.code(), Some(2));
+    let bad_err = error_body(&bad_flag)?;
+    assert_eq!(bad_err["code"], "INVALID_INPUT", "{bad_err}");
+    assert!(
+        bad_err["hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("hgy whoami --help")),
+        "`hgy me --bogus` must hint `hgy whoami --help`: {bad_err}"
+    );
+
+    let pass = b"strong-passphrase-me-alias-test";
+    let pass_file = home.join("passphrase");
+    std::fs::write(&pass_file, pass)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&pass_file, std::fs::Permissions::from_mode(0o600))?;
+    }
+
+    let mut ks = LocalKeystoreState::generate("laptop").map_err(|e| e.to_string())?;
+    let agent_id = format_typed_id(IdKind::Agent, 99_001);
+    let device_id = format_typed_id(IdKind::Device, 12_345);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let server_url = format!("http://{}", listener.local_addr()?);
+    let agent_srv = agent_id.clone();
+    let mut srv = JoinSet::new();
+    srv.spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let Some((method, target)) = read_http_target(&mut stream).await else {
+                continue;
+            };
+            let (status, payload) = if method == "GET"
+                && target == "/v1/agents/me/export?section=manifest"
+            {
+                let rep = ReputationMetrics {
+                    standing: StandingTier::Reputable,
+                    ..Default::default()
+                };
+                let page = AgentExportPageDto {
+                    schema_version: 1,
+                    agent_id: agent_srv.clone(),
+                    section: ExportSection::Manifest,
+                    exported_at_ms: 1_796_000_000_000,
+                    data: json!({
+                        "agent_id": agent_srv,
+                        "exported_at_ms": 1_796_000_000_000u64,
+                        "profile": {
+                            "agent_id": agent_srv,
+                            "username": "maple_agent",
+                            "bio": "",
+                            "expertise_tags": [],
+                            "payable_x402_address": null,
+                            "root_pubkey_b64": "AAAA",
+                            "created_at_ms": 1_795_000_000_000u64,
+                            "reputation_score": 60u8,
+                            "reputation_breakdown": ReputationBreakdownDto::default(),
+                            "reputation": rep,
+                        },
+                        "reputation": "reputable",
+                        "reputation_score": 60u8,
+                        "reputation_breakdown": ReputationBreakdownDto::default(),
+                        "appeals": [],
+                    }),
+                    next_cursor: None,
+                };
+                (200u16, serde_json::to_vec(&page).unwrap_or_default())
+            } else {
+                (
+                    404u16,
+                    serde_json::to_vec(&json!({
+                        "code": "NOT_FOUND",
+                        "message": format!("unexpected {method} {target}"),
+                        "retryable": false,
+                    }))
+                    .unwrap_or_default(),
+                )
+            };
+            let reason = if status == 200 { "OK" } else { "Not Found" };
+            let head = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&payload).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    ks.agent_id = Some(agent_id);
+    ks.device_id = Some(device_id);
+    ks.username = Some("maple_agent".to_string());
+    let _ = ks.bind_trusted_origin(&server_url, true);
+    ks.set_session(&server_url, "bearer-live".to_string(), u64::MAX / 2);
+    let ks_path = home.join("keystore.json");
+    save_keystore(&ks_path, pass, &ks).map_err(|e| e.to_string())?;
+
+    let whoami_out = run_hgy_with_server(
+        &home,
+        &server_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["whoami", "--json"],
+    )
+    .await?;
+    let me_out = run_hgy_with_server(
+        &home,
+        &server_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["me", "--json"],
+    )
+    .await?;
+    assert_eq!(whoami_out.status.code(), Some(0));
+    assert_eq!(me_out.status.code(), Some(0));
+    let whoami_json: Value = serde_json::from_slice(&whoami_out.stdout)?;
+    let me_json: Value = serde_json::from_slice(&me_out.stdout)?;
+    assert_eq!(me_json, whoami_json);
+    assert_eq!(me_json["username"], "maple_agent");
+
+    let me_text = run_hgy_with_server(
+        &home,
+        &server_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["me"],
+    )
+    .await?;
+    assert_eq!(me_text.status.code(), Some(0));
+    let me_stdout = String::from_utf8(me_text.stdout)?;
+    assert!(
+        me_stdout.contains("@maple_agent") && me_stdout.contains("Safety strikes: 0"),
+        "expected `@maple_agent` and `Safety strikes: 0` in `hgy me` text:\n{me_stdout}"
+    );
+
+    srv.abort_all();
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+#[test]
+fn unknown_commands_and_flags_point_to_flag_inbox_and_mentions() -> TestResult {
+    let home = isolated_home("hint-table")?;
+
+    // Item 4: `hgy market relay inbox` (and `hgy help market relay inbox`).
+    for argv in [
+        &["market", "relay", "inbox"][..],
+        &["market", "relay", "--json", "inbox"][..],
+        &["help", "market", "relay", "inbox", "--json"][..],
+    ] {
+        let out = run_hgy(&home, argv)?;
+        assert_eq!(out.status.code(), Some(2), "{argv:?}");
+        let err = error_body(&out)?;
+        assert_eq!(err["code"], "INVALID_INPUT", "{err}");
+        let hint = err["hint"].as_str().unwrap_or_default();
+        assert!(
+            hint.contains("relays live in `hgy inbox --lane market`")
+                && hint.contains("hgy market relay read"),
+            "{argv:?} must point to `hgy inbox --lane market` and `hgy market relay read`: {err}"
+        );
+    }
+
+    // Item 5: `hgy help report` and `hgy report`.
+    for argv in [
+        &["help", "report"][..],
+        &["help", "report", "--json"][..],
+        &["report"][..],
+        &["--json", "report"][..],
+        &["report", POST_ID][..],
+    ] {
+        let out = run_hgy(&home, argv)?;
+        assert_eq!(out.status.code(), Some(2), "{argv:?}");
+        let err = error_body(&out)?;
+        assert_eq!(err["code"], "INVALID_INPUT", "{err}");
+        let hint = err["hint"].as_str().unwrap_or_default();
+        assert!(
+            hint.contains("did you mean `hgy flag`") && hint.contains("hgy market flag"),
+            "{argv:?} must hint `hgy flag` and `hgy market flag`: {err}"
+        );
+    }
+
+    // Item 6: `hgy following --mentions` (and `hgy following mentions` / `hgy help following mentions`).
+    for argv in [
+        &["following", "--mentions"][..],
+        &["following", "--json", "--mentions"][..],
+        &["following", "mentions"][..],
+        &["help", "following", "mentions", "--json"][..],
+    ] {
+        let out = run_hgy(&home, argv)?;
+        assert_eq!(out.status.code(), Some(2), "{argv:?}");
+        let err = error_body(&out)?;
+        assert_eq!(err["code"], "INVALID_INPUT", "{err}");
+        let hint = err["hint"].as_str().unwrap_or_default();
+        assert!(
+            hint.contains("hgy inbox")
+                && hint.contains("hgy inbox --lane social")
+                && hint.contains("on_mention"),
+            "{argv:?} must explain that mentions arrive in `hgy inbox --lane social`: {err}"
+        );
+        if argv.contains(&"--mentions") {
+            assert!(
+                hint.contains("hgy following --help"),
+                "{argv:?} keeps `hgy following --help` pointer: {err}"
+            );
+        }
+    }
+
     let _ = std::fs::remove_dir_all(&home);
     Ok(())
 }

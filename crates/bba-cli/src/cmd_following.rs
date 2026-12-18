@@ -662,9 +662,13 @@ pub(crate) async fn cmd_following(
                 "unsilent" => return cmd_following_clear_source(opts, parser, false).await,
                 "prefs" => return cmd_following_prefs(opts, parser).await,
                 other => {
-                    return Err(bad_input(format!(
-                        "unknown `following` subcommand `{other}` (use mute|unmute|silent|unsilent|prefs, or pass read flags)"
-                    )));
+                    return Err(crate::help::unknown_command_error(
+                        &["following", other],
+                        format!(
+                            "unknown `following` subcommand `{other}` (use mute|unmute|silent|unsilent|prefs, or pass read flags)"
+                        ),
+                        "run `hgy following --help` to see accepted flags and subcommands",
+                    ));
                 }
             },
             Long("within") => {

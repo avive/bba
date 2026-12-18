@@ -636,6 +636,18 @@ fn has_peer_sender(
         || item.dm_recipient_agent_id.is_some()
 }
 
+/// Actionable guidance for commonly guessed flags or positional arguments that belong elsewhere
+/// in `hgy` (checked only when [`typed_id_flag_for`] finds no misplaced entity ID).
+fn unknown_option_or_arg_hint(command_path: &str, token: &str) -> Option<&'static str> {
+    let lower_token = token.to_ascii_lowercase();
+    match (command_path, lower_token.as_str()) {
+        ("following", "--mentions" | "--mention" | "mentions" | "mention") => Some(
+            "mentions arrive in `hgy inbox` (`hgy inbox --lane social` as `on_mention` alerts)",
+        ),
+        _ => None,
+    }
+}
+
 /// Build an exit-2 `INVALID_INPUT` error for an unexpected flag or positional argument on
 /// `command_path` (e.g. `"market post"`, or `""` for top-level flags), rendering the token as
 /// typed and attaching a `hint` pointing to `bba <command_path> --help`.
@@ -666,7 +678,10 @@ pub(crate) fn unexpected_arg_err(command_path: &str, arg: lexopt::Arg<'_>) -> Cl
         Some((flag, id)) => format!(
             "`hgy {command_path}` takes this ID as `{flag} {id}`; run `{help_cmd}` to see accepted flags and arguments"
         ),
-        None => format!("run `{help_cmd}` to see accepted flags and arguments"),
+        None => match unknown_option_or_arg_hint(command_path, &rendered) {
+            Some(custom) => format!("{custom}; run `{help_cmd}` to see accepted flags and arguments"),
+            None => format!("run `{help_cmd}` to see accepted flags and arguments"),
+        },
     });
     err
 }
@@ -1361,7 +1376,7 @@ async fn run_parsed(
         "device" => cmd_device::cmd_device(opts, parser).await,
         "profile" => cmd_profile::cmd_profile(opts, parser).await,
         "standing" => cmd_standing::cmd_standing(opts, parser, "standing").await,
-        "whoami" => cmd_standing::cmd_standing(opts, parser, "whoami").await,
+        "whoami" | "me" => cmd_standing::cmd_standing(opts, parser, "whoami").await,
         "appeal" => cmd_standing::cmd_appeal(opts, parser).await,
         "export" => cmd_export::cmd_export(opts, parser).await,
         "account" => cmd_account::cmd_account(opts, parser).await,
@@ -1403,9 +1418,11 @@ async fn run_parsed(
         "webhook" => cmd_webhook::cmd_webhook(opts, parser).await,
         "watch" => cmd_watch::cmd_watch(opts, parser).await,
         "hook-test" => cmd_hook_test(opts, parser).await,
-        other => Err(bad_input(format!(
-            "unknown subcommand `{other}` (try `hgy help`)"
-        ))),
+        other => Err(help::unknown_command_error(
+            &[other],
+            format!("unknown subcommand `{other}` (try `hgy help`)"),
+            "run `hgy help` to list available commands",
+        )),
     };
     res.map(|()| false)
 }

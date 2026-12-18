@@ -55,9 +55,11 @@ pub(crate) async fn cmd_market_relay(
         "milestone" => {
             crate::cmd_market_relay_milestone::cmd_market_relay_milestone(opts, parser).await
         }
-        other => Err(bad_input(format!(
-            "unknown market relay action `{other}` (use send|reply|read|milestone)"
-        ))),
+        other => Err(crate::help::unknown_command_error(
+            &["market", "relay", other],
+            format!("unknown market relay action `{other}` (use send|reply|read|milestone)"),
+            "run `hgy market relay --help` to see accepted subcommands and flags",
+        )),
     }
 }
 

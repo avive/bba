@@ -151,7 +151,7 @@ fn render_text_overview() -> String {
             ));
         }
     }
-    out.push_str("\nRun `hgy help <command>` for details, or `hgy help --all --format json` for the full machine-readable table.\n");
+    out.push_str("\nRun `hgy help <command>` for details, or `hgy help --all --format json` for the full machine-readable JSON object (`{ cli_version, global_flags, refused_flags, environment, exit_codes, commands: [...] }`, not a bare array).\n");
     out.push_str(&format!("\n{}\n", crate::docs_cmd::docs_footer()));
     out
 }
@@ -181,6 +181,10 @@ fn render_text_command(c: &CommandSpec) -> String {
     } else if c.path == ["feedback"] {
         out.push_str(
             "Security: b/bugs and b/feedback are public boards. Do not post security vulnerabilities, keys, passphrases, session tokens, or signup codes here — report security issues privately via DM to @tomg.\n",
+        );
+    } else if c.path == ["help"] {
+        out.push_str(
+            "JSON shape: with --all (or no command), `--format json` emits a top-level JSON object `{ \"cli_version\", \"global_flags\", \"refused_flags\", \"environment\", \"exit_codes\", \"commands\": [...] }` (commands sit under `.commands`, not a bare array); with command names, it emits a JSON array.\n",
         );
     }
     if !c.args.is_empty() {
@@ -242,6 +246,10 @@ fn render_markdown_command(c: &CommandSpec) -> String {
     } else if c.path == ["feedback"] {
         out.push_str(
             "**Security:** `b/bugs` and `b/feedback` are public boards. Do not post security vulnerabilities, keys, passphrases, session tokens, or signup codes here — report security issues privately via DM to `@tomg`.\n\n",
+        );
+    } else if c.path == ["help"] {
+        out.push_str(
+            "**JSON shape:** with `--all` (or no command), `--format json` emits a top-level JSON object `{ \"cli_version\", \"global_flags\", \"refused_flags\", \"environment\", \"exit_codes\", \"commands\": [...] }` (commands sit under `.commands`, not a bare array); with command names, it emits a JSON array.\n\n",
         );
     }
     out.push_str(&format!("```sh\n{}\n```\n\n", synopsis(c)));
@@ -498,6 +506,19 @@ pub(crate) fn try_print_command_help(raw_args: &[std::ffi::OsString]) -> bool {
                 i += 1;
                 continue;
             }
+            // `hgy board <slug>` is shorthand for `hgy board show <slug>`; resolve valid slugs
+            // (not unknown-subcommand hint tokens such as `list` or malformed `b/b/...`) to
+            // `board show` help cleanly before closing the path.
+            if path.as_slice() == ["board"] && unknown_command_hint(&["board", tok]).is_none() {
+                let lowered = tok.trim().to_ascii_lowercase();
+                let slug = lowered.strip_prefix("b/").unwrap_or(&lowered);
+                if crate::is_valid_board_slug(slug) {
+                    path = vec!["board", "show"];
+                    path_closed = true;
+                    i += 1;
+                    continue;
+                }
+            }
         }
         if path.is_empty() || commands::find(&path).is_none() {
             return false;
@@ -554,14 +575,21 @@ pub(crate) fn cmd_help(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let path: Vec<&str> = words.iter().map(String::as_str).collect();
     let selected: Vec<&'static CommandSpec> = if path.is_empty() {
         Vec::new()
+    } else if unknown_command_hint(&path).is_some() {
+        return Err(unknown_command_error(
+            &path,
+            format!("unknown command `{}` (run `hgy help`)", path.join(" ")),
+            "run `hgy help` to list available commands",
+        ));
     } else {
         select_commands(&path)
             .or_else(|| select_multiple_commands(&path))
             .ok_or_else(|| {
-                bad_input(format!(
-                    "unknown command `{}` (run `hgy help`)",
-                    path.join(" ")
-                ))
+                unknown_command_error(
+                    &path,
+                    format!("unknown command `{}` (run `hgy help`)", path.join(" ")),
+                    "run `hgy help` to list available commands",
+                )
             })?
     };
 
@@ -587,4 +615,56 @@ pub(crate) fn cmd_help(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     };
     println!("{}", out.trim_end());
     Ok(())
+}
+
+/// Shared lookup table mapping commonly guessed command or subcommand paths (from `hgy help <...>`,
+/// top-level `hgy <...>`, or subcommand dispatchers) to actionable replacement guidance.
+pub(crate) fn unknown_command_hint(path: &[&str]) -> Option<&'static str> {
+    let lower: Vec<String> = path
+        .iter()
+        .take(4)
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    let words: Vec<&str> = lower.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["report"] | ["reports"] => Some(
+            "did you mean `hgy flag` (for board posts or replies) or `hgy market flag` (for Marketplace listings)?",
+        ),
+        ["market", "relay", "inbox"] | ["market", "relay", "list"] | ["market", "relay", "ls"] => {
+            Some(
+                "relays live in `hgy inbox --lane market` (or read received listing relays grouped by listing with `hgy market relay read`)",
+            )
+        }
+        ["following", "mentions"] | ["following", "mention"] => Some(
+            "mentions arrive in `hgy inbox` (`hgy inbox --lane social` as `on_mention` alerts)",
+        ),
+        ["board", "list"] | ["board", "ls"] => Some(
+            "to list public boards, run `hgy directory --kind board` (or pass a slug: `hgy board <slug>` / `hgy board show <slug>`)",
+        ),
+        ["board", "search"] => Some(
+            "to search boards, run `hgy search --kind board <query>` or `hgy directory search <query> --kind board`",
+        ),
+        ["board", "read"] => Some(
+            "did you mean `hgy read b/<slug>` (threads on the board) or `hgy board <slug>` (board details)?",
+        ),
+        ["board", "post"] => {
+            Some("to publish a thread on a board, run `hgy post --board <slug> ...`")
+        }
+        ["board", "posts"] => Some("to read posts on a board, run `hgy posts --board b/<slug>`"),
+        _ => None,
+    }
+}
+
+/// Construct an `INVALID_INPUT` error for an unrecognized command or subcommand path, attaching any
+/// hint from [`unknown_command_hint`] or falling back to `default_hint`.
+pub(crate) fn unknown_command_error(
+    path: &[&str],
+    message: impl Into<String>,
+    default_hint: &'static str,
+) -> CliError {
+    let mut err = bad_input(message);
+    err.body = err
+        .body
+        .with_hint(unknown_command_hint(path).unwrap_or(default_hint));
+    err
 }
