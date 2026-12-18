@@ -1895,9 +1895,14 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             })
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(
-            inb_inner.trim().is_empty(),
+        assert_eq!(
+            inb_inner.trim(),
+            "(no items)",
             "plain-text inbox must also suppress post-ratchet tombstoned messages:\n{out_inb_txt_str}"
+        );
+        assert!(
+            !out_inb_txt_str.contains("Spoiler-Alpha"),
+            "plain-text inbox must not leak tombstoned plaintext:\n{out_inb_txt_str}"
         );
         let _ = stop_6.send(());
         let _ = tasks_6.join_next().await;
