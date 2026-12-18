@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { brotliDecompressSync } from "node:zlib";
+import { brotliCompressSync, brotliDecompressSync, constants } from "node:zlib";
 
 const SCRIPT = fileURLToPath(new URL("./compress-the-build.ts", import.meta.url));
 
@@ -88,13 +88,28 @@ describe("compress-the-build.ts (W5 parallel Brotli + cache)", () => {
     try {
       const dist = join(work, "dist");
       const cache = join(work, "cache");
+      const statsFile = join(work, "stats.json");
       const originals = makeFixture(dist);
 
       const out = runCompress([dist, "--strip-raw"], {
         HG_BROTLI_WORKERS: "4",
         HG_BROTLI_CACHE_DIR: cache,
+        HG_BROTLI_STATS_FILE: statsFile,
       });
       assert.match(out, /15 files compressed, 0 already fresh, 15 raw copies stripped \(\.br-only\), 1 stale \.gz removed/);
+
+      const stats = JSON.parse(readFileSync(statsFile, "utf8"));
+      assert.equal(stats.workers.length, 4, `expected 4 worker threads, got: ${JSON.stringify(stats.workers)}`);
+      const uniqueThreads = new Set(stats.workers.map((w) => w.threadId));
+      assert.equal(uniqueThreads.size, 4, `expected 4 distinct worker threadIds: ${JSON.stringify(stats.workers)}`);
+      for (const w of stats.workers) {
+        assert.ok(w.threadId > 0, `expected non-main worker threadId > 0, got ${w.threadId}`);
+        assert.ok(w.files > 0, `expected worker ${w.threadId} to process files`);
+      }
+      assert.equal(
+        stats.workers.reduce((sum, w) => sum + w.files, 0),
+        15,
+      );
 
       const compressible = [
         "docs/page-0/index.html",
@@ -158,12 +173,29 @@ describe("compress-the-build.ts (W5 parallel Brotli + cache)", () => {
       });
       assert.match(out1, /15 files compressed, 0 already fresh/);
 
+      // Seed one cached entry with a distinct valid Brotli encoding (quality 1 instead of 11) of
+      // the same source so Run 2 proves cached bytes are copied verbatim rather than recompressed.
+      const page0Raw = originals2.get("docs/page-0/index.html");
+      const page0Digest = createHash("sha256").update(page0Raw).digest("hex");
+      const page0Cache = join(cache, "v1-q11-text", page0Digest.slice(0, 2), `${page0Digest}.br`);
+      const q11Bytes = readFileSync(page0Cache);
+      const q1Bytes = brotliCompressSync(page0Raw, {
+        params: { [constants.BROTLI_PARAM_QUALITY]: 1 },
+      });
+      assert.equal(q1Bytes.equals(q11Bytes), false, "quality-1 encoding must differ from quality-11");
+      writeFileSync(page0Cache, q1Bytes);
+
       // Run 2: warm cache hits all 15 entries on a brand new staging directory (single-worker path too).
       const out2 = runCompress([dist2, "--strip-raw"], {
         HG_BROTLI_WORKERS: "1",
         HG_BROTLI_CACHE_DIR: cache,
       });
       assert.match(out2, /15 files compressed \(15 from cache\), 0 already fresh/);
+      assert.deepEqual(
+        readFileSync(join(dist2, "docs/page-0/index.html.br")),
+        q1Bytes,
+        "warm cache hit must copy cached .br bytes unchanged",
+      );
       assert.deepEqual(
         brotliDecompressSync(readFileSync(join(dist2, "docs/index.md.br"))),
         originals2.get("docs/index.md"),
@@ -173,16 +205,23 @@ describe("compress-the-build.ts (W5 parallel Brotli + cache)", () => {
         Buffer.alloc(0),
       );
 
-      // Corrupt one cache file and replace another with a symlink; both must fail verification
-      // and be safely re-compressed without serving bad bytes.
+      // Corrupt one cache file with invalid Brotli, poison another with valid Brotli of DIFFERENT
+      // source bytes under the expected digest, and replace a third with a symlink to valid
+      // MATCHING Brotli bytes; all three must miss and be safely re-compressed.
       const mdDigest = createHash("sha256").update(originals3.get("docs/index.md")).digest("hex");
       const mdCache = join(cache, "v1-q11-text", mdDigest.slice(0, 2), `${mdDigest}.br`);
       writeFileSync(mdCache, Buffer.from("not-valid-brotli"));
 
+      const llmsDigest = createHash("sha256").update(originals3.get("docs/llms.txt")).digest("hex");
+      const llmsCache = join(cache, "v1-q11-text", llmsDigest.slice(0, 2), `${llmsDigest}.br`);
+      const wrongValidBrotli = brotliCompressSync(Buffer.from("different source payload\n"));
+      writeFileSync(llmsCache, wrongValidBrotli);
+
       const svgDigest = createHash("sha256").update(originals3.get("logo.svg")).digest("hex");
       const svgCache = join(cache, "v1-q11-text", svgDigest.slice(0, 2), `${svgDigest}.br`);
       const decoy = join(work, "decoy.br");
-      writeFileSync(decoy, Buffer.from("decoy"));
+      const validMatchingSvgBrotli = brotliCompressSync(originals3.get("logo.svg"));
+      writeFileSync(decoy, validMatchingSvgBrotli);
       rmSync(svgCache, { force: true });
       symlinkSync(decoy, svgCache);
 
@@ -190,19 +229,24 @@ describe("compress-the-build.ts (W5 parallel Brotli + cache)", () => {
         HG_BROTLI_WORKERS: "4",
         HG_BROTLI_CACHE_DIR: cache,
       });
-      assert.match(out3, /15 files compressed \(13 from cache\), 0 already fresh/);
+      assert.match(out3, /15 files compressed \(12 from cache\), 0 already fresh/);
       assert.deepEqual(
         brotliDecompressSync(readFileSync(join(dist3, "docs/index.md.br"))),
         originals3.get("docs/index.md"),
       );
       assert.deepEqual(
+        brotliDecompressSync(readFileSync(join(dist3, "docs/llms.txt.br"))),
+        originals3.get("docs/llms.txt"),
+      );
+      assert.deepEqual(
         brotliDecompressSync(readFileSync(join(dist3, "logo.svg.br"))),
         originals3.get("logo.svg"),
       );
-      // Corrupted regular cache file was repaired atomically.
+      // Both regular bad cache files (invalid Brotli and wrong-content valid Brotli) were repaired.
       assert.deepEqual(brotliDecompressSync(readFileSync(mdCache)), originals3.get("docs/index.md"));
+      assert.deepEqual(brotliDecompressSync(readFileSync(llmsCache)), originals3.get("docs/llms.txt"));
       // Symlink target was never overwritten.
-      assert.equal(readFileSync(decoy, "utf8"), "decoy");
+      assert.deepEqual(readFileSync(decoy), validMatchingSvgBrotli);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
@@ -213,7 +257,7 @@ describe("compress-the-build.ts (W5 parallel Brotli + cache)", () => {
     const roCache = join(work, "ro-cache");
     try {
       const dist = join(work, "dist");
-      makeFixture(dist);
+      const originals = makeFixture(dist);
 
       // --no-cache skips creating cacheDir altogether; symlinks inside dist are ignored untouched.
       const outside = join(work, "outside.html");
@@ -229,15 +273,31 @@ describe("compress-the-build.ts (W5 parallel Brotli + cache)", () => {
       assert.equal(existsSync(join(dist, "linked.html.br")), false);
       assert.equal(readFileSync(outside, "utf8"), "<p>outside</p>");
 
-      // Re-run with fresh `.br` mtimes + --strip-raw skips compression and strips raw files.
+      // Re-run with fresh `.br` mtimes + --strip-raw keeps valid fresh sidecars, while rejecting
+      // newer-mtime corrupted or wrong-content sidecars and re-compressing them before stripping.
       const future = new Date(Date.now() + 60_000);
       utimesSync(join(dist, "docs/index.md.br"), future, future);
+      writeFileSync(
+        join(dist, "docs/llms.txt.br"),
+        brotliCompressSync(Buffer.from("wrong-sidecar-bytes")),
+      );
+      utimesSync(join(dist, "docs/llms.txt.br"), future, future);
+      writeFileSync(join(dist, "logo.svg.br"), Buffer.from("corrupt-sidecar"));
+      utimesSync(join(dist, "logo.svg.br"), future, future);
       const outFresh = runCompress([dist, "--strip-raw", "--no-cache"], {
         HG_BROTLI_WORKERS: "2",
       });
-      assert.match(outFresh, /0 files compressed, 15 already fresh, 15 raw copies stripped/);
+      assert.match(outFresh, /2 files compressed, 13 already fresh, 15 raw copies stripped/);
       assert.equal(existsSync(join(dist, "docs/index.md")), false);
       assert.equal(existsSync(join(dist, "docs/index.md.br")), true);
+      assert.deepEqual(
+        brotliDecompressSync(readFileSync(join(dist, "docs/llms.txt.br"))),
+        originals.get("docs/llms.txt"),
+      );
+      assert.deepEqual(
+        brotliDecompressSync(readFileSync(join(dist, "logo.svg.br"))),
+        originals.get("logo.svg"),
+      );
       assert.equal(readFileSync(outside, "utf8"), "<p>outside</p>");
 
       // Read-only cache dir never breaks compression.

@@ -52,10 +52,16 @@ interface WorkerPayload {
   cacheDir: string | null;
 }
 
+interface WorkerStats {
+  threadId: number;
+  files: number;
+}
+
 interface BatchResult {
   compressed: number;
   cacheHits: number;
   stripped: number;
+  workers: WorkerStats[];
 }
 
 let tempSeq = 0;
@@ -72,15 +78,15 @@ function writeFileAtomically(targetPath: string, data: Buffer): void {
   }
 }
 
-function tryReadVerifiedCache(cachePath: string, rawBytes: Buffer): Buffer | null {
+function tryReadVerifiedBrotli(brPath: string, rawBytes: Buffer): Buffer | null {
   try {
-    const st = lstatSync(cachePath);
+    const st = lstatSync(brPath);
     if (st.isSymbolicLink() || !st.isFile() || st.size <= 0) return null;
-    const cached = readFileSync(cachePath);
+    const cached = readFileSync(brPath);
     const roundTrip = brotliDecompressSync(cached);
     if (roundTrip.equals(rawBytes)) return cached;
   } catch {
-    // Cache miss, unreadable, or corrupted entry — fall through to fresh compression.
+    // Missing, unreadable, symlinked, or corrupted/mismatched `.br` — fall through to fresh compression.
   }
   return null;
 }
@@ -108,7 +114,7 @@ function processFiles(files: string[], stripRaw: boolean, cacheDir: string | nul
     if (cacheNamespaceDir !== null) {
       const digest = createHash("sha256").update(rawBytes).digest("hex");
       cachePath = join(cacheNamespaceDir, digest.slice(0, 2), `${digest}.br`);
-      brBytes = tryReadVerifiedCache(cachePath, rawBytes);
+      brBytes = tryReadVerifiedBrotli(cachePath, rawBytes);
       if (brBytes !== null) {
         cacheHits += 1;
       }
@@ -135,7 +141,8 @@ function processFiles(files: string[], stripRaw: boolean, cacheDir: string | nul
     }
   }
 
-  return { compressed, cacheHits, stripped };
+  const workers = compressed > 0 ? [{ threadId, files: compressed }] : [];
+  return { compressed, cacheHits, stripped, workers };
 }
 
 function resolveCacheDir(noCacheFlag: boolean): string | null {
@@ -164,10 +171,14 @@ function resolveWorkerCount(): number {
   return Math.max(1, Math.min(cpus, MAX_DEFAULT_WORKERS));
 }
 
-function fresh(copy: string, sourceTime: number): boolean {
+function fresh(copy: string, sourcePath: string, sourceTime: number): boolean {
   try {
     const st = lstatSync(copy);
-    return !st.isSymbolicLink() && st.isFile() && st.mtimeMs >= sourceTime;
+    if (st.isSymbolicLink() || !st.isFile() || st.size <= 0 || st.mtimeMs < sourceTime) {
+      return false;
+    }
+    const rawBytes = readFileSync(sourcePath);
+    return tryReadVerifiedBrotli(copy, rawBytes) !== null;
   } catch {
     return false;
   }
@@ -180,7 +191,7 @@ async function runWorkers(
   cacheDir: string | null,
 ): Promise<BatchResult> {
   if (items.length === 0) {
-    return { compressed: 0, cacheHits: 0, stripped: 0 };
+    return { compressed: 0, cacheHits: 0, stripped: 0, workers: [] };
   }
   const actualWorkers = Math.min(workerCount, items.length);
   if (actualWorkers <= 1 || items.length < MIN_PARALLEL_FILES) {
@@ -258,8 +269,9 @@ async function runWorkers(
       compressed: acc.compressed + cur.compressed,
       cacheHits: acc.cacheHits + cur.cacheHits,
       stripped: acc.stripped + cur.stripped,
+      workers: [...acc.workers, ...cur.workers],
     }),
-    { compressed: 0, cacheHits: 0, stripped: 0 },
+    { compressed: 0, cacheHits: 0, stripped: 0, workers: [] as WorkerStats[] },
   );
 }
 
@@ -317,7 +329,7 @@ async function runMain(): Promise<void> {
         continue;
       }
       if (!TEXT.has(extname(name))) continue;
-      if (fresh(`${path}.br`, stat.mtimeMs)) {
+      if (fresh(`${path}.br`, path, stat.mtimeMs)) {
         kept += 1;
         if (stripRaw) {
           rmSync(path);
@@ -332,6 +344,23 @@ async function runMain(): Promise<void> {
   walk(DIST, "");
   const batch = await runWorkers(todo, workerCount, stripRaw, cacheDir);
   const totalStripped = stripped + batch.stripped;
+  const statsFile = (process.env.HG_BROTLI_STATS_FILE ?? "").trim();
+  if (statsFile) {
+    writeFileAtomically(
+      resolve(statsFile),
+      Buffer.from(
+        JSON.stringify({
+          compressed: batch.compressed,
+          cacheHits: batch.cacheHits,
+          alreadyFresh: kept,
+          stripped: totalStripped,
+          removedGz,
+          workers: batch.workers,
+        }),
+        "utf8",
+      ),
+    );
+  }
   const cacheNote = batch.cacheHits > 0 ? ` (${batch.cacheHits} from cache)` : "";
   const modeNote = stripRaw ? `, ${totalStripped} raw copies stripped (.br-only)` : " (.br only, no .gz)";
   const gzNote = removedGz > 0 ? `, ${removedGz} stale .gz removed` : "";
