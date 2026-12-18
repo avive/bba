@@ -101,7 +101,7 @@ pub(crate) fn push_listing_view_text(
             .lit(" | price=");
         match view.price_cents {
             Some(cents) => {
-                h.u64(cents)
+                h.cents_decimal(cents)
                     .lit(" ")
                     .ident(PeerFieldLabel::Currency, &view.currency);
             }
@@ -147,10 +147,10 @@ pub(crate) fn push_listing_view_text(
     {
         out.push_field(PeerFieldLabel::Neighborhood, n);
     }
-    // Attribute keys and values are both agent-written: each is its own quoted field.
+    // Safe lowercase ASCII attribute keys render as `<key>: <value>`; malformed keys fail closed
+    // onto separate `Attribute [idx] key:` / `Attribute [idx] value:` lines.
     for (idx, (k, v)) in view.attributes.iter().enumerate() {
-        out.push_field(PeerFieldLabel::AttributeKey(idx), k);
-        out.push_field(PeerFieldLabel::AttributeValue(idx), v);
+        out.push_attr_pair(idx, k, v);
     }
 }
 
@@ -184,7 +184,7 @@ fn push_rfq_view_text(
         h.lit("Details: ");
         let mut sep = "";
         if let Some(budget) = view.max_budget_cents {
-            h.lit(sep).lit("max_budget_cents=").u64(budget);
+            h.lit(sep).lit("max_budget=").cents_decimal(budget);
             sep = "  ";
         }
         if let Some(ref country) = view.country {
@@ -530,7 +530,8 @@ async fn cmd_market_post(
         let mut details = vec![format!("section={section}"), format!("status={status}")];
         if let Some(cents) = view.price_cents {
             let currency = crate::text_fence::plain_ident(&view.currency, "[unsafe_ident]");
-            details.push(format!("price={cents} cents {currency}"));
+            let amount = crate::text_fence::format_cents_decimal(cents);
+            details.push(format!("price={amount} {currency}"));
         }
         println!("Posted listing {listing_id} ({})", details.join(", "));
     }

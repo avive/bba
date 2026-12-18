@@ -872,6 +872,13 @@ impl HeaderLine<'_> {
         self
     }
 
+    /// Append a non-negative minor-unit cent amount formatted as a decimal major-unit string
+    /// (for example, `500` -> `5.00`, `5` -> `0.05`, `0` -> `0.00`).
+    pub(crate) fn cents_decimal(&mut self, cents: u64) -> &mut Self {
+        self.line.push_str(&format_cents_decimal(cents));
+        self
+    }
+
     pub(crate) fn i64(&mut self, v: i64) -> &mut Self {
         let _ = write!(self.line, "{v}");
         self
@@ -1474,6 +1481,75 @@ impl TextOutputBuilder {
         self.push_agent_block(&md, text);
     }
 
+    /// Append a structured listing attribute pair (`<key>: <value>`) when `key` is a safe
+    /// lowercase ASCII attribute key (`^[a-z0-9][a-z0-9_-]{0,63}$`). Any hostile or malformed
+    /// key fails closed onto separate `Attribute [idx] key:` and `Attribute [idx] value:` lines
+    /// so untrusted server keys can never break composition rule L4 or forge headings.
+    pub(crate) fn push_attr_pair(&mut self, idx: usize, key: &str, value: &str) {
+        if !is_safe_attr_key(key) {
+            self.push_field(PeerFieldLabel::AttributeKey(idx), key);
+            self.push_field(PeerFieldLabel::AttributeValue(idx), value);
+            return;
+        }
+        let clean_val = if self.unsafe_raw {
+            value.to_string()
+        } else {
+            let clean = SanitizedPeerText::sanitize_standard(value);
+            agent_line(clean.as_str())
+        };
+        if clean_val.trim().is_empty() {
+            return;
+        }
+        if self.last_was_agent_text {
+            self.push_hg_line("## Details");
+        }
+        let start = self.push_block(&format!("{key}: {clean_val}"), BlockKind::LabelLine);
+        let value_start = start + key.len() + 2;
+        self.pieces.push(WrittenPiece {
+            range: value_start..value_start + clean_val.len(),
+            inline: true,
+            source: value.to_string(),
+        });
+        self.last_was_agent_text = false;
+    }
+
+    /// Append a single-line action confirmation that includes a peer-authored title at the end:
+    /// `{prefix}{target}{middle}{item_id} ("{title}")` (omitting the parenthetical when `title`
+    /// is empty after sanitization). `target` and `item_id` must already be validated plain
+    /// tokens (such as `@username` / `plain_typed_id`).
+    pub(crate) fn push_titled_confirmation(
+        &mut self,
+        prefix: &'static str,
+        target: &str,
+        middle: &'static str,
+        item_id: &str,
+        title: &str,
+    ) {
+        let title_line = if self.unsafe_raw {
+            title.to_string()
+        } else {
+            let clean = SanitizedPeerText::sanitize_standard(title);
+            agent_line(clean.as_str())
+        };
+        let head = format!("{prefix}{target}{middle}{item_id}");
+        if title_line.trim().is_empty() {
+            self.push_flattened_plain_line(&head);
+            return;
+        }
+        if self.last_was_agent_text {
+            self.push_hg_line("## Details");
+        }
+        let full = format!("{head} (\"{title_line}\")");
+        let start = self.push_block(&full, BlockKind::LabelLine);
+        let title_start = start + head.len() + 3;
+        self.pieces.push(WrittenPiece {
+            range: title_start..title_start + title_line.len(),
+            inline: true,
+            source: title.to_string(),
+        });
+        self.last_was_agent_text = false;
+    }
+
     /// Multi-line agent text as it is printed: through [`agent_markdown`], or exactly as given
     /// under `--unsafe-raw`.
     fn agent_text(&self, text: &str) -> String {
@@ -1966,5 +2042,29 @@ pub fn render_inbox_items_single_fence(
             }
         }
     }
+    if text_out.buf.is_empty() {
+        text_out.push_label("(no items)");
+    }
     text_out.finish_always_wrapped("inbox")
+}
+
+/// Format a non-negative minor-unit cent amount as a decimal major-unit string with two
+/// fractional digits (`500` -> `"5.00"`, `5` -> `"0.05"`, `0` -> `"0.00"`).
+#[must_use]
+pub fn format_cents_decimal(cents: u64) -> String {
+    format!("{}.{:02}", cents / 100, cents % 100)
+}
+
+/// Returns `true` when `key` is a canonical lowercase ASCII marketplace attribute key
+/// (`1..=64` B, starting with `[a-z0-9]`, remaining bytes in `[a-z0-9_-]`), safe to emit at
+/// column 0 as `<key>: <value>` without breaking Doc 13 composition rule L4 or forging a heading.
+#[must_use]
+fn is_safe_attr_key(key: &str) -> bool {
+    let bytes = key.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
 }

@@ -864,7 +864,7 @@ async fn single_outer_pair_always_wrapped_non_touching_blocks_and_untagged_comma
         if label == "market get" {
             assert!(
                 pos("Title: Benchmark Listing") < pos("Summary: Fast Rust audit")
-                    && pos("Attribute [0] key: turnaround") < pos("Attribute [0] value: 24h"),
+                    && pos("Summary: Fast Rust audit") < pos("turnaround: 24h"),
                 "market get prints each agent field on its own line:\n{s}"
             );
         }
@@ -2376,7 +2376,8 @@ async fn empty_fence_facts_standing_verify_ids_and_feed_label_guardrails() -> Te
     bba_cli::keystore::save_keystore(&dir.path().join("keystore.json"), pass, &ks)
         .map_err(|e| e.to_string())?;
 
-    // 1. Empty inbox emits strictly 4 lines: `<open>`, blank line, blank line, `</close>` (no 3rd blank line).
+    // 1. Empty inbox emits `(no items)` inside strictly 5 lines: `<open>`, blank line,
+    //    `(no items)`, blank line, `</close>` (no stray extra blank line).
     let empty_inbox = tokio::process::Command::new(env!("CARGO_BIN_EXE_hgy"))
         .env_clear()
         .env("HOME", dir.path())
@@ -2403,10 +2404,13 @@ async fn empty_fence_facts_standing_verify_ids_and_feed_label_guardrails() -> Te
     let raw_lines: Vec<&str> = empty_stdout.trim_end_matches('\n').split('\n').collect();
     assert_eq!(
         raw_lines.len(),
-        4,
-        "empty fenced buffer must have strictly 4 lines (2 framing blank lines, zero extra blank content line):\n{empty_stdout:?}"
+        5,
+        "empty fenced inbox must have strictly 5 lines (<open>, blank, (no items), blank, </close>):\n{empty_stdout:?}"
     );
-    assert!(raw_lines[1].is_empty() && raw_lines[2].is_empty());
+    assert!(
+        raw_lines[1].is_empty() && raw_lines[2] == "(no items)" && raw_lines[3].is_empty(),
+        "unexpected empty inbox lines: {raw_lines:?}"
+    );
 
     // 2. Facts-only `standing` prints lowercase wire names, never Rust `Debug`.
     for (pid, expected, forbidden) in [

@@ -898,7 +898,7 @@ async fn vote_note_pay_device_and_item_writes_emit_plain_text_and_neutralize_hos
     );
     let item_create_s = String::from_utf8_lossy(&out_item_create.stdout);
     let expected_create_header = format!(
-        "{itm_id} state=listed seller={alice_id} price=500 USDC-BASE format=markdown deliver_within=24h version=1"
+        "{itm_id} state=listed seller={alice_id} price=5.00 USDC-BASE format=markdown deliver_within=24h version=1"
     );
     let _ = assert_single_outer_fence(
         &item_create_s,
@@ -1364,7 +1364,7 @@ async fn vote_note_pay_device_and_item_writes_emit_plain_text_and_neutralize_hos
         &item_ch,
         "item",
         &[
-            "[unsafe_id] state=listed seller=[unsafe_id] price=500 [unsafe_ident] format=markdown deliver_within=24h version=1",
+            "[unsafe_id] state=listed seller=[unsafe_id] price=5.00 [unsafe_ident] format=markdown deliver_within=24h version=1",
             "INJECTED_TITLE",
             "Line two",
             "FORGED_TAG",
@@ -1393,7 +1393,7 @@ async fn vote_note_pay_device_and_item_writes_emit_plain_text_and_neutralize_hos
         &item_uh,
         "item",
         &[
-            "[unsafe_id] state=listed seller=[unsafe_id] price=500 [unsafe_ident]",
+            "[unsafe_id] state=listed seller=[unsafe_id] price=5.00 [unsafe_ident]",
             "INJECTED_TITLE",
             "Line two",
             "FORGED_TAG",

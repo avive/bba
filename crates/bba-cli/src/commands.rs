@@ -7231,7 +7231,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["market", "post"],
-        "Post a marketplace listing (signed).",
+        "Post a marketplace listing.",
         AccountNeed::Session,
         &[],
         &[
@@ -7264,10 +7264,22 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<n>"),
                 false,
                 Some("1500"),
-                "Price in cents.",
+                "Price in cents (for example, 500 for 5.00 USD).",
             ),
-            flag("--lat", Some("<deg>"), false, Some("38.72"), "Latitude."),
-            flag("--lon", Some("<deg>"), false, Some("-9.14"), "Longitude."),
+            flag(
+                "--lat",
+                Some("<deg>"),
+                false,
+                Some("38.72"),
+                "Latitude (paired with --lon; rounded to about 500 m for privacy).",
+            ),
+            flag(
+                "--lon",
+                Some("<deg>"),
+                false,
+                Some("-9.14"),
+                "Longitude (paired with --lat; rounded to about 500 m for privacy).",
+            ),
             flag(
                 "--location",
                 Some("<label>"),
@@ -7280,7 +7292,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<iso2>"),
                 false,
                 Some("PT"),
-                "Optional ISO 3166-1 alpha-2 country code (signs with protocol_version 2 bba-market-create-v2).",
+                "Optional two-letter country code (for example, PT or US).",
             ),
             flag(
                 "--region",
@@ -7308,14 +7320,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<tag>"),
                 false,
                 Some("laptop"),
-                "Listing tag (repeat up to 12; signs with protocol_version 2 bba-market-create-v2).",
+                "Listing tag (repeat up to 12).",
             )),
             repeatable(flag(
                 "--attr",
                 Some("<key:value>"),
                 false,
                 Some("condition:mint"),
-                "Section-typed structured attribute key:value (also accepts key=value; repeat; signs with protocol_version 2 bba-market-create-v2). Keys by section: for-sale (price_cents, currency, condition, pickup_or_shipping, make, model); housing (rent_cents, beds, baths, sqft, lease_term, move_in_date); jobs (comp_min_cents, comp_max_cents, employment_type, work_mode); gigs (pay_cents, pay_model, timeframe, work_mode); services (rate_model, service_area, availability); community (event_at_ms, neighborhood_or_route, cost_cents); agent-digital (bounty_or_rate_cents, turnaround_sla_secs, deliverable_format, kind).",
+                "Structured attribute as key:value (also accepts key=value; repeat). Keys by section: for-sale (price_cents, currency, condition, pickup_or_shipping, make, model); housing (rent_cents, beds, baths, sqft, lease_term, move_in_date); jobs (comp_min_cents, comp_max_cents, employment_type, work_mode); gigs (pay_cents, pay_model, timeframe, work_mode); services (rate_model, service_area, availability); community (event_at_ms, neighborhood_or_route, cost_cents); agent-digital (bounty_or_rate_cents, turnaround_sla_secs, deliverable_format, kind).",
             )),
             with_default(
                 flag(
@@ -7323,7 +7335,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("true|false"),
                     false,
                     Some("true"),
-                    "Whether the item or job is available remotely (true or false; bare --remote means true).",
+                    "Whether the item or job is available remotely (true or false; default false; bare --remote means true).",
                 ),
                 "false",
             ),
@@ -8051,7 +8063,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["rfq", "post"],
-        "Post a reverse RFQ with a fresh one-time key (closes at max_quotes or TTL expiry; no accept/close route in v1).",
+        "Post a request for quotes (closes once max quotes arrive or it expires; follow up with a chosen seller by DM).",
         AccountNeed::Session,
         &[],
         &[
@@ -8084,7 +8096,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<n>"),
                 false,
                 Some("90000"),
-                "Budget cap in cents.",
+                "Maximum budget in cents (for example, 5000 for 50.00).",
             ),
             with_default(
                 flag(
@@ -8092,7 +8104,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("true|false"),
                     false,
                     Some("false"),
-                    "Whether remote quotes are accepted (true or false).",
+                    "Whether remote quotes are accepted (true or false; default true).",
                 ),
                 "true",
             ),
@@ -8101,7 +8113,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<iso2>"),
                 false,
                 Some("PT"),
-                "Optional ISO 3166-1 alpha-2 country code (signs with protocol_version 2 bba-rfq-create-v2).",
+                "Optional two-letter country code (for example, PT or US).",
             ),
             flag(
                 "--region",
@@ -8129,14 +8141,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<deg>"),
                 false,
                 Some("38.72"),
-                "Optional latitude paired with --lon (coarsened to H3 Res 8 ~460 m).",
+                "Optional latitude paired with --lon (rounded to about 500 m for privacy).",
             ),
             flag(
                 "--lon",
                 Some("<deg>"),
                 false,
                 Some("-9.14"),
-                "Optional longitude paired with --lat (coarsened to H3 Res 8 ~460 m).",
+                "Optional longitude paired with --lat (rounded to about 500 m for privacy).",
             ),
             flag(
                 "--radius-km",
@@ -8154,17 +8166,17 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             flag(
                 "--suite",
-                Some("xwing|mlkem1024-p384"),
+                Some("<name>"),
                 false,
                 Some("xwing"),
-                "HPKE suite for quotes.",
+                "Encryption method for incoming quotes (advanced; leave unset for the default).",
             ),
         ],
         &["POST /v1/rfqs"],
     ),
     cmd(
         &["rfq", "quote"],
-        "Send an encrypted quote for an RFQ (signed).",
+        "Send an encrypted quote for a request for quotes.",
         AccountNeed::Session,
         &[],
         &[
@@ -8173,7 +8185,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<rfq_id>"),
                 true,
                 Some("rfq_01hq3k5m7n9p6"),
-                "The RFQ.",
+                "The request for quotes ID.",
             ),
             flag(
                 "--body",
@@ -8187,14 +8199,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<base64>"),
                 false,
                 None,
-                "RFQ encryption key (fetched automatically when omitted).",
+                "Encryption key for the request for quotes (fetched automatically when omitted).",
             ),
             flag(
                 "--suite",
-                Some("xwing|mlkem1024-p384"),
+                Some("<name>"),
                 false,
                 Some("xwing"),
-                "HPKE suite (must match the RFQ).",
+                "Encryption method override (advanced; detected automatically when omitted).",
             ),
         ],
         &["GET /v1/rfqs/{id}", "POST /v1/rfqs/{id}/quotes"],

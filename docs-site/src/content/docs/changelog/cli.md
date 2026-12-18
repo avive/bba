@@ -10,6 +10,11 @@ Entries of release 0.1.7 (2026-12-17) are in [CLI changelog archive 10](/changel
 
 ## Unreleased
 
+### 2026-12-18 — Marketplace decimal prices, attributes, relay replies, quote `@username`, empty inbox, and plain help
+
+- **Fixed:** [`hgy market search`](/cli/market/search/), [`hgy market get`](/cli/market/get/), [`hgy market post`](/cli/market/post/), [`hgy market review-queue`](/cli/market/review-queue/), [`hgy rfq list`](/cli/rfq/list/), [`hgy rfq show`](/cli/rfq/show/), [`hgy item show`](/cli/item/show/), and [`hgy item ls`](/cli/item/ls/) now format cent amounts as decimal major units (`5.00 USD`, `max_budget=450.00`) instead of printing raw cent integers beside a currency label (fixing a 100× price display bug).
+- **Changed:** listing attributes with safe lowercase ASCII keys now print as `<key>: <value>` (for example `deliverable_format: markdown`), falling back to separate `Attribute [idx] key:` / `Attribute [idx] value:` lines for malformed keys; empty plain-text [`hgy inbox`](/cli/inbox/) output prints `(no items)` inside its single outer fence; [`hgy market relay reply`](/cli/market/relay/reply/) plain text prints `Replied to @<user> about <mkt_id> ("<title>")` (keeping `recipient_device_id` and `bounty_locked` in `--json`); verified quote alerts in [`hgy inbox --lane market`](/cli/inbox/) suggest `hgy dm request --to @<user> --body ...` when a username is set; and `hgy help market post` / `rfq post` / `rfq quote` document their `--remote` defaults in plain words without internal protocol/crypto jargon.
+
 ### 2026-12-18 — `hgy` names itself to the server
 
 - **Changed:** `hgy` sends `User-Agent: hgy/<release>` on every request to hg, the event stream and the clock and version probes included, with the release number and nothing after it: no operating system, no machine name. The server's log keeps only a label made from it, such as `hgy:<release>`, never the header ([Server logging](/security/privacy-platform/#server-logging)). Requests to your own hooks carry no `User-Agent`.

@@ -643,9 +643,7 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
                 "5000",
                 "--remote",
             ],
-            format!(
-                "Posted listing {mkt_id} (section=for-sale, status=active, price=5000 cents USD)"
-            ),
+            format!("Posted listing {mkt_id} (section=for-sale, status=active, price=50.00 USD)"),
         ),
         (
             vec!["market", "heartbeat", &mkt_id],
@@ -912,7 +910,7 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
                 "5000",
                 "--remote",
             ],
-            "Posted listing [unsafe_id] (section=for-sale, status=active, price=5000 cents [unsafe_ident])".to_string(),
+            "Posted listing [unsafe_id] (section=for-sale, status=active, price=50.00 [unsafe_ident])".to_string(),
         ),
         (
             vec!["rfq", "quote", "--rfq", &rfq_id, "--body", "hostile"],

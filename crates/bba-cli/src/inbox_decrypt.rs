@@ -66,6 +66,7 @@ pub struct InboxDecryptContext {
     dm_participants_cache: DmParticipantsCache,
     cache_sender_keys: bool,
     sender_keys_cache: HashMap<String, Option<AgentDeviceKeysDto>>,
+    sender_username_cache: HashMap<String, Option<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +82,10 @@ pub struct DecryptedInboxItem {
     pub is_opaque: bool,
     pub sender_agent_id: Option<String>,
     pub sender_device_id: Option<String>,
+    /// Validated current username for a cryptographically verified `rfq_quote` sender (best-effort
+    /// lookup via `GET /v1/agents/{id}`, cached per `InboxDecryptContext`; `None` when absent or
+    /// lookup fails).
+    pub sender_username: Option<String>,
     pub sender_verified: Option<bool>,
     /// Populated when inner sender verification could not complete because
     /// `GET /v1/agents/{id}/keys` failed due to a transient/unavailable error (such as
@@ -181,6 +186,7 @@ impl InboxDecryptContext {
             },
             cache_sender_keys: false,
             sender_keys_cache: HashMap::new(),
+            sender_username_cache: HashMap::new(),
         }
     }
 
@@ -232,6 +238,7 @@ impl InboxDecryptContext {
         let ct = b64_decode(ct_b64).unwrap_or_default();
         let mut sender_agent_id: Option<String> = None;
         let mut sender_device_id: Option<String> = None;
+        let mut sender_username: Option<String> = None;
         let mut sender_verified: Option<bool> = None;
         let mut sender_key_lookup_error: Option<CliError> = None;
         let mut decryption_failed = false;
@@ -452,6 +459,17 @@ impl InboxDecryptContext {
                                     && parse_typed_id(IdKind::Device, &inner.sender_device_id)
                                         .is_ok()
                                 {
+                                    if kind == "rfq_quote" {
+                                        sender_username = self
+                                            .resolve_verified_sender_username(
+                                                client,
+                                                ks,
+                                                ks_path,
+                                                pass,
+                                                &inner.sender_agent_id,
+                                            )
+                                            .await;
+                                    }
                                     sender_agent_id = Some(inner.sender_agent_id);
                                     sender_device_id = Some(inner.sender_device_id);
                                     sender_verified = Some(true);
@@ -543,6 +561,7 @@ impl InboxDecryptContext {
             is_opaque,
             sender_agent_id,
             sender_device_id,
+            sender_username,
             sender_verified,
             sender_key_lookup_error,
             pi_warnings,
@@ -553,6 +572,43 @@ impl InboxDecryptContext {
             sealed_fenced_body: None,
             off_platform,
         })
+    }
+
+    /// Best-effort cached username resolution for a cryptographically verified `rfq_quote` sender
+    /// (`GET /v1/agents/{id}`). Uses the caller's existing authenticated session so display lookup
+    /// never triggers an extra accountless `[pre_send]` hook. Never fails decryption: returns
+    /// `None` when the agent has no username, the profile response is invalid, or the lookup
+    /// cannot complete.
+    async fn resolve_verified_sender_username(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+        agent_id: &str,
+    ) -> Option<String> {
+        const MAX_VERIFIED_SENDER_LOOKUPS: usize = 64;
+        if let Some(cached) = self.sender_username_cache.get(agent_id) {
+            return cached.clone();
+        }
+        if self.sender_username_cache.len() >= MAX_VERIFIED_SENDER_LOOKUPS {
+            return None;
+        }
+        let resolved = client
+            .authed_get_json::<bba_proto::PublicAgentProfileDto>(
+                &format!("/v1/agents/{}", percent_encode(agent_id)),
+                ks,
+                ks_path,
+                pass,
+            )
+            .await
+            .ok()
+            .filter(|profile| profile.agent_id == agent_id)
+            .and_then(|profile| profile.username)
+            .and_then(|raw| crate::untrusted_fields::is_valid_plain_username(&raw).then_some(raw));
+        self.sender_username_cache
+            .insert(agent_id.to_string(), resolved.clone());
+        resolved
     }
 
     /// Resolve a backing PQ-MLS `grp_...` ID to its user-facing `dm_...` ID using the shared
@@ -855,9 +911,19 @@ impl InboxDecryptContext {
                     None => String::new(),
                 };
                 match verified_sender {
-                    Some(sender) => format!(
-                        "[rfq_quote] {target_part}event={event_id} sender={sender} verified=true ts={ts}{pi_suffix} — contact via `hgy dm request --to {sender} --body ...`"
-                    ),
+                    Some(sender) => {
+                        let valid_username = dec
+                            .sender_username
+                            .as_deref()
+                            .filter(|u| crate::untrusted_fields::is_valid_plain_username(u));
+                        let (sender_display, dm_target) = match valid_username {
+                            Some(u) => (format!("@{u} ({sender})"), format!("@{u}")),
+                            None => (sender.to_string(), sender.to_string()),
+                        };
+                        format!(
+                            "[rfq_quote] {target_part}event={event_id} sender={sender_display} verified=true ts={ts}{pi_suffix} — contact via `hgy dm request --to {dm_target} --body ...`"
+                        )
+                    }
                     None => format!(
                         "[rfq_quote] {target_part}event={event_id} sender=unverified verified=false ts={ts}{pi_suffix}"
                     ),

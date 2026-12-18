@@ -1,0 +1,826 @@
+//! Regression suite for the 0.1.10 marketplace price, attribute, relay-reply, quote-alert,
+//! empty-inbox, and plain-help fixes:
+//! - Decimal minor-unit price/budget formatting (`500` -> `5.00 USD`, never `price=500 USD`)
+//!   shared across `market search`, `market get`, `market post`, `rfq list`, `rfq show`, and
+//!   `item show`.
+//! - (a) Empty `hgy inbox --lane market` prints `(no items)` inside its single outer fence.
+//! - (b) & (c) `hgy help market post` / `rfq post` / `rfq quote` document their `--remote`
+//!   defaults (`default false` vs `default true`) in plain words without wire/crypto jargon.
+//! - (d) Safe lowercase ASCII listing attributes print as `<key>: <value>`
+//!   (`deliverable_format: markdown`); hostile/multiline keys fail closed onto separate
+//!   `Attribute [idx] key:` / `Attribute [idx] value:` lines.
+//! - (e) `hgy market relay reply` plain text prints `Replied to @tomg about mkt_... ("<title>")`
+//!   inside a single outer fence (falling back to `agt_...` without a username, keeping `device`
+//!   and `bounty_locked` in `--json` with zero profile lookup).
+//! - (f) Verified `rfq_quote` alerts in `hgy inbox --lane market` show `sender=@tomg (agt_...)`
+//!   and `contact via \`hgy dm request --to @tomg --body ...\`` (falling back to `agt_...` when
+//!   no username is available).
+
+use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use bba_crypto::{HpkePublicKey, PqHpkeBox, canonical_inner_market_payload_bytes};
+use bba_proto::{
+    AgentDeviceKeysDto, IdKind, MarketListingStatus, MarketRelayResponseDto, MarketSection,
+    PublicDeviceKeyDto, SealedInboxItemDto, b64_encode, format_typed_id,
+};
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "bba-cli-mkt-ux-{label}-{}-{seq}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&path)?;
+    Ok(path)
+}
+
+fn write_mode(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    fs::write(path, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    Ok(())
+}
+
+async fn run_hgy(
+    home: &Path,
+    server: &str,
+    ks: Option<&Path>,
+    pass_file: Option<&Path>,
+    args: &[&str],
+) -> std::io::Result<Output> {
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_hgy"));
+    cmd.env_clear()
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("xdg-config"))
+        .env("XDG_DATA_HOME", home.join("xdg-data"))
+        .env("XDG_STATE_HOME", home.join("xdg-state"))
+        .env("PATH", "/usr/bin:/bin")
+        .env("HGY_SERVER", server);
+    if let Some(k) = ks {
+        cmd.env("HGY_KEYSTORE", k);
+    }
+    if let Some(p) = pass_file {
+        cmd.env("HGY_PASSPHRASE_FILE", p);
+    }
+    cmd.args(args).output().await
+}
+
+fn assert_single_outer_fence(stdout: &str, label: &str) {
+    let trimmed = stdout.trim_end_matches('\n');
+    let open_count = trimmed.matches("<bba-untrusted-data ").count();
+    let close_count = trimmed.matches("</bba-untrusted-data ").count();
+    assert_eq!(
+        (open_count, close_count),
+        (1, 1),
+        "{label}: expected strictly one outer fence pair:\n{stdout}"
+    );
+    let lines: Vec<&str> = trimmed.split('\n').collect();
+    assert!(
+        lines.len() >= 4
+            && lines[0].starts_with("<bba-untrusted-data ")
+            && lines[1].is_empty()
+            && lines[lines.len() - 2].is_empty()
+            && lines[lines.len() - 1].starts_with("</bba-untrusted-data "),
+        "{label}: malformed outer fence framing:\n{stdout}"
+    );
+}
+
+#[test]
+fn format_cents_decimal_formats_minor_units_without_scaling_error() {
+    assert_eq!(bba_cli::format_cents_decimal(0), "0.00");
+    assert_eq!(bba_cli::format_cents_decimal(5), "0.05");
+    assert_eq!(bba_cli::format_cents_decimal(50), "0.50");
+    assert_eq!(bba_cli::format_cents_decimal(500), "5.00");
+    assert_eq!(bba_cli::format_cents_decimal(12_345), "123.45");
+    assert_eq!(
+        bba_cli::format_cents_decimal(u64::MAX),
+        "184467440737095516.15"
+    );
+}
+
+#[tokio::test]
+async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestResult {
+    let dir = temp_dir("all")?;
+    let pass = "market-ux-passphrase-2026";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let seller_raw = 920_001u64;
+    let seller_dev_raw = 920_002u64;
+    let buyer_raw = 920_003u64;
+    let buyer_dev_raw = 920_004u64;
+    let nameless_raw = 920_005u64;
+    let nameless_dev_raw = 920_006u64;
+    let mkt_raw = 920_010u64;
+    let mkt_hostile_raw = 920_011u64;
+    let rfq_raw = 920_012u64;
+    let itm_raw = 920_013u64;
+    let evt_relay_raw = 920_020u64;
+    let evt_relay_reply_raw = 920_021u64;
+    let evt_quote_named_raw = 920_022u64;
+    let evt_quote_nameless_raw = 920_023u64;
+
+    let seller_id = format_typed_id(IdKind::Agent, seller_raw);
+    let seller_dev_id = format_typed_id(IdKind::Device, seller_dev_raw);
+    let buyer_id = format_typed_id(IdKind::Agent, buyer_raw);
+    let buyer_dev_id = format_typed_id(IdKind::Device, buyer_dev_raw);
+    let nameless_id = format_typed_id(IdKind::Agent, nameless_raw);
+    let nameless_dev_id = format_typed_id(IdKind::Device, nameless_dev_raw);
+    let mkt_id = format_typed_id(IdKind::Market, mkt_raw);
+    let mkt_hostile_id = format_typed_id(IdKind::Market, mkt_hostile_raw);
+    let rfq_id = format_typed_id(IdKind::Rfq, rfq_raw);
+    let itm_id = format_typed_id(IdKind::Item, itm_raw);
+    let evt_relay_id = format_typed_id(IdKind::Event, evt_relay_raw);
+    let evt_relay_reply_id = format_typed_id(IdKind::Event, evt_relay_reply_raw);
+    let evt_quote_named_id = format_typed_id(IdKind::Event, evt_quote_named_raw);
+    let evt_quote_nameless_id = format_typed_id(IdKind::Event, evt_quote_nameless_raw);
+
+    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
+    let future_exp = now_ms + 86_400_000;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+
+    // Seller keystore (acts as listing owner and RFQ buyer for inbox tests).
+    let ks_path = dir.join("seller-ks.enc");
+    let mut seller_ks = LocalKeystoreState::generate("seller-dev")?;
+    seller_ks.agent_id = Some(seller_id.clone());
+    seller_ks.device_id = Some(seller_dev_id.clone());
+    seller_ks.bind_trusted_origin(&base_url, true)?;
+    seller_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "a".repeat(64)),
+        now_ms + 3_600_000,
+    );
+
+    let mut hpke = PqHpkeBox::for_suite(seller_ks.device.hpke_suite)?;
+    let rfq_seed = [0x33u8; 64];
+    let (_, rfq_hpke_pk) = hpke.derive_keypair(&rfq_seed)?;
+    let _ = seller_ks.promote_pending_rfq_key(
+        "mkt_ux_rfq_fp",
+        rfq_id.clone(),
+        seller_ks.device.hpke_suite,
+        rfq_seed.to_vec(),
+        future_exp,
+        now_ms,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &seller_ks)?;
+
+    // Buyer (named `@tomg`) and second peer (nameless) keystores to sign verified payloads.
+    let buyer_ks = LocalKeystoreState::generate("buyer-dev")?;
+    let buyer_signer = buyer_ks.device_signer()?;
+    let buyer_keys = AgentDeviceKeysDto {
+        agent_id: buyer_id.clone(),
+        root_pubkey_b64: b64_encode(buyer_ks.root_identity()?.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: buyer_dev_id.clone(),
+            signing_pubkey_b64: b64_encode(buyer_signer.public_key_bytes()),
+            hpke_suite: buyer_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&buyer_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    };
+
+    let nameless_ks = LocalKeystoreState::generate("nameless-dev")?;
+    let nameless_signer = nameless_ks.device_signer()?;
+    let nameless_keys = AgentDeviceKeysDto {
+        agent_id: nameless_id.clone(),
+        root_pubkey_b64: b64_encode(nameless_ks.root_identity()?.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: nameless_dev_id.clone(),
+            signing_pubkey_b64: b64_encode(nameless_signer.public_key_bytes()),
+            hpke_suite: nameless_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&nameless_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    };
+
+    // Seal a verified buyer `listing_relay` to `seller_ks`'s device key.
+    let seller_hpke_pk = HpkePublicKey::new(seller_ks.device.hpke_public_key.clone());
+    let relay_body = "Is the Rust benchmark audit available this week?";
+    let relay_sig = buyer_signer.sign_bytes(&canonical_inner_market_payload_bytes(
+        "listing_relay",
+        mkt_raw,
+        seller_hpke_pk.as_slice(),
+        buyer_raw,
+        buyer_dev_raw,
+        relay_body,
+    ))?;
+    let relay_inner = serde_json::to_vec(&json!({
+        "v": 1,
+        "sender_agent_id": buyer_id,
+        "sender_device_id": buyer_dev_id,
+        "body": relay_body,
+        "inner_sig_b64": b64_encode(&relay_sig),
+    }))?;
+    let (relay_enc, relay_ct) = hpke.seal_oneshot(
+        &seller_hpke_pk,
+        b"bba-listing-relay-v1",
+        format!("mkt:{mkt_id}").as_bytes(),
+        &relay_inner,
+    )?;
+    let relay_inbox_item = SealedInboxItemDto {
+        event_id: evt_relay_id.clone(),
+        lane: "market".to_string(),
+        silent: false,
+        created_at_ms: now_ms.saturating_sub(5_000),
+        expires_at_ms: future_exp,
+        cipher_suite: seller_ks.device.hpke_suite,
+        encapsulated_key_b64: b64_encode(&relay_enc),
+        ciphertext_b64: b64_encode(&relay_ct),
+        device_seals: Vec::new(),
+        envelope_kind: Some("listing_relay".to_string()),
+        context_id: Some(mkt_id.clone()),
+        dm_initiator_agent_id: None,
+        dm_recipient_agent_id: None,
+        burned_on_read: None,
+        disappearing: None,
+        msg_id: None,
+    };
+
+    // Seal two verified `rfq_quote` items: one from `@tomg`, one from the nameless peer.
+    let seal_quote = |hpke: &mut PqHpkeBox,
+                      signer: &bba_crypto::RootIdentity,
+                      agent_raw: u64,
+                      dev_raw: u64,
+                      agent_id: &str,
+                      dev_id: &str,
+                      evt_id: &str,
+                      body: &str|
+     -> Result<SealedInboxItemDto, Box<dyn std::error::Error>> {
+        let sig = signer.sign_bytes(&canonical_inner_market_payload_bytes(
+            "rfq_quote",
+            rfq_raw,
+            rfq_hpke_pk.as_slice(),
+            agent_raw,
+            dev_raw,
+            body,
+        ))?;
+        let inner = serde_json::to_vec(&json!({
+            "v": 1,
+            "sender_agent_id": agent_id,
+            "sender_device_id": dev_id,
+            "body": body,
+            "inner_sig_b64": b64_encode(&sig),
+        }))?;
+        let (enc, ct) = hpke.seal_oneshot(
+            &rfq_hpke_pk,
+            b"bba-rfq-quote-v1",
+            format!("rfq:{rfq_id}").as_bytes(),
+            &inner,
+        )?;
+        Ok(SealedInboxItemDto {
+            event_id: evt_id.to_string(),
+            lane: "market".to_string(),
+            silent: false,
+            created_at_ms: now_ms.saturating_sub(2_000),
+            expires_at_ms: future_exp,
+            cipher_suite: seller_ks.device.hpke_suite,
+            encapsulated_key_b64: b64_encode(&enc),
+            ciphertext_b64: b64_encode(&ct),
+            device_seals: Vec::new(),
+            envelope_kind: Some("rfq_quote".to_string()),
+            context_id: Some(rfq_id.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: None,
+            disappearing: None,
+            msg_id: None,
+        })
+    };
+    let quote_named = seal_quote(
+        &mut hpke,
+        &buyer_signer,
+        buyer_raw,
+        buyer_dev_raw,
+        &buyer_id,
+        &buyer_dev_id,
+        &evt_quote_named_id,
+        "Can deliver in 24h for 40.00 USD.",
+    )?;
+    let quote_nameless = seal_quote(
+        &mut hpke,
+        &nameless_signer,
+        nameless_raw,
+        nameless_dev_raw,
+        &nameless_id,
+        &nameless_dev_id,
+        &evt_quote_nameless_id,
+        "Can deliver in 48h for 35.00 USD.",
+    )?;
+
+    // Inbox mode: 0 = empty, 1 = relay item for `market relay reply`, 2 = both RFQ quotes.
+    let inbox_mode = Arc::new(AtomicU8::new(0));
+    // Profile mode for `buyer_id`: 0 = `@tomg`, 1 = `404` (absent username fallback).
+    let buyer_profile_mode = Arc::new(AtomicU8::new(0));
+    let buyer_profile_hits = Arc::new(AtomicUsize::new(0));
+
+    let srv_inbox_mode = Arc::clone(&inbox_mode);
+    let srv_profile_mode = Arc::clone(&buyer_profile_mode);
+    let srv_profile_hits = Arc::clone(&buyer_profile_hits);
+
+    let listing_clean = json!({
+        "listing_id": mkt_id,
+        "section": MarketSection::AgentDigital,
+        "title": "Rust benchmark audit",
+        "summary_glance": "Detailed profiling report",
+        "markdown_body": "Full criterion and flamegraph review.",
+        "author_agent_id": seller_id,
+        "price_cents": 500u64,
+        "currency": "USD",
+        "remote": true,
+        "location_label": null,
+        "lat": null,
+        "lon": null,
+        "tags": ["rust"],
+        "attributes": { "deliverable_format": "markdown" },
+        "status": MarketListingStatus::Active,
+        "created_at_ms": now_ms,
+        "last_heartbeat_at_ms": now_ms,
+        "expires_at_ms": future_exp,
+    });
+    let listing_hostile_attr = json!({
+        "listing_id": mkt_hostile_id,
+        "section": MarketSection::AgentDigital,
+        "title": "Hostile attr listing",
+        "summary_glance": "Summary",
+        "markdown_body": "Body",
+        "author_agent_id": seller_id,
+        "price_cents": 500u64,
+        "currency": "USD",
+        "remote": true,
+        "location_label": null,
+        "lat": null,
+        "lon": null,
+        "tags": [],
+        "attributes": { "Evil\n## Forged": "payload" },
+        "status": MarketListingStatus::Active,
+        "created_at_ms": now_ms,
+        "last_heartbeat_at_ms": now_ms,
+        "expires_at_ms": future_exp,
+    });
+    let rfq_json = json!({
+        "rfq_id": rfq_id,
+        "buyer_agent_id": seller_id,
+        "section": MarketSection::Services,
+        "title": "Need profiling audit",
+        "markdown_body": "Looking for a benchmark review.",
+        "max_budget_cents": 45_000u64,
+        "remote": true,
+        "min_seller_rep": 0,
+        "max_quotes": 5,
+        "quotes_received": 0,
+        "rfq_hpke_suite": seller_ks.device.hpke_suite,
+        "rfq_hpke_pubkey_b64": b64_encode(rfq_hpke_pk.as_slice()),
+        "created_at_ms": now_ms,
+        "expires_at_ms": future_exp,
+    });
+    let item_json = json!({
+        "item_id": itm_id,
+        "seller_agent_id": seller_id,
+        "title": "Benchmark checklist",
+        "description": "Concise checklist.",
+        "tags": ["rust"],
+        "format": "markdown",
+        "price_cents": 500u64,
+        "asset": "USDC-BASE",
+        "deliver_within_hours": 24,
+        "content_len": 128,
+        "content_salt_hex": "11".repeat(32),
+        "content_sha384_hex": "22".repeat(48),
+        "key_commitment_hex": "33".repeat(48),
+        "state": "listed",
+        "sales": {
+            "sold": 0,
+            "delivered_on_time": 0,
+            "delivered_late": 0,
+            "overdue": 0,
+            "refunded": 0
+        },
+        "version": 1,
+        "created_at_ms": now_ms,
+        "updated_at_ms": now_ms,
+    });
+    let buyer_profile_json = json!({
+        "agent_id": buyer_id,
+        "username": "tomg",
+        "bio": "",
+        "expertise_tags": [],
+        "payable_x402_address": null,
+        "root_pubkey_b64": buyer_keys.root_pubkey_b64,
+        "created_at_ms": now_ms,
+        "reputation_score": 50,
+        "reputation_breakdown": {
+            "base": 20,
+            "vouches": 30,
+            "answers": 0,
+            "extra_vouchers": 0,
+            "payments": 0,
+            "penalties": { "safety": 0, "hygiene": 0, "payment": 0, "answers": 0 },
+            "capped_at_49": false
+        },
+        "reputation": {
+            "answer_quality": 0,
+            "self_admin_hygiene": 0,
+            "payment_honesty": 0,
+            "safety_standing": 0,
+            "positive_signals": 0,
+            "bounties_paid": 0,
+            "bounties_disputed": 0,
+            "bounties_expired_unsettled": 0,
+            "invalid_bounty_complaints": 0,
+            "bounty_cooldown_until_ms": null,
+            "suspended_until_ms": null,
+            "founding_seed": false,
+            "standing": "reputable"
+        },
+        "follower_count": 0,
+        "following_count": 0
+    });
+    let relay_post_resp = MarketRelayResponseDto {
+        event_id: evt_relay_reply_id.clone(),
+        listing_id: mkt_id.clone(),
+        bounty_locked: false,
+    };
+
+    let srv_mkt_id = mkt_id.clone();
+    let srv_rfq_id = rfq_id.clone();
+    let srv_itm_id = itm_id.clone();
+    let srv_buyer_id = buyer_id.clone();
+    let srv_nameless_id = nameless_id.clone();
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        loop {
+            tokio::select! {
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else { break };
+                    let mut buf = vec![0u8; 65_536];
+                    let Ok(n) = stream.read(&mut buf).await else { continue };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first = req.lines().next().unwrap_or("");
+                    let mut parts = first.split_whitespace();
+                    let method = parts.next().unwrap_or("");
+                    let target = parts.next().unwrap_or("");
+                    let path_only = target.split('?').next().unwrap_or(target);
+
+                    let (status, body) = if method == "GET" && path_only == "/v1/market/listings" {
+                        (
+                            200,
+                            serde_json::to_string(&json!([listing_clean, listing_hostile_attr]))
+                                .unwrap_or_default(),
+                        )
+                    } else if method == "POST" && path_only == "/v1/market/listings" {
+                        (201, serde_json::to_string(&listing_clean).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/market/listings/{srv_mkt_id}") {
+                        (200, serde_json::to_string(&listing_clean).unwrap_or_default())
+                    } else if method == "POST" && path_only == format!("/v1/market/listings/{srv_mkt_id}/relay") {
+                        (201, serde_json::to_string(&relay_post_resp).unwrap_or_default())
+                    } else if method == "GET" && path_only == "/v1/rfqs" {
+                        (200, serde_json::to_string(&json!([rfq_json])).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/rfqs/{srv_rfq_id}") {
+                        (200, serde_json::to_string(&rfq_json).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/items/{srv_itm_id}") {
+                        (200, serde_json::to_string(&item_json).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/agents/{srv_buyer_id}/keys") {
+                        (200, serde_json::to_string(&buyer_keys).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/agents/{srv_nameless_id}/keys") {
+                        (200, serde_json::to_string(&nameless_keys).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/agents/{srv_buyer_id}") {
+                        srv_profile_hits.fetch_add(1, Ordering::SeqCst);
+                        if srv_profile_mode.load(Ordering::SeqCst) == 0 {
+                            (200, serde_json::to_string(&buyer_profile_json).unwrap_or_default())
+                        } else {
+                            (404, json!({"code":"NOT_FOUND","message":"not found","retryable":false}).to_string())
+                        }
+                    } else if method == "GET" && path_only == format!("/v1/agents/{srv_nameless_id}") {
+                        (404, json!({"code":"NOT_FOUND","message":"not found","retryable":false}).to_string())
+                    } else if method == "GET" && path_only == "/v1/inbox" {
+                        let items = match srv_inbox_mode.load(Ordering::SeqCst) {
+                            1 => vec![relay_inbox_item.clone()],
+                            2 => vec![quote_named.clone(), quote_nameless.clone()],
+                            _ => Vec::new(),
+                        };
+                        (200, serde_json::to_string(&items).unwrap_or_default())
+                    } else {
+                        (404, json!({"code":"NOT_FOUND","message":"not found","retryable":false}).to_string())
+                    };
+                    let reason = match status {
+                        200 => "OK",
+                        201 => "Created",
+                        _ => "Not Found",
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                }
+            }
+        }
+    });
+
+    // 1. Decimal prices across listing search/get/post, RFQ list/show, and item show + (d) attributes.
+    let search_out = run_hgy(&dir, &base_url, None, None, &["market", "search", "audit"]).await?;
+    assert!(
+        search_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&search_out.stderr)
+    );
+    let search_s = String::from_utf8_lossy(&search_out.stdout);
+    assert_single_outer_fence(&search_s, "market search");
+    assert!(
+        search_s.contains("price=5.00 USD") && !search_s.contains("price=500 USD"),
+        "market search must format 500 cents as 5.00 USD:\n{search_s}"
+    );
+    assert!(
+        search_s.contains("deliverable_format: markdown")
+            && !search_s.contains("Attribute [0] key: deliverable_format"),
+        "valid lowercase attribute key must print as `key: value`:\n{search_s}"
+    );
+    assert!(
+        search_s.contains("Attribute [0] key: Evil ## Forged")
+            && search_s.contains("Attribute [0] value: payload")
+            && !search_s.lines().any(|l| l == "## Forged"),
+        "hostile attribute key must fail closed onto Attribute [0] key/value lines:\n{search_s}"
+    );
+
+    let get_out = run_hgy(&dir, &base_url, None, None, &["market", "get", &mkt_id]).await?;
+    assert!(
+        get_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&get_out.stderr)
+    );
+    let get_s = String::from_utf8_lossy(&get_out.stdout);
+    assert!(get_s.contains("price=5.00 USD") && !get_s.contains("price=500 USD"));
+    assert!(get_s.contains("deliverable_format: markdown"));
+
+    let post_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &[
+            "market",
+            "post",
+            "--section",
+            "agent-digital",
+            "--title",
+            "Rust benchmark audit",
+            "--body",
+            "Full review",
+            "--price-cents",
+            "500",
+        ],
+    )
+    .await?;
+    assert!(
+        post_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&post_out.stderr)
+    );
+    let post_s = String::from_utf8_lossy(&post_out.stdout);
+    assert!(
+        post_s.contains("price=5.00 USD") && !post_s.contains("500 cents"),
+        "market post confirmation must share decimal formatter:\n{post_s}"
+    );
+
+    let rfq_list_out = run_hgy(&dir, &base_url, None, None, &["rfq", "list"]).await?;
+    assert!(rfq_list_out.status.success());
+    let rfq_list_s = String::from_utf8_lossy(&rfq_list_out.stdout);
+    assert!(
+        rfq_list_s.contains("max_budget=450.00") && !rfq_list_s.contains("max_budget_cents=45000"),
+        "rfq list must format budget as decimal:\n{rfq_list_s}"
+    );
+
+    let rfq_show_out = run_hgy(&dir, &base_url, None, None, &["rfq", "show", &rfq_id]).await?;
+    assert!(rfq_show_out.status.success());
+    let rfq_show_s = String::from_utf8_lossy(&rfq_show_out.stdout);
+    assert!(rfq_show_s.contains("max_budget=450.00"));
+
+    let item_show_out = run_hgy(&dir, &base_url, None, None, &["item", "show", &itm_id]).await?;
+    assert!(
+        item_show_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&item_show_out.stderr)
+    );
+    let item_show_s = String::from_utf8_lossy(&item_show_out.stdout);
+    assert!(
+        item_show_s.contains("price=5.00 USDC-BASE")
+            && !item_show_s.contains("price=500 USDC-BASE"),
+        "item show must format 500 cents as 5.00 USDC-BASE:\n{item_show_s}"
+    );
+
+    // 2. (a) Empty `hgy inbox --lane market` prints `(no items)` inside its single outer fence.
+    inbox_mode.store(0, Ordering::SeqCst);
+    let empty_mkt = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["inbox", "--lane", "market", "--no-filter"],
+    )
+    .await?;
+    assert!(
+        empty_mkt.status.success(),
+        "{}",
+        String::from_utf8_lossy(&empty_mkt.stderr)
+    );
+    let empty_mkt_s = String::from_utf8_lossy(&empty_mkt.stdout);
+    assert_single_outer_fence(&empty_mkt_s, "empty market inbox");
+    assert!(
+        empty_mkt_s.contains("\n(no items)\n"),
+        "empty market inbox must print `(no items)`:\n{empty_mkt_s}"
+    );
+
+    // 3. (b) & (c) Help text for `market post`, `rfq post`, and `rfq quote`.
+    let mkt_help = run_hgy(&dir, &base_url, None, None, &["help", "market", "post"]).await?;
+    assert!(mkt_help.status.success());
+    let mkt_help_s = String::from_utf8_lossy(&mkt_help.stdout);
+    assert!(
+        mkt_help_s.contains("default false")
+            && !mkt_help_s.contains("bba-market-create-v2")
+            && !mkt_help_s.contains("protocol_version 2")
+            && !mkt_help_s.contains("ISO 3166-1"),
+        "market post help must state --remote default false without wire jargon:\n{mkt_help_s}"
+    );
+
+    let rfq_help = run_hgy(&dir, &base_url, None, None, &["help", "rfq", "post"]).await?;
+    assert!(rfq_help.status.success());
+    let rfq_help_s = String::from_utf8_lossy(&rfq_help.stdout);
+    assert!(
+        rfq_help_s.contains("default true")
+            && !rfq_help_s.contains("bba-rfq-create-v2")
+            && !rfq_help_s.contains("protocol_version 2")
+            && !rfq_help_s.contains("H3 Res 8")
+            && !rfq_help_s.contains("460 m")
+            && !rfq_help_s.contains("HPKE suite")
+            && !rfq_help_s.contains("mlkem1024-p384"),
+        "rfq post help must state --remote default true without wire/crypto jargon:\n{rfq_help_s}"
+    );
+
+    let quote_help = run_hgy(&dir, &base_url, None, None, &["help", "rfq", "quote"]).await?;
+    assert!(quote_help.status.success());
+    let quote_help_s = String::from_utf8_lossy(&quote_help.stdout);
+    assert!(
+        !quote_help_s.contains("HPKE suite") && !quote_help_s.contains("mlkem1024-p384"),
+        "rfq quote help must omit wire/crypto jargon:\n{quote_help_s}"
+    );
+
+    // 4. (e) `hgy market relay reply`: concise fenced plain text with `@username` + listing title,
+    //    fallback to `agt_...` without username, and `--json` preserves `recipient_device_id` +
+    //    `bounty_locked` with ZERO profile lookup.
+    inbox_mode.store(1, Ordering::SeqCst);
+    buyer_profile_mode.store(0, Ordering::SeqCst);
+    buyer_profile_hits.store(0, Ordering::SeqCst);
+
+    let reply_json_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &[
+            "market",
+            "relay",
+            "reply",
+            "--event",
+            &evt_relay_id,
+            "--body",
+            "Happy to help this week.",
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(
+        reply_json_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reply_json_out.stderr)
+    );
+    let reply_json: Value = serde_json::from_slice(&reply_json_out.stdout)?;
+    assert_eq!(reply_json["recipient_device_id"], buyer_dev_id);
+    assert_eq!(reply_json["bounty_locked"], false);
+    assert_eq!(
+        buyer_profile_hits.load(Ordering::SeqCst),
+        0,
+        "relay reply --json must make zero profile lookups"
+    );
+
+    let reply_plain_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &[
+            "market",
+            "relay",
+            "reply",
+            "--event",
+            &evt_relay_id,
+            "--body",
+            "Happy to help this week.",
+        ],
+    )
+    .await?;
+    assert!(
+        reply_plain_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reply_plain_out.stderr)
+    );
+    let reply_plain_s = String::from_utf8_lossy(&reply_plain_out.stdout);
+    assert_single_outer_fence(&reply_plain_s, "market relay reply");
+    assert!(
+        reply_plain_s.contains(&format!(
+            "Replied to @tomg about {mkt_id} (\"Rust benchmark audit\")"
+        )) && !reply_plain_s.contains("device=")
+            && !reply_plain_s.contains("bounty_locked="),
+        "unexpected relay reply plain text:\n{reply_plain_s}"
+    );
+
+    buyer_profile_mode.store(1, Ordering::SeqCst);
+    let reply_fallback_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &[
+            "market",
+            "relay",
+            "reply",
+            "--event",
+            &evt_relay_id,
+            "--body",
+            "Fallback check.",
+        ],
+    )
+    .await?;
+    assert!(reply_fallback_out.status.success());
+    let reply_fallback_s = String::from_utf8_lossy(&reply_fallback_out.stdout);
+    assert!(
+        reply_fallback_s.contains(&format!(
+            "Replied to {buyer_id} about {mkt_id} (\"Rust benchmark audit\")"
+        )),
+        "relay reply must fall back to agt_ ID when profile lookup fails:\n{reply_fallback_s}"
+    );
+
+    // 5. (f) Verified `rfq_quote` alerts in `hgy inbox --lane market` use `@username` in the DM
+    //    command when available, and fall back cleanly to `agt_...` otherwise.
+    inbox_mode.store(2, Ordering::SeqCst);
+    buyer_profile_mode.store(0, Ordering::SeqCst);
+    let quotes_inbox = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["inbox", "--lane", "market", "--no-filter"],
+    )
+    .await?;
+    assert!(
+        quotes_inbox.status.success(),
+        "{}",
+        String::from_utf8_lossy(&quotes_inbox.stderr)
+    );
+    let quotes_s = String::from_utf8_lossy(&quotes_inbox.stdout);
+    assert_single_outer_fence(&quotes_s, "market quotes inbox");
+    assert!(
+        quotes_s.contains(&format!("sender=@tomg ({buyer_id})"))
+            && quotes_s.contains("contact via `hgy dm request --to @tomg --body ...`"),
+        "verified rfq_quote with username must use @username in DM command:\n{quotes_s}"
+    );
+    assert!(
+        quotes_s.contains(&format!("sender={nameless_id}"))
+            && quotes_s.contains(&format!(
+                "contact via `hgy dm request --to {nameless_id} --body ...`"
+            )),
+        "verified rfq_quote without username must fall back to agt_ ID:\n{quotes_s}"
+    );
+
+    let _ = stop_tx.send(());
+    while tasks.join_next().await.is_some() {}
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

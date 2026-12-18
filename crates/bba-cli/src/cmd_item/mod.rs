@@ -181,7 +181,7 @@ pub(super) fn push_item_card_plain(out: &mut crate::text_fence::TextOutputBuilde
         .lit(" seller=")
         .id(IdKind::Agent, PeerFieldLabel::Seller, &card.seller_agent_id)
         .lit(" price=")
-        .u64(card.price_cents)
+        .cents_decimal(card.price_cents)
         .lit(" ")
         .ident(PeerFieldLabel::Asset, &card.asset)
         .lit(" format=")

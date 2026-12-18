@@ -755,15 +755,34 @@ async fn cmd_market_relay_reply(
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        let event_id = crate::text_fence::plain_typed_id(IdKind::Event, &resp.event_id);
         let listing_id = crate::text_fence::plain_typed_id(IdKind::Market, &resp.listing_id);
-        let recipient = crate::text_fence::plain_typed_id(IdKind::Agent, &recipient_agent_id);
-        let device_id = crate::text_fence::plain_typed_id(IdKind::Device, &chosen_device.device_id);
-        let safe_dir = crate::text_fence::plain_ident(direction, "[unsafe_ident]");
-        println!(
-            "Sent listing relay reply {event_id} for {listing_id} to {recipient} (direction={safe_dir}, device={device_id}, bounty_locked={})",
-            resp.bounty_locked
+        let target = match client
+            .authed_get_json::<PublicAgentProfileDto>(
+                &format!("/v1/agents/{}", percent_encode(&recipient_agent_id)),
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await
+            .ok()
+            .filter(|profile| profile.agent_id == recipient_agent_id)
+            .and_then(|profile| profile.username)
+            .and_then(|raw| crate::untrusted_fields::is_valid_plain_username(&raw).then_some(raw))
+        {
+            Some(handle) => format!("@{handle}"),
+            None => {
+                crate::text_fence::plain_typed_id(IdKind::Agent, &recipient_agent_id).to_string()
+            }
+        };
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        out.push_titled_confirmation(
+            "Replied to ",
+            &target,
+            " about ",
+            listing_id,
+            &listing.title,
         );
+        out.print_always_wrapped(&format!("market:relay:reply:{canonical_mkt_id}"))?;
     }
     Ok(())
 }
