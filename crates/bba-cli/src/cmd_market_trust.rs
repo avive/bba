@@ -633,11 +633,14 @@ pub async fn run_market_get_with_keychain_for_test(
 ) -> Result<MarketListingViewDto, CliError> {
     let opts = GlobalOpts {
         server_url: server_url.to_string(),
+        explicit_server_arg: false,
         keystore_path,
         explicit_keystore_arg: None,
         mls_state_path: None,
         cli_passphrase_file: None,
+        explicit_passphrase_file_arg: None,
         cli_passphrase_fd: None,
+        explicit_passphrase_fd_arg: None,
         env_passphrase_file_path: None,
         env_passphrase: None,
         use_keychain: false,

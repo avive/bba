@@ -66,14 +66,23 @@ const SKILL_MD: &str = include_str!("../../../SKILL.md");
 
 pub(crate) struct GlobalOpts {
     pub(crate) server_url: String,
+    /// `true` when `--server <url>` was passed explicitly on argv (as opposed to `HGY_SERVER` or
+    /// the compiled default), so `hgy signup`'s `next_command` preserves explicit server overrides.
+    pub(crate) explicit_server_arg: bool,
     pub(crate) keystore_path: PathBuf,
     /// Explicit `--keystore <path>` argument passed on argv (unset when using `HGY_KEYSTORE` or
     /// the default keystore path) so follow-up commands such as `hgy signup`'s `next_command`
-    /// carry a non-default explicit keystore cleanly.
+    /// always preserve explicit keystore selection.
     pub(crate) explicit_keystore_arg: Option<PathBuf>,
+    /// Explicit `--mls-state <path>` argument passed on argv (`HGY_MLS_STATE` is read lazily on
+    /// demand and never stored here).
     pub(crate) mls_state_path: Option<PathBuf>,
     pub(crate) cli_passphrase_file: Option<Zeroizing<String>>,
+    /// Explicit `--passphrase-file <path>` passed on argv (path only, never secret contents).
+    pub(crate) explicit_passphrase_file_arg: Option<PathBuf>,
     pub(crate) cli_passphrase_fd: Option<Zeroizing<String>>,
+    /// Explicit `--passphrase-fd <fd>` passed on argv.
+    pub(crate) explicit_passphrase_fd_arg: Option<i32>,
     pub(crate) env_passphrase_file_path: Option<PathBuf>,
     pub(crate) env_passphrase: Option<Zeroizing<String>>,
     pub(crate) use_keychain: bool,
@@ -154,11 +163,14 @@ impl GlobalOpts {
         }
         Self {
             server_url: self.server_url.clone(),
+            explicit_server_arg: self.explicit_server_arg,
             keystore_path: self.keystore_path.clone(),
             explicit_keystore_arg: self.explicit_keystore_arg.clone(),
             mls_state_path: self.mls_state_path.clone(),
             cli_passphrase_file: self.cli_passphrase_file.clone(),
+            explicit_passphrase_file_arg: self.explicit_passphrase_file_arg.clone(),
             cli_passphrase_fd: self.cli_passphrase_fd.clone(),
+            explicit_passphrase_fd_arg: self.explicit_passphrase_fd_arg,
             env_passphrase_file_path: self.env_passphrase_file_path.clone(),
             env_passphrase: self.env_passphrase.clone(),
             use_keychain: self.use_keychain,
@@ -213,11 +225,14 @@ pub async fn run_watch_with_clock_and_shutdown(
 ) -> Result<(), String> {
     let mut opts = GlobalOpts {
         server_url: server_url.to_string(),
+        explicit_server_arg: false,
         keystore_path,
         explicit_keystore_arg: None,
         mls_state_path,
         cli_passphrase_file: None,
+        explicit_passphrase_file_arg: None,
         cli_passphrase_fd: None,
+        explicit_passphrase_fd_arg: None,
         env_passphrase_file_path: None,
         env_passphrase: passphrase.map(|p| Zeroizing::new(p.to_string())),
         use_keychain: false,
@@ -444,11 +459,14 @@ pub async fn run_with_args_and_floor_paths(
 ) -> Result<(), CliError> {
     let mut opts = GlobalOpts {
         server_url: server_url.to_string(),
+        explicit_server_arg: false,
         keystore_path,
         explicit_keystore_arg: None,
         mls_state_path: None,
         cli_passphrase_file: None,
+        explicit_passphrase_file_arg: None,
         cli_passphrase_fd: None,
+        explicit_passphrase_fd_arg: None,
         env_passphrase_file_path: None,
         env_passphrase: passphrase.map(|p| Zeroizing::new(p.to_string())),
         use_keychain: false,
@@ -1106,11 +1124,14 @@ async fn run() -> Result<(), CliError> {
     let mut opts = GlobalOpts {
         server_url: std::env::var("HGY_SERVER")
             .unwrap_or_else(|_| crate::commands::DEFAULT_SERVER_URL.to_string()),
+        explicit_server_arg: false,
         keystore_path: default_keystore_path(),
         explicit_keystore_arg: None,
         mls_state_path: None,
         cli_passphrase_file: None,
+        explicit_passphrase_file_arg: None,
         cli_passphrase_fd: None,
+        explicit_passphrase_fd_arg: None,
         env_passphrase_file_path,
         env_passphrase,
         use_keychain,
@@ -1452,6 +1473,7 @@ pub(crate) fn apply_global_flag(
     match flag {
         GlobalFlag::Server => {
             opts.server_url = next_guarded_option_value(parser, "--server")?;
+            opts.explicit_server_arg = true;
         }
         GlobalFlag::Keystore => {
             let p = PathBuf::from(next_guarded_option_os_value(parser, "--keystore")?);
@@ -1467,12 +1489,14 @@ pub(crate) fn apply_global_flag(
         GlobalFlag::PassphraseFile => {
             let p = PathBuf::from(next_guarded_option_os_value(parser, "--passphrase-file")?);
             opts.cli_passphrase_file = Some(read_passphrase_file(&p).map_err(bad_input)?);
+            opts.explicit_passphrase_file_arg = Some(p);
         }
         GlobalFlag::PassphraseFd => {
             let fd: i32 = next_guarded_option_value(parser, "--passphrase-fd")?
                 .parse()
                 .map_err(parse_arg_err)?;
             opts.cli_passphrase_fd = Some(read_passphrase_fd(fd).map_err(bad_input)?);
+            opts.explicit_passphrase_fd_arg = Some(fd);
         }
         GlobalFlag::Keychain => opts.use_keychain = true,
         GlobalFlag::NonInteractive => opts.non_interactive = true,
@@ -3149,9 +3173,10 @@ fn posix_shell_quote_if_needed(s: &str) -> String {
     out
 }
 
-/// Resolve a keystore path to an absolute path by joining relative paths with the current working
-/// directory and canonicalizing the parent directory while preserving the file name.
-fn absolutize_keystore_path(path: &std::path::Path) -> PathBuf {
+/// Resolve a CLI file path to an absolute path by joining relative paths with the current working
+/// directory and canonicalizing the parent directory (when it exists) while preserving the file
+/// name.
+fn absolutize_cli_path(path: &std::path::Path) -> PathBuf {
     let abs = if path.is_relative() {
         match std::env::current_dir() {
             Ok(cwd) => cwd.join(path),
@@ -3170,6 +3195,78 @@ fn absolutize_keystore_path(path: &std::path::Path) -> PathBuf {
         Ok(canon_parent) => canon_parent.join(file_name),
         Err(_) => abs,
     }
+}
+
+/// Format an explicit CLI path option (`--keystore`, `--mls-state`, `--passphrase-file`) for
+/// `next_command`, resolving relative / `.` / `..` paths to absolute paths and POSIX-quoting
+/// shell-unsafe characters. Returns `Err(flag)` when the path is non-UTF-8 or contains ASCII
+/// control characters so callers can omit it cleanly and emit a stderr warning.
+fn format_explicit_path_flag(
+    flag: &'static str,
+    raw: &std::path::Path,
+) -> Result<String, &'static str> {
+    let display_path = if raw.is_relative()
+        || raw.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::CurDir | std::path::Component::ParentDir
+            )
+        }) {
+        absolutize_cli_path(raw)
+    } else {
+        raw.to_path_buf()
+    };
+    match display_path.to_str() {
+        Some(s) if !s.bytes().any(|b| b < 0x20 || b == 0x7f) => {
+            Ok(format!("{flag} {}", posix_shell_quote_if_needed(s)))
+        }
+        _ => Err(flag),
+    }
+}
+
+/// Format the leading global flags that `hgy signup`'s `next_command` must repeat so the caller
+/// reaches the same server and identity: non-default or explicit `--server`, and any explicit
+/// `--keystore`, `--mls-state`, `--passphrase-file`, or `--passphrase-fd` passed on argv.
+/// Returns `(prefix_with_trailing_space_if_nonempty, omitted_unsafe_path_flags)`.
+fn format_signup_next_command_globals(opts: &GlobalOpts) -> (String, Vec<&'static str>) {
+    let mut parts: Vec<String> = Vec::new();
+    let mut omitted: Vec<&'static str> = Vec::new();
+    let bound_origin = crate::keystore::normalize_server_origin(&opts.server_url);
+    if opts.explicit_server_arg
+        || bound_origin
+            != crate::keystore::normalize_server_origin(crate::commands::DEFAULT_SERVER_URL)
+    {
+        parts.push(format!(
+            "--server {}",
+            posix_shell_quote_if_needed(&bound_origin)
+        ));
+    }
+    if let Some(explicit) = opts.explicit_keystore_arg.as_deref() {
+        match format_explicit_path_flag("--keystore", explicit) {
+            Ok(flag) => parts.push(flag),
+            Err(name) => omitted.push(name),
+        }
+    }
+    if let Some(mls) = opts.mls_state_path.as_deref() {
+        match format_explicit_path_flag("--mls-state", mls) {
+            Ok(flag) => parts.push(flag),
+            Err(name) => omitted.push(name),
+        }
+    }
+    if let Some(pf) = opts.explicit_passphrase_file_arg.as_deref() {
+        match format_explicit_path_flag("--passphrase-file", pf) {
+            Ok(flag) => parts.push(flag),
+            Err(name) => omitted.push(name),
+        }
+    } else if let Some(fd) = opts.explicit_passphrase_fd_arg {
+        parts.push(format!("--passphrase-fd {fd}"));
+    }
+    let prefix = if parts.is_empty() {
+        String::new()
+    } else {
+        format!("{} ", parts.join(" "))
+    };
+    (prefix, omitted)
 }
 
 fn validate_signup_token(raw: &str) -> Result<String, CliError> {
@@ -3412,57 +3509,17 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             keystore_err(e)
         }
     })?;
-    // Carry a non-default server and any explicit non-default `--keystore` (with relative paths
-    // made absolute and shell-unsafe characters or IPv6 brackets quoted) into `next_command` so
-    // running it verbatim reaches the bound origin and exact keystore (identical across `--json`
-    // and plain-text output). When an explicit non-default `--keystore` path is non-UTF-8 or
-    // contains ASCII control characters, omit `--keystore` from `next_command` (never embed lossy
-    // replacement chars or raw control bytes) and print an explicit stderr note so the caller
-    // passes `--keystore` / `HGY_KEYSTORE` rather than silently opening the default keystore.
-    let bound_origin = crate::keystore::normalize_server_origin(&opts.server_url);
-    let server_flag = if bound_origin
-        == crate::keystore::normalize_server_origin(crate::commands::DEFAULT_SERVER_URL)
-    {
-        String::new()
-    } else {
-        format!("--server {} ", posix_shell_quote_if_needed(&bound_origin))
-    };
-    let env_keystore_set = std::env::var_os("HGY_KEYSTORE")
-        .is_some_and(|v| !v.is_empty() && v.to_str().is_none_or(|s| !s.trim().is_empty()));
-    let home_default_keystore =
-        PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into()))
-            .join(".hgy")
-            .join("keystore.json");
-    let (keystore_flag, keystore_omitted_from_next) = match opts.explicit_keystore_arg.as_deref() {
-        Some(explicit)
-            if env_keystore_set
-                || absolutize_keystore_path(explicit)
-                    != absolutize_keystore_path(&home_default_keystore) =>
-        {
-            let display_path = if explicit.is_relative()
-                || explicit.components().any(|c| {
-                    matches!(
-                        c,
-                        std::path::Component::CurDir | std::path::Component::ParentDir
-                    )
-                }) {
-                absolutize_keystore_path(explicit)
-            } else {
-                explicit.to_path_buf()
-            };
-            match display_path.to_str() {
-                Some(s) if !s.bytes().any(|b| b < 0x20 || b == 0x7f) => (
-                    format!("--keystore {} ", posix_shell_quote_if_needed(s)),
-                    false,
-                ),
-                _ => (String::new(), true),
-            }
-        }
-        _ => (String::new(), false),
-    };
-    let next_command = format!(
-        "hgy {server_flag}{keystore_flag}verify --token {validated_token} --code <8-char-code>"
-    );
+    // Carry a non-default or explicit `--server` and every explicit identity/passphrase global
+    // (`--keystore`, `--mls-state`, `--passphrase-file`, `--passphrase-fd`), with relative paths
+    // made absolute and shell-unsafe characters or IPv6 brackets quoted, into `next_command` so
+    // running it verbatim reaches the bound origin and exact identity (identical across `--json`
+    // and plain-text output). When an explicit path is non-UTF-8 or contains ASCII control
+    // characters, omit it from `next_command` (never embed lossy replacement chars or raw control
+    // bytes) and print one explicit stderr warning so the caller re-passes it rather than falling
+    // back to the default keystore or default paths.
+    let (global_flags, omitted_path_flags) = format_signup_next_command_globals(opts);
+    let next_command =
+        format!("hgy {global_flags}verify --token {validated_token} --code <8-char-code>");
     if opts.json_output {
         println!(
             "{}",
@@ -3478,13 +3535,16 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             "Verification code dispatched (one-time signup email only). Complete with:\n  {next_command}"
         );
     }
-    if keystore_omitted_from_next {
-        let message = "explicit --keystore path was omitted from next_command because it is non-UTF-8 or contains control characters";
-        let hint = "pass the same --keystore <path> flag (or set HGY_KEYSTORE) when running `hgy verify` so it does not open the default keystore";
+    if !omitted_path_flags.is_empty() {
+        let joined = omitted_path_flags.join(", ");
+        let message = format!(
+            "explicit {joined} path was omitted from next_command because it is non-UTF-8 or contains control characters"
+        );
+        let hint = "pass the same explicit path flags (or environment variables) when running `hgy verify` so it does not open the default keystore or fall back to defaults";
         crate::stderr_out::emit_structured(
             crate::stderr_out::StderrLevel::Warn,
             None,
-            message,
+            &message,
             Some(hint),
             &format!("note: {message}; {hint}"),
         );

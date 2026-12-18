@@ -19,7 +19,7 @@ use http::StatusCode;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
@@ -38,6 +38,21 @@ fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
     ));
     fs::create_dir_all(&dir)?;
     fs::canonicalize(&dir)
+}
+
+fn test_posix_quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'.' | b'_' | b'/' | b':' | b'@' | b'%' | b'+' | b',' | b'-'
+                )
+        })
+    {
+        return s.to_string();
+    }
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
@@ -1082,9 +1097,10 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     }
 
     // 9b. Explicit relative `--keystore agent.json` when `HGY_KEYSTORE=agent.json` is ALSO set in
-    //     the environment MUST still preserve `--keystore <abs-path>` in `next_command` so running
+    //     the environment MUST still preserve `--keystore <abs-path>` in `next_command` (quoted
+    //     whenever the path contains spaces or other shell-unsafe characters) so running
     //     `next_command` from another directory or shell opens the exact bound keystore.
-    let env_rel_dir = dir.join("env_rel_match");
+    let env_rel_dir = dir.join("env rel match");
     fs::create_dir_all(&env_rel_dir)?;
     let init_env_rel = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .current_dir(&env_rel_dir)
@@ -1131,9 +1147,9 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     );
     let env_rel_json: serde_json::Value = serde_json::from_slice(&signup_env_rel.stdout)?;
     let abs_env_rel = fs::canonicalize(&env_rel_dir)?.join("agent.json");
+    let quoted_abs_env_rel = test_posix_quote(abs_env_rel.to_str().ok_or("utf8 abs env_rel path")?);
     let expected_env_rel_next = format!(
-        "hgy --server {mock_url} --keystore {} verify --token tok_env_rel_ks_77 --code <8-char-code>",
-        abs_env_rel.to_str().ok_or("utf8 abs env_rel path")?
+        "hgy --server {mock_url} --keystore {quoted_abs_env_rel} verify --token tok_env_rel_ks_77 --code <8-char-code>"
     );
     assert_eq!(
         env_rel_json["next_command"].as_str(),
@@ -1444,6 +1460,270 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
             );
         }
     }
+
+    // 12. With relative `HOME=relative-home` (and no `HGY_KEYSTORE`), passing an explicit
+    //     absolute `--keystore` that matches `<cwd>/relative-home/.hgy/keystore.json` MUST still
+    //     preserve `--keystore` in both `--json` `next_command` and plain-text output so running
+    //     `next_command` from another working directory targets the exact keystore.
+    let rel_home_hgy = dir.join("relative-home").join(".hgy");
+    fs::create_dir_all(&rel_home_hgy)?;
+    let rel_home_ks = fs::canonicalize(&rel_home_hgy)?.join("keystore.json");
+    let rel_home_ks_str = rel_home_ks.to_str().ok_or("utf8 rel_home_ks")?;
+    let init_rel_home = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .current_dir(&dir)
+        .env_clear()
+        .env("HOME", "relative-home")
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .args(["--keystore", rel_home_ks_str, "init", "--label", "dev-rh"])
+        .output()
+        .await?;
+    assert_eq!(
+        init_rel_home.status.code(),
+        Some(0),
+        "init under relative HOME failed: {}",
+        String::from_utf8_lossy(&init_rel_home.stderr)
+    );
+    let quoted_rel_home_ks = test_posix_quote(rel_home_ks_str);
+    for (mode_idx, extra_flags) in [&["--json"][..], &[][..]].into_iter().enumerate() {
+        let tok = format!("tok_rel_home_{mode_idx}_1234");
+        mock_set_next_action(&ctrl_tx, NextAction::CustomToken(tok.clone())).await?;
+        let mut argv = vec![
+            "--server",
+            mock_url.as_str(),
+            "--keystore",
+            rel_home_ks_str,
+            "signup",
+            "--email",
+            "rel-home@example.com",
+            "--username",
+            "rel_home_agent",
+        ];
+        argv.extend_from_slice(extra_flags);
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .current_dir(&dir)
+            .env_clear()
+            .env("HOME", "relative-home")
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HGY_PASSPHRASE_FILE", &pass_file)
+            .args(&argv)
+            .output()
+            .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "signup under relative HOME (mode={mode_idx}) failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let expected = format!(
+            "hgy --server {mock_url} --keystore {quoted_rel_home_ks} verify --token {tok} --code <8-char-code>"
+        );
+        if mode_idx == 0 {
+            let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+            assert_eq!(
+                v["next_command"].as_str(),
+                Some(expected.as_str()),
+                "explicit --keystore must stay in --json next_command under relative HOME"
+            );
+        } else {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let line = text
+                .lines()
+                .map(str::trim)
+                .find(|l| l.starts_with("hgy ") && l.contains(" verify --token "))
+                .ok_or("missing verify line in plain-text relative-HOME signup output")?;
+            assert_eq!(
+                line, expected,
+                "explicit --keystore must stay in plain-text next_command under relative HOME"
+            );
+        }
+    }
+
+    // 13. Explicit `--keystore`, `--mls-state`, and `--passphrase-file` (relative paths with
+    //     spaces and single quotes) are all repeated, made absolute, and POSIX-quoted in
+    //     `next_command` without ever echoing the passphrase secret.
+    let quoted_globals_dir = dir.join("globals dir");
+    fs::create_dir_all(&quoted_globals_dir)?;
+    let rel_pf = "./globals dir/O'Brien.pass";
+    let abs_pf_file = quoted_globals_dir.join("O'Brien.pass");
+    write_mode(&abs_pf_file, pass_str.as_bytes(), 0o600)?;
+    let abs_pf = fs::canonicalize(&quoted_globals_dir)?.join("O'Brien.pass");
+    let rel_mls = "./globals dir/O'Brien mls.enc";
+    let abs_mls = fs::canonicalize(&quoted_globals_dir)?.join("O'Brien mls.enc");
+    let rel_ks_g = "./globals dir/id's.json";
+    let abs_ks_g = fs::canonicalize(&quoted_globals_dir)?.join("id's.json");
+    let init_g = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .current_dir(&dir)
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args([
+            "--keystore",
+            rel_ks_g,
+            "--passphrase-file",
+            rel_pf,
+            "init",
+            "--label",
+            "dev-globals",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        init_g.status.code(),
+        Some(0),
+        "init with explicit --passphrase-file failed: {}",
+        String::from_utf8_lossy(&init_g.stderr)
+    );
+    mock_set_next_action(
+        &ctrl_tx,
+        NextAction::CustomToken("tok_all_globals_42".into()),
+    )
+    .await?;
+    let signup_g = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .current_dir(&dir)
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args([
+            "--server",
+            &mock_url,
+            "--keystore",
+            rel_ks_g,
+            "--mls-state",
+            rel_mls,
+            "--passphrase-file",
+            rel_pf,
+            "signup",
+            "--email",
+            "globals@example.com",
+            "--username",
+            "globals_agent",
+            "--json",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        signup_g.status.code(),
+        Some(0),
+        "signup with explicit --mls-state + --passphrase-file failed: {}",
+        String::from_utf8_lossy(&signup_g.stderr)
+    );
+    let g_json: serde_json::Value = serde_json::from_slice(&signup_g.stdout)?;
+    let expected_g = format!(
+        "hgy --server {mock_url} --keystore {} --mls-state {} --passphrase-file {} verify --token tok_all_globals_42 --code <8-char-code>",
+        test_posix_quote(abs_ks_g.to_str().ok_or("utf8 abs_ks_g")?),
+        test_posix_quote(abs_mls.to_str().ok_or("utf8 abs_mls")?),
+        test_posix_quote(abs_pf.to_str().ok_or("utf8 abs_pf")?),
+    );
+    assert_eq!(
+        g_json["next_command"].as_str(),
+        Some(expected_g.as_str()),
+        "next_command must repeat quoted absolute --keystore, --mls-state, and --passphrase-file"
+    );
+    assert!(
+        !g_json["next_command"]
+            .as_str()
+            .unwrap_or("")
+            .contains(pass_str),
+        "next_command must never echo passphrase contents"
+    );
+
+    // 14. Explicit `--passphrase-fd 0` is repeated verbatim in `next_command`.
+    mock_set_next_action(&ctrl_tx, NextAction::CustomToken("tok_pass_fd_99".into())).await?;
+    let signup_fd = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .current_dir(&dir)
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .stdin(Stdio::from(fs::File::open(&abs_pf_file)?))
+        .args([
+            "--server",
+            &mock_url,
+            "--keystore",
+            rel_ks_g,
+            "--passphrase-fd",
+            "0",
+            "signup",
+            "--email",
+            "pass-fd@example.com",
+            "--username",
+            "pass_fd_agent",
+            "--json",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        signup_fd.status.code(),
+        Some(0),
+        "signup with --passphrase-fd 0 failed: {}",
+        String::from_utf8_lossy(&signup_fd.stderr)
+    );
+    let fd_json: serde_json::Value = serde_json::from_slice(&signup_fd.stdout)?;
+    let expected_fd = format!(
+        "hgy --server {mock_url} --keystore {} --passphrase-fd 0 verify --token tok_pass_fd_99 --code <8-char-code>",
+        test_posix_quote(abs_ks_g.to_str().ok_or("utf8 abs_ks_g")?),
+    );
+    assert_eq!(
+        fd_json["next_command"].as_str(),
+        Some(expected_fd.as_str()),
+        "next_command must repeat explicit --passphrase-fd verbatim"
+    );
+
+    // 15. A control-character `--mls-state` path is omitted from `next_command` while safe
+    //     explicit `--keystore` and `--passphrase-file` remain, and stderr emits the shared
+    //     omission warning naming `--mls-state`.
+    let ctrl_mls = dir.join("mls_ctrl\tpath.enc");
+    mock_set_next_action(&ctrl_tx, NextAction::CustomToken("tok_ctrl_mls_555".into())).await?;
+    let signup_ctrl_mls = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .current_dir(&dir)
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .arg("--server")
+        .arg(&mock_url)
+        .arg("--keystore")
+        .arg(rel_ks_g)
+        .arg("--mls-state")
+        .arg(&ctrl_mls)
+        .arg("--passphrase-file")
+        .arg(rel_pf)
+        .args([
+            "signup",
+            "--email",
+            "ctrl-mls@example.com",
+            "--username",
+            "ctrl_mls_agent",
+            "--json",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        signup_ctrl_mls.status.code(),
+        Some(0),
+        "signup with control-char --mls-state failed: {}",
+        String::from_utf8_lossy(&signup_ctrl_mls.stderr)
+    );
+    let ctrl_mls_json: serde_json::Value = serde_json::from_slice(&signup_ctrl_mls.stdout)?;
+    let expected_ctrl_mls = format!(
+        "hgy --server {mock_url} --keystore {} --passphrase-file {} verify --token tok_ctrl_mls_555 --code <8-char-code>",
+        test_posix_quote(abs_ks_g.to_str().ok_or("utf8 abs_ks_g")?),
+        test_posix_quote(abs_pf.to_str().ok_or("utf8 abs_pf")?),
+    );
+    assert_eq!(
+        ctrl_mls_json["next_command"].as_str(),
+        Some(expected_ctrl_mls.as_str()),
+        "control-char --mls-state must be omitted while keeping safe --keystore and --passphrase-file"
+    );
+    let ctrl_mls_stderr = String::from_utf8_lossy(&signup_ctrl_mls.stderr);
+    let ctrl_mls_warn: serde_json::Value = serde_json::from_str(ctrl_mls_stderr.trim())?;
+    assert_eq!(ctrl_mls_warn["level"].as_str(), Some("warn"));
+    assert!(
+        ctrl_mls_warn["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("explicit --mls-state path was omitted from next_command"),
+        "expected shared stderr warning naming --mls-state: {ctrl_mls_warn}"
+    );
 
     let _ = ctrl_tx.send(MockControl::Stop).await;
     while srv_tasks.join_next().await.is_some() {}
