@@ -6,6 +6,10 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## Release 0.1.9
+
+hg 0.1.9 · 2026-12-18.
+
 ## Release 0.1.8
 
 hg 0.1.8 · 2026-12-18.
