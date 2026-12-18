@@ -36,6 +36,7 @@ const NOT_LINKS = [
   /^mailto:/,
 ];
 const ADDRESS = /https?:\/\/[^\s"'<>()`\]]+/g;
+const RELEASE_BASE = "HGY_RELEASE_BASE_URL=";
 
 const ASKED = process.argv.slice(3);
 const sources = ASKED.length > 0 ? ASKED : [
@@ -55,7 +56,12 @@ function addressesIn(body: string, base: string, html: boolean): string[] {
   const found = new Set<string>();
   const bare = (text: string) => {
     for (const match of text.matchAll(ADDRESS)) {
-      found.add(match[0].replace(/[.,;:&]+$/, "").replaceAll("&amp;", "&"));
+      const address = match[0].replace(/[.,;:&]+$/, "").replaceAll("&amp;", "&");
+      // A release directory given to the installer (`HGY_RELEASE_BASE_URL=…`)
+      // is a base, not a page: GitHub answers 404 for the directory itself.
+      // Ask for the file install.sh fetches from it first instead.
+      const releaseBase = text.slice(Math.max(0, (match.index ?? 0) - RELEASE_BASE.length), match.index).endsWith(RELEASE_BASE);
+      found.add(releaseBase ? `${address.replace(/\/+$/, "")}/SHA384SUMS` : address);
     }
   };
   if (!html) {
