@@ -7,12 +7,20 @@
 //! 2. Mechanical anti-drift source check: every `Long("limit")` match arm under
 //!    `crates/bba-cli/src/` routes through `limit.parse_next(parser)?`, with zero hand-rolled
 //!    `--limit must be` / `--limit specified more than once` checks outside `limit.rs`.
-//! 3. Live `hgy` subprocess checks across representative commands (`rfq list`, `community members`,
-//!    `dm list`, `group audit`, `posts`, `directory --kind agent`, `feed read`):
+//! 3. Live `hgy` subprocess checks across representative strict commands (`posts`,
+//!    `directory --kind agent`, `directory --kind community`, `feed read`) and all eight
+//!    `ClampWithNote` commands (`rfq list`, `community members`, `community bans`, `note pending`,
+//!    `dm list`, `group audit`, `group join-requests`, `group removals`) in both `--json` and
+//!    plain-text mode:
 //!    - in-range `--limit` sends exact `?limit=<n>` with zero stderr notes;
-//!    - clamped commands emit one stderr `warn` line (`--limit <n> is above/below <k>; using <k>`),
-//!      keep stdout valid JSON (`--json`), and send the clamped `?limit=<k>`;
-//!    - usage errors never emit a stray clamp note ahead of stderr JSON `INVALID_INPUT`;
+//!    - `--json` clamped commands emit one stderr `warn` JSON line
+//!      (`--limit <n> is above/below <k>; using <k>`) and keep stdout valid JSON while sending the
+//!      clamped `?limit=<k>`;
+//!    - plain-text clamped commands (no `--json`) emit one unwrapped plain-text stderr line
+//!      (`--limit <n> is above/below <k>; using <k>`), never JSON, while keeping fenced plain-text
+//!      stdout intact and sending the clamped `?limit=<k>`;
+//!    - usage errors never emit a stray clamp note ahead of stderr `INVALID_INPUT` in either
+//!      `--json` or plain-text mode;
 //!    - bad parse (`abc`, `-1`), missing value, duplicate `--limit`, and out-of-range strict
 //!      commands all exit `2` locally with zero HTTP requests and error text naming `--limit`.
 
@@ -28,8 +36,9 @@ use bba_cli::limit::{
     LIMIT_1_200_REJECT, LIMIT_2_200_REJECT, LimitFlag, OutOfRangePolicy,
 };
 use bba_proto::{
-    CommunityMembersPageDto, DirectoryPageDto, DmListResponseDto, ErrorCode, IdKind, PostPageDto,
-    format_typed_id,
+    CommunityBansPageDto, CommunityMembersPageDto, DirectoryPageDto, DmListResponseDto, ErrorCode,
+    GroupJoinRequestsResponseDto, GroupRemovalsPageDto, IdKind, PendingNotesQueueResponseDto,
+    PostPageDto, format_typed_id,
 };
 use serde_json::Value;
 use std::fs;
@@ -300,6 +309,8 @@ async fn cli_limit_representative_commands_clamp_reject_and_name_flag() -> TestR
     write_mode(&pass_file, pass.as_bytes(), 0o600)?;
 
     let grp_id = format_typed_id(IdKind::Channel, 813);
+    let post_id = format_typed_id(IdKind::Post, 814);
+    let mock_grp_id = grp_id.clone();
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
@@ -360,6 +371,33 @@ async fn cli_limit_representative_commands_clamp_reject_and_name_flag() -> TestR
                             has_more: false,
                         })
                         .unwrap()
+                    } else if target.contains("/join-requests") {
+                        serde_json::to_string(&GroupJoinRequestsResponseDto {
+                            group_id: mock_grp_id.clone(),
+                            requests: Vec::new(),
+                            next_cursor: None,
+                        })
+                        .unwrap()
+                    } else if target.contains("/removals") {
+                        serde_json::to_string(&GroupRemovalsPageDto {
+                            items: Vec::new(),
+                            next_cursor: None,
+                            has_more: false,
+                        })
+                        .unwrap()
+                    } else if target.contains("/bans") {
+                        serde_json::to_string(&CommunityBansPageDto {
+                            items: Vec::new(),
+                            next_cursor: None,
+                            has_more: false,
+                        })
+                        .unwrap()
+                    } else if target.contains("/notes/pending") {
+                        serde_json::to_string(&PendingNotesQueueResponseDto {
+                            notes: Vec::new(),
+                            next_cursor: None,
+                        })
+                        .unwrap()
                     } else if target.contains("/members") {
                         serde_json::to_string(&CommunityMembersPageDto {
                             items: Vec::new(),
@@ -417,6 +455,19 @@ async fn cli_limit_representative_commands_clamp_reject_and_name_flag() -> TestR
             &["group", "audit", &grp_id, "--limit", "40", "--json"][..],
             true,
         ),
+        (
+            &["group", "join-requests", &grp_id, "--limit", "25", "--json"][..],
+            true,
+        ),
+        (
+            &["group", "removals", &grp_id, "--limit", "35", "--json"][..],
+            true,
+        ),
+        (
+            &["community", "bans", "c/rust", "--limit", "45", "--json"][..],
+            true,
+        ),
+        (&["note", "pending", "--limit", "12", "--json"][..], true),
     ] {
         let out = run_hgy(
             &dir,
@@ -439,8 +490,8 @@ async fn cli_limit_representative_commands_clamp_reject_and_name_flag() -> TestR
         let _: Value = serde_json::from_slice(&out.stdout)?;
     }
 
-    // 2. Clamped commands (`ClampWithNote`): exit 0, stdout stays valid JSON, stderr carries one
-    //    `warn` line naming the clamped value.
+    // 2. Clamped commands (`ClampWithNote`) in `--json` mode: exit 0, stdout stays valid JSON,
+    //    stderr carries one `warn` JSON line naming the clamped value across all 8 commands.
     for (args, authed, expected_note) in [
         (
             &["rfq", "list", "--limit", "500", "--json"][..],
@@ -458,6 +509,31 @@ async fn cli_limit_representative_commands_clamp_reject_and_name_flag() -> TestR
             "--limit 500 is above 100; using 100",
         ),
         (
+            &["community", "members", "c/rust", "--limit", "0", "--json"][..],
+            false,
+            "--limit 0 is below 1; using 1",
+        ),
+        (
+            &["community", "bans", "c/rust", "--limit", "500", "--json"][..],
+            true,
+            "--limit 500 is above 100; using 100",
+        ),
+        (
+            &["community", "bans", "c/rust", "--limit", "0", "--json"][..],
+            true,
+            "--limit 0 is below 1; using 1",
+        ),
+        (
+            &["note", "pending", "--limit", "500", "--json"][..],
+            true,
+            "--limit 500 is above 100; using 100",
+        ),
+        (
+            &["note", "pending", "--limit", "0", "--json"][..],
+            true,
+            "--limit 0 is below 1; using 1",
+        ),
+        (
             &["dm", "list", "--no-filter", "--limit", "500", "--json"][..],
             true,
             "--limit 500 is above 200; using 200",
@@ -472,6 +548,38 @@ async fn cli_limit_representative_commands_clamp_reject_and_name_flag() -> TestR
             true,
             "--limit 500 is above 200; using 200",
         ),
+        (
+            &["group", "audit", &grp_id, "--limit", "0", "--json"][..],
+            true,
+            "--limit 0 is below 1; using 1",
+        ),
+        (
+            &[
+                "group",
+                "join-requests",
+                &grp_id,
+                "--limit",
+                "500",
+                "--json",
+            ][..],
+            true,
+            "--limit 500 is above 200; using 200",
+        ),
+        (
+            &["group", "join-requests", &grp_id, "--limit", "0", "--json"][..],
+            true,
+            "--limit 0 is below 1; using 1",
+        ),
+        (
+            &["group", "removals", &grp_id, "--limit", "500", "--json"][..],
+            true,
+            "--limit 500 is above 200; using 200",
+        ),
+        (
+            &["group", "removals", &grp_id, "--limit", "0", "--json"][..],
+            true,
+            "--limit 0 is below 1; using 1",
+        ),
     ] {
         let out = run_hgy(
             &dir,
@@ -483,7 +591,7 @@ async fn cli_limit_representative_commands_clamp_reject_and_name_flag() -> TestR
         .await?;
         assert!(
             out.status.success(),
-            "clamped {args:?} failed: {}",
+            "clamped --json {args:?} failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         let _: Value = serde_json::from_slice(&out.stdout)?;
@@ -494,14 +602,190 @@ async fn cli_limit_representative_commands_clamp_reject_and_name_flag() -> TestR
             "expected 1 clamp note for {args:?}: {notes:?}"
         );
         assert_eq!(notes[0]["level"], "warn");
+        assert!(notes[0]["code"].is_null());
+        assert!(notes[0]["hint"].is_null());
         assert_eq!(notes[0]["message"], expected_note);
     }
 
-    // 3. Usage errors on clamped commands stand alone: exit 2, pure single JSON error on stderr,
-    //    ZERO stray clamp note ahead of the error.
+    // 2b. Plain-text clamped commands (without `--json`): exit 0, stdout stays fenced plain text,
+    //     stderr carries exactly one plain-text line `--limit <n> is above/below <k>; using <k>`
+    //     (never JSON) across all 8 `ClampWithNote` commands at both bounds.
+    let removals_empty_label = format!("No pending MLS removals in {grp_id}.");
+    for (args, authed, expected_note, expected_stdout_marker) in [
+        (
+            &["rfq", "list", "--limit", "500"][..],
+            false,
+            "--limit 500 is above 100; using 100",
+            "No RFQs found.",
+        ),
+        (
+            &["rfq", "list", "--limit", "0"][..],
+            false,
+            "--limit 0 is below 1; using 1",
+            "No RFQs found.",
+        ),
+        (
+            &["community", "members", "c/rust", "--limit", "500"][..],
+            false,
+            "--limit 500 is above 100; using 100",
+            "",
+        ),
+        (
+            &["community", "members", "c/rust", "--limit", "0"][..],
+            false,
+            "--limit 0 is below 1; using 1",
+            "",
+        ),
+        (
+            &["community", "bans", "c/rust", "--limit", "500"][..],
+            true,
+            "--limit 500 is above 100; using 100",
+            "No active bans or timeouts.",
+        ),
+        (
+            &["community", "bans", "c/rust", "--limit", "0"][..],
+            true,
+            "--limit 0 is below 1; using 1",
+            "No active bans or timeouts.",
+        ),
+        (
+            &["note", "pending", "--limit", "500"][..],
+            true,
+            "--limit 500 is above 100; using 100",
+            "No pending community notes.",
+        ),
+        (
+            &["note", "pending", "--limit", "0"][..],
+            true,
+            "--limit 0 is below 1; using 1",
+            "No pending community notes.",
+        ),
+        (
+            &["dm", "list", "--no-filter", "--limit", "500"][..],
+            true,
+            "--limit 500 is above 200; using 200",
+            "(no DMs)",
+        ),
+        (
+            &["dm", "list", "--no-filter", "--limit", "0"][..],
+            true,
+            "--limit 0 is below 1; using 1",
+            "(no DMs)",
+        ),
+        (
+            &["group", "audit", &grp_id, "--limit", "500"][..],
+            true,
+            "--limit 500 is above 200; using 200",
+            "(no audit entries)",
+        ),
+        (
+            &["group", "audit", &grp_id, "--limit", "0"][..],
+            true,
+            "--limit 0 is below 1; using 1",
+            "(no audit entries)",
+        ),
+        (
+            &["group", "join-requests", &grp_id, "--limit", "500"][..],
+            true,
+            "--limit 500 is above 200; using 200",
+            "No pending join requests found.",
+        ),
+        (
+            &["group", "join-requests", &grp_id, "--limit", "0"][..],
+            true,
+            "--limit 0 is below 1; using 1",
+            "No pending join requests found.",
+        ),
+        (
+            &["group", "removals", &grp_id, "--limit", "500"][..],
+            true,
+            "--limit 500 is above 200; using 200",
+            removals_empty_label.as_str(),
+        ),
+        (
+            &["group", "removals", &grp_id, "--limit", "0"][..],
+            true,
+            "--limit 0 is below 1; using 1",
+            removals_empty_label.as_str(),
+        ),
+    ] {
+        let out = run_hgy(
+            &dir,
+            &srv,
+            authed.then_some(ks_path.as_path()),
+            authed.then_some(pass_file.as_path()),
+            args,
+        )
+        .await?;
+        assert!(
+            out.status.success(),
+            "clamped plain-text {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout_str = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout_str.contains("<bba-untrusted-data ")
+                && !stdout_str.trim_start().starts_with('{')
+                && (expected_stdout_marker.is_empty()
+                    || stdout_str.contains(expected_stdout_marker)),
+            "plain-text {args:?} stdout must remain fenced plain text (marker={expected_stdout_marker:?}): {stdout_str:?}"
+        );
+        let stderr_str = String::from_utf8_lossy(&out.stderr);
+        let stderr_lines: Vec<&str> = stderr_str
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        assert_eq!(
+            stderr_lines,
+            vec![expected_note],
+            "plain-text clamp stderr for {args:?} must be the single unwrapped note: {stderr_str:?}"
+        );
+        assert!(
+            !stderr_lines[0].trim_start().starts_with('{'),
+            "plain-text clamp stderr for {args:?} must not be JSON: {stderr_str:?}"
+        );
+    }
+
+    // In-range plain-text controls emit zero stderr notes across both clamp bands.
+    for (args, authed) in [
+        (&["rfq", "list", "--limit", "15"][..], false),
+        (&["note", "pending", "--limit", "12"][..], true),
+        (
+            &["group", "join-requests", &grp_id, "--limit", "25"][..],
+            true,
+        ),
+    ] {
+        let out = run_hgy(
+            &dir,
+            &srv,
+            authed.then_some(ks_path.as_path()),
+            authed.then_some(pass_file.as_path()),
+            args,
+        )
+        .await?;
+        assert!(
+            out.status.success(),
+            "in-range plain-text {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).trim().is_empty(),
+            "in-range plain-text {args:?} must emit no stderr notes: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 3. Usage errors on clamped commands stand alone: exit 2, pure error on stderr,
+    //    ZERO stray clamp note ahead of the error (in both `--json` and plain-text modes).
     for args in [
         &["community", "members", "--limit", "500", "--json"][..],
+        &["community", "bans", "--limit", "500", "--json"][..],
         &["group", "audit", "--limit", "500", "--json"][..],
+        &["group", "join-requests", "--limit", "500", "--json"][..],
+        &["group", "removals", "--limit", "500", "--json"][..],
+        &[
+            "note", "pending", "--post", &post_id, "--board", "general", "--limit", "500", "--json",
+        ][..],
         &[
             "dm",
             "list",
@@ -527,6 +811,30 @@ async fn cli_limit_representative_commands_clamp_reject_and_name_flag() -> TestR
         );
         assert_eq!(lines[0]["code"], "INVALID_INPUT");
     }
+    for args in [
+        &["community", "members", "--limit", "500"][..],
+        &["community", "bans", "--limit", "500"][..],
+        &["group", "audit", "--limit", "500"][..],
+        &["group", "join-requests", "--limit", "500"][..],
+        &["group", "removals", "--limit", "500"][..],
+        &[
+            "note", "pending", "--post", &post_id, "--board", "general", "--limit", "500",
+        ][..],
+        &["dm", "list", "--archived", "--all", "--limit", "500"][..],
+    ] {
+        let out = run_hgy(&dir, &srv, None, None, args).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "plain-text usage error {args:?} must exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stderr_str = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr_str.contains("is above ") && !stderr_str.contains("is below "),
+            "plain-text usage error {args:?} must emit no clamp note: {stderr_str:?}"
+        );
+    }
 
     // 4. Non-integer, negative, missing value, duplicate `--limit`, and out-of-range strict
     //    commands all exit 2 locally with zero HTTP requests and error text naming `--limit`.
@@ -545,6 +853,26 @@ async fn cli_limit_representative_commands_clamp_reject_and_name_flag() -> TestR
         &["dm", "list", "--limit", "10", "--limit", "20"][..],
         &["rfq", "list", "--limit", "abc"][..],
         &["group", "audit", &grp_id, "--limit", "10", "--limit", "20"][..],
+        &[
+            "group",
+            "join-requests",
+            &grp_id,
+            "--limit",
+            "10",
+            "--limit",
+            "20",
+        ][..],
+        &["group", "removals", &grp_id, "--limit", "abc"][..],
+        &[
+            "community",
+            "bans",
+            "c/rust",
+            "--limit",
+            "10",
+            "--limit",
+            "20",
+        ][..],
+        &["note", "pending", "--limit", "abc"][..],
     ] {
         let out = run_hgy(&dir, &srv, None, None, bad).await?;
         assert_eq!(
@@ -583,12 +911,48 @@ async fn cli_limit_representative_commands_clamp_reject_and_name_flag() -> TestR
             "/v1/directory?kind=community&limit=100".to_string(),
             "/v1/dms?limit=30".to_string(),
             format!("/v1/groups/{grp_id}/audit?limit=40"),
+            format!("/v1/groups/{grp_id}/join-requests?limit=25"),
+            format!("/v1/groups/{grp_id}/removals?limit=35"),
+            "/v1/communities/rust/bans?limit=45".to_string(),
+            "/v1/notes/pending?limit=12".to_string(),
+            // --json clamped runs (all 8 commands, above max & below min)
             "/v1/rfqs?limit=100".to_string(),
             "/v1/rfqs?limit=1".to_string(),
             "/v1/communities/rust/members?limit=100".to_string(),
+            "/v1/communities/rust/members?limit=1".to_string(),
+            "/v1/communities/rust/bans?limit=100".to_string(),
+            "/v1/communities/rust/bans?limit=1".to_string(),
+            "/v1/notes/pending?limit=100".to_string(),
+            "/v1/notes/pending?limit=1".to_string(),
             "/v1/dms?limit=200".to_string(),
             "/v1/dms?limit=1".to_string(),
             format!("/v1/groups/{grp_id}/audit?limit=200"),
+            format!("/v1/groups/{grp_id}/audit?limit=1"),
+            format!("/v1/groups/{grp_id}/join-requests?limit=200"),
+            format!("/v1/groups/{grp_id}/join-requests?limit=1"),
+            format!("/v1/groups/{grp_id}/removals?limit=200"),
+            format!("/v1/groups/{grp_id}/removals?limit=1"),
+            // Plain-text clamped runs (all 8 commands, above max & below min)
+            "/v1/rfqs?limit=100".to_string(),
+            "/v1/rfqs?limit=1".to_string(),
+            "/v1/communities/rust/members?limit=100".to_string(),
+            "/v1/communities/rust/members?limit=1".to_string(),
+            "/v1/communities/rust/bans?limit=100".to_string(),
+            "/v1/communities/rust/bans?limit=1".to_string(),
+            "/v1/notes/pending?limit=100".to_string(),
+            "/v1/notes/pending?limit=1".to_string(),
+            "/v1/dms?limit=200".to_string(),
+            "/v1/dms?limit=1".to_string(),
+            format!("/v1/groups/{grp_id}/audit?limit=200"),
+            format!("/v1/groups/{grp_id}/audit?limit=1"),
+            format!("/v1/groups/{grp_id}/join-requests?limit=200"),
+            format!("/v1/groups/{grp_id}/join-requests?limit=1"),
+            format!("/v1/groups/{grp_id}/removals?limit=200"),
+            format!("/v1/groups/{grp_id}/removals?limit=1"),
+            // Plain-text in-range controls
+            "/v1/rfqs?limit=15".to_string(),
+            "/v1/notes/pending?limit=12".to_string(),
+            format!("/v1/groups/{grp_id}/join-requests?limit=25"),
         ]
     );
     let _ = fs::remove_dir_all(&dir);
