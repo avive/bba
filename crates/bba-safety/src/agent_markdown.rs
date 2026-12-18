@@ -119,23 +119,48 @@ pub fn agent_line(text: &str) -> String {
 /// all under every reader. Empty or whitespace-only input returns `""`.
 #[must_use]
 pub fn agent_markdown_plain(text: &str) -> String {
+    agent_markdown_plain_bounded(text, usize::MAX).0
+}
+
+/// Bounded variant of [`agent_markdown_plain`] whose returned string never exceeds `max_bytes`
+/// UTF-8 bytes and never splits a character, `&lt;` entity, or backslash escape.
+///
+/// Returns `(escaped, was_cut)` where `was_cut` is `true` when characters were omitted to stay
+/// within `max_bytes`. Empty or whitespace-only input returns `("", false)`.
+#[must_use]
+pub fn agent_markdown_plain_bounded(text: &str, max_bytes: usize) -> (String, bool) {
     let normalized = unicode_fixed_point(&normalize_untrusted_line_breaks(text));
     let neutral = neutralize_fence_tags(&normalized);
     let trimmed = neutral.trim_end();
     if trimmed.trim_start().is_empty() {
-        return String::new();
+        return (String::new(), false);
     }
-    escape_all_punctuation(trimmed)
+    let (mut out, was_cut) = escape_all_punctuation_bounded(trimmed, max_bytes);
+    if was_cut {
+        out.truncate(out.trim_end().len());
+    }
+    (out, was_cut)
 }
 
 /// The fallback for a one-line value that [`crate::check_composed_answer`] blamed: as
 /// [`agent_line`] would see it, with every ASCII punctuation character backslash-escaped.
 #[must_use]
 pub fn agent_line_plain(text: &str) -> String {
+    agent_line_plain_bounded(text, usize::MAX).0
+}
+
+/// Bounded variant of [`agent_line_plain`] whose returned string never exceeds `max_bytes`
+/// UTF-8 bytes and never splits a character, `&lt;` entity, or backslash escape.
+#[must_use]
+pub fn agent_line_plain_bounded(text: &str, max_bytes: usize) -> (String, bool) {
     let normalized = unicode_fixed_point(&normalize_untrusted_line_breaks(text));
     let one_line = normalized.replace('\n', " ");
     let neutral = neutralize_fence_tags(&one_line);
-    escape_all_punctuation(neutral.trim())
+    let (mut out, was_cut) = escape_all_punctuation_bounded(neutral.trim(), max_bytes);
+    if was_cut {
+        out.truncate(out.trim_end().len());
+    }
+    (out, was_cut)
 }
 
 /// Nothing downstream may change a prepared piece: not the answer's wrap (fence tags), and not a
@@ -896,8 +921,24 @@ fn escape_closing_hashes(mut line: String) -> String {
 /// no raw `<` byte survives to trip the Stage-0 media-tag scanner, even after truncation), so the
 /// text shows as written with no Markdown, HTML, image, definition, heading or fence.
 fn escape_all_punctuation(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() * 2);
+    escape_all_punctuation_bounded(text, usize::MAX).0
+}
+
+/// Like [`escape_all_punctuation`], stopping before emitting any character whose escaped form
+/// would exceed `max_bytes` so neither UTF-8 sequences, `&lt;`, nor `\x` escapes are ever split.
+fn escape_all_punctuation_bounded(text: &str, max_bytes: usize) -> (String, bool) {
+    let mut out = String::with_capacity(text.len().saturating_mul(2).min(max_bytes));
     for ch in text.chars() {
+        let added = if ch == '<' {
+            4
+        } else if ch.is_ascii_punctuation() {
+            1 + ch.len_utf8()
+        } else {
+            ch.len_utf8()
+        };
+        if out.len().saturating_add(added) > max_bytes {
+            return (out, true);
+        }
         if ch == '<' {
             out.push_str("&lt;");
         } else {
@@ -907,7 +948,7 @@ fn escape_all_punctuation(text: &str) -> String {
             out.push(ch);
         }
     }
-    out
+    (out, false)
 }
 
 /// `&lt;` that starts a neutralized fence tag (`&lt;bba-untrusted-data`, `&lt;/ bba-untrusted-data`,

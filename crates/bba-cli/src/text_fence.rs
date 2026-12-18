@@ -27,7 +27,7 @@
 
 use crate::CliError;
 use bba_proto::{
-    FoundingBadgeDto, IdKind, PostViewDto, normalize_channel_topic_slug, parse_typed_id,
+    ErrorCode, FoundingBadgeDto, IdKind, PostViewDto, normalize_channel_topic_slug, parse_typed_id,
 };
 use bba_safety::{
     ComposedPiece, NonceFence, agent_line, agent_line_plain, agent_markdown, agent_markdown_plain,
@@ -1636,23 +1636,27 @@ impl TextOutputBuilder {
 
     /// The answer, checked as a whole under every reader hg guarantees ([`check_composed_answer`]):
     /// each piece the check blames is shown with every ASCII punctuation character escaped, and
-    /// the answer is checked again, until it passes or only hgy's own lines are at fault. A fault
-    /// in hgy's own lines is hgy's bug, which no piece can fix: debug builds stop on it, and no
-    /// piece is escaped for it.
-    fn composed_checked_buf(mut self) -> String {
+    /// the answer is checked again, switching all remaining pieces to plain in one pass if a
+    /// chained interaction persists. After whole-page plain fallback, re-validates once more
+    /// (covering all 18 Markdown readers and full Stage-0 pure-text validation) and fails closed if
+    /// anything still violates. A fault in hgy's own lines is hgy's bug, which no piece can fix:
+    /// debug builds stop on it, and no piece is escaped for it.
+    fn composed_checked_buf(mut self) -> Result<String, CliError> {
         if self.pieces.is_empty() {
-            return self.buf;
+            return Ok(self.buf);
         }
         let mut shown_plain = vec![false; self.pieces.len()];
-        let composed: Vec<ComposedPiece> = self
-            .pieces
-            .iter()
-            .map(|p| ComposedPiece {
-                range: p.range.clone(),
-                inline: p.inline,
-            })
-            .collect();
-        if let Err(fault) = check_composed_answer(&self.buf, &composed, &self.headings) {
+        let check = |buf: &str, pieces: &[WrittenPiece], headings: &[std::ops::Range<usize>]| {
+            let composed: Vec<ComposedPiece> = pieces
+                .iter()
+                .map(|p| ComposedPiece {
+                    range: p.range.clone(),
+                    inline: p.inline,
+                })
+                .collect();
+            check_composed_answer(buf, &composed, headings)
+        };
+        if let Err(fault) = check(&self.buf, &self.pieces, &self.headings) {
             debug_assert!(
                 !fault.pieces.is_empty(),
                 "hgy's own lines fail the composed-answer check:\n{}",
@@ -1671,15 +1675,7 @@ impl TextOutputBuilder {
             }
             // Re-validate once after targeted fallback; if anything still fails (e.g. chained
             // closing brackets), switch all remaining pieces to plain in one pass.
-            let composed2: Vec<ComposedPiece> = self
-                .pieces
-                .iter()
-                .map(|p| ComposedPiece {
-                    range: p.range.clone(),
-                    inline: p.inline,
-                })
-                .collect();
-            if check_composed_answer(&self.buf, &composed2, &self.headings).is_err() {
+            if check(&self.buf, &self.pieces, &self.headings).is_err() {
                 let rest: Vec<usize> = shown_plain
                     .iter()
                     .enumerate()
@@ -1688,9 +1684,22 @@ impl TextOutputBuilder {
                 if !rest.is_empty() {
                     self.show_pieces_plain(&rest);
                 }
+                // Re-validate the whole-page plain fallback (covers all 18 Markdown readers and
+                // full Stage-0 pure-text validation) and fail closed if anything still violates.
+                if check(&self.buf, &self.pieces, &self.headings).is_err() {
+                    debug_assert!(
+                        false,
+                        "composed answer still fails safety validation after whole-page plain fallback:\n{}",
+                        self.buf
+                    );
+                    return Err(CliError::local(
+                        ErrorCode::InternalError,
+                        "plain-text output failed final safety check",
+                    ));
+                }
             }
         }
-        self.buf
+        Ok(self.buf)
     }
 
     /// Re-render the pieces `indexes` with every ASCII punctuation character escaped, rebuilding
@@ -1810,7 +1819,7 @@ impl TextOutputBuilder {
         if self.unsafe_raw {
             return Ok(self.buf);
         }
-        let buf = self.composed_checked_buf();
+        let buf = self.composed_checked_buf()?;
         // A blank line after the opening tag and before the closing one: without them a
         // Markdown reader takes a tag line for the start of an HTML block that swallows the line
         // next to it (design doc 13 §1). An empty buffer gets only those two framing blank lines,

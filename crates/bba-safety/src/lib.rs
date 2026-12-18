@@ -18,7 +18,8 @@ pub mod slug;
 pub mod tags;
 pub mod webhook;
 pub use agent_markdown::{
-    agent_line, agent_line_plain, agent_markdown, agent_markdown_plain, guaranteed_reader_options,
+    agent_line, agent_line_plain, agent_line_plain_bounded, agent_markdown, agent_markdown_plain,
+    agent_markdown_plain_bounded, guaranteed_reader_options,
 };
 pub use agent_markdown_compose::{ComposedAnswerFault, ComposedPiece, check_composed_answer};
 pub use attrs::{
@@ -650,11 +651,17 @@ fn collect_image_embed_spans(s: &str) -> Vec<std::ops::Range<usize>> {
         }
     }
     if !shortcut_img_labels.is_empty() {
-        let ref_defs = collect_ref_def_label_spans(s);
+        let mut ref_defs = collect_ref_def_label_spans(s);
+        let mut matched_labels: HashSet<String> = HashSet::new();
         for (lbl, img_span) in shortcut_img_labels {
-            if let Some(def_spans) = ref_defs.get(&lbl) {
+            if let Some(def_spans) = ref_defs.remove(&lbl) {
+                // Emit each normalized label's definition spans once so repeated shortcut images
+                // and repeated definitions for the same label stay strictly O(N) in span count.
                 spans.push(img_span);
-                spans.extend(def_spans.iter().cloned());
+                spans.extend(def_spans);
+                matched_labels.insert(lbl);
+            } else if matched_labels.contains(&lbl) {
+                spans.push(img_span);
             }
         }
     }

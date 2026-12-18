@@ -50,53 +50,147 @@ pub fn check_composed_answer(
     pieces: &[ComposedPiece],
     hg_headings: &[Range<usize>],
 ) -> Result<(), ComposedAnswerFault> {
-    let mut blamed = vec![false; pieces.len()];
-    let mut unattributed = false;
+    let mut blamer = PieceBlamer::new(doc.len(), pieces);
     for options in guaranteed_reader_options() {
-        check_under(
-            doc,
-            pieces,
-            hg_headings,
-            options,
-            &mut blamed,
-            &mut unattributed,
-        );
+        check_under(doc, pieces, hg_headings, options, &mut blamer);
     }
     if let Err((_, spans)) = crate::validate_pure_text_with_spans(doc, usize::MAX, true) {
         for span in spans {
-            let end = span.end.max(span.start + 1);
-            let first = pieces.partition_point(|p| p.range.end <= span.start);
-            let mut any = false;
-            for (offset, p) in pieces[first..].iter().enumerate() {
-                if p.range.start >= end {
-                    break;
-                }
-                blamed[first + offset] = true;
-                any = true;
-            }
-            if !any {
-                unattributed = true;
-            }
+            blamer.blame_overlap(span);
         }
     }
-    let fault_pieces: Vec<usize> = blamed
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, b)| b.then_some(i))
-        .collect();
-    if fault_pieces.is_empty() && !unattributed {
-        Ok(())
-    } else {
-        Err(ComposedAnswerFault {
-            pieces: fault_pieces,
-        })
-    }
+    blamer.finish()
 }
 
-/// The piece holding byte `at`, if any.
-fn piece_at(pieces: &[ComposedPiece], at: usize) -> Option<usize> {
-    let i = pieces.partition_point(|p| p.range.end <= at);
-    pieces.get(i).filter(|p| p.range.contains(&at)).map(|_| i)
+/// Linear-time fault-attribution tracker over sorted, disjoint `pieces`.
+///
+/// On clean documents `next_piece` stays `None` (zero extra allocation). Once any fault occurs, a
+/// single `O(doc.len())` byte-to-piece table answers every span lookup in `O(1)` while iterative
+/// path-halving skip pointers ensure each piece is blamed at most once even under overlapping
+/// multi-piece spans.
+struct PieceBlamer<'a> {
+    doc_len: usize,
+    pieces: &'a [ComposedPiece],
+    next_piece: Option<Vec<u32>>,
+    next_unblamed: Vec<usize>,
+    next_unblamed_multiline: Vec<usize>,
+    blamed: Vec<bool>,
+    unattributed: bool,
+}
+
+fn find_next_unblamed(next: &mut [usize], mut i: usize) -> usize {
+    while i < next.len() && next[i] != i {
+        let parent = next[i];
+        if parent < next.len() {
+            next[i] = next[parent];
+        }
+        i = parent;
+    }
+    i
+}
+
+impl<'a> PieceBlamer<'a> {
+    fn new(doc_len: usize, pieces: &'a [ComposedPiece]) -> Self {
+        let len = pieces.len();
+        let next_unblamed: Vec<usize> = (0..=len).collect();
+        let mut next_unblamed_multiline = Vec::with_capacity(len + 1);
+        for (i, p) in pieces.iter().enumerate() {
+            next_unblamed_multiline.push(if p.inline { i + 1 } else { i });
+        }
+        next_unblamed_multiline.push(len);
+        Self {
+            doc_len,
+            pieces,
+            next_piece: None,
+            next_unblamed,
+            next_unblamed_multiline,
+            blamed: vec![false; len],
+            unattributed: false,
+        }
+    }
+
+    fn first_piece_ending_after(&mut self, at: usize) -> usize {
+        let pieces = self.pieces;
+        let doc_len = self.doc_len;
+        let table = self.next_piece.get_or_insert_with(|| {
+            let sentinel = u32::try_from(pieces.len()).unwrap_or(u32::MAX);
+            let mut tbl = vec![sentinel; doc_len + 1];
+            let mut cursor = 0usize;
+            for (idx, p) in pieces.iter().enumerate() {
+                let idx_u32 = u32::try_from(idx).unwrap_or(sentinel);
+                let fill_end = p.range.end.min(doc_len);
+                while cursor < fill_end {
+                    tbl[cursor] = idx_u32;
+                    cursor += 1;
+                }
+            }
+            tbl
+        });
+        let idx = table[at.min(doc_len)] as usize;
+        idx.min(pieces.len())
+    }
+
+    fn mark_blamed(&mut self, idx: usize) {
+        self.blamed[idx] = true;
+        self.next_unblamed[idx] = idx + 1;
+        if !self.pieces[idx].inline {
+            self.next_unblamed_multiline[idx] = idx + 1;
+        }
+    }
+
+    fn blame_overlap(&mut self, range: Range<usize>) {
+        let end = range.end.max(range.start.saturating_add(1));
+        let first = self.first_piece_ending_after(range.start);
+        if !self.pieces.get(first).is_some_and(|p| p.range.start < end) {
+            self.unattributed = true;
+            return;
+        }
+        let mut idx = find_next_unblamed(&mut self.next_unblamed, first);
+        while idx < self.pieces.len() && self.pieces[idx].range.start < end {
+            self.mark_blamed(idx);
+            idx = find_next_unblamed(&mut self.next_unblamed, idx + 1);
+        }
+    }
+
+    /// A fault that starts in a piece is that piece's doing. One that starts in Hyperground's own
+    /// lines is the doing of every piece it overlaps (a heading's attributes come from the value
+    /// in its text); one that overlaps no piece is in Hyperground's own lines.
+    fn blame_event(&mut self, range: Range<usize>) {
+        let first = self.first_piece_ending_after(range.start);
+        if self
+            .pieces
+            .get(first)
+            .is_some_and(|p| p.range.contains(&range.start))
+        {
+            self.mark_blamed(first);
+            return;
+        }
+        self.blame_overlap(range);
+    }
+
+    fn blame_multiline_overlap(&mut self, start_cursor: usize, end: usize) {
+        let mut idx = find_next_unblamed(&mut self.next_unblamed_multiline, start_cursor);
+        while idx < self.pieces.len() && self.pieces[idx].range.start < end {
+            self.mark_blamed(idx);
+            idx = find_next_unblamed(&mut self.next_unblamed_multiline, idx + 1);
+        }
+    }
+
+    fn finish(self) -> Result<(), ComposedAnswerFault> {
+        let fault_pieces: Vec<usize> = self
+            .blamed
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, b)| b.then_some(i))
+            .collect();
+        if fault_pieces.is_empty() && !self.unattributed {
+            Ok(())
+        } else {
+            Err(ComposedAnswerFault {
+                pieces: fault_pieces,
+            })
+        }
+    }
 }
 
 fn check_under(
@@ -104,31 +198,8 @@ fn check_under(
     pieces: &[ComposedPiece],
     hg_headings: &[Range<usize>],
     options: Options,
-    blamed: &mut [bool],
-    unattributed: &mut bool,
+    blamer: &mut PieceBlamer<'_>,
 ) {
-    // A fault that starts in a piece is that piece's doing. One that starts in Hyperground's own
-    // lines is the doing of every piece it overlaps (a heading's attributes come from the value
-    // in its text); one that overlaps no piece is in Hyperground's own lines.
-    let mut blame = |range: Range<usize>, blamed: &mut [bool]| {
-        if let Some(i) = piece_at(pieces, range.start) {
-            blamed[i] = true;
-            return;
-        }
-        let end = range.end.max(range.start + 1);
-        let first = pieces.partition_point(|p| p.range.end <= range.start);
-        let mut any = false;
-        for (offset, p) in pieces[first..].iter().enumerate() {
-            if p.range.start >= end {
-                break;
-            }
-            blamed[first + offset] = true;
-            any = true;
-        }
-        if !any {
-            *unattributed = true;
-        }
-    };
     let mut depth = 0usize;
     let mut seen_hg_headings = vec![false; hg_headings.len()];
     let mut tl_idx = 0usize;
@@ -142,12 +213,12 @@ fn check_under(
             | Event::FootnoteReference(_)
             | Event::Start(
                 Tag::Image { .. } | Tag::MetadataBlock(_) | Tag::FootnoteDefinition(_),
-            ) => blame(range.clone(), blamed),
+            ) => blamer.blame_event(range.clone()),
             Event::Start(Tag::Heading {
                 id, classes, attrs, ..
             }) => {
                 if id.is_some() || !classes.is_empty() || !attrs.is_empty() {
-                    blame(range.clone(), blamed);
+                    blamer.blame_event(range.clone());
                 } else if depth == 0 {
                     if range.start < prev_start {
                         tl_idx = hg_headings.partition_point(|h| h.start < range.start);
@@ -177,17 +248,10 @@ fn check_under(
                     let p = &pieces[start_cursor];
                     let slack = if p.inline { 0 } else { 2 };
                     if range.end > p.range.end + slack {
-                        blamed[start_cursor] = true;
+                        blamer.mark_blamed(start_cursor);
                     }
                 } else {
-                    for (offset, p) in pieces[start_cursor..].iter().enumerate() {
-                        if p.range.start >= range.end {
-                            break;
-                        }
-                        if !p.inline {
-                            blamed[start_cursor + offset] = true;
-                        }
-                    }
+                    blamer.blame_multiline_overlap(start_cursor, range.end);
                 }
                 depth += 1;
             }
@@ -196,7 +260,7 @@ fn check_under(
         }
     }
     for (_, def) in events.reference_definitions().iter() {
-        blame(def.span.clone(), blamed);
+        blamer.blame_event(def.span.clone());
     }
     let mut last_multiline: Option<usize> = None;
     let mut p_idx = 0usize;
@@ -211,9 +275,9 @@ fn check_under(
             // The piece that swallowed it: the last multi-line piece before it.
             match last_multiline {
                 Some(i) => {
-                    blamed[i] = true;
+                    blamer.mark_blamed(i);
                 }
-                None => *unattributed = true,
+                None => blamer.unattributed = true,
             }
         }
     }

@@ -13,8 +13,9 @@
 )]
 
 use bba_safety::{
-    ComposedPiece, agent_line, agent_line_plain, agent_markdown, agent_markdown_plain,
-    check_composed_answer, guaranteed_reader_options, sanitize_pure_text,
+    ComposedPiece, agent_line, agent_line_plain, agent_line_plain_bounded, agent_markdown,
+    agent_markdown_plain, agent_markdown_plain_bounded, check_composed_answer,
+    guaranteed_reader_options, sanitize_pure_text, sanitize_pure_text_capped,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
 use std::ops::Range;
@@ -665,38 +666,78 @@ fn compose_and_escape_bitmap_scale_linearly() {
         "heading-heavy compose not linear: 128 KiB={h_small_time:?}, 1 MiB={h_big_time:?}"
     );
 
-    // Multi-size scaling for repeated fallback (500 vs 4,000 blamed pieces).
-    let build_blamed = |n: usize| {
-        let mut doc = String::new();
-        let mut pieces = Vec::with_capacity(n);
-        for i in 0..n {
-            if i > 0 {
-                doc.push_str("\n\n");
-            }
-            let start = doc.len();
-            doc.push_str("![x](u)");
-            pieces.push(ComposedPiece {
-                range: start..doc.len(),
-                inline: false,
-            });
+    // Multi-size scaling for actual repeated fallback on chained-bracket pieces (500 vs 4,000):
+    // exercises targeted fallback, second check_composed_answer pass, and whole-page fallback.
+    // `n` separate `![a` pieces followed by `n` separate `](u)` pieces blame `2n` spans via
+    // PieceBlamer in O(N), and with an extra trailing `](u)` piece the chained brackets trigger
+    // both targeted fallback and whole-page fallback cleanly.
+    let run_composer_chained_fallback = |n: usize| {
+        let mut sources = Vec::with_capacity(2 * n + 1);
+        for _ in 0..n {
+            sources.push("![a".to_string());
         }
-        (doc, pieces)
+        for _ in 0..=n {
+            sources.push("](u)".to_string());
+        }
+        let mut rendered: Vec<String> = sources.iter().map(|s| agent_markdown(s)).collect();
+        let assemble = |parts: &[String]| {
+            let mut doc = String::new();
+            let mut pieces = Vec::with_capacity(parts.len());
+            let mut headings = Vec::with_capacity(parts.len());
+            for (idx, part) in parts.iter().enumerate() {
+                if idx > 0 {
+                    doc.push_str("\n\n");
+                }
+                let h_start = doc.len();
+                doc.push_str(&format!("## Piece {idx}"));
+                headings.push(h_start..doc.len());
+                doc.push_str("\n\n");
+                let p_start = doc.len();
+                doc.push_str(part);
+                pieces.push(ComposedPiece {
+                    range: p_start..doc.len(),
+                    inline: false,
+                });
+            }
+            (doc, pieces, headings)
+        };
+        let (doc1, pieces1, headings1) = assemble(&rendered);
+        let fault1 =
+            check_composed_answer(&doc1, &pieces1, &headings1).expect_err("chained brackets fail");
+        assert!(
+            fault1.pieces.len() >= 2 * n,
+            "expected at least 2n blamed pieces, got {}",
+            fault1.pieces.len()
+        );
+        let mut shown_plain = vec![false; rendered.len()];
+        for idx in fault1.pieces {
+            shown_plain[idx] = true;
+            rendered[idx] = agent_markdown_plain(&sources[idx]);
+        }
+        let (doc2, pieces2, headings2) = assemble(&rendered);
+        if check_composed_answer(&doc2, &pieces2, &headings2).is_err() {
+            for (idx, done) in shown_plain.iter_mut().enumerate() {
+                if !*done {
+                    *done = true;
+                    rendered[idx] = agent_markdown_plain(&sources[idx]);
+                }
+            }
+        }
+        let (doc_final, pieces_final, headings_final) = assemble(&rendered);
+        check_composed_answer(&doc_final, &pieces_final, &headings_final)
+            .expect("composed answer must pass after fallback");
+        sanitize_pure_text_capped(&doc_final, usize::MAX)
+            .expect("final fallback document must pass Stage-0");
     };
-    let (b_small_doc, b_small_pieces) = build_blamed(500);
-    let (b_big_doc, b_big_pieces) = build_blamed(4_000);
     let tb0 = std::time::Instant::now();
-    let err_small =
-        check_composed_answer(&b_small_doc, &b_small_pieces, &[]).expect_err("500 blamed pieces");
+    run_composer_chained_fallback(250);
     let b_small_time = tb0.elapsed();
-    assert_eq!(err_small.pieces.len(), 500);
     let tb1 = std::time::Instant::now();
-    let err_big =
-        check_composed_answer(&b_big_doc, &b_big_pieces, &[]).expect_err("4,000 blamed pieces");
+    run_composer_chained_fallback(2_000);
     let b_big_time = tb1.elapsed();
-    assert_eq!(err_big.pieces.len(), 4_000);
     assert!(
         b_big_time <= b_small_time * 24 + Duration::from_millis(200),
-        "repeated-fallback compose not linear: 500={b_small_time:?}, 4000={b_big_time:?}"
+        "repeated-fallback composer not linear: 501={b_small_time:?}, 4001={b_big_time:?}"
     );
 
     // Multi-size scaling for mixed fenced code + metadata + `]:` (128 KiB vs 1 MiB).
@@ -713,4 +754,133 @@ fn compose_and_escape_bitmap_scale_linearly() {
         big_md_time <= small_md_time * 24 + Duration::from_millis(200),
         "mixed metadata+fence not linear: 128 KiB={small_md_time:?}, 1 MiB={big_md_time:?}"
     );
+}
+
+#[test]
+fn shortcut_image_and_ref_def_flood_stays_linear_in_memory_and_time() {
+    // Exact Codex composed2 HIGH #1 input: 25 pieces with 4,000 `![x]` inside fenced code
+    // followed by 25 pieces with 4,000 `[x]:` inside fenced code (16,008 B each; each passes
+    // Stage-0 independently). Previously `collect_image_embed_spans` emitted 10 billion ranges
+    // (~149 GiB OOM).
+    let img_piece_src = format!("~~~\n{}\n~~~", "![x]".repeat(4_000));
+    let def_piece_src = format!("~~~\n{}\n~~~", "[x]:".repeat(4_000));
+    assert_eq!(img_piece_src.len(), 16_008);
+    assert_eq!(def_piece_src.len(), 16_008);
+    sanitize_pure_text(&img_piece_src).expect("shortcut-image fenced piece passes Stage-0");
+    sanitize_pure_text(&def_piece_src).expect("ref-def fenced piece passes Stage-0");
+
+    let img_rendered = agent_markdown(&img_piece_src);
+    let def_rendered = agent_markdown(&def_piece_src);
+    let mut doc = String::with_capacity(50 * 16_100);
+    let mut pieces = Vec::with_capacity(50);
+    let mut headings = Vec::with_capacity(50);
+    for idx in 0..50usize {
+        if idx > 0 {
+            doc.push_str("\n\n");
+        }
+        let h_start = doc.len();
+        doc.push_str(&format!("## Reply {idx}"));
+        headings.push(h_start..doc.len());
+        doc.push_str("\n\n");
+        let p_start = doc.len();
+        if idx < 25 {
+            doc.push_str(&img_rendered);
+        } else {
+            doc.push_str(&def_rendered);
+        }
+        pieces.push(ComposedPiece {
+            range: p_start..doc.len(),
+            inline: false,
+        });
+    }
+
+    let fault = check_composed_answer(&doc, &pieces, &headings)
+        .expect_err("composed flood must blame all 50 pieces without OOM");
+    assert_eq!(fault.pieces.len(), 50);
+
+    // Replacing blamed pieces with plain fallback passes cleanly under every reader and Stage-0.
+    let img_plain = agent_markdown_plain(&img_piece_src);
+    let def_plain = agent_markdown_plain(&def_piece_src);
+    let mut fixed = String::with_capacity(50 * 32_100);
+    let mut fixed_pieces = Vec::with_capacity(50);
+    let mut fixed_headings = Vec::with_capacity(50);
+    for idx in 0..50usize {
+        if idx > 0 {
+            fixed.push_str("\n\n");
+        }
+        let h_start = fixed.len();
+        fixed.push_str(&format!("## Reply {idx}"));
+        fixed_headings.push(h_start..fixed.len());
+        fixed.push_str("\n\n");
+        let p_start = fixed.len();
+        if idx < 25 {
+            fixed.push_str(&img_plain);
+        } else {
+            fixed.push_str(&def_plain);
+        }
+        fixed_pieces.push(ComposedPiece {
+            range: p_start..fixed.len(),
+            inline: false,
+        });
+    }
+    check_composed_answer(&fixed, &fixed_pieces, &fixed_headings)
+        .expect("plain-escaped flood must pass check_composed_answer");
+    sanitize_pure_text_capped(&fixed, usize::MAX).expect("plain-escaped flood must pass Stage-0");
+}
+
+#[test]
+fn bounded_plain_escapers_never_exceed_budget_or_split_escapes() {
+    let body = format!("~~~\n![x{}\n~~~", "<".repeat(65_525));
+    assert_eq!(body.len(), 65_536);
+    sanitize_pure_text(&body).expect("64 KiB fenced `<` body passes Stage-0");
+
+    for cap in [0usize, 1, 2, 3, 4, 5, 11, 100, 1_000, 200_000] {
+        let (bounded, was_cut) = agent_markdown_plain_bounded(&body, cap);
+        assert!(
+            bounded.len() <= cap,
+            "bounded plain output {} exceeded cap {cap}",
+            bounded.len()
+        );
+        assert!(was_cut, "64 KiB `<` body must report cut at cap {cap}");
+        assert!(
+            !bounded.contains('<'),
+            "bounded plain output must never emit raw `<` at cap {cap}: {bounded:?}"
+        );
+        sanitize_pure_text_capped(&bounded, usize::MAX)
+            .expect("bounded plain output must pass Stage-0");
+        let piece = [ComposedPiece {
+            range: 0..bounded.len(),
+            inline: false,
+        }];
+        if !bounded.is_empty() {
+            check_composed_answer(&bounded, &piece, &[])
+                .expect("bounded plain output must pass all 18 Markdown readers");
+        }
+    }
+
+    // Backslash + trailing spaces + multibyte UTF-8 never produce dangling backslashes.
+    let tricky = "a\\   🦀<<<![x](u)";
+    for cap in 0..=tricky.len() * 4 {
+        let (md, _) = agent_markdown_plain_bounded(tricky, cap);
+        assert!(md.len() <= cap);
+        assert!(!md.contains('<'));
+        let trailing_bs = md.bytes().rev().take_while(|&b| b == b'\\').count();
+        assert_eq!(
+            trailing_bs % 2,
+            0,
+            "odd trailing backslash count at cap {cap}: {md:?}"
+        );
+        sanitize_pure_text_capped(&md, usize::MAX).expect("bounded md must pass Stage-0");
+
+        let (line, _) = agent_line_plain_bounded(tricky, cap);
+        assert!(line.len() <= cap);
+        assert!(!line.contains('<'));
+        let line_bs = line.bytes().rev().take_while(|&b| b == b'\\').count();
+        assert_eq!(
+            line_bs % 2,
+            0,
+            "odd trailing backslash count in line at cap {cap}: {line:?}"
+        );
+        sanitize_pure_text_capped(&line, usize::MAX).expect("bounded line must pass Stage-0");
+    }
 }
