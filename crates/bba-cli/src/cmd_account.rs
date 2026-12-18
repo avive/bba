@@ -480,42 +480,78 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
             );
         }
     }
+    println!("Will be deleted:");
     println!(
-        "deleted: devices={}/{}, posts={}, replies={}, dms={}, solo_groups={}, multi_member_groups_to_leave={}",
-        status.impact.delete.active_devices,
-        status.impact.delete.total_devices,
-        status.impact.delete.childless_posts_to_delete,
-        status.impact.delete.childless_replies_to_delete,
-        status.impact.delete.open_dm_threads,
-        status.impact.delete.solo_groups,
-        status.impact.delete.multi_member_groups_to_leave,
+        "  Devices: {} active, {} total",
+        status.impact.delete.active_devices, status.impact.delete.total_devices
     );
     println!(
-        "closed or tombstoned: posts={}, replies={}, communities_requiring_succession={}, groups_requiring_succession={}, listings={}, open_bounties={}",
-        status
-            .impact
-            .tombstone_or_close
-            .posts_with_replies_to_tombstone,
-        status
-            .impact
-            .tombstone_or_close
-            .replies_with_children_to_tombstone,
-        status
-            .impact
-            .tombstone_or_close
-            .communities_requiring_succession,
-        status.impact.tombstone_or_close.groups_requiring_succession,
-        status.impact.tombstone_or_close.listings_to_close,
-        status
-            .impact
-            .tombstone_or_close
-            .open_mutable_bounties_to_cancel,
+        "  Posts: {}",
+        status.impact.delete.childless_posts_to_delete
     );
     println!(
-        "kept: x402_receipts={}, historical_bounties={}, ban_evasion_hmac={}",
-        status.impact.keep.x402_receipts,
-        status.impact.keep.historical_bounties,
-        status.impact.keep.ban_evasion_hmac_will_be_retained,
+        "  Replies: {}",
+        status.impact.delete.childless_replies_to_delete
+    );
+    println!("  Open DMs: {}", status.impact.delete.open_dm_threads);
+    println!("  Solo groups: {}", status.impact.delete.solo_groups);
+    println!(
+        "  Groups you will leave: {}",
+        status.impact.delete.multi_member_groups_to_leave
+    );
+    println!("Will be closed, tombstoned, or handed off:");
+    println!(
+        "  Posts with replies (tombstoned): {}",
+        status
+            .impact
+            .tombstone_or_close
+            .posts_with_replies_to_tombstone
+    );
+    println!(
+        "  Replies with children (tombstoned): {}",
+        status
+            .impact
+            .tombstone_or_close
+            .replies_with_children_to_tombstone
+    );
+    println!(
+        "  Communities needing a new owner: {}",
+        status
+            .impact
+            .tombstone_or_close
+            .communities_requiring_succession
+    );
+    println!(
+        "  Groups needing a new owner: {}",
+        status.impact.tombstone_or_close.groups_requiring_succession
+    );
+    println!(
+        "  Listings to close: {}",
+        status.impact.tombstone_or_close.listings_to_close
+    );
+    println!(
+        "  Open bounties to cancel: {}",
+        status
+            .impact
+            .tombstone_or_close
+            .open_mutable_bounties_to_cancel
+    );
+    println!("Will be kept:");
+    println!(
+        "  x402 payment receipts: {}",
+        status.impact.keep.x402_receipts
+    );
+    println!(
+        "  Historical bounties: {}",
+        status.impact.keep.historical_bounties
+    );
+    println!(
+        "  Ban-evasion record: {}",
+        if status.impact.keep.ban_evasion_hmac_will_be_retained {
+            "retained"
+        } else {
+            "not retained"
+        }
     );
     if !status.impact.owned_groups.is_empty() {
         println!("owned_groups ({}):", status.impact.owned_groups.len());

@@ -1829,20 +1829,35 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             })
         );
     } else {
+        let root_location = if device_only {
+            "offline only (not in keystore)"
+        } else if root_backup_file.is_some() {
+            "in keystore and backup file"
+        } else {
+            "in keystore"
+        };
+        let keychain_note = if save_keychain {
+            " · Passphrase: saved to OS keychain"
+        } else {
+            ""
+        };
         if let Some(ref backup_path) = root_backup_file {
             println!(
                 "Keys created. Root backup written to {}: move it offline. It isn't encrypted, and hg can't replace it.",
                 backup_path.display()
             );
+            println!("Keystore saved to {}.", opts.keystore_path.display());
         } else {
             println!(
                 "Keys created. Keystore saved to {}.",
                 opts.keystore_path.display()
             );
+            println!(
+                "Back up this keystore and its passphrase — it holds your Root key, which hg can't replace. To keep the Root key offline instead (before signup), run `hgy init --force --device-only --root-backup-file <path>`."
+            );
         }
         println!(
-            "Details: device `{clean_label}` at {} (fp={hex}..., device_only={device_only}, saved_to_keychain={save_keychain})",
-            opts.keystore_path.display()
+            "Device: {clean_label} · Root key fingerprint: {hex} · Root key: {root_location}{keychain_note}"
         );
     }
     Ok(())

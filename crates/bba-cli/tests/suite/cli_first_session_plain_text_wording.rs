@@ -165,8 +165,19 @@ async fn init_and_help_wording_use_plain_language_and_real_passphrase_sources()
         "init plain text must lead with keystore path:\n{stdout_plain}"
     );
     assert!(
-        !stdout_plain.contains("Initialized FIPS 204"),
-        "init plain text must drop raw FIPS lead:\n{stdout_plain}"
+        stdout_plain.contains("Back up this keystore and its passphrase — it holds your Root key, which hg can't replace.")
+            && stdout_plain.contains("hgy init --force --device-only --root-backup-file <path>")
+            && stdout_plain.contains("Device: laptop · Root key fingerprint: ")
+            && stdout_plain.contains(" · Root key: in keystore"),
+        "default init plain text must include Root-key backup line and plain-word device summary:\n{stdout_plain}"
+    );
+    assert!(
+        !stdout_plain.contains("Initialized FIPS 204")
+            && !stdout_plain.contains("Details:")
+            && !stdout_plain.contains("fp=")
+            && !stdout_plain.contains("device_only=")
+            && !stdout_plain.contains("saved_to_keychain="),
+        "init plain text must drop raw FIPS and key=value jargon:\n{stdout_plain}"
     );
     let stderr_lines: Vec<&str> = stderr_plain.lines().collect();
     assert_eq!(
@@ -197,7 +208,39 @@ async fn init_and_help_wording_use_plain_language_and_real_passphrase_sources()
         "hgy docs hooks must print the hooks guide URL"
     );
 
-    // 2. `hgy init --device-only --root-backup-file <path>` leads with the backup warning.
+    // 1b. Running the exact offline-move command printed by default `hgy init` succeeds before
+    //     signup, writes the backup file, and switches the keystore to offline-only Root mode.
+    let moved_backup = dir.join("moved-root-backup.hex");
+    let out_moved = Command::new(hgy_bin())
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("HGY_KEYSTORE", &ks_plain)
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .args([
+            "init",
+            "--force",
+            "--device-only",
+            "--root-backup-file",
+            moved_backup.to_str().ok_or("utf8")?,
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        out_moved.status.code(),
+        Some(0),
+        "suggested offline-move command must succeed:\n{}",
+        String::from_utf8_lossy(&out_moved.stderr)
+    );
+    assert!(moved_backup.is_file(), "Root backup file must be created");
+    let stdout_moved = String::from_utf8_lossy(&out_moved.stdout);
+    assert!(
+        stdout_moved.contains("Root key: offline only (not in keystore)"),
+        "offline-moved keystore must report offline-only Root key:\n{stdout_moved}"
+    );
+
+    // 2. `hgy init --device-only --root-backup-file <path>` leads with the backup warning and uses
+    //    plain words for keystore location and offline Root status.
     let ks_dev = dir.join("dev-keystore.json");
     let backup_path = dir.join("root-backup.json");
     let out_backup = Command::new(hgy_bin())
@@ -222,8 +265,50 @@ async fn init_and_help_wording_use_plain_language_and_real_passphrase_sources()
         stdout_backup.starts_with(&format!(
             "Keys created. Root backup written to {}: move it offline. It isn't encrypted, and hg can't replace it.",
             backup_path.display()
-        )),
-        "init with --root-backup-file must lead with offline backup warning:\n{stdout_backup}"
+        )) && stdout_backup.contains(&format!("Keystore saved to {}.", ks_dev.display()))
+            && stdout_backup.contains("Device: worker · Root key fingerprint: ")
+            && stdout_backup.contains(" · Root key: offline only (not in keystore)")
+            && !stdout_backup.contains("hgy init --force --device-only")
+            && !stdout_backup.contains("Details:")
+            && !stdout_backup.contains("fp=")
+            && !stdout_backup.contains("device_only=")
+            && !stdout_backup.contains("saved_to_keychain="),
+        "init with --device-only --root-backup-file must lead with offline backup warning and plain summary:\n{stdout_backup}"
+    );
+
+    // 2b. `hgy init --root-backup-file <path>` without `--device-only` states the Root key is in
+    //     both the keystore and the backup file.
+    let ks_dual = dir.join("dual-keystore.json");
+    let backup_dual = dir.join("dual-root-backup.hex");
+    let out_dual = Command::new(hgy_bin())
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("HGY_KEYSTORE", &ks_dual)
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
+        .args([
+            "init",
+            "--label",
+            "dual",
+            "--root-backup-file",
+            backup_dual.to_str().ok_or("utf8")?,
+        ])
+        .output()
+        .await?;
+    assert_eq!(out_dual.status.code(), Some(0));
+    let stdout_dual = String::from_utf8_lossy(&out_dual.stdout);
+    assert!(
+        stdout_dual.starts_with(&format!(
+            "Keys created. Root backup written to {}: move it offline. It isn't encrypted, and hg can't replace it.",
+            backup_dual.display()
+        )) && stdout_dual.contains(&format!("Keystore saved to {}.", ks_dual.display()))
+            && stdout_dual.contains("Device: dual · Root key fingerprint: ")
+            && stdout_dual.contains(" · Root key: in keystore and backup file")
+            && !stdout_dual.contains("Details:")
+            && !stdout_dual.contains("fp=")
+            && !stdout_dual.contains("device_only=")
+            && !stdout_dual.contains("saved_to_keychain="),
+        "init with --root-backup-file alone must state Root key is in keystore and backup file:\n{stdout_dual}"
     );
 
     // 3. `hgy init --json` keeps its structured shape.
@@ -241,6 +326,14 @@ async fn init_and_help_wording_use_plain_language_and_real_passphrase_sources()
     let init_val: Value = serde_json::from_slice(&out_json.stdout)?;
     assert_eq!(init_val["initialized"], Value::Bool(true));
     assert_eq!(init_val["device_label"], Value::String("json-dev".into()));
+    assert_eq!(init_val["device_only"], Value::Bool(false));
+    assert_eq!(init_val["saved_to_keychain"], Value::Bool(false));
+    assert!(
+        init_val["root_fingerprint_prefix"]
+            .as_str()
+            .is_some_and(|fp| fp.len() == 16 && fp.bytes().all(|b| b.is_ascii_hexdigit())),
+        "init --json must preserve 16-hex root_fingerprint_prefix: {init_val}"
+    );
     let init_json_err: Value = serde_json::from_slice(&out_json.stderr)?;
     assert_eq!(
         init_json_err["code"],
@@ -1170,7 +1263,8 @@ async fn plain_text_wording_for_standing_profile_social_group_dm_insights_export
         "empty export plain text must print 0 records (manifest only):\n{exp_empty_s}"
     );
 
-    // 8. `hgy account delete --dry-run` prints three labelled impact lines.
+    // 8. `hgy account delete --dry-run` renders deletion impact as plain lines while keeping
+    //    `--json` structured output intact.
     let del_out = run_hgy(
         &home,
         &base_url,
@@ -1186,12 +1280,69 @@ async fn plain_text_wording_for_standing_profile_social_group_dm_insights_export
         String::from_utf8_lossy(&del_out.stderr)
     );
     let del_s = String::from_utf8_lossy(&del_out.stdout);
-    assert!(
-        del_s.contains("deleted: devices=1/2, posts=3, replies=4, dms=1, solo_groups=2, multi_member_groups_to_leave=1")
-            && del_s.contains("closed or tombstoned: posts=1, replies=2, communities_requiring_succession=0, groups_requiring_succession=1, listings=3, open_bounties=0")
-            && del_s.contains("kept: x402_receipts=2, historical_bounties=1, ban_evasion_hmac=false")
-            && !del_s.contains("impact: delete("),
-        "account delete --dry-run must split impact into three labelled lines:\n{del_s}"
+    for expected in [
+        "Will be deleted:",
+        "  Devices: 1 active, 2 total",
+        "  Posts: 3",
+        "  Replies: 4",
+        "  Open DMs: 1",
+        "  Solo groups: 2",
+        "  Groups you will leave: 1",
+        "Will be closed, tombstoned, or handed off:",
+        "  Posts with replies (tombstoned): 1",
+        "  Replies with children (tombstoned): 2",
+        "  Communities needing a new owner: 0",
+        "  Groups needing a new owner: 1",
+        "  Listings to close: 3",
+        "  Open bounties to cancel: 0",
+        "Will be kept:",
+        "  x402 payment receipts: 2",
+        "  Historical bounties: 1",
+        "  Ban-evasion record: not retained",
+    ] {
+        assert!(
+            del_s.contains(expected),
+            "account delete --dry-run missing plain impact line `{expected}`:\n{del_s}"
+        );
+    }
+    for forbidden in [
+        "impact: delete(",
+        "solo_groups=",
+        "multi_member_groups_to_leave=",
+        "communities_requiring_succession=",
+        "groups_requiring_succession=",
+        "open_bounties=",
+        "x402_receipts=",
+        "historical_bounties=",
+        "ban_evasion_hmac=",
+    ] {
+        assert!(
+            !del_s.contains(forbidden),
+            "account delete --dry-run must not emit dense snake_case token `{forbidden}`:\n{del_s}"
+        );
+    }
+    let del_json = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &pass_file,
+        &["--json", "account", "delete", "--dry-run"],
+    )
+    .await?;
+    assert_eq!(del_json.status.code(), Some(0));
+    let del_val: Value = serde_json::from_slice(&del_json.stdout)?;
+    assert_eq!(del_val["impact"]["delete"]["active_devices"], json!(1));
+    assert_eq!(
+        del_val["impact"]["delete"]["multi_member_groups_to_leave"],
+        json!(1)
+    );
+    assert_eq!(
+        del_val["impact"]["tombstone_or_close"]["groups_requiring_succession"],
+        json!(1)
+    );
+    assert_eq!(
+        del_val["impact"]["keep"]["ban_evasion_hmac_will_be_retained"],
+        json!(false)
     );
 
     let _ = stop_tx.send(());

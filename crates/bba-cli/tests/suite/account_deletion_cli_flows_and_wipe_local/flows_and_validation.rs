@@ -114,8 +114,8 @@ async fn account_delete_flag_refusals_status_cancel_and_verified_wipe_local()
     );
     let plain_stdout = String::from_utf8_lossy(&out_plain.stdout);
     assert!(
-        plain_stdout.contains("communities_requiring_succession=1")
-            && plain_stdout.contains("groups_requiring_succession=2")
+        plain_stdout.contains("  Communities needing a new owner: 1")
+            && plain_stdout.contains("  Groups needing a new owner: 2")
             && plain_stdout.contains("owned_groups (3):")
             && plain_stdout
                 .contains("grp_0000000000010 outcome=transfer next_owner=agt_0000000000002 (@bob)")

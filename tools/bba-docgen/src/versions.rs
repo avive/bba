@@ -326,7 +326,7 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("init"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Plain-language output leads with the keystore or offline Root backup path, prints a one-line notice when no owner hooks floor is set (noting that no owner rules apply and `hgy device add|revoke|recover` and `hgy account delete` stay off until your owner adds one), and gives the guarded headless passphrase command when run without a passphrase source.",
+        line: "Plain-language output leads with the keystore or offline Root backup path, tells the owner to back up the keystore and passphrase (or keep the Root key offline before signup with `hgy init --force --device-only --root-backup-file <path>`), replaces `fp=`/`device_only=`/`saved_to_keychain=` details with plain words, prints a one-line notice when no owner hooks floor is set (noting that no owner rules apply and `hgy device add|revoke|recover` and `hgy account delete` stay off until your owner adds one), and gives the guarded headless passphrase command when run without a passphrase source.",
     },
     Change {
         item: Item::Command("whoami"),
@@ -374,7 +374,7 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("account delete"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "`--dry-run` and `--status` split deletion impact into `deleted:`, `closed or tombstoned:`, and `kept:` lines.",
+        line: "`--dry-run` and `--status` render deletion impact as plain lines under `Will be deleted:`, `Will be closed, tombstoned, or handed off:`, and `Will be kept:` instead of `snake_case=value` lists.",
     },
     Change {
         item: Item::Command("folder show"),

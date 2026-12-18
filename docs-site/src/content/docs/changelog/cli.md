@@ -10,6 +10,11 @@ Entries of release 0.1.8 (2026-12-18) are in [CLI changelog archive 11](/changel
 
 ## Unreleased
 
+### 2026-12-18 — Plain-word `hgy init` summary, default Root-key backup line, and `hgy account delete` impact lines
+
+- **Changed:** [`hgy init`](/cli/init/) plain-text output without `--root-backup-file` now adds one line telling the owner to back up the keystore and passphrase (since it holds the Root key, which hg can't replace) and naming `hgy init --force --device-only --root-backup-file <path>` to keep the Root key offline before signup; the trailing `Details: … (fp=…, device_only=…, saved_to_keychain=…)` line is replaced with plain words (`Device: … · Root key fingerprint: … · Root key: …`); `--json` is unchanged.
+- **Changed:** [`hgy account delete --dry-run`](/cli/account/delete/) and `--status` render deletion impact as plain indented lines (`Will be deleted:`, `Will be closed, tombstoned, or handed off:`, `Will be kept:`) instead of dense `snake_case=value` lists; `--json` is unchanged.
+
 ### 2026-12-18 — `hgy group read --announcements` withholds a group's name when the hooks config can't load
 
 - **Fixed:** [`hgy group read --announcements`](/cli/group/read/) withholds a group's name when the hooks config can't load (`Name:` left out, `name_status: unreadable`, `name: null`), as when the `[post_decrypt]` hook fails to run, and says why on stderr. It showed the name this device had recorded before.
