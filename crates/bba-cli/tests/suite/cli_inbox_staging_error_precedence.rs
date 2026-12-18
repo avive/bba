@@ -404,8 +404,8 @@ async fn staging_failure_never_outranks_continuation_fetch_error_in_text_and_jso
         );
         assert!(
             warning_lines[0].contains("CONFLICT: mls-state.enc")
-                && warning_lines[0].contains("they are in encrypted recovery"),
-            "json={json_mode}: staging warning line must include the MLS error and recovery status:\n{}",
+                && warning_lines[0].contains("keep this output, it may be the only copy"),
+            "json={json_mode}: staging warning line must include the MLS error and keep-output guidance:\n{}",
             warning_lines[0]
         );
         if json_mode {

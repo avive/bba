@@ -5531,8 +5531,6 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut burned_printed_drops: Vec<(String, String)> = Vec::new();
     // A burned item that could be neither staged nor saved to recovery is printed anyway, and
     // the failure is reported after the output.
-    let unstaged_burned_saved =
-        !unstaged_burned_ids.is_empty() && unstaged_burned_save_err.is_none();
     let mut burned_save_err: Option<CliError> = staged_burned_page
         .session_error
         .clone()
@@ -6572,13 +6570,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     if let Some(mut err) = continuation_err {
         if let Some(stage_err) = burned_save_err {
             let msg = stage_err.body.message.replace(['\r', '\n'], " ");
-            if unstaged_burned_saved {
-                crate::cli_eprintln!(
-                    "warning: burned MLS inbox item(s) were not staged in local MLS state ({msg}); they are in encrypted recovery"
-                );
-            } else {
-                crate::cli_eprintln!("warning: burned MLS inbox item(s) were not staged ({msg})");
-            }
+            crate::cli_eprintln!(
+                "warning: burned MLS inbox item(s) were not staged in local MLS state ({msg}); keep this output, it may be the only copy"
+            );
         }
         if let Some(cursor) = safe_resume_cursor {
             let resume_hint = format!("partial inbox emitted; resume with --since {cursor}");
