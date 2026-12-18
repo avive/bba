@@ -1281,6 +1281,44 @@ async fn docs_guides_index_singular_member_and_all_ls_list_aliases() -> TestResu
         );
     }
 
+    // Bare `hgy docs list` expands to the `social list` command group and matches `hgy docs social list`.
+    let docs_list_alias = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args(["docs", "list"])
+        .output()
+        .await?;
+    let docs_social_list = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args(["docs", "social", "list"])
+        .output()
+        .await?;
+    assert!(
+        docs_list_alias.status.success(),
+        "hgy docs list failed: {}",
+        String::from_utf8_lossy(&docs_list_alias.stderr)
+    );
+    assert_eq!(
+        docs_list_alias.stdout, docs_social_list.stdout,
+        "`hgy docs list` must match `hgy docs social list`"
+    );
+    let docs_list_txt = String::from_utf8_lossy(&docs_list_alias.stdout);
+    for expected_suffix in [
+        "/cli/social/list/create/",
+        "/cli/social/list/ls/",
+        "/cli/social/list/show/",
+        "/cli/social/list/update/",
+        "/cli/social/list/delete/",
+    ] {
+        assert!(
+            docs_list_txt.contains(expected_suffix),
+            "`hgy docs list` missing {expected_suffix}:\n{docs_list_txt}"
+        );
+    }
+
     let _ = fs::remove_dir_all(&home);
     Ok(())
 }

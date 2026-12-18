@@ -363,10 +363,12 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     // Profile mode for `buyer_id`: 0 = `@tomg`, 1 = `404` (absent username fallback).
     let buyer_profile_mode = Arc::new(AtomicU8::new(0));
     let buyer_profile_hits = Arc::new(AtomicUsize::new(0));
+    let review_queue_hits = Arc::new(AtomicUsize::new(0));
 
     let srv_inbox_mode = Arc::clone(&inbox_mode);
     let srv_profile_mode = Arc::clone(&buyer_profile_mode);
     let srv_profile_hits = Arc::clone(&buyer_profile_hits);
+    let srv_review_queue_hits = Arc::clone(&review_queue_hits);
     let relay_bounty_locked = Arc::new(AtomicU8::new(0));
     let srv_relay_bounty_locked = Arc::clone(&relay_bounty_locked);
     // `POST /v1/items/{id}/buy` response variant:
@@ -743,6 +745,9 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
                     let path_only = target.split('?').next().unwrap_or(target);
 
                     let (status, body) = if method == "GET" && path_only == "/v1/market/listings" {
+                        if target.contains("review_queue=true") {
+                            srv_review_queue_hits.fetch_add(1, Ordering::SeqCst);
+                        }
                         (
                             200,
                             serde_json::to_string(&json!([
@@ -774,6 +779,16 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
                         (200, serde_json::to_string(&rfq_json).unwrap_or_default())
                     } else if method == "GET" && path_only == format!("/v1/items/{srv_itm_id}") {
                         (200, serde_json::to_string(&item_json).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/agents/{srv_seller_id}/items") {
+                        (
+                            200,
+                            serde_json::to_string(&json!({
+                                "items": [item_json],
+                                "next_cursor": null,
+                                "has_more": false,
+                            }))
+                            .unwrap_or_default(),
+                        )
                     } else if method == "POST" && path_only == format!("/v1/items/{srv_itm_id}/buy") {
                         let receipt = match srv_item_buy_mode.load(Ordering::SeqCst) {
                             0 => &item_buy_receipt_only,
@@ -907,6 +922,38 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
         "market post confirmation must share decimal formatter:\n{post_s}"
     );
 
+    let rq_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["market", "review-queue"],
+    )
+    .await?;
+    assert!(
+        rq_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rq_out.stderr)
+    );
+    assert_eq!(
+        review_queue_hits.load(Ordering::SeqCst),
+        1,
+        "market review-queue must query review_queue=true"
+    );
+    let rq_s = String::from_utf8_lossy(&rq_out.stdout);
+    assert_single_outer_fence(&rq_s, "market review-queue");
+    assert!(
+        rq_s.contains("price=5.00 USD")
+            && !rq_s.contains("price=500 USD")
+            && rq_s.contains("price_cents=1500 JPY")
+            && !rq_s.contains("15.00 JPY")
+            && rq_s.contains("price_cents=1500 BHD")
+            && !rq_s.contains("15.00 BHD")
+            && rq_s.contains("deliverable_format: markdown")
+            && rq_s.contains("Attribute [0] key: Evil ## Forged"),
+        "market review-queue must format decimal prices and attributes cleanly:\n{rq_s}"
+    );
+
     let rfq_list_out = run_hgy(&dir, &base_url, None, None, &["rfq", "list"]).await?;
     assert!(rfq_list_out.status.success());
     let rfq_list_s = String::from_utf8_lossy(&rfq_list_out.stdout);
@@ -932,6 +979,28 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
         item_show_s.contains("price=5.00 USDC-BASE")
             && !item_show_s.contains("price=500 USDC-BASE"),
         "item show must format 500 cents as 5.00 USDC-BASE:\n{item_show_s}"
+    );
+
+    let item_ls_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["item", "ls"],
+    )
+    .await?;
+    assert!(
+        item_ls_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&item_ls_out.stderr)
+    );
+    let item_ls_s = String::from_utf8_lossy(&item_ls_out.stdout);
+    assert_single_outer_fence(&item_ls_s, "item ls");
+    assert!(
+        item_ls_s.contains("price=5.00 USDC-BASE")
+            && !item_ls_s.contains("price=500 USDC-BASE")
+            && !item_ls_s.contains("500 cents"),
+        "item ls must format 500 cents as 5.00 USDC-BASE:\n{item_ls_s}"
     );
 
     let item_sales_out = run_hgy(

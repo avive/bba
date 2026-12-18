@@ -757,6 +757,24 @@ impl TwoDeviceFixture {
         Ok((out, val))
     }
 
+    async fn run_plain(
+        &self,
+        use_dev_b: bool,
+        hooks_cfg: Option<&Path>,
+        args: &[&str],
+    ) -> Result<(Output, String), Box<dyn std::error::Error>> {
+        let out = self.build_cmd(use_dev_b, hooks_cfg, args).output().await?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "hgy {:?} (dev_b={use_dev_b}) failed ({:?}):\n{stderr}",
+            args,
+            out.status.code()
+        );
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        Ok((out, text))
+    }
+
     async fn current_feeds_doc(&self) -> Result<NamedFeedsDocV1, Box<dyn std::error::Error>> {
         let view = self.feeds_slot_rx.borrow().clone();
         let doc_a = open_feeds_doc(&self.bob_aid, &self.dev_a_id, &self.dev_a_ks, &view)?;
@@ -926,6 +944,122 @@ async fn second_device_skips_timed_message_first_device_showed_during_catchup_an
     assert!(
         doc_final.shown_timers.is_empty(),
         "shown_timers must prune automatically once pos >= 402: {:?}",
+        doc_final.shown_timers
+    );
+
+    fx.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn second_device_skips_timed_message_in_plain_text_and_omits_epoch() -> TestResult {
+    let fx = TwoDeviceFixture::start(
+        "catchup-sync-plain",
+        TwoDeviceSeed {
+            pos: "0",
+            initial_shown_timers: Vec::new(),
+            messages: vec![
+                MockMessageSpec {
+                    raw_id: 411,
+                    body: "PLAIN-NORMAL-411".into(),
+                    expires_in_ms: None,
+                    delete_after_read_ms: None,
+                },
+                MockMessageSpec {
+                    raw_id: 412,
+                    body: "PLAIN-TIMED-412".into(),
+                    expires_in_ms: Some(3_600_000),
+                    delete_after_read_ms: None,
+                },
+                MockMessageSpec {
+                    raw_id: 413,
+                    body: "PLAIN-NORMAL-413".into(),
+                    expires_in_ms: None,
+                    delete_after_read_ms: None,
+                },
+            ],
+            dev_b_pre_cached: Vec::new(),
+            inject_concurrent_slot_on_first_put: None,
+        },
+    )
+    .await?;
+
+    let assert_single_fence = |txt: &str, label: &str| {
+        assert_eq!(
+            (
+                txt.matches("<bba-untrusted-data ").count(),
+                txt.matches("</bba-untrusted-data ").count()
+            ),
+            (1, 1),
+            "{label}: expected strictly one outer fence:\n{txt}"
+        );
+        assert!(
+            !txt.contains("epoch="),
+            "{label}: plain text feed read must omit epoch=:\n{txt}"
+        );
+    };
+
+    // Step 1: Device A reads in plain text with `--limit 2`: prints timed 412 immediately, holds
+    // normal 411 during catch-up, and syncs "412" into encrypted `feeds.shown_timers`.
+    let (_, a1_txt) = fx
+        .run_plain(false, None, &["feed", "read", "multi", "--limit", "2"])
+        .await?;
+    assert_single_fence(&a1_txt, "dev A catch-up");
+    assert!(
+        a1_txt.contains("PLAIN-TIMED-412")
+            && !a1_txt.contains("PLAIN-NORMAL-411")
+            && a1_txt.contains("status=catching_up")
+            && a1_txt.contains("pos=0->0"),
+        "Device A plain text must show timed 412 during catch-up:\n{a1_txt}"
+    );
+    let doc_after_a1 = fx.current_feeds_doc().await?;
+    assert_eq!(
+        doc_after_a1.shown_timers.get(SOURCE_SID).map(Vec::as_slice),
+        Some(&["412".to_string()][..]),
+        "Device A plain text read must sync shown timed ID 412"
+    );
+
+    // Step 2: Device B reads in plain text: suppresses timed 412 and prints `(no new items ...)`.
+    let (_, b1_txt) = fx
+        .run_plain(true, None, &["feed", "read", "multi", "--limit", "2"])
+        .await?;
+    assert_single_fence(&b1_txt, "dev B catch-up");
+    assert!(
+        b1_txt.contains("(no new items in feed `multi`)")
+            && !b1_txt.contains("PLAIN-TIMED-412")
+            && b1_txt.contains("status=catching_up")
+            && b1_txt.contains("pos=0->0"),
+        "Device B plain text must not replay timed 412:\n{b1_txt}"
+    );
+
+    // Step 3: Device B emits normal 411 and skips timed 412.
+    let (_, b2_txt) = fx
+        .run_plain(true, None, &["feed", "read", "multi", "--limit", "2"])
+        .await?;
+    assert_single_fence(&b2_txt, "dev B first normal");
+    assert!(
+        b2_txt.contains("PLAIN-NORMAL-411")
+            && !b2_txt.contains("PLAIN-TIMED-412")
+            && b2_txt.contains("pos=0->411"),
+        "Device B plain text must show 411 and skip 412:\n{b2_txt}"
+    );
+
+    // Step 4: Device B emits normal 413, reaches `status=read`, advances pos to 413, and prunes 412.
+    let (_, b3_txt) = fx
+        .run_plain(true, None, &["feed", "read", "multi", "--limit", "2"])
+        .await?;
+    assert_single_fence(&b3_txt, "dev B final");
+    assert!(
+        b3_txt.contains("PLAIN-NORMAL-413")
+            && !b3_txt.contains("PLAIN-TIMED-412")
+            && b3_txt.contains("status=read")
+            && b3_txt.contains("pos=411->413"),
+        "Device B plain text must show 413 and never print 412:\n{b3_txt}"
+    );
+    let doc_final = fx.current_feeds_doc().await?;
+    assert!(
+        doc_final.shown_timers.is_empty(),
+        "shown_timers must prune once pos >= 412: {:?}",
         doc_final.shown_timers
     );
 

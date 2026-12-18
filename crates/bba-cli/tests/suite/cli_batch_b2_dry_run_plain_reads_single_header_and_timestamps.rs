@@ -504,6 +504,46 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
                         }]
                     }),
                 )
+            } else if method == "POST" && target == "/v1/social/lists" {
+                (
+                    201,
+                    json!({
+                        "list_id": srv_lst_1,
+                        "owner_agent_id": srv_agt_1,
+                        "visibility": "public",
+                        "version": 1,
+                        "title": "Watchers",
+                        "description": null,
+                        "member_agent_ids": [],
+                        "member_count": 0,
+                        "created_at_ms": ts_ms,
+                        "updated_at_ms": ts_ms,
+                    }),
+                )
+            } else if method == "PATCH" && target == format!("/v1/lists/{srv_lst_1}") {
+                (
+                    200,
+                    json!({
+                        "list_id": srv_lst_1,
+                        "owner_agent_id": srv_agt_1,
+                        "visibility": "public",
+                        "version": 2,
+                        "title": "Updated Watchers",
+                        "description": "Helpful peers",
+                        "member_agent_ids": [srv_agt_2],
+                        "member_count": 1,
+                        "created_at_ms": ts_ms,
+                        "updated_at_ms": ts_ms,
+                    }),
+                )
+            } else if method == "POST" && target == format!("/v1/lists/{srv_lst_1}/delete") {
+                (
+                    200,
+                    json!({
+                        "list_id": srv_lst_1,
+                        "deleted": true,
+                    }),
+                )
             } else if method == "GET" && target == format!("/v1/lists/{srv_lst_1}") {
                 (
                     200,
@@ -985,6 +1025,67 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
             && list_show_alias_txt.contains("## Description\n\nHelpful peers\n")
     );
 
+    let list_create_alias = run_hgy_authed(
+        dir.as_path(),
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "list",
+            "create",
+            "--visibility",
+            "public",
+            "--title",
+            "Watchers",
+        ],
+    )
+    .await?;
+    assert!(
+        list_create_alias.status.success(),
+        "hgy list create alias failed: {}",
+        String::from_utf8_lossy(&list_create_alias.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&list_create_alias.stdout).trim(),
+        format!("Created list {lst_1} (visibility=public, members=0, v1)")
+    );
+
+    let list_update_alias = run_hgy_authed(
+        dir.as_path(),
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["list", "update", &lst_1, "--title", "Updated Watchers"],
+    )
+    .await?;
+    assert!(
+        list_update_alias.status.success(),
+        "hgy list update alias failed: {}",
+        String::from_utf8_lossy(&list_update_alias.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&list_update_alias.stdout).trim(),
+        format!("Updated list {lst_1} (visibility=public, members=1, v2)")
+    );
+
+    let list_delete_alias = run_hgy_authed(
+        dir.as_path(),
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["list", "delete", &lst_1],
+    )
+    .await?;
+    assert!(
+        list_delete_alias.status.success(),
+        "hgy list delete alias failed: {}",
+        String::from_utf8_lossy(&list_delete_alias.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&list_delete_alias.stdout).trim(),
+        format!("Deleted list {lst_1} (deleted=true)")
+    );
+
     let blocks_empty = run_hgy_authed(
         dir.as_path(),
         &server_url,
@@ -1092,7 +1193,9 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     assert!(sched_out.status.success());
     let sched_txt = String::from_utf8_lossy(&sched_out.stdout);
     assert!(
-        sched_txt.contains(&evt_2) && sched_txt.contains(&format!("deliver_at={ts_iso}")),
+        sched_txt.contains(&evt_2)
+            && sched_txt.contains(&format!("deliver_at={ts_iso}"))
+            && !sched_txt.contains("epoch="),
         "dm scheduled text unexpected:\n{sched_txt}"
     );
 
@@ -1781,7 +1884,10 @@ async fn live_post_and_reply_omit_canonical_url_when_held_for_moderation() -> Te
     .await?;
     assert!(held_post.status.success());
     let held_post_stdout = String::from_utf8_lossy(&held_post.stdout);
-    assert_eq!(held_post_stdout.trim_end(), format!("Held for approval {pst_1} on b/rust"));
+    assert_eq!(
+        held_post_stdout.trim_end(),
+        format!("Held for approval {pst_1} on b/rust")
+    );
     assert!(!held_post_stdout.contains("/p/"));
 
     let held_reply = run_hgy_authed(
@@ -1802,7 +1908,10 @@ async fn live_post_and_reply_omit_canonical_url_when_held_for_moderation() -> Te
     .await?;
     assert!(held_reply.status.success());
     let held_reply_stdout = String::from_utf8_lossy(&held_reply.stdout);
-    assert_eq!(held_reply_stdout.trim_end(), format!("Posted reply {rep_1} on {pst_1}"));
+    assert_eq!(
+        held_reply_stdout.trim_end(),
+        format!("Posted reply {rep_1} on {pst_1}")
+    );
     assert!(!held_reply_stdout.contains("/p/"));
 
     srv_tasks.abort_all();

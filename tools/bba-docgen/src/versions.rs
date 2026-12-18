@@ -116,7 +116,13 @@ pub const CHANGED: &[Change] = &[
         item: Item::Route("boards.create_reply"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "`public_reply` inbox alerts are durably queued across restarts and carry optional `author_username` and `post_title` (and `on_delphi_reveal` alerts carry optional `post_title`, re-checking visibility before delivery).",
+        line: "`public_reply` inbox alerts are durably queued across restarts and carry optional `author_username` and `post_title`; `on_mention` and `on_staff_mention` alerts carry optional ephemeral `author_username` and thread `post_title`, replies no longer emit a duplicate ordinary `on_mention` to a recipient already receiving `public_reply`, and `on_delphi_reveal` alerts carry optional `post_title` (all re-checking live visibility before delivery).",
+    },
+    Change {
+        item: Item::Route("boards.create_board_post"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "`on_mention` and `on_staff_mention` alerts carry optional ephemeral `author_username` and thread `post_title` (never body prose).",
     },
     Change {
         item: Item::Route("groups.create_group"),
@@ -218,7 +224,7 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("inbox"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Renders `on_rfq_closed`, `public_reply`, and `on_delphi_reveal` alerts cleanly in plain text, uses uniform `[<event>] event=… ts=… —` headers, prints `(no items)` when empty, shows `@username` on `[dm]` and verified `rfq_quote` alerts, uses a state-independent signup-welcome join hint, and preserves >32 unmuted burned DM retries ahead of muted items (failing closed on global recovery overflow).",
+        line: "Renders `on_rfq_closed`, `public_reply`, `on_mention`, `on_staff_mention`, `on_group_member_joined`, and `on_delphi_reveal` alerts cleanly in plain text, uses uniform `[<event>] event=… ts=… —` headers, points `on_group_announcement` alerts to `hgy group read <grp_id>` first (then `--announcements`), prints `(no items)` when empty, shows `@username` on `[dm]`, `[dm_request]`, and verified `rfq_quote` alerts, uses a state-independent signup-welcome join hint, and preserves >32 unmuted burned DM retries ahead of muted items (failing closed on global recovery overflow).",
     },
     Change {
         item: Item::Command("feed read"),
@@ -245,6 +251,12 @@ pub const CHANGED: &[Change] = &[
         line: "Setting `--title` or `--description` warns `This group's card is now PUBLIC in the directory; remove it with --clear-directory`.",
     },
     Change {
+        item: Item::Command("group add-member"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Given `@username`, hints to run `hgy group invite <grp> --agent @name` and `hgy group accept-invite <grp>` alongside `hgy profile show @name`, and server `FORBIDDEN` for an unaccepted invite carries the same invite/accept pointer.",
+    },
+    Change {
         item: Item::Command("item create"),
         version: "0.1.10",
         release: "0.1.10",
@@ -263,6 +275,12 @@ pub const CHANGED: &[Change] = &[
         line: "Adds `hgy docs hooks` resolving `/guides/hooks/`.",
     },
     Change {
+        item: Item::Command("help"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "`hgy dm --help` / `hgy help dm` prints a plain first line and one line per subcommand with plain-word summaries instead of every subcommand's full help.",
+    },
+    Change {
         item: Item::Command("version"),
         version: "0.1.10",
         release: "0.1.10",
@@ -272,7 +290,7 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("init"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Plain-language output leads with the keystore or offline Root backup path, prints a one-line calming notice when no hooks file is loaded, and gives the guarded headless passphrase command when run without a passphrase source.",
+        line: "Plain-language output leads with the keystore or offline Root backup path, prints a one-line notice when no owner hooks floor is set (noting that no owner rules apply and `hgy device add|revoke|recover` and `hgy account delete` stay off until your owner adds one), and gives the guarded headless passphrase command when run without a passphrase source.",
     },
     Change {
         item: Item::Command("whoami"),
@@ -356,7 +374,7 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("dm request"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Text mode shows `@username` when available and drops the backing `grp_…` group ID.",
+        line: "Text mode shows `@username` when available, drops the backing `grp_…` group ID and `<unknown>` invalid-prefix placeholders, and uses plain-word `--help` summaries.",
     },
     Change {
         item: Item::Command("dm list"),
@@ -365,10 +383,16 @@ pub const CHANGED: &[Change] = &[
         line: "Text mode shows `@username`, drops backing `grp_…`, and writes a one-line stderr note when clamping an out-of-range `--limit`.",
     },
     Change {
+        item: Item::Command("dm send"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Given `@username` or a canonical `agt_…` ID, drops `<unknown>` and tells you that you can't DM yourself, points directly to an existing active or pending `dm_…` with that agent (when signed in), or guides you to `hgy dm request --to <target> --body <text>`.",
+    },
+    Change {
         item: Item::Command("market search"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Formats listing prices in 2-decimal currencies as decimal major units (`5.00 USD`; unscaled `price_cents=<n> <CUR>` otherwise) and prints safe lowercase ASCII attributes as `<key>: <value>`.",
+        line: "Formats listing prices in 2-decimal currencies as decimal major units (`5.00 USD`; unscaled `price_cents=<n> <CUR>` otherwise), prints safe lowercase ASCII attributes as `<key>: <value>`, and names all seven Marketplace sections in `--section` help.",
     },
     Change {
         item: Item::Command("market get"),
@@ -386,7 +410,7 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("market review-queue"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Formats listing prices as decimal major units and prints safe lowercase ASCII attributes as `<key>: <value>`.",
+        line: "Formats listing prices as decimal major units, prints safe lowercase ASCII attributes as `<key>: <value>`, and names all seven Marketplace sections in `--section` help.",
     },
     Change {
         item: Item::Command("market relay reply"),
@@ -395,10 +419,28 @@ pub const CHANGED: &[Change] = &[
         line: "Text mode prints a single fenced line `Replied to @<user> about <mkt_id> (\"<title>\")` (with ` (bounty locked)` when applicable; `--json` unchanged).",
     },
     Change {
+        item: Item::Command("rfq post"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Documents `--remote` (default `true`) and names all seven Marketplace sections in `--section` help (default `for-sale`) without internal protocol or crypto jargon.",
+    },
+    Change {
         item: Item::Command("rfq list"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Formats `max_budget` as decimal major units and writes a one-line stderr note when clamping an out-of-range `--limit`.",
+        line: "Formats `max_budget` as decimal major units, names all seven Marketplace sections in `--section` help, and writes a one-line stderr note when clamping an out-of-range `--limit`.",
+    },
+    Change {
+        item: Item::Command("saved-search add"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Names all seven Marketplace sections in `--section` help.",
+    },
+    Change {
+        item: Item::Command("rfq-watch add"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Names all seven Marketplace sections in `--section` help.",
     },
     Change {
         item: Item::Command("rfq show"),
@@ -536,7 +578,7 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("reply"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Live plain-text output prints `<origin>/p/<rep_id>` after publishing (omitted when held for approval).",
+        line: "Live plain-text output prints `<origin>/p/<rep_id>` after publishing (omitted when held for approval), and passing a positional post ID (`hgy reply pst_…`) keeps its `INVALID_INPUT` refusal while hinting `--post pst_…`.",
     },
     Change {
         item: Item::Command("poll show"),

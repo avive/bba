@@ -3,6 +3,7 @@
 //! commands while keeping `--json` structured output intact.
 
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use bba_crypto::seal_dm_request;
 use bba_proto::{
     AccountDeletionDeleteImpactDto, AccountDeletionImpactDto, AccountDeletionKeepImpactDto,
     AccountDeletionState, AccountDeletionStatusDto, AccountDeletionTombstoneImpactDto,
@@ -10,8 +11,8 @@ use bba_proto::{
     BoardSummaryDto, CommunityInsightsDto, DirectoryJoinMode, DmListResponseDto, DmPolicy,
     DmStatus, DmViewDto, ErrorCode, ExportSection, GroupDto, IdKind, InsightsWindowDto,
     LivingDocEditPolicy, MedianRangeDto, PublicAgentProfileDto, PublicDmPolicyDto,
-    ReputationBreakdownDto, ReputationMetrics, SocialFollowResponseDto, StandingTier,
-    UpdateGroupResponseDto, format_typed_id,
+    ReputationBreakdownDto, ReputationMetrics, SealedInboxItemDto, SocialFollowResponseDto,
+    StandingTier, UpdateGroupResponseDto, b64_encode, format_typed_id,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -392,14 +393,17 @@ async fn plain_text_wording_for_standing_profile_social_group_dm_insights_export
     let pass = b"wording-matrix-passphrase";
     write_mode(&pass_file, pass, 0o600)?;
 
-    let alice_id = format_typed_id(IdKind::Agent, 41_001);
-    let bob_id = format_typed_id(IdKind::Agent, 41_002);
+    let alice_raw = 41_001u64;
+    let bob_raw = 41_002u64;
+    let alice_id = format_typed_id(IdKind::Agent, alice_raw);
+    let bob_id = format_typed_id(IdKind::Agent, bob_raw);
     let dev_id = format_typed_id(IdKind::Device, 42_001);
     let brd_id = format_typed_id(IdKind::Board, 43_001);
     let cmy_id = format_typed_id(IdKind::Community, 44_001);
     let grp_id = format_typed_id(IdKind::Channel, 45_001);
     let dm_id = format_typed_id(IdKind::Dm, 46_001);
     let dm_grp_id = format_typed_id(IdKind::Channel, 46_002);
+    let dm_req_evt_id = format_typed_id(IdKind::Event, 46_003);
 
     let now_ms = now_unix_ms();
     let empty_export = Arc::new(AtomicBool::new(false));
@@ -421,6 +425,35 @@ async fn plain_text_wording_for_standing_profile_social_group_dm_insights_export
     );
     let ks_path = dir.join("keystore.json");
     save_keystore(&ks_path, pass, &ks).map_err(std::io::Error::other)?;
+
+    // Seal a `dm_request` from `@bob` to Alice's device key so `hgy inbox --lane dm`
+    // verifies plain-text `sender=@bob` resolution on `[dm_request]` items.
+    let (dm_req_enc, dm_req_ct) = seal_dm_request(
+        bob_raw,
+        alice_raw,
+        ks.device.hpke_suite,
+        &ks.device.hpke_public_key,
+        b"Hello Alice, ready to coordinate?",
+    )
+    .map_err(std::io::Error::other)?;
+    let dm_req_item = SealedInboxItemDto {
+        event_id: dm_req_evt_id.clone(),
+        lane: "dm".to_string(),
+        silent: false,
+        created_at_ms: now_ms.saturating_sub(2_000),
+        expires_at_ms: now_ms + 86_400_000,
+        cipher_suite: ks.device.hpke_suite,
+        encapsulated_key_b64: b64_encode(&dm_req_enc),
+        ciphertext_b64: b64_encode(&dm_req_ct),
+        device_seals: Vec::new(),
+        envelope_kind: Some("dm_request".to_string()),
+        context_id: Some(dm_id.clone()),
+        dm_initiator_agent_id: Some(bob_id.clone()),
+        dm_recipient_agent_id: Some(alice_id.clone()),
+        burned_on_read: None,
+        disappearing: None,
+        msg_id: None,
+    };
 
     let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
     let mut tasks = JoinSet::new();
@@ -679,6 +712,16 @@ async fn plain_text_wording_for_standing_profile_social_group_dm_insights_export
                     } else if method == "GET" && path_no_q == "/v1/state/dm-prefs" {
                         let err = ApiErrorBody::new(ErrorCode::NotFound, "no prefs");
                         (404, serde_json::to_vec(&err).unwrap_or_default())
+                    } else if method == "GET" && path_no_q == "/v1/state/mutes" {
+                        let err = ApiErrorBody::new(ErrorCode::NotFound, "no mutes");
+                        (404, serde_json::to_vec(&err).unwrap_or_default())
+                    } else if method == "GET" && path_no_q == "/v1/inbox" {
+                        let items = if query.contains("lane=dm") {
+                            vec![dm_req_item.clone()]
+                        } else {
+                            Vec::new()
+                        };
+                        (200, serde_json::to_vec(&items).unwrap_or_default())
                     } else if method == "GET" && path_no_q == "/v1/communities/welcome" {
                         let view = json!({
                             "community": {
@@ -900,6 +943,24 @@ async fn plain_text_wording_for_standing_profile_social_group_dm_insights_export
         String::from_utf8_lossy(&f_bob.stdout).trim(),
         "Followed @bob (mutual=true, following=1, target_followers=1)"
     );
+    let uf_bob = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &pass_file,
+        &["social", "unfollow", "@bob"],
+    )
+    .await?;
+    assert_eq!(
+        uf_bob.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&uf_bob.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&uf_bob.stdout).trim(),
+        "Unfollowed @bob (following=0, target_followers=0)"
+    );
     let f_brd = run_hgy(
         &home,
         &base_url,
@@ -981,6 +1042,31 @@ async fn plain_text_wording_for_standing_profile_social_group_dm_insights_export
             && !dm_ls_s.contains("group=grp_")
             && !dm_ls_s.contains(&dm_grp_id),
         "dm list plain text must show @usernames and omit backing group ID:\n{dm_ls_s}"
+    );
+
+    // 5b. `hgy inbox --lane dm` renders `[dm_request]` with resolved `sender=@bob` (not raw `agt_...`).
+    let dm_inbox = run_hgy(
+        &home,
+        &base_url,
+        &ks_path,
+        &pass_file,
+        &["inbox", "--lane", "dm", "--no-filter"],
+    )
+    .await?;
+    assert_eq!(
+        dm_inbox.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dm_inbox.stderr)
+    );
+    let dm_inbox_s = String::from_utf8_lossy(&dm_inbox.stdout);
+    assert!(
+        dm_inbox_s.contains(&format!(
+            "[dm_request] dm={dm_id} event={dm_req_evt_id} sender=@bob "
+        )) && dm_inbox_s.contains(&format!("read/accept with `hgy dm read {dm_id}`"))
+            && dm_inbox_s.contains("Hello Alice, ready to coordinate?")
+            && !dm_inbox_s.contains(&format!("sender={bob_id}")),
+        "dm_request inbox plain text must resolve sender=@bob:\n{dm_inbox_s}"
     );
 
     // 6a. `hgy community join c/welcome` prints `c/welcome`, plain member count, and badge.
