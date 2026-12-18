@@ -1608,7 +1608,8 @@ pub(crate) async fn resolve_own_device_hpke_targets(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     // Fail closed if own active-device roster cannot be retrieved or contains malformed entries,
-    // so multi-device saved notes never silently omit sibling devices.
+    // so multi-device seals never silently omit sibling devices, while preserving the server's
+    // error code, retryability, and `retry_after_ms` (e.g. `RATE_LIMITED`).
     let keys: AgentDeviceKeysDto = client
         .authed_get_json(
             &format!("/v1/agents/{}/keys", percent_encode(agent_id)),
@@ -1617,14 +1618,12 @@ pub(crate) async fn resolve_own_device_hpke_targets(
             pass,
         )
         .await
-        .map_err(|e| {
-            CliError::local(
-                ErrorCode::InternalError,
-                format!(
-                    "failed to fetch active device roster for `{agent_id}` before sealing: {}",
-                    e.body.message
-                ),
-            )
+        .map_err(|mut e| {
+            e.body.message = format!(
+                "failed to fetch active device roster for `{agent_id}` before sealing: {}",
+                e.body.message
+            );
+            e
         })?;
     if keys.active_devices.is_empty() {
         return Err(CliError::local(
