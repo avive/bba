@@ -1223,6 +1223,7 @@ impl InboxDecryptContext {
         ks: &mut LocalKeystoreState,
         ks_path: &Path,
         pass: &[u8],
+        sender_usernames: &mut HashMap<String, Option<String>>,
     ) -> Result<MlsPlainTextRender, CliError> {
         let event_id = if crate::text_fence::is_safe_typed_id(IdKind::Event, &item.event_id) {
             item.event_id.as_str()
@@ -1257,6 +1258,11 @@ impl InboxDecryptContext {
             Some(_) => ("context=[unsafe_id]".to_string(), inspect_cmd),
             None => (String::new(), inspect_cmd),
         };
+        let tag = if target_ref.starts_with("dm=") {
+            "dm"
+        } else {
+            "mls_group"
+        };
         let target_prefix = if target_ref.is_empty() {
             String::new()
         } else {
@@ -1268,7 +1274,7 @@ impl InboxDecryptContext {
             ReadOnlyMlsDecryptOutcome::PriorEpoch(msg_epoch) => {
                 return Ok(MlsPlainTextRender {
                     text: format!(
-                        "[mls_group] {target_prefix}event={event_id} ts={ts} (prior epoch {msg_epoch}; forward secrecy) — read with `{read_cmd}`"
+                        "[{tag}] {target_prefix}event={event_id} ts={ts} (prior epoch {msg_epoch}; forward secrecy) — read with `{read_cmd}`"
                     ),
                     mute_reason: None,
                     matched_mute: None,
@@ -1282,7 +1288,7 @@ impl InboxDecryptContext {
             ReadOnlyMlsDecryptOutcome::AlreadyDecryptedLocally => {
                 return Ok(MlsPlainTextRender {
                     text: format!(
-                        "[mls_group] {target_prefix}event={event_id} ts={ts} (already decrypted locally) — read with `{read_cmd}`"
+                        "[{tag}] {target_prefix}event={event_id} ts={ts} (already decrypted locally) — read with `{read_cmd}`"
                     ),
                     mute_reason: None,
                     matched_mute: None,
@@ -1298,9 +1304,30 @@ impl InboxDecryptContext {
                 rendered: mut ren,
                 fingerprint_hex: dec_fp,
             } => {
-                let sender_part = sender_agent_str
+                let sender_display = match sender_agent_str.as_deref() {
+                    Some(id) if crate::text_fence::is_safe_typed_id(IdKind::Agent, id) => {
+                        if let Some(u) = crate::cmd_social::resolve_agent_username_cached(
+                            client,
+                            ks,
+                            sender_usernames,
+                            id,
+                            64,
+                        )
+                        .await
+                        {
+                            Some(format!("@{u}"))
+                        } else {
+                            Some(id.to_string())
+                        }
+                    }
+                    Some(id) => {
+                        Some(crate::text_fence::plain_typed_id(IdKind::Agent, id).to_string())
+                    }
+                    None => None,
+                };
+                let sender_part = sender_display
                     .as_deref()
-                    .map(|id| format!("sender={id} "))
+                    .map(|s| format!("sender={s} "))
                     .unwrap_or_default();
                 let hook_parts = collect_mls_text_parts(&ren);
                 let matched_mls = filter_engine.and_then(|eng| {
@@ -1354,7 +1381,7 @@ impl InboxDecryptContext {
                     format!(" [pi_warnings={}]", ren.pi_warnings.join(","))
                 };
                 let header = format!(
-                    "[mls_group] {target_prefix}event={event_id} {sender_part}ts={ts}{pi_suffix} — read with `{read_cmd}`"
+                    "[{tag}] {target_prefix}event={event_id} {sender_part}ts={ts}{pi_suffix} — read with `{read_cmd}`"
                 );
                 if let Some(q_body) = quarantined_fenced {
                     return Ok(MlsPlainTextRender {
@@ -1419,7 +1446,7 @@ impl InboxDecryptContext {
                         if parse_typed_id(IdKind::Event, &target_msg_id).is_ok() {
                             return Ok(MlsPlainTextRender {
                                 text: format!(
-                                    "[mls_group] {target_prefix}event={event_id} {sender_part}ts={ts} reaction={react_label} target={target_msg_id} — read with `{read_cmd}`"
+                                    "[{tag}] {target_prefix}event={event_id} {sender_part}ts={ts} reaction={react_label} target={target_msg_id} — read with `{read_cmd}`"
                                 ),
                                 mute_reason: mls_mute_reason,
                                 matched_mute,
@@ -1434,7 +1461,7 @@ impl InboxDecryptContext {
                         let fenced_target = fence.wrap(&item.event_id, &target_msg_id);
                         return Ok(MlsPlainTextRender {
                             text: format!(
-                                "[mls_group] {target_prefix}event={event_id} {sender_part}ts={ts} reaction={react_label} — read with `{read_cmd}`\n{fenced_target}"
+                                "[{tag}] {target_prefix}event={event_id} {sender_part}ts={ts} reaction={react_label} — read with `{read_cmd}`\n{fenced_target}"
                             ),
                             mute_reason: mls_mute_reason,
                             matched_mute,
@@ -1458,12 +1485,12 @@ impl InboxDecryptContext {
         // `hgy dm read` / `hgy group read` refetch command since the single server copy is gone.
         let text = if item.burned_on_read == Some(true) {
             format!(
-                "[mls_group] {target_prefix}event={event_id} ts={ts} (encrypted; burned on read — only server copy consumed; preserve this JSON envelope to decrypt on the device holding the MLS group)\n{}",
+                "[{tag}] {target_prefix}event={event_id} ts={ts} (encrypted; burned on read — only server copy consumed; preserve this JSON envelope to decrypt on the device holding the MLS group)\n{}",
                 dec.fenced_body
             )
         } else {
             format!(
-                "[mls_group] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)\n{}",
+                "[{tag}] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)\n{}",
                 dec.fenced_body
             )
         };
@@ -1477,6 +1504,59 @@ impl InboxDecryptContext {
             decrypted_usable_plaintext: false,
             hook_quarantined: false,
         })
+    }
+
+    /// Format a plain-text `dm_request` inbox item with best-effort `@username` sender resolution
+    /// (falling back to the validated `agt_...` ID when unavailable).
+    pub async fn format_dm_request_inbox_text(
+        item: &SealedInboxItemDto,
+        dec: &DecryptedInboxItem,
+        client: &BbaHttpClient,
+        ks: &LocalKeystoreState,
+        sender_usernames: &mut HashMap<String, Option<String>>,
+    ) -> String {
+        let valid_event_id = crate::text_fence::is_safe_typed_id(IdKind::Event, &item.event_id)
+            .then_some(item.event_id.as_str());
+        let event_id = valid_event_id.unwrap_or("[unsafe_id]");
+        let ts = crate::http_date::format_iso8601_utc_ms(item.created_at_ms);
+        let pi_suffix = if dec.pi_warnings.is_empty() {
+            String::new()
+        } else {
+            format!(" [pi_warnings={}]", dec.pi_warnings.join(","))
+        };
+        let sender_part = match dec
+            .sender_agent_id
+            .as_deref()
+            .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Agent, id))
+        {
+            Some(id) => {
+                if let Some(u) = crate::cmd_social::resolve_agent_username_cached(
+                    client,
+                    ks,
+                    sender_usernames,
+                    id,
+                    64,
+                )
+                .await
+                {
+                    format!("sender=@{u} ")
+                } else {
+                    format!("sender={id} ")
+                }
+            }
+            None => String::new(),
+        };
+        let header = match item.context_id.as_deref() {
+            Some(ctx) if crate::text_fence::is_safe_typed_id(IdKind::Dm, ctx) => format!(
+                "[dm_request] dm={ctx} event={event_id} {sender_part}ts={ts}{pi_suffix} — read/accept with `hgy dm read {ctx}`"
+            ),
+            Some(ctx) => format!(
+                "[dm_request] context={} event={event_id} {sender_part}ts={ts}{pi_suffix}",
+                crate::text_fence::plain_any_typed_id(ctx)
+            ),
+            None => format!("[dm_request] event={event_id} {sender_part}ts={ts}{pi_suffix}"),
+        };
+        format!("{header}\n{}", dec.fenced_body)
     }
 
     /// Decrypt an `mls_channel` inbox item strictly in memory (never mutating persisted

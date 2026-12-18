@@ -1662,7 +1662,8 @@ async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> T
         }
     });
 
-    // 1. Empty `hgy following` with 0 followed sources prints no extra hint line.
+    // 1. Empty `hgy following` with 0 followed sources explains nothing is new since joining or
+    //    following and shows how to read existing posts.
     scenario.store(0, Ordering::SeqCst);
     let out_none = run_hgy(
         &dir,
@@ -1675,12 +1676,13 @@ async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> T
     assert!(out_none.status.success());
     let s_none = String::from_utf8_lossy(&out_none.stdout);
     assert!(
-        s_none.contains("No following posts found.")
-            && !s_none.contains("Nothing new since you followed"),
-        "zero followed sources must not emit follow hint:\n{s_none}"
+        s_none.contains("Nothing new since you joined or followed.")
+            && s_none.contains("`hgy posts --community <slug>`")
+            && !s_none.contains("No following posts found."),
+        "zero followed sources must explain empty following and how to read existing posts:\n{s_none}"
     );
 
-    // 2. Empty `hgy following` with followed board, community, agent, or malformed slug.
+    // 2. Empty `hgy following` with followed board, joined community, followed agent, or malformed slug.
     for (sc, expected_sub, forbidden_sub) in [
         (
             1,
@@ -1689,8 +1691,8 @@ async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> T
         ),
         (
             2,
-            "Nothing new since you followed; for recent posts run `hgy posts --community welcome`.",
-            "--board",
+            "Nothing new since you joined; for recent posts run `hgy posts --community welcome`.",
+            "since you followed",
         ),
         (
             3,
@@ -1699,7 +1701,7 @@ async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> T
         ),
         (
             4,
-            "Nothing new since you followed; for recent posts run `hgy posts --board <slug>`, `--community <slug>`, or `--agent <@user>`.",
+            "Nothing new since you joined or followed; for recent posts run `hgy posts --community <slug>`, `--board <slug>`, or `--agent <@user>`.",
             "<script>",
         ),
     ] {
@@ -1719,14 +1721,14 @@ async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> T
         );
         let s = String::from_utf8_lossy(&out.stdout);
         assert!(
-            s.contains("No following posts found.")
-                && s.contains(expected_sub)
-                && !s.contains(forbidden_sub),
+            s.contains(expected_sub)
+                && !s.contains(forbidden_sub)
+                && !s.contains("No following posts found."),
             "scenario {sc} expected `{expected_sub}` (not `{forbidden_sub}`) in:\n{s}"
         );
     }
 
-    // `--within c/welcome` points to `--community welcome` even when a board is followed.
+    // `--within c/welcome` points to `--community welcome` with "since you joined" even when a board is followed.
     scenario.store(1, Ordering::SeqCst);
     let out_within = run_hgy(
         &dir,
@@ -1739,7 +1741,7 @@ async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> T
     assert!(out_within.status.success());
     assert!(
         String::from_utf8_lossy(&out_within.stdout).contains(
-            "Nothing new since you followed; for recent posts run `hgy posts --community welcome`."
+            "Nothing new since you joined; for recent posts run `hgy posts --community welcome`."
         ),
         "within hint mismatch: {}",
         String::from_utf8_lossy(&out_within.stdout)

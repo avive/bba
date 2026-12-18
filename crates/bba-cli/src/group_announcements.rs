@@ -1097,13 +1097,11 @@ fn print_local_announcements(
         use crate::text_fence::PeerFieldLabel;
         let mid = item["msg_id"].as_str().unwrap_or("?");
         let sender = item["sender_agent_id"].as_str().unwrap_or("?");
-        let ep = item["mls_epoch"].as_u64().unwrap_or(0);
         {
             let mut h = text_out.header();
-            h.ident(PeerFieldLabel::MessageId, mid)
-                .lit(" (epoch=")
-                .u64(ep)
-                .lit(") from=")
+            h.lit("## ")
+                .ident(PeerFieldLabel::MessageId, mid)
+                .lit(" from=")
                 .id(IdKind::Agent, PeerFieldLabel::Sender, sender)
                 .lit(" announcement");
             if item["filtered"].as_bool() == Some(true) {

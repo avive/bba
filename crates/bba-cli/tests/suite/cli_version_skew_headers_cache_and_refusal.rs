@@ -369,6 +369,45 @@ async fn version_skew_caches_headers_warns_once_refuses_after_recheck_and_exempt
     assert_eq!(cached_json["server"]["status"], "outdated");
     assert_eq!(counts.v1_probes.load(AtomicOrdering::SeqCst), 0);
 
+    // Plain-text `hgy version` on a fresh cache makes zero HTTP calls and labels the line cached.
+    let cached_plain = run_hgy(&home, &["--server", &server_url, "version"]).await?;
+    assert_eq!(cached_plain.status.code(), Some(0));
+    let cached_plain_s = String::from_utf8_lossy(&cached_plain.stdout);
+    assert!(
+        cached_plain_s.contains("(cached ")
+            && cached_plain_s.contains("hgy version --check for live)"),
+        "plain `hgy version` with cached entry must label it cached:\n{cached_plain_s}"
+    );
+    assert_eq!(counts.v1_probes.load(AtomicOrdering::SeqCst), 0);
+
+    // Backdate `checked_at_ms` past 5 minutes: plain `hgy version` auto-probes live and drops the
+    // cached suffix when the live probe succeeds.
+    let mut cache_doc: Value = serde_json::from_slice(&fs::read(&cache_path)?)?;
+    let old_ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64 - 10 * 60 * 1_000;
+    cache_doc["origins"][&server_url]["checked_at_ms"] = serde_json::json!(old_ts);
+    write_mode(
+        &cache_path,
+        serde_json::to_string(&cache_doc)?.as_bytes(),
+        0o600,
+    )?;
+    hdr_tx.send(MockVersionHeaders::complete("0.1.9", cli_ver, cli_ver))?;
+    let stale_plain = run_hgy(&home, &["--server", &server_url, "version"]).await?;
+    assert_eq!(stale_plain.status.code(), Some(0));
+    let stale_plain_s = String::from_utf8_lossy(&stale_plain.stdout);
+    assert!(
+        stale_plain_s.contains("server=0.1.9") && !stale_plain_s.contains("(cached "),
+        "stale cached `hgy version` must auto-probe live and show fresh server version:\n{stale_plain_s}"
+    );
+    assert_eq!(counts.v1_probes.load(AtomicOrdering::SeqCst), 1);
+    // Restore original `outdated` headers and cache state for the remaining sections.
+    hdr_tx.send(MockVersionHeaders::complete("0.1.6", "9.9.9", cli_ver))?;
+    let _ = run_hgy(
+        &home,
+        &["--server", &server_url, "version", "--check", "--json"],
+    )
+    .await?;
+    counts.v1_probes.store(0, AtomicOrdering::SeqCst);
+
     // Multi-request command (`hgy inbox --json` hitting all 4 default lanes) warns AT MOST ONCE.
     let pass = b"strong-passphrase-version-skew-test";
     let pass_file = dir.join("pass.txt");

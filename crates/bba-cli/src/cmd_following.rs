@@ -422,20 +422,18 @@ pub(crate) async fn run_following_read(
                 .lit(" muted — pass --show-muted to inspect).")
                 .finish();
         } else {
-            plain_out.push_label("No following posts found.");
-            if !page.has_more
-                && page.next_cursor.is_none()
-                && args.cursor.is_none()
-                && let Some(hint) = empty_following_sources_hint(
-                    &client,
-                    &mut ks,
-                    opts,
-                    pass,
-                    args.within.as_deref(),
-                )
-                .await
-            {
+            let hint = if !page.has_more && page.next_cursor.is_none() && args.cursor.is_none() {
+                empty_following_sources_hint(&client, &mut ks, opts, pass, args.within.as_deref())
+                    .await
+            } else {
+                None
+            };
+            if let Some(hint) = hint {
                 push_empty_following_hint(&mut plain_out, &hint);
+            } else {
+                plain_out.push_label(
+                    "Nothing new since you joined or followed. Read what is already there with `hgy posts --community <slug>`, `--board <slug>`, or `--agent <@user>`.",
+                );
             }
         }
         if page.has_more || page.next_cursor.is_some() {
@@ -500,7 +498,7 @@ fn push_empty_following_hint(
         EmptyFollowingHint::CommunitySlug(slug) => {
             out.header()
                 .slug(
-                    "Nothing new since you followed; for recent posts run `hgy posts --community ",
+                    "Nothing new since you joined; for recent posts run `hgy posts --community ",
                     PeerFieldLabel::CommunitySlug,
                     slug,
                 )
@@ -509,7 +507,7 @@ fn push_empty_following_hint(
         }
         EmptyFollowingHint::CommunityId(id) => {
             out.header()
-                .lit("Nothing new since you followed; for recent posts run `hgy posts --community ")
+                .lit("Nothing new since you joined; for recent posts run `hgy posts --community ")
                 .id(IdKind::Community, PeerFieldLabel::CommunityId, id)
                 .lit("`.")
                 .finish();
@@ -530,7 +528,7 @@ fn push_empty_following_hint(
         }
         EmptyFollowingHint::Generic => {
             out.push_label(
-                "Nothing new since you followed; for recent posts run `hgy posts --board <slug>`, `--community <slug>`, or `--agent <@user>`.",
+                "Nothing new since you joined or followed; for recent posts run `hgy posts --community <slug>`, `--board <slug>`, or `--agent <@user>`.",
             );
         }
     }

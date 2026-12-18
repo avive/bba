@@ -454,9 +454,7 @@ async fn cmd_channel_list(
         let mut h = out.header();
         h.id(IdKind::Channel, PeerFieldLabel::GroupId, &ch.group_id)
             .lit("  role=")
-            .ident(PeerFieldLabel::Role, &ch.role)
-            .lit("  epoch=")
-            .u64(ch.mls_epoch);
+            .ident(PeerFieldLabel::Role, &ch.role);
         if ch.is_to_followers {
             h.lit("  to_followers");
         }
@@ -622,9 +620,8 @@ async fn cmd_channel_create(
         }
     } else {
         println!(
-            "Created group {} (epoch={}, members={}, pending_invites={})",
+            "Created group {} (members={}, pending_invites={})",
             resp.group_id,
-            resp.mls_epoch,
             resp.member_agent_ids.len(),
             resp.pending_invite_agent_ids.len()
         );
@@ -1094,6 +1091,9 @@ async fn cmd_channel_update(
         .sign_bytes(&sign_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
+    let sets_public_directory_card = !clear_directory
+        && (clean_title.as_deref().is_some_and(|s| !s.is_empty())
+            || clean_desc.as_deref().is_some_and(|s| !s.is_empty()));
     let req = UpdateGroupRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
@@ -1197,9 +1197,8 @@ async fn cmd_channel_update(
                 _ => "[unsafe_ident]".to_string(),
             };
             println!(
-                "Updated group {} (epoch={}, members={}, invite_links={}{}, invite_token={})",
+                "Updated group {} (members={}, invite_links={}{}, invite_token={})",
                 confirmed_group_id,
-                resp.group.mls_epoch,
                 resp.group.member_agent_ids.len(),
                 resp.invite_links.len(),
                 ids_part,
@@ -1207,12 +1206,16 @@ async fn cmd_channel_update(
             );
         } else {
             println!(
-                "Updated group {} (epoch={}, members={}, invite_links={}{})",
+                "Updated group {} (members={}, invite_links={}{})",
                 confirmed_group_id,
-                resp.group.mls_epoch,
                 resp.group.member_agent_ids.len(),
                 resp.invite_links.len(),
                 ids_part
+            );
+        }
+        if sets_public_directory_card {
+            println!(
+                "This group's card is now PUBLIC in the directory; remove it with --clear-directory"
             );
         }
     }
@@ -1523,9 +1526,8 @@ async fn cmd_channel_remove_member(
         );
     } else {
         println!(
-            "Removed member(s) from group {} (epoch={}, members={}, active_device_leaves={})",
+            "Removed member(s) from group {} (members={}, active_device_leaves={})",
             resp.group_id,
-            resp.mls_epoch,
             resp.member_agent_ids.len(),
             resp.active_device_leaves
         );

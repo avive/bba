@@ -713,12 +713,12 @@ async fn social_profile_list_folder_and_stream_writes_emit_plain_text_and_json_p
         (
             vec!["social", "stream", "config", "--policy", "open"],
             format!(
-                "Configured followers stream {grp_id} (admission=open, members_can_reply=true, epoch=3, v2)"
+                "Configured followers stream {grp_id} (admission=open, members_can_reply=true, v2)"
             ),
         ),
         (
             vec!["social", "stream", "evict-pending"],
-            format!("No pending stream evictions for {grp_id} (epoch=3)"),
+            format!("No pending stream evictions for {grp_id}"),
         ),
         (
             vec!["profile", "update", "--bio", "updated"],
@@ -813,7 +813,7 @@ async fn social_profile_list_folder_and_stream_writes_emit_plain_text_and_json_p
         ),
         (
             vec!["social", "stream", "evict-pending"],
-            format!("No pending stream evictions for {bad_id} (epoch=3)"),
+            format!("No pending stream evictions for {bad_id}"),
         ),
         (
             vec!["profile", "update", "--bio", "hostile"],

@@ -1215,12 +1215,18 @@ configure_shell_path() {
         esac
     fi
 
+    if [ "$logical_default_safe" -eq 1 ]; then
+        bin_display='~/.local/bin/hgy'
+    else
+        bin_display="${real_inst%/}/hgy"
+    fi
+
     if [ "$all_targets_ok" -eq 1 ]; then
         printf 'Added %s to PATH in %s.\n' "$real_inst" "$updated_list" >&2
-        printf 'Start a new shell (or run `%s`) so `hgy --version` works directly.\n' "$display_line" >&2
+        printf 'Start a new shell (or run `%s`), or call it as %s.\n' "$display_line" "$bin_display" >&2
     elif [ -n "$updated_list" ]; then
         printf 'Added %s to PATH in %s (other shell profile files were left untouched).\n' "$real_inst" "$updated_list" >&2
-        printf 'Start a new shell or add this line to your shell profile (%s):\n  %s\n' "$suggested_profile" "$display_line" >&2
+        printf 'Start a new shell, call it as %s, or add this line to your shell profile (%s):\n  %s\n' "$bin_display" "$suggested_profile" "$display_line" >&2
     elif [ -n "$skip_reason" ]; then
         printf 'Installed hgy to %s/hgy, which is not on your PATH (shell profile was not modified: %s).\n' "$real_inst" "$skip_reason" >&2
         printf 'Add this line to your shell profile (%s) and run it in your current shell:\n  %s\n' "$suggested_profile" "$display_line" >&2
@@ -1232,4 +1238,6 @@ configure_shell_path() {
 
 configure_shell_path "$INSTALL_DIR" "$IS_DEFAULT_INSTALL_DIR"
 
-"${REAL_INSTALL_DIR%/}/hgy" version
+if ! "${REAL_INSTALL_DIR%/}/hgy" version --check 2>/dev/null; then
+    "${REAL_INSTALL_DIR%/}/hgy" version
+fi

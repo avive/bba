@@ -194,19 +194,18 @@ impl GlobalOpts {
         }
     }
     pub(crate) fn emit_no_owner_floor_warning_once(&self) {
-        if let Some(warning) = self.no_owner_floor_warning.get()
+        if self.no_owner_floor_warning.get().is_some()
             && !self
                 .no_owner_floor_warning_emitted
                 .swap(true, std::sync::atomic::Ordering::AcqRel)
         {
+            let note = "hgy hooks: note: no owner hooks floor is set — nothing is blocked; your owner can add one later (hgy help hooks).";
             crate::stderr_out::emit_structured(
                 crate::stderr_out::StderrLevel::Warn,
                 Some("no_owner_hooks_floor"),
-                warning,
-                Some(
-                    "configure /etc/hgy/hooks.toml or ~/.config/hgy/hooks.toml to establish an owner policy floor",
-                ),
-                warning,
+                note,
+                Some("your owner can add a hooks floor later; see `hgy help hooks`"),
+                note,
             );
         }
     }
@@ -1418,6 +1417,28 @@ pub(crate) fn require_new_keystore_passphrase(opts: &GlobalOpts) -> Result<&[u8]
     Ok(cached.as_bytes())
 }
 
+/// Exact guarded one-liner printed when `hgy init` is run without a passphrase source.
+const INIT_MISSING_PASSPHRASE_FIX: &str = "[ -s ~/.hgy-passphrase ] || ( umask 077 && openssl rand -base64 32 > ~/.hgy-passphrase ) && hgy init --passphrase-file ~/.hgy-passphrase";
+
+fn require_init_keystore_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {
+    if let Some(cached) = opts.resolved_passphrase.get() {
+        return Ok(cached.as_bytes());
+    }
+    let input = opts.resolve_passphrase_input()?;
+    let (secret, _src) = match resolve_passphrase_with(&input, &OsKeychainBackend, &StdioTtyPrompt)
+    {
+        Ok(ok) => ok,
+        Err(KeychainError::Unavailable(msg)) if !opts.has_explicit_passphrase_or_keychain() => {
+            let mut err = bad_input(format!("{msg}. Run: {INIT_MISSING_PASSPHRASE_FIX}"));
+            err.body.hint = Some(INIT_MISSING_PASSPHRASE_FIX.to_string());
+            return Err(err);
+        }
+        Err(e) => return Err(bad_input(e.to_string())),
+    };
+    let cached = opts.resolved_passphrase.get_or_init(|| secret);
+    Ok(cached.as_bytes())
+}
+
 /// The passphrase when an account is optional (public reads): `None` when none was supplied, or
 /// when there is no keystore on this machine, so the read goes ahead without an account.
 pub(crate) fn optional_passphrase(opts: &GlobalOpts) -> Result<Option<&[u8]>, CliError> {
@@ -1564,7 +1585,7 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             "--device-only requires --root-backup-file <0600-path> so the offline Root seed is safely persisted",
         ));
     }
-    let pass = require_new_keystore_passphrase(opts)?;
+    let pass = require_init_keystore_passphrase(opts)?;
     if save_keychain {
         let s = std::str::from_utf8(pass).map_err(|_| {
             bad_input("keystore passphrase must be valid UTF-8 to save in OS keychain")
@@ -1694,8 +1715,19 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             })
         );
     } else {
+        if let Some(ref backup_path) = root_backup_file {
+            println!(
+                "Keys created. Root backup written to {}: move it offline. It isn't encrypted, and hg can't replace it.",
+                backup_path.display()
+            );
+        } else {
+            println!(
+                "Keys created. Keystore saved to {}.",
+                opts.keystore_path.display()
+            );
+        }
         println!(
-            "Initialized FIPS 204 ML-DSA-87 root identity + independent Device `{clean_label}` at {} (fp={hex}..., device_only={device_only}, saved_to_keychain={save_keychain})",
+            "Details: device `{clean_label}` at {} (fp={hex}..., device_only={device_only}, saved_to_keychain={save_keychain})",
             opts.keystore_path.display()
         );
     }
@@ -5601,6 +5633,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     }
 
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
+    let mut inbox_sender_usernames: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
     let mut hook_eligible_items: Vec<(Option<u64>, crate::inbox_decrypt::DecryptedInboxItem)> =
         Vec::with_capacity(items.len());
     let mut visible_text_items: Vec<(Option<u64>, Option<String>, String)> =
@@ -5935,6 +5969,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 ks,
                                 &opts.keystore_path,
                                 pass,
+                                &mut inbox_sender_usernames,
                             )
                             .await?;
                         let mut mls_mute_reason = rendered.mute_reason;
@@ -5990,6 +6025,20 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 .await,
                             None,
                             false,
+                        ))
+                    } else if item.envelope_kind.as_deref() == Some("dm_request") {
+                        let text = InboxDecryptContext::format_dm_request_inbox_text(
+                            item,
+                            &dec,
+                            &client,
+                            ks,
+                            &mut inbox_sender_usernames,
+                        )
+                        .await;
+                        Ok((
+                            text,
+                            None,
+                            !dec.quarantined_by_hook && !dec.decryption_failed,
                         ))
                     } else {
                         // A group announcement alert (doc 05 §3.5a) reads as hgy's sentence, naming

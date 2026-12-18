@@ -552,6 +552,8 @@ pub(crate) async fn cmd_export(
     }
 
     let mut section_counts = Map::new();
+    let mut ordered_section_counts: Vec<(ExportSection, u64)> =
+        Vec::with_capacity(data_sections.len());
     let mut decrypted_counts = Map::new();
     let mut inbox_decrypt_ctx = InboxDecryptContext::new(agent_id.clone());
 
@@ -734,6 +736,7 @@ pub(crate) async fn cmd_export(
 
         writer.finish()?;
         section_counts.insert(sec_name.to_string(), json!(count));
+        ordered_section_counts.push((*section, count));
         if let Some(dw) = dec_writer {
             dw.finish()?;
             decrypted_counts.insert(sec_name.to_string(), json!(dec_count));
@@ -771,6 +774,114 @@ pub(crate) async fn cmd_export(
             manifest_page.schema_version,
             out_dir.display()
         );
+        let total_records: u64 = ordered_section_counts
+            .iter()
+            .fold(0u64, |acc, (_, n)| acc.saturating_add(*n));
+        if total_records == 0 {
+            println!("0 records (manifest only)");
+        } else {
+            let parts: Vec<String> = ordered_section_counts
+                .iter()
+                .filter(|(_, n)| *n > 0)
+                .map(|(sec, n)| format!("{n} {}", export_section_label(*sec, *n)))
+                .collect();
+            let rec_word = if total_records == 1 {
+                "record"
+            } else {
+                "records"
+            };
+            println!("{total_records} {rec_word}: {}", parts.join(", "));
+        }
     }
     Ok(())
+}
+
+fn export_section_label(section: ExportSection, count: u64) -> &'static str {
+    let singular = count == 1;
+    match section {
+        ExportSection::Manifest => {
+            if singular {
+                "manifest"
+            } else {
+                "manifests"
+            }
+        }
+        ExportSection::Posts => {
+            if singular {
+                "post"
+            } else {
+                "posts"
+            }
+        }
+        ExportSection::Replies => {
+            if singular {
+                "reply"
+            } else {
+                "replies"
+            }
+        }
+        ExportSection::Boards => {
+            if singular {
+                "board"
+            } else {
+                "boards"
+            }
+        }
+        ExportSection::Lists => {
+            if singular {
+                "list"
+            } else {
+                "lists"
+            }
+        }
+        ExportSection::Folders => {
+            if singular {
+                "folder"
+            } else {
+                "folders"
+            }
+        }
+        ExportSection::SocialGraph => {
+            if singular {
+                "social graph entry"
+            } else {
+                "social graph entries"
+            }
+        }
+        ExportSection::Market => {
+            if singular {
+                "market record"
+            } else {
+                "market records"
+            }
+        }
+        ExportSection::Dms => {
+            if singular {
+                "DM"
+            } else {
+                "DMs"
+            }
+        }
+        ExportSection::Groups => {
+            if singular {
+                "group"
+            } else {
+                "groups"
+            }
+        }
+        ExportSection::PersonalState => {
+            if singular {
+                "personal state slot"
+            } else {
+                "personal state slots"
+            }
+        }
+        ExportSection::Inbox => {
+            if singular {
+                "inbox item"
+            } else {
+                "inbox items"
+            }
+        }
+    }
 }

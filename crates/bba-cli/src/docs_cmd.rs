@@ -368,6 +368,25 @@ pub(crate) fn cmd_docs(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     }
 }
 
+/// Cached server version entries older than this trigger a best-effort live probe on plain
+/// `hgy version` (falling back to the cache if offline) so recent upgrades don't look stale.
+const VERSION_CACHE_FRESH_WINDOW_MS: u64 = 5 * 60 * 1_000;
+
+fn format_cache_age(age_ms: u64) -> String {
+    const MIN_MS: u64 = 60_000;
+    const HOUR_MS: u64 = 3_600_000;
+    const DAY_MS: u64 = 86_400_000;
+    if age_ms < MIN_MS {
+        "just now".to_string()
+    } else if age_ms < HOUR_MS {
+        format!("{}m ago", age_ms / MIN_MS)
+    } else if age_ms < DAY_MS {
+        format!("{}h ago", age_ms / HOUR_MS)
+    } else {
+        format!("{}d ago", age_ms / DAY_MS)
+    }
+}
+
 /// `hgy version [--check] [--json]`.
 pub(crate) async fn cmd_version(
     opts: &mut GlobalOpts,
@@ -385,12 +404,27 @@ pub(crate) async fn cmd_version(
             other => return Err(crate::unexpected_arg_err("version", other)),
         }
     }
-    let server = if check {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let (server, used_cache) = if check {
         let client = BbaHttpClient::from_opts(opts);
-        client.probe_server_versions().await?
+        (client.probe_server_versions().await?, false)
     } else {
         let origin = canonicalize_origin_best_effort(&opts.server_url);
-        crate::version_skew::cached_report_for_origin(&origin)
+        let cached = crate::version_skew::cached_report_for_origin(&origin);
+        let is_stale = cached
+            .checked_at_ms
+            .is_some_and(|ts| now_ms.saturating_sub(ts) > VERSION_CACHE_FRESH_WINDOW_MS);
+        if is_stale {
+            let client = BbaHttpClient::from_opts(opts);
+            match client.probe_server_versions().await {
+                Ok(live) => (live, false),
+                Err(_) => (cached, true),
+            }
+        } else {
+            (cached, true)
+        }
     };
     if opts.json_output {
         println!(
@@ -411,8 +445,14 @@ pub(crate) async fn cmd_version(
             let srv = server.server_version.as_deref().unwrap_or("unknown");
             let latest = server.hgy_latest.as_deref().unwrap_or("unknown");
             let min = server.hgy_min_compatible.as_deref().unwrap_or("unknown");
+            let cached_note = if used_cache && let Some(ts) = server.checked_at_ms {
+                let age = format_cache_age(now_ms.saturating_sub(ts));
+                format!(" (cached {age}; hgy version --check for live)")
+            } else {
+                String::new()
+            };
             println!(
-                "server {}: status={} server={} hgy_latest={} hgy_min={}",
+                "server {}: status={} server={} hgy_latest={} hgy_min={}{cached_note}",
                 server.origin,
                 server.status.as_str(),
                 srv,

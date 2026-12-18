@@ -565,10 +565,7 @@ pub(crate) async fn cmd_channel_join(
             ),
         );
     } else {
-        let mut details = vec![
-            format!("epoch={}", group.epoch().as_u64()),
-            format!("via={joined_via}"),
-        ];
+        let mut details = vec![format!("via={joined_via}")];
         if let Some(pay_summary) = settled_plain_summary {
             details.push(pay_summary);
         }
@@ -1218,11 +1215,8 @@ pub(crate) async fn cmd_channel_sync_mls(
     } else {
         let mut summary = if let Some(ref chn) = report.group_id {
             let safe_chn = crate::text_fence::plain_typed_id(IdKind::Channel, chn);
-            let epoch_str = report
-                .mls_epoch
-                .map_or_else(|| "none".to_string(), |e| e.to_string());
             format!(
-                "Synced group {safe_chn} (epoch={epoch_str}, bootstrapped={}, joined_via_external_commit={}, welcomes={}, commits={}, uploaded_kps={}",
+                "Synced group {safe_chn} (bootstrapped={}, joined_via_external_commit={}, welcomes={}, commits={}, uploaded_kps={}",
                 report.bootstrapped,
                 report.joined_via_external_commit,
                 report.synced_welcomes,
@@ -1391,13 +1385,12 @@ pub(crate) async fn cmd_channel_add_member(
         let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &rendered.group_id);
         if rewrapped_docs.is_empty() {
             println!(
-                "Added member(s) to group {group_id} (epoch={}, active_device_leaves={}, reconciled=true)",
-                rendered.mls_epoch, rendered.active_device_leaves
+                "Added member(s) to group {group_id} (active_device_leaves={}, reconciled=true)",
+                rendered.active_device_leaves
             );
         } else {
             println!(
-                "Added member(s) to group {group_id} (epoch={}, active_device_leaves={}, rewrapped_docs={}, reconciled=true)",
-                rendered.mls_epoch,
+                "Added member(s) to group {group_id} (active_device_leaves={}, rewrapped_docs={}, reconciled=true)",
                 rendered.active_device_leaves,
                 rewrapped_docs.len()
             );
@@ -1405,16 +1398,14 @@ pub(crate) async fn cmd_channel_add_member(
     } else if rewrapped_docs.is_empty() {
         let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &rendered.group_id);
         println!(
-            "Added member(s) to group {group_id} (epoch={}, members={}, active_device_leaves={})",
-            rendered.mls_epoch,
+            "Added member(s) to group {group_id} (members={}, active_device_leaves={})",
             rendered.member_count.unwrap_or(0),
             rendered.active_device_leaves
         );
     } else {
         let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &rendered.group_id);
         println!(
-            "Added member(s) to group {group_id} (epoch={}, members={}, rewrapped_docs={})",
-            rendered.mls_epoch,
+            "Added member(s) to group {group_id} (members={}, rewrapped_docs={})",
             rendered.member_count.unwrap_or(0),
             rewrapped_docs.len()
         );
@@ -1439,7 +1430,7 @@ fn print_add_member_nothing_to_add(
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
         println!(
-            "Nothing to add to group {channel_id} (epoch={epoch}): every agent given is already in its encrypted group"
+            "Nothing to add to group {channel_id}: every agent given is already in its encrypted group"
         );
     }
     Ok(())
@@ -1448,7 +1439,6 @@ fn print_add_member_nothing_to_add(
 struct RenderedCommitGroupResult {
     json: serde_json::Value,
     group_id: String,
-    mls_epoch: u64,
     member_count: Option<usize>,
     active_device_leaves: u32,
     is_reconciled: bool,
@@ -1465,7 +1455,6 @@ fn render_commit_group_result(
             Ok(RenderedCommitGroupResult {
                 json: out,
                 group_id: dto.group_id,
-                mls_epoch: dto.mls_epoch,
                 member_count: Some(dto.member_agent_ids.len()),
                 active_device_leaves: dto.active_device_leaves,
                 is_reconciled: false,
@@ -1488,7 +1477,6 @@ fn render_commit_group_result(
             Ok(RenderedCommitGroupResult {
                 json: out,
                 group_id,
-                mls_epoch,
                 member_count: None,
                 active_device_leaves,
                 is_reconciled: true,
@@ -1610,15 +1598,13 @@ pub(crate) async fn run_stateful_channel_remove_member(
         let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &rendered.group_id);
         let mut summary = if rendered.is_reconciled {
             format!(
-                "Removed member(s) from group {group_id} (epoch={}, active_device_leaves={}, rewrapped_docs={}, reconciled=true",
-                rendered.mls_epoch,
+                "Removed member(s) from group {group_id} (active_device_leaves={}, rewrapped_docs={}, reconciled=true",
                 rendered.active_device_leaves,
                 outcome.rewrapped_docs.len()
             )
         } else {
             format!(
-                "Removed member(s) from group {group_id} (epoch={}, members={}, rewrapped_docs={}",
-                rendered.mls_epoch,
+                "Removed member(s) from group {group_id} (members={}, rewrapped_docs={}",
                 rendered.member_count.unwrap_or(0),
                 outcome.rewrapped_docs.len()
             )

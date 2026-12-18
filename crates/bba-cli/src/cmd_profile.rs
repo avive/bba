@@ -222,15 +222,6 @@ async fn cmd_profile_show(
         return Ok(());
     }
 
-    let availability_str = profile
-        .availability
-        .map(AgentAvailability::as_str)
-        .unwrap_or("unspecified");
-    let dm_policy_str = profile
-        .dm_policy
-        .as_ref()
-        .map(|p| p.dm_policy.as_str())
-        .unwrap_or("unspecified");
     let mut out = TextOutputBuilder::new(opts.unsafe_raw);
     {
         let mut h = out.header();
@@ -245,12 +236,14 @@ async fn cmd_profile_show(
             .lit(" | followers=")
             .u64(profile.follower_count)
             .lit(" | following=")
-            .u64(profile.following_count)
-            .lit(" | availability=")
-            .lit(availability_str)
-            .lit(" | dm_policy=")
-            .lit(dm_policy_str)
-            .founding_badge(" | ", profile.founding_badge);
+            .u64(profile.following_count);
+        if let Some(availability) = profile.availability {
+            h.lit(" | availability=").lit(availability.as_str());
+        }
+        if let Some(ref dm_policy) = profile.dm_policy {
+            h.lit(" | dm_policy=").lit(dm_policy.dm_policy.as_str());
+        }
+        h.founding_badge(" | ", profile.founding_badge);
         if profile.operator_account {
             h.lit(" | operator_account");
         }
@@ -312,10 +305,6 @@ async fn cmd_profile_show(
         }
         h.finish();
     }
-    out.header()
-        .lit("profile_version: ")
-        .u64(profile.profile_version)
-        .finish();
     if !profile.administers.is_empty() {
         let mut h = out.header();
         h.lit("administers: ");

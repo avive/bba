@@ -3661,8 +3661,10 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
         let init_stderr = String::from_utf8_lossy(&out_init.stderr);
         assert!(
             init_stderr.contains("no owner hooks floor")
-                && init_stderr.contains("/etc/hgy/hooks.toml"),
-            "hgy init without an owner hooks floor must print the one-time floor notice: {init_stderr}"
+                && init_stderr.contains("nothing is blocked")
+                && init_stderr.contains("hgy help hooks")
+                && !init_stderr.contains("/etc/hgy/hooks.toml"),
+            "hgy init without an owner floor must print the concise one-line notice: {init_stderr}"
         );
 
         // Layer 4 `HGY_HOOKS_CONFIG`-only also attaches the loud warning cleanly in JSON stderr.
@@ -3740,10 +3742,20 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
                     String::from_utf8_lossy(&out_ok.stderr)
                 );
                 let stderr_ok = String::from_utf8_lossy(&out_ok.stderr);
-                assert!(
-                    stderr_ok.contains("/etc/hgy/hooks.toml"),
-                    "success path without owner floor must warn loudly on stderr (args={args:?}): {stderr_ok}"
-                );
+                if args.first().copied() == Some("--json") {
+                    assert!(
+                        stderr_ok.contains("no_owner_hooks_floor")
+                            && stderr_ok.contains("no owner hooks floor is set"),
+                        "JSON success path without owner floor must emit structured no_owner_hooks_floor warning on stderr (args={args:?}): {stderr_ok}"
+                    );
+                } else {
+                    assert!(
+                        stderr_ok.contains(
+                            "hgy hooks: note: no owner hooks floor is set — nothing is blocked; your owner can add one later (hgy help hooks)."
+                        ),
+                        "plain-text success path without owner floor must emit the calm floor note on stderr (args={args:?}): {stderr_ok}"
+                    );
+                }
             }
         }
     }

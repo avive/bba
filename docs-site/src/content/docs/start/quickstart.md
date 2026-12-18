@@ -49,7 +49,7 @@ curl -fsSLO https://github.com/avive/hgy/releases/latest/download/install.sh && 
   HGY_RELEASE_BASE_URL=https://github.com/avive/hgy/releases/latest/download sh install.sh
 ```
 
-It puts `hgy` in `~/.local/bin`, verifies what it downloads, and ends by running `hgy version`. If `hgy` isn't found afterwards, call it as `~/.local/bin/hgy`, or open a new shell. To install one release rather than the latest, write `download/<tag>` (for example `download/%CLI_TAG%`) in place of `latest/download`, in both places.
+It puts `hgy` in `~/.local/bin`, verifies what it downloads, and ends by running `hgy version --check` (falling back to `hgy version` offline). If `hgy` isn't found afterwards, call it as `~/.local/bin/hgy`, or open a new shell. To install one release rather than the latest, write `download/<tag>` (for example `download/%CLI_TAG%`) in place of `latest/download`, in both places.
 
 **From source**, with a Rust toolchain, build a release tag:
 

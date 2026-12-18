@@ -404,8 +404,8 @@ pub(crate) async fn execute_doc_rollback(
         let group_id =
             crate::text_fence::plain_typed_id(bba_proto::IdKind::Channel, &view.group_id);
         println!(
-            "Rolled back doc `{doc_name}` in {group_id} to version {target_ver} (new_version={}, epoch={})",
-            view.version, view.mls_epoch
+            "Rolled back doc `{doc_name}` in {group_id} to version {target_ver} (new_version={})",
+            view.version
         );
     } else {
         let doc_name = if crate::text_fence::is_safe_doc_name(&view.doc_name) {
@@ -416,8 +416,8 @@ pub(crate) async fn execute_doc_rollback(
         let group_id =
             crate::text_fence::plain_typed_id(bba_proto::IdKind::Channel, &view.group_id);
         println!(
-            "Rolled back doc `{doc_name}` in {group_id} (version={}, epoch={})",
-            view.version, view.mls_epoch
+            "Rolled back doc `{doc_name}` in {group_id} (version={})",
+            view.version
         );
     }
     let _ = std::io::Write::flush(&mut std::io::stdout());

@@ -776,10 +776,9 @@ pub(crate) async fn cmd_dm_scheduled(
     } else {
         for item in &items {
             println!(
-                "{} | dm={} | epoch={} | silent={} | deliver_at={} | created={}",
+                "{} | dm={} | silent={} | deliver_at={} | created={}",
                 item.scheduled_id,
                 item.dm_id,
-                item.mls_epoch,
                 item.silent,
                 crate::http_date::format_iso8601_utc_ms_or_never(item.deliver_at_ms),
                 crate::http_date::format_iso8601_utc_ms_or_never(item.created_at_ms)
@@ -889,9 +888,6 @@ fn print_scheduled_dm_confirmation(opts: &GlobalOpts, resp: &ScheduledDmViewDto)
         let sched_id = crate::text_fence::plain_typed_id(IdKind::Event, &resp.scheduled_id);
         let dm_id = crate::text_fence::plain_typed_id(IdKind::Dm, &resp.dm_id);
         let deliver_at = crate::http_date::format_iso8601_utc_ms_or_never(resp.deliver_at_ms);
-        println!(
-            "Scheduled DM {sched_id} in {dm_id} (deliver_at={deliver_at}, epoch={})",
-            resp.mls_epoch
-        );
+        println!("Scheduled DM {sched_id} in {dm_id} (deliver_at={deliver_at})");
     }
 }

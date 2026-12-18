@@ -766,7 +766,6 @@ fn validate_public_page_items(
 /// the CLI-rendered body (whose CLI-minted inner fences become labelled `> `-quoted blocks).
 fn push_private_item_plain(out: &mut TextOutputBuilder, item: &SelectedFeedItem, val: &Value) {
     let mid = val["msg_id"].as_str().unwrap_or(&item.event_id);
-    let ep = val["mls_epoch"].as_u64().unwrap_or(0);
     {
         let mut h = out.header();
         h.lit("## [source=")
@@ -779,9 +778,7 @@ fn push_private_item_plain(out: &mut TextOutputBuilder, item: &SelectedFeedItem,
             )
             .lit("] ")
             .ident(PeerFieldLabel::MessageId, mid)
-            .lit(" (epoch=")
-            .u64(ep)
-            .lit(") from=");
+            .lit(" from=");
         match val["sender_agent_id"].as_str() {
             Some(sender) => {
                 h.id(IdKind::Agent, PeerFieldLabel::Sender, sender);

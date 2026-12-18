@@ -121,11 +121,12 @@ pub(crate) fn format_agent_lookup_path_segment(raw: &str) -> Result<String, CliE
 }
 
 /// Resolve an `agt_...` or `@<username>` target into its immutable `(u64, canonical_agt_id)` pair
-/// so v2 social graph writes ALWAYS sign immutable `u64` IDs (never mutable `@username` handles).
-pub(crate) async fn resolve_target_agent_id(
+/// plus a validated username when the target was looked up by `@<username>`, so v2 social graph
+/// and DM writes ALWAYS sign immutable `u64` IDs (never mutable `@username` handles).
+pub(crate) async fn resolve_target_agent_id_with_username(
     client: &BbaHttpClient,
     raw: &str,
-) -> Result<(u64, String), CliError> {
+) -> Result<(u64, String, Option<String>), CliError> {
     screen_outbound_arg(raw)?;
     if let Some(after_at) = raw.strip_prefix('@') {
         let lower =
@@ -138,10 +139,115 @@ pub(crate) async fn resolve_target_agent_id(
             .await?;
         let raw_id = parse_typed_id(IdKind::Agent, &profile.agent_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        Ok((raw_id, format_typed_id(IdKind::Agent, raw_id)))
+        let display_username = profile
+            .username
+            .filter(|u| crate::untrusted_fields::is_valid_plain_username(u))
+            .or_else(|| crate::untrusted_fields::is_valid_plain_username(&lower).then_some(lower));
+        Ok((
+            raw_id,
+            format_typed_id(IdKind::Agent, raw_id),
+            display_username,
+        ))
     } else {
         let raw_id = parse_agent_id_with_at_prefix_hint(raw)?;
-        Ok((raw_id, format_typed_id(IdKind::Agent, raw_id)))
+        Ok((raw_id, format_typed_id(IdKind::Agent, raw_id), None))
+    }
+}
+
+/// Resolve an `agt_...` or `@<username>` target into its immutable `(u64, canonical_agt_id)` pair
+/// so v2 social graph writes ALWAYS sign immutable `u64` IDs (never mutable `@username` handles).
+pub(crate) async fn resolve_target_agent_id(
+    client: &BbaHttpClient,
+    raw: &str,
+) -> Result<(u64, String), CliError> {
+    let (raw_id, canonical, _) = resolve_target_agent_id_with_username(client, raw).await?;
+    Ok((raw_id, canonical))
+}
+
+/// Best-effort lookup of an agent's current validated username for plain-text display, using the
+/// local keystore for self and caching lookups in `cache` (bounded to `max_entries` entries so
+/// large pages never flood the server). Returns `None` on malformed IDs, missing usernames,
+/// mismatched `agent_id`, or any network/HTTP error so callers fall back cleanly to `agt_...`.
+pub(crate) async fn resolve_agent_username_cached(
+    client: &BbaHttpClient,
+    ks: &crate::keystore::LocalKeystoreState,
+    cache: &mut std::collections::HashMap<String, Option<String>>,
+    agent_id: &str,
+    max_entries: usize,
+) -> Option<String> {
+    if !crate::text_fence::is_safe_typed_id(IdKind::Agent, agent_id) {
+        return None;
+    }
+    if let Some(cached) = cache.get(agent_id) {
+        return cached.clone();
+    }
+    if ks.agent_id.as_deref() == Some(agent_id) {
+        let own = ks
+            .username
+            .as_deref()
+            .filter(|u| crate::untrusted_fields::is_valid_plain_username(u))
+            .map(str::to_string);
+        if own.is_some() {
+            cache.insert(agent_id.to_string(), own.clone());
+            return own;
+        }
+    }
+    if cache.len() >= max_entries {
+        return None;
+    }
+    let resolved = client
+        .get_json::<PublicAgentProfileDto>(
+            &format!("/v1/agents/{}", percent_encode(agent_id)),
+            None,
+        )
+        .await
+        .ok()
+        .filter(|p| p.agent_id == agent_id)
+        .and_then(|p| p.username)
+        .filter(|u| crate::untrusted_fields::is_valid_plain_username(u));
+    cache.insert(agent_id.to_string(), resolved.clone());
+    resolved
+}
+
+/// Resolve a deduplicated set of `agt_...` IDs to validated usernames (best-effort, capped at 32
+/// unique lookups) for plain-text DM/message listings.
+pub(crate) async fn resolve_agent_usernames_best_effort<'a>(
+    client: &BbaHttpClient,
+    ks: &crate::keystore::LocalKeystoreState,
+    agent_ids: impl IntoIterator<Item = &'a str>,
+) -> std::collections::HashMap<String, String> {
+    const MAX_LOOKUPS: usize = 32;
+    let mut cache: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
+    let mut resolved = std::collections::HashMap::new();
+    for id in agent_ids {
+        if let Some(u) =
+            resolve_agent_username_cached(client, ks, &mut cache, id, MAX_LOOKUPS).await
+        {
+            resolved.insert(id.to_string(), u);
+        }
+    }
+    resolved
+}
+
+/// Format an agent identifier from a server write response for plain-text output: always validates
+/// `resp_id` as a safe `agt_...` ID first (neutralizing hostile values to `[unsafe_id]`), and
+/// renders `@username` only when `resp_id` matches `expected_canonical_id` and `username` passes
+/// plain-username validation.
+pub(crate) fn format_agent_display_from_response(
+    resp_id: &str,
+    expected_canonical_id: Option<&str>,
+    username: Option<&str>,
+) -> String {
+    if !crate::text_fence::is_safe_typed_id(IdKind::Agent, resp_id) {
+        return "[unsafe_id]".to_string();
+    }
+    if expected_canonical_id.is_some_and(|exp| exp != resp_id) {
+        return resp_id.to_string();
+    }
+    match username.filter(|u| crate::untrusted_fields::is_valid_plain_username(u)) {
+        Some(u) => format!("@{u}"),
+        None => resp_id.to_string(),
     }
 }
 
@@ -266,7 +372,8 @@ async fn cmd_social_follow(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let client = BbaHttpClient::from_opts(opts);
-    let (target_raw, target_canonical) = resolve_target_agent_id(&client, &target).await?;
+    let (target_raw, target_canonical, mut target_username) =
+        resolve_target_agent_id_with_username(&client, &target).await?;
     let signed_at_ms = now_unix_ms();
     let nonce = fresh_v2_nonce()?;
     let sign_bytes = canonical_social_follow_v2_bytes(
@@ -286,7 +393,7 @@ async fn cmd_social_follow(
     let req = SocialFollowRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
-        target_agent_id: target_canonical,
+        target_agent_id: target_canonical.clone(),
         action,
         signed_at_ms,
         client_nonce_b64: b64_encode(&nonce),
@@ -312,7 +419,20 @@ async fn cmd_social_follow(
         } else {
             "Unfollowed"
         };
-        let target = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.target_agent_id);
+        if target_username.is_none()
+            && crate::text_fence::is_safe_typed_id(IdKind::Agent, &resp.target_agent_id)
+            && resp.target_agent_id == target_canonical
+        {
+            let mut cache = std::collections::HashMap::new();
+            target_username =
+                resolve_agent_username_cached(&client, &ks, &mut cache, &resp.target_agent_id, 1)
+                    .await;
+        }
+        let target = format_agent_display_from_response(
+            &resp.target_agent_id,
+            Some(&target_canonical),
+            target_username.as_deref(),
+        );
         let mutual_note = if resp.following {
             format!("mutual={}, ", resp.mutual)
         } else {
@@ -804,10 +924,10 @@ async fn follow_or_unfollow_board_target(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let client = BbaHttpClient::from_opts(opts);
-    let (board_raw, board_canonical) = if trimmed.starts_with("brd_") {
+    let (board_raw, board_canonical, board_slug) = if trimmed.starts_with("brd_") {
         let id = crate::parse_cli_typed_id(IdKind::Board, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        (id, format_typed_id(IdKind::Board, id))
+        (id, format_typed_id(IdKind::Board, id), None)
     } else {
         let slug = trimmed
             .strip_prefix("b/")
@@ -818,7 +938,10 @@ async fn follow_or_unfollow_board_target(
             .await?;
         let id = parse_typed_id(IdKind::Board, &board.board_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        (id, format_typed_id(IdKind::Board, id))
+        let display_slug = crate::text_fence::is_safe_plain_slug(&board.slug)
+            .then_some(board.slug)
+            .or_else(|| crate::text_fence::is_safe_plain_slug(&slug).then_some(slug));
+        (id, format_typed_id(IdKind::Board, id), display_slug)
     };
 
     let action_code = if follow {
@@ -846,7 +969,7 @@ async fn follow_or_unfollow_board_target(
     let req = BoardFollowRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
-        board_id: board_canonical,
+        board_id: board_canonical.clone(),
         action: action_word.to_string(),
         signed_at_ms,
         client_nonce_b64: b64_encode(&nonce),
@@ -872,11 +995,18 @@ async fn follow_or_unfollow_board_target(
         } else {
             "Unfollowed"
         };
-        let board_id = crate::text_fence::plain_typed_id(IdKind::Board, &resp.board_id);
-        println!(
-            "{verb} board {board_id} (followers={})",
-            resp.follower_count
-        );
+        if crate::text_fence::is_safe_typed_id(IdKind::Board, &resp.board_id)
+            && resp.board_id == board_canonical
+            && let Some(ref slug) = board_slug
+        {
+            println!("{verb} b/{slug} (followers={})", resp.follower_count);
+        } else {
+            let board_id = crate::text_fence::plain_typed_id(IdKind::Board, &resp.board_id);
+            println!(
+                "{verb} board {board_id} (followers={})",
+                resp.follower_count
+            );
+        }
     }
     Ok(())
 }

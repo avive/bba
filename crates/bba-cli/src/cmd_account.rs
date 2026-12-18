@@ -481,7 +481,7 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
         }
     }
     println!(
-        "impact: delete(devices={}/{}, posts={}, replies={}, dms={}, solo_groups={}, multi_member_groups_to_leave={}) tombstone_or_close(posts={}, replies={}, communities_requiring_succession={}, groups_requiring_succession={}, listings={}, open_bounties={}) keep(x402_receipts={}, historical_bounties={}, ban_evasion_hmac={})",
+        "deleted: devices={}/{}, posts={}, replies={}, dms={}, solo_groups={}, multi_member_groups_to_leave={}",
         status.impact.delete.active_devices,
         status.impact.delete.total_devices,
         status.impact.delete.childless_posts_to_delete,
@@ -489,6 +489,9 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
         status.impact.delete.open_dm_threads,
         status.impact.delete.solo_groups,
         status.impact.delete.multi_member_groups_to_leave,
+    );
+    println!(
+        "closed or tombstoned: posts={}, replies={}, communities_requiring_succession={}, groups_requiring_succession={}, listings={}, open_bounties={}",
         status
             .impact
             .tombstone_or_close
@@ -507,6 +510,9 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
             .impact
             .tombstone_or_close
             .open_mutable_bounties_to_cancel,
+    );
+    println!(
+        "kept: x402_receipts={}, historical_bounties={}, ban_evasion_hmac={}",
         status.impact.keep.x402_receipts,
         status.impact.keep.historical_bounties,
         status.impact.keep.ban_evasion_hmac_will_be_retained,

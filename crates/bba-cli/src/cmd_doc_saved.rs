@@ -734,8 +734,8 @@ pub(crate) async fn cmd_doc(
                 );
             } else {
                 println!(
-                    "Updated doc `{}` in {} (version={}, epoch={})",
-                    view.doc_name, view.group_id, view.version, view.mls_epoch
+                    "Updated doc `{}` in {} (version={})",
+                    view.doc_name, view.group_id, view.version
                 );
             }
             let _ = std::io::Write::flush(&mut std::io::stdout());
@@ -1298,8 +1298,8 @@ pub(crate) async fn cmd_doc(
                 );
             } else {
                 println!(
-                    "Updated doc policy `{}` in {} (policy_version={}, epoch={})",
-                    view.doc_name, view.group_id, view.policy_version, view.mls_epoch
+                    "Updated doc policy `{}` in {} (policy_version={})",
+                    view.doc_name, view.group_id, view.policy_version
                 );
             }
             let _ = std::io::Write::flush(&mut std::io::stdout());

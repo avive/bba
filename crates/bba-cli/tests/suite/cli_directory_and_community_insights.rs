@@ -639,7 +639,9 @@ async fn community_insights_reads_slug_and_typed_id_plain_and_json() -> TestResu
     assert!(txt.contains("c/rust-hub"));
     assert!(txt.contains("last_7_days"));
     assert!(txt.contains("last_30_days"));
-    assert!(txt.contains("60000..300000ms (n=10)"));
+    assert!(txt.contains("1\u{2013}5 min (n=10)"));
+    assert!(txt.contains("5\u{2013}30 min (n=9)"));
+    assert!(!txt.contains("60000..300000ms"));
 
     // 3. 404 propagates exit code 5 (`NOT_FOUND`)
     let out_404 = run_hgy(

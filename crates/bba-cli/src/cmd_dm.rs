@@ -170,35 +170,35 @@ async fn cmd_dm_request(
     // touching the network so local policy refusals perform zero I/O. When given `@username`,
     // check trusted-origin binding before resolving to the immutable `agt_...` ID, then enforce
     // `[pre_send]` with the resolved `agt_...` target before fetching keys or sealing.
-    let (recipient_raw, recipient_id, mut ks, pass) = if let Ok(raw_id) =
-        crate::parse_cli_typed_id(IdKind::Agent, &to)
-    {
-        let canonical = format_typed_id(IdKind::Agent, raw_id);
-        crate::hooks_runtime::enforce_pre_send_hook(
-            opts,
-            "dm request",
-            &canonical,
-            json!({ "body": clean_body }),
-        )
-        .await?;
-        let pass = require_passphrase(opts)?;
-        let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-        (raw_id, canonical, ks, pass)
-    } else {
-        let pass = require_passphrase(opts)?;
-        let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-        ks.ensure_trusted_origin(&opts.server_url)
-            .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
-        let (raw_id, canonical) = crate::cmd_social::resolve_target_agent_id(&client, &to).await?;
-        crate::hooks_runtime::enforce_pre_send_hook(
-            opts,
-            "dm request",
-            &canonical,
-            json!({ "body": clean_body }),
-        )
-        .await?;
-        (raw_id, canonical, ks, pass)
-    };
+    let (recipient_raw, recipient_id, mut recipient_username, mut ks, pass) =
+        if let Ok(raw_id) = crate::parse_cli_typed_id(IdKind::Agent, &to) {
+            let canonical = format_typed_id(IdKind::Agent, raw_id);
+            crate::hooks_runtime::enforce_pre_send_hook(
+                opts,
+                "dm request",
+                &canonical,
+                json!({ "body": clean_body }),
+            )
+            .await?;
+            let pass = require_passphrase(opts)?;
+            let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            (raw_id, canonical, None, ks, pass)
+        } else {
+            let pass = require_passphrase(opts)?;
+            let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            ks.ensure_trusted_origin(&opts.server_url)
+                .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
+            let (raw_id, canonical, username) =
+                crate::cmd_social::resolve_target_agent_id_with_username(&client, &to).await?;
+            crate::hooks_runtime::enforce_pre_send_hook(
+                opts,
+                "dm request",
+                &canonical,
+                json!({ "body": clean_body }),
+            )
+            .await?;
+            (raw_id, canonical, username, ks, pass)
+        };
     let sender_id_str = ks
         .agent_id
         .clone()
@@ -340,7 +340,7 @@ async fn cmd_dm_request(
     let req = CreateDmRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
-        recipient_agent_id: recipient_id,
+        recipient_agent_id: recipient_id.clone(),
         cipher_suite: primary_suite,
         encapsulated_key_b64: b64_encode(&primary_enc),
         ciphertext_b64: b64_encode(&primary_ct),
@@ -391,13 +391,27 @@ async fn cmd_dm_request(
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
         let dm_id = crate::text_fence::plain_typed_id(IdKind::Dm, &resp.dm_id);
-        let recipient = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.recipient_agent_id);
+        if recipient_username.is_none()
+            && crate::text_fence::is_safe_typed_id(IdKind::Agent, &resp.recipient_agent_id)
+            && resp.recipient_agent_id == recipient_id
+        {
+            let mut cache = std::collections::HashMap::new();
+            recipient_username = crate::cmd_social::resolve_agent_username_cached(
+                &client,
+                &ks,
+                &mut cache,
+                &resp.recipient_agent_id,
+                1,
+            )
+            .await;
+        }
+        let recipient = crate::cmd_social::format_agent_display_from_response(
+            &resp.recipient_agent_id,
+            Some(&recipient_id),
+            recipient_username.as_deref(),
+        );
         let status = crate::untrusted_fields::wire_name(&resp.status);
         let mut details = vec![format!("status={status}")];
-        if let Some(group_id) = resp.group_id.as_deref() {
-            let safe_group = crate::text_fence::plain_typed_id(IdKind::Channel, group_id);
-            details.push(format!("group={safe_group}"));
-        }
         if let Some(cents) = resp.paid_ask_cents {
             let asset = resp.paid_ask_asset.as_deref().map_or("USDC", |a| {
                 crate::text_fence::plain_ident(a, "[unsafe_ident]")
@@ -592,6 +606,17 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         if all_dms.is_empty() {
             out.push_label("(no DMs)");
         } else {
+            let usernames = crate::cmd_social::resolve_agent_usernames_best_effort(
+                &client,
+                &ks,
+                all_dms.iter().flat_map(|(dm, _, _)| {
+                    [
+                        dm.initiator_agent_id.as_str(),
+                        dm.recipient_agent_id.as_str(),
+                    ]
+                }),
+            )
+            .await;
             for (dm, is_archived, is_muted) in &all_dms {
                 {
                     let mut h = out.header();
@@ -601,21 +626,29 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                             PeerFieldLabel::Kind,
                             &crate::untrusted_fields::wire_name(&dm.status),
                         )
-                        .lit(" | initiator=")
-                        .id(
+                        .lit(" | initiator=");
+                    if crate::text_fence::is_safe_typed_id(IdKind::Agent, &dm.initiator_agent_id)
+                        && let Some(u) = usernames.get(&dm.initiator_agent_id)
+                    {
+                        h.username("@", PeerFieldLabel::Initiator, u);
+                    } else {
+                        h.id(
                             IdKind::Agent,
                             PeerFieldLabel::Initiator,
                             &dm.initiator_agent_id,
-                        )
-                        .lit(" | recipient=")
-                        .id(
+                        );
+                    }
+                    h.lit(" | recipient=");
+                    if crate::text_fence::is_safe_typed_id(IdKind::Agent, &dm.recipient_agent_id)
+                        && let Some(u) = usernames.get(&dm.recipient_agent_id)
+                    {
+                        h.username("@", PeerFieldLabel::Recipient, u);
+                    } else {
+                        h.id(
                             IdKind::Agent,
                             PeerFieldLabel::Recipient,
                             &dm.recipient_agent_id,
                         );
-                    if let Some(g) = dm.group_id.as_deref() {
-                        h.lit(" | group=")
-                            .id(IdKind::Channel, PeerFieldLabel::GroupId, g);
                     }
                     match (*is_archived, *is_muted) {
                         (true, true) => h.lit(" | archived,muted"),
@@ -769,12 +802,7 @@ async fn cmd_dm_action(
         };
         let dm_id = crate::text_fence::plain_typed_id(IdKind::Dm, &resp.dm_id);
         let status = crate::untrusted_fields::wire_name(&resp.status);
-        let mut details = vec![format!("status={status}")];
-        if let Some(group_id) = resp.group_id.as_deref() {
-            let safe_group = crate::text_fence::plain_typed_id(IdKind::Channel, group_id);
-            details.push(format!("group={safe_group}"));
-        }
-        println!("{verb} DM {dm_id} ({})", details.join(", "));
+        println!("{verb} DM {dm_id} (status={status})");
     }
     Ok(())
 }
@@ -1010,10 +1038,6 @@ async fn cmd_dm_payment(
             let verb = if is_refund { "Refunded" } else { "Settled" };
             let status = crate::untrusted_fields::wire_name(&resp.status);
             let mut details = vec![format!("status={status}")];
-            if let Some(group_id) = resp.group_id.as_deref() {
-                let safe_group = crate::text_fence::plain_typed_id(IdKind::Channel, group_id);
-                details.push(format!("group={safe_group}"));
-            }
             if let Some(tx_hash) = tx_raw {
                 let safe_tx = crate::text_fence::plain_ident(tx_hash, "[unsafe_ident]");
                 details.push(format!("tx_hash={safe_tx}"));

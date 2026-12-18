@@ -489,7 +489,9 @@ async fn doc_put_emits_and_flushes_stdout_before_post_write_living_doc_reseal_fi
         .await
         .expect("stdout was NOT flushed before stalled post-write living-doc re-seal!")?;
     assert!(
-        line.contains("Updated doc `fresh.md`") && line.contains("version=1, epoch=1"),
+        line.contains("Updated doc `fresh.md`")
+            && line.contains("(version=1)")
+            && !line.contains("epoch="),
         "expected flushed doc put confirmation before re-seal finishes, got: {line:?}"
     );
 

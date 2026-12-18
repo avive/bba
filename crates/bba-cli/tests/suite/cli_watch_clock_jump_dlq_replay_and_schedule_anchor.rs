@@ -1690,9 +1690,8 @@ async fn cli_dm_schedule_delayed_response_anchors_date_at_header_arrival()
         sched_stdout
             .trim()
             .starts_with(&format!("Scheduled DM {sched_id} in {dm_id} (deliver_at="))
-            && sched_stdout
-                .trim()
-                .ends_with(&format!(", epoch={cur_epoch})"))
+            && sched_stdout.trim().ends_with(')')
+            && !sched_stdout.contains("epoch=")
             && !sched_stdout.trim().starts_with('{'),
         "default dm schedule must emit one plain-text confirmation line: {sched_stdout}"
     );

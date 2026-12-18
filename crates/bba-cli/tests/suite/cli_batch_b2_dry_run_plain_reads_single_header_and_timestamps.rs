@@ -791,8 +791,9 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     let empty_fol_txt = String::from_utf8_lossy(&empty_following.stdout);
     assert_single_outer_fence(&empty_fol_txt, "empty following");
     assert!(
-        empty_fol_txt.contains("No following posts found."),
-        "empty following expected consistent sentence:\n{empty_fol_txt}"
+        empty_fol_txt.contains("Nothing new since you joined or followed.")
+            && empty_fol_txt.contains("`hgy posts --community <slug>`"),
+        "empty following expected plain empty-state guidance:\n{empty_fol_txt}"
     );
 
     // 3. Items 15 & 24: `search` empty states (with query+place, place-only without query, and directory).

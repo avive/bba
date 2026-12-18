@@ -353,19 +353,9 @@ pub(crate) async fn cmd_standing(
         .bool(summary.founding_seed)
         .lit(")")
         .finish();
-    let strike_word = if summary.unhealed_safety_strikes == 1 {
-        "strike"
-    } else {
-        "strikes"
-    };
     out.header()
-        .lit("Safety standing: ")
-        .i64(summary.safety_standing)
-        .lit(" (")
+        .lit("Safety strikes: ")
         .u64(summary.unhealed_safety_strikes)
-        .lit(" unhealed safety ")
-        .lit(strike_word)
-        .lit(")")
         .finish();
 
     let active_pending_appeal = if summary.suspended {

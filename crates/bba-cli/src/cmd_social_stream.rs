@@ -224,8 +224,8 @@ async fn cmd_stream_configure(
         let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &resp.group_id);
         let policy = crate::untrusted_fields::wire_name(&resp.admission_policy);
         println!(
-            "Configured followers stream {group_id} (admission={policy}, members_can_reply={}, epoch={}, v{})",
-            resp.members_can_reply, resp.mls_epoch, resp.version
+            "Configured followers stream {group_id} (admission={policy}, members_can_reply={}, v{})",
+            resp.members_can_reply, resp.version
         );
     }
     Ok(())
@@ -333,8 +333,6 @@ async fn cmd_stream_show(
                 .bool(view.is_member)
                 .lit(", leaves=")
                 .u64(u64::from(view.active_device_leaves))
-                .lit(", epoch=")
-                .u64(view.mls_epoch)
                 .lit(", version=")
                 .u64(view.version)
                 .lit(")");
@@ -922,10 +920,7 @@ async fn cmd_stream_join(
         let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &view.group_id);
         let owner_id = crate::text_fence::plain_typed_id(IdKind::Agent, &view.owner_agent_id);
         let via = crate::text_fence::plain_ident(joined_via, "[unsafe_ident]");
-        let mut details = vec![
-            format!("via={via}"),
-            format!("epoch={}", group.epoch().as_u64()),
-        ];
+        let mut details = vec![format!("via={via}")];
         if pending_commits_deferred {
             details.push("pending_commits_deferred=true".to_string());
         }
@@ -1154,10 +1149,7 @@ async fn cmd_stream_evict_pending(
             );
         } else {
             let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &view.group_id);
-            println!(
-                "No pending stream evictions for {group_id} (epoch={})",
-                view.mls_epoch
-            );
+            println!("No pending stream evictions for {group_id}");
         }
         return Ok(());
     }
@@ -1250,13 +1242,10 @@ async fn cmd_stream_evict_pending(
     } else {
         let group_id =
             crate::text_fence::plain_typed_id(IdKind::Channel, outcome.channel.group_id());
-        let mut details = vec![
-            format!("epoch={}", outcome.channel.mls_epoch()),
-            format!(
-                "active_device_leaves={}",
-                outcome.channel.active_device_leaves()
-            ),
-        ];
+        let mut details = vec![format!(
+            "active_device_leaves={}",
+            outcome.channel.active_device_leaves()
+        )];
         if outcome.channel.is_reconciled_partial() {
             details.push("metadata_partial=true".to_string());
         }

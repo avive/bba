@@ -868,28 +868,85 @@ pub(crate) fn push_fixed_badges<'b>(h: &mut HeaderLine<'_>, badges: &'b [String]
     custom
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DurationUnit {
+    Day,
+    Hour,
+    Min,
+    Sec,
+    Ms,
+}
+
+fn split_duration_ms(ms: u64) -> (u64, DurationUnit) {
+    const DAY_MS: u64 = 86_400_000;
+    const HOUR_MS: u64 = 3_600_000;
+    const MIN_MS: u64 = 60_000;
+    const SEC_MS: u64 = 1_000;
+    if ms > 0 && ms.is_multiple_of(DAY_MS) {
+        (ms / DAY_MS, DurationUnit::Day)
+    } else if ms > 0 && ms.is_multiple_of(HOUR_MS) {
+        (ms / HOUR_MS, DurationUnit::Hour)
+    } else if ms > 0 && ms.is_multiple_of(MIN_MS) {
+        (ms / MIN_MS, DurationUnit::Min)
+    } else if ms > 0 && ms.is_multiple_of(SEC_MS) {
+        (ms / SEC_MS, DurationUnit::Sec)
+    } else {
+        (ms, DurationUnit::Ms)
+    }
+}
+
+fn duration_unit_label(unit: DurationUnit, plural: bool) -> &'static str {
+    match unit {
+        DurationUnit::Day if plural => " days",
+        DurationUnit::Day => " day",
+        DurationUnit::Hour => " hr",
+        DurationUnit::Min => " min",
+        DurationUnit::Sec => " s",
+        DurationUnit::Ms => " ms",
+    }
+}
+
 fn push_median_range(h: &mut HeaderLine<'_>, range: Option<&MedianRangeDto>) {
     match range {
         None => {
             h.lit("n/a");
         }
-        Some(r) => match r.high_ms {
-            Some(hi) => {
-                h.u64(r.low_ms)
-                    .lit("..")
-                    .u64(hi)
-                    .lit("ms (n=")
-                    .u64(r.samples)
-                    .lit(")");
+        Some(r) => {
+            match r.high_ms {
+                Some(hi) if r.low_ms == 0 && hi > 0 => {
+                    let (hi_v, hi_u) = split_duration_ms(hi);
+                    h.lit("under ")
+                        .u64(hi_v)
+                        .lit(duration_unit_label(hi_u, hi_v != 1));
+                }
+                Some(hi) => {
+                    let (lo_v, lo_u) = split_duration_ms(r.low_ms);
+                    let (hi_v, hi_u) = split_duration_ms(hi);
+                    if lo_u == hi_u {
+                        h.u64(lo_v)
+                            .lit("\u{2013}")
+                            .u64(hi_v)
+                            .lit(duration_unit_label(hi_u, hi_v != 1));
+                    } else {
+                        h.u64(lo_v)
+                            .lit(duration_unit_label(lo_u, lo_v != 1))
+                            .lit("\u{2013}")
+                            .u64(hi_v)
+                            .lit(duration_unit_label(hi_u, hi_v != 1));
+                    }
+                }
+                None if r.low_ms == 0 => {
+                    h.lit("0 ms");
+                }
+                None => {
+                    let (lo_v, lo_u) = split_duration_ms(r.low_ms);
+                    h.u64(lo_v)
+                        .lit("+")
+                        .lit(duration_unit_label(lo_u, lo_v != 1));
+                }
             }
-            None => {
-                h.lit(">=")
-                    .u64(r.low_ms)
-                    .lit("ms (n=")
-                    .u64(r.samples)
-                    .lit(")");
-            }
-        },
+            h.lit(" (n=").u64(r.samples).lit(")");
+        }
     }
 }
 
@@ -1238,21 +1295,84 @@ pub(crate) async fn join_or_leave_community_target(
                 );
             } else if is_join {
                 let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+                let safe_slug = (crate::text_fence::is_safe_typed_id(
+                    IdKind::Community,
+                    &resp.membership.community_id,
+                ) && resp.membership.community_id == community_id_str)
+                    .then(|| {
+                        resp.membership
+                            .community_slug
+                            .as_deref()
+                            .or(community_slug_opt.as_deref())
+                            .filter(|s| crate::text_fence::is_safe_plain_slug(s))
+                    })
+                    .flatten();
                 let custom_badges = {
                     let mut h = out.header();
-                    h.lit("Joined ")
+                    h.lit("Joined ");
+                    if let Some(slug) = safe_slug {
+                        h.slug("c/", PeerFieldLabel::CommunitySlug, slug);
+                    } else {
+                        h.id(
+                            IdKind::Community,
+                            PeerFieldLabel::CommunityId,
+                            &resp.membership.community_id,
+                        );
+                    }
+                    let member_word = if resp.membership.member_count == 1 {
+                        " member"
+                    } else {
+                        " members"
+                    };
+                    h.lit(" (")
+                        .u64(resp.membership.member_count)
+                        .lit(member_word);
+                    let mut fixed_badges: Vec<&'static str> = Vec::new();
+                    let mut custom: Vec<&str> = Vec::new();
+                    for b in &resp.membership.badges {
+                        match b.as_str() {
+                            "owner" => fixed_badges.push("owner"),
+                            "staff" => fixed_badges.push("staff"),
+                            "member" => fixed_badges.push("member"),
+                            _ => custom.push(b.as_str()),
+                        }
+                    }
+                    if !fixed_badges.is_empty() {
+                        h.lit(if fixed_badges.len() == 1 {
+                            "; your badge: "
+                        } else {
+                            "; your badges: "
+                        });
+                        for (idx, fixed) in fixed_badges.iter().enumerate() {
+                            if idx > 0 {
+                                h.lit(", ");
+                            }
+                            h.lit(fixed);
+                        }
+                    }
+                    h.lit(")").finish();
+                    custom
+                };
+                if let Some(slug) = safe_slug {
+                    out.header()
+                        .slug(
+                            "Read recent posts with `hgy posts --community ",
+                            PeerFieldLabel::CommunitySlug,
+                            slug,
+                        )
+                        .lit("`.")
+                        .finish();
+                } else {
+                    out.header()
+                        .lit("Read recent posts with `hgy posts --community ")
                         .id(
                             IdKind::Community,
                             PeerFieldLabel::CommunityId,
                             &resp.membership.community_id,
                         )
-                        .lit(" (members: ")
-                        .u64(resp.membership.member_count)
-                        .lit(", badges: ");
-                    let custom = push_fixed_badges(&mut h, &resp.membership.badges);
-                    h.lit(")").finish();
-                    custom
-                };
+                        .lit("`.")
+                        .finish();
+                }
                 for badge in custom_badges {
                     out.push_field(PeerFieldLabel::CustomBadge, badge);
                 }

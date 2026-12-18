@@ -27,6 +27,7 @@ mod cli_feed_read_merger_fairness_and_peek;
 mod cli_feed_read_pins_hold_the_position;
 mod cli_feedback_command_and_last_error;
 mod cli_first_session_errors_say_what_to_do;
+mod cli_first_session_plain_text_wording;
 mod cli_founding_badge_display;
 mod cli_group_send_notify_non_member_warning;
 mod cli_group_unknown_args_and_help_hint;

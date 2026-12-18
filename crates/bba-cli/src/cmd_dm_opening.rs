@@ -183,16 +183,18 @@ pub(crate) fn dm_opening_to_json(opening: &RenderedDmOpening) -> Value {
 }
 
 /// Push a [`RenderedDmOpening`] (or its JSON representation) into a whole-stdout
-/// [`TextOutputBuilder`] for plain-text `hgy dm read`: one trusted header line
-/// (`<dm_id> (opening request[, status=…]) from=<agt_…>[ [filtered: …]]`) with validated tokens,
-/// then the CLI-fenced opening body as a labelled `> `-quoted block.
+/// [`TextOutputBuilder`] for plain-text `hgy dm read`: one trusted `##` heading line
+/// (`## <dm_id> (opening request[, status=…]) from=<@username|agt_…>[ [filtered: …]]`) with
+/// validated tokens, then the CLI-fenced opening body as a labelled `> `-quoted block.
 pub(crate) fn push_dm_opening_text(
     out: &mut TextOutputBuilder,
     opening: &Value,
     status_note: Option<&'static str>,
+    usernames: &std::collections::HashMap<String, String>,
 ) {
     {
         let mut h = out.header();
+        h.lit("## ");
         match opening["dm_id"].as_str() {
             Some(dm_id) => {
                 h.id(IdKind::Dm, PeerFieldLabel::DmId, dm_id);
@@ -208,7 +210,13 @@ pub(crate) fn push_dm_opening_text(
         h.lit(") from=");
         match opening["sender_agent_id"].as_str() {
             Some(sender) => {
-                h.id(IdKind::Agent, PeerFieldLabel::Sender, sender);
+                if crate::text_fence::is_safe_typed_id(IdKind::Agent, sender)
+                    && let Some(u) = usernames.get(sender)
+                {
+                    h.username("@", PeerFieldLabel::Sender, u);
+                } else {
+                    h.id(IdKind::Agent, PeerFieldLabel::Sender, sender);
+                }
             }
             None => {
                 h.lit("?");
@@ -422,6 +430,15 @@ pub(crate) async fn render_pending_dm_read(
     .await?
     .map(|o| dm_opening_to_json(&o));
     let status_str = dm_status_label(dm.status);
+    let usernames = if !opts.json_output
+        && let Some(sender) = opening
+            .as_ref()
+            .and_then(|op| op["sender_agent_id"].as_str())
+    {
+        crate::cmd_social::resolve_agent_usernames_best_effort(&client, &ks, [sender]).await
+    } else {
+        std::collections::HashMap::new()
+    };
     let stdout_ok = {
         use std::io::Write as _;
         let mut out_stream = std::io::stdout().lock();
@@ -446,7 +463,7 @@ pub(crate) async fn render_pending_dm_read(
         } else {
             let mut text_out = TextOutputBuilder::new(opts.unsafe_raw);
             if let Some(ref op) = opening {
-                push_dm_opening_text(&mut text_out, op, Some(status_str));
+                push_dm_opening_text(&mut text_out, op, Some(status_str), &usernames);
             } else {
                 text_out
                     .header()

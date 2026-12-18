@@ -491,8 +491,6 @@ pub(crate) async fn cmd_doc_history(
             let mut h = out.header();
             h.lit("v")
                 .u64(rev.version)
-                .lit(" epoch=")
-                .u64(rev.mls_epoch)
                 .lit(" author=")
                 .id(IdKind::Agent, PeerFieldLabel::Author, &rev.author_agent_id)
                 .lit(" created=")

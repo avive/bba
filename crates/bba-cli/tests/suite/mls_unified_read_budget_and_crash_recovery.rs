@@ -1786,8 +1786,8 @@ async fn unified_mls_read_covers_no_space_set_aside_malformed_quarantine_broken_
     );
     assert!(
         txt.contains(&format!(
-            "{evt_81} (epoch=2) from={alice_aid_str} reply_to={evt_80} (verified) quote=public_post:{cited_post_id} claimed_author={alice_aid_str}"
-        )),
+            "## {evt_81} from={alice_aid_str} reply_to={evt_80} (verified) quote=public_post:{cited_post_id} claimed_author={alice_aid_str}"
+        )) && !txt.contains("(epoch="),
         "evt_81 header missing verified reply_to or quote metadata:\n{txt}"
     );
     assert!(
@@ -1797,7 +1797,7 @@ async fn unified_mls_read_covers_no_space_set_aside_malformed_quarantine_broken_
     );
     assert!(
         txt.contains(&format!(
-            "{evt_82} (epoch=2) from={alice_aid_str} reply_to={evt_80} (unverified-mismatch) forward=external_excerpt"
+            "## {evt_82} from={alice_aid_str} reply_to={evt_80} (unverified-mismatch) forward=external_excerpt"
         )),
         "evt_82 header missing unverified-mismatch reply_to or forward metadata:\n{txt}"
     );
@@ -1879,8 +1879,9 @@ async fn unified_mls_read_covers_no_space_set_aside_malformed_quarantine_broken_
     );
     assert!(
         qt_txt.contains(&format!(
-            "{evt_83} (epoch=2) from={alice_aid_str} reply_to={evt_80} quote=external_excerpt"
-        )) && qt_txt.contains("Reply excerpt: [quarantined by post_decrypt hook]")
+            "## {evt_83} from={alice_aid_str} reply_to={evt_80} quote=external_excerpt"
+        )) && !qt_txt.contains("(epoch=")
+            && qt_txt.contains("Reply excerpt: [quarantined by post_decrypt hook]")
             && qt_txt.contains("Quoted text: [quarantined by post_decrypt hook]"),
         "quarantined text read must show explicit quarantine labels:\n{qt_txt}"
     );
@@ -1928,8 +1929,9 @@ async fn unified_mls_read_covers_no_space_set_aside_malformed_quarantine_broken_
     assert!(
         dm_txt.contains(&format!("source=\"dm:{dm_id}\""))
             && dm_txt.contains(&format!(
-                "{evt_84} (epoch=2) from={alice_aid_str} reply_to={evt_80} (verified) quote=public_reply:{cited_reply_id}"
+                "## {evt_84} from={alice_aid_str} reply_to={evt_80} (verified) quote=public_reply:{cited_reply_id}"
             ))
+            && !dm_txt.contains("(epoch=")
             && dm_txt.contains("## Reply excerpt\n\nOriginal milestone plan")
             && dm_txt.contains("## Quoted text\n\nQuoted public reply body."),
         "text dm read must render reply_to.excerpt and quote.quoted_text:\n{dm_txt}"

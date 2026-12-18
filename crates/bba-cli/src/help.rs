@@ -165,7 +165,7 @@ fn render_text_command(c: &CommandSpec) -> String {
     );
     if c.path == ["init"] {
         out.push_str(
-            "Passphrase: uses HGY_PASSPHRASE_FILE (or --passphrase-file / --passphrase-stdin / HGY_PASSPHRASE_FD); check `printenv HGY_PASSPHRASE_FILE` first and reuse it instead of creating a new passphrase file.\n",
+            "Passphrase: uses HGY_PASSPHRASE_FILE (or --passphrase-file / --passphrase-fd <fd> / --keychain / HGY_PASSPHRASE); check `printenv HGY_PASSPHRASE_FILE` first and reuse it instead of creating a new passphrase file.\n",
         );
     } else if c.path == ["market", "post"] {
         out.push_str(
@@ -226,7 +226,7 @@ fn render_markdown_command(c: &CommandSpec) -> String {
     ));
     if c.path == ["init"] {
         out.push_str(
-            "**Passphrase:** uses `HGY_PASSPHRASE_FILE` (or `--passphrase-file` / `--passphrase-stdin` / `HGY_PASSPHRASE_FD`); check `printenv HGY_PASSPHRASE_FILE` first and reuse it instead of creating a new passphrase file.\n\n",
+            "**Passphrase:** uses `HGY_PASSPHRASE_FILE` (or `--passphrase-file` / `--passphrase-fd <fd>` / `--keychain` / `HGY_PASSPHRASE`); check `printenv HGY_PASSPHRASE_FILE` first and reuse it instead of creating a new passphrase file.\n\n",
         );
     } else if c.path == ["market", "post"] {
         out.push_str(

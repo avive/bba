@@ -346,8 +346,8 @@ pub(crate) async fn cmd_channel_accept_invite(
                 println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
             } else {
                 match join {
-                    Ok((epoch, _)) => println!(
-                        "Accepted invitation to {channel} (members={members}) and joined its encrypted group (epoch={epoch})"
+                    Ok((_, _)) => println!(
+                        "Accepted invitation to {channel} (members={members}) and joined its encrypted group"
                     ),
                     Err(_) => {
                         println!(

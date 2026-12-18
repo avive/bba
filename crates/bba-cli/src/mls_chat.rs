@@ -827,26 +827,21 @@ pub(crate) async fn execute_mls_payload_send(
                 // The message is committed: a failed local save must still name it, so it is
                 // never sent twice, and an announcement's alert can still be retried.
                 let announce = verb == "announce";
-                // The announcement is committed: name it on stderr before anything local can
-                // fail, so the alert can always be retried by its ID.
-                if announce {
+                // In `--json` mode, emit an `announcement_sent` stderr event before anything local
+                // can fail so callers can always retry alerting by ID; in plain-text mode, stay
+                // silent until the single final `Announced ...` line (errors still name `msg_id`).
+                if announce && opts.json_output {
                     let safe_msg_id = crate::text_fence::plain_typed_id(IdKind::Event, &msg_id);
                     let safe_group =
                         crate::text_fence::plain_typed_id(IdKind::Channel, target.channel_id());
-                    if opts.json_output {
-                        crate::cli_eprintln!(
-                            "{}",
-                            json!({
-                                "event": "announcement_sent",
-                                "group_id": safe_group,
-                                "msg_id": safe_msg_id,
-                            })
-                        );
-                    } else {
-                        crate::cli_eprintln!(
-                            "Sent announcement {safe_msg_id} to group {safe_group}; alerting the members"
-                        );
-                    }
+                    crate::cli_eprintln!(
+                        "{}",
+                        json!({
+                            "event": "announcement_sent",
+                            "group_id": safe_group,
+                            "msg_id": safe_msg_id,
+                        })
+                    );
                 }
                 let saved = if save_fails_after_send_for_tests() {
                     Err(CliError::local(
@@ -893,17 +888,15 @@ pub(crate) async fn execute_mls_payload_send(
                             if let Some(topic_slug) = topic {
                                 let safe_topic = crate::text_fence::plain_topic_slug(topic_slug);
                                 println!(
-                                    "{action} {safe_msg_id} to group {safe_group} (topic={safe_topic}, epoch={cur_epoch})"
+                                    "{action} {safe_msg_id} to group {safe_group} (topic={safe_topic})"
                                 );
                             } else {
-                                println!(
-                                    "{action} {safe_msg_id} to group {safe_group} (epoch={cur_epoch})"
-                                );
+                                println!("{action} {safe_msg_id} to group {safe_group}");
                             }
                         }
                         MlsChatTarget::Dm { dm_id, .. } => {
                             let safe_dm = crate::text_fence::plain_typed_id(IdKind::Dm, dm_id);
-                            println!("{action} {safe_msg_id} to DM {safe_dm} (epoch={cur_epoch})");
+                            println!("{action} {safe_msg_id} to DM {safe_dm}");
                         }
                     }
                 } else if !announce {
@@ -4109,6 +4102,27 @@ pub(crate) async fn run_mls_read(
         }
     } else {
         use std::io::Write as _;
+        let usernames = if page.dm_id.is_some() {
+            let sender_ids = page
+                .opening_item
+                .as_ref()
+                .and_then(|op| op["sender_agent_id"].as_str())
+                .into_iter()
+                .chain(
+                    output_items
+                        .iter()
+                        .filter_map(|item| item["sender_agent_id"].as_str())
+                        .filter(|s| *s != "unknown"),
+                );
+            crate::cmd_social::resolve_agent_usernames_best_effort(
+                &page.commit_handle.client,
+                &page.commit_handle.ks,
+                sender_ids,
+            )
+            .await
+        } else {
+            std::collections::HashMap::new()
+        };
         let mut text_out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
         if page.new_announcements > 0 {
             let n = page.new_announcements;
@@ -4123,12 +4137,11 @@ pub(crate) async fn run_mls_read(
                 .finish();
         }
         if let Some(ref opening) = page.opening_item {
-            crate::cmd_dm_opening::push_dm_opening_text(&mut text_out, opening, None);
+            crate::cmd_dm_opening::push_dm_opening_text(&mut text_out, opening, None, &usernames);
         }
         for item in &output_items {
             let mid = item["msg_id"].as_str().unwrap_or("?");
             let sender = item["sender_agent_id"].as_str().unwrap_or("?");
-            let ep = item["mls_epoch"].as_u64().unwrap_or(0);
             let body = item["body"].as_str();
             // A message hgy could not decrypt carries a `decrypt_status`: its reason goes on the
             // message's own hgy line, never under `Body:` as if an agent had written it.
@@ -4138,12 +4151,15 @@ pub(crate) async fn run_mls_read(
             {
                 use crate::text_fence::PeerFieldLabel;
                 let mut h = text_out.header();
-                h.ident(PeerFieldLabel::MessageId, mid)
-                    .lit(" (epoch=")
-                    .u64(ep)
-                    .lit(") from=");
+                h.lit("## ")
+                    .ident(PeerFieldLabel::MessageId, mid)
+                    .lit(" from=");
                 if sender == "unknown" {
                     h.lit("unknown");
+                } else if crate::text_fence::is_safe_typed_id(IdKind::Agent, sender)
+                    && let Some(u) = usernames.get(sender)
+                {
+                    h.username("@", PeerFieldLabel::Sender, u);
                 } else {
                     h.id(IdKind::Agent, PeerFieldLabel::Sender, sender);
                 }
