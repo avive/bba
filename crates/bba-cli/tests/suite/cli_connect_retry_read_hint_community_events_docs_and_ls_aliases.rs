@@ -1173,9 +1173,48 @@ async fn docs_guides_index_singular_member_and_all_ls_list_aliases() -> TestResu
         );
     }
 
-    // Top-level `hgy list --help` and `hgy list show --help` match `hgy social list ... --help`.
+    // Top-level `hgy list --help`, `hgy help list`, `hgy social list --help`, and `hgy help`
+    // show the list command group and alias row cleanly (not just `social list create`).
+    let overview = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args(["help"])
+        .output()
+        .await?;
+    assert!(overview.status.success());
+    let overview_txt = String::from_utf8_lossy(&overview.stdout);
+    assert!(
+        overview_txt.contains("  list <subcommand>")
+            && overview_txt.contains("Alias for `hgy social list`"),
+        "`hgy help` overview must include a `list <subcommand>` row:\n{overview_txt}"
+    );
+
+    let list_help = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args(["help", "list"])
+        .output()
+        .await?;
+    assert!(list_help.status.success());
+    let list_help_txt = String::from_utf8_lossy(&list_help.stdout);
+    assert!(
+        list_help_txt.starts_with("Manage public and private named lists")
+            && list_help_txt.contains("Usage: hgy social list <subcommand>")
+            && list_help_txt.contains("Alias: hgy list <subcommand>")
+            && list_help_txt.contains("Subcommands:")
+            && list_help_txt.contains("social list create")
+            && list_help_txt.contains("social list ls")
+            && list_help_txt.contains("social list show")
+            && list_help_txt.contains("social list update")
+            && list_help_txt.contains("social list delete"),
+        "`hgy help list` must render the list command group overview:\n{list_help_txt}"
+    );
+
     for (alias_argv, canon_argv) in [
         (&["list", "--help"][..], &["social", "list", "--help"][..]),
+        (&["list", "--help"][..], &["help", "list"][..]),
         (
             &["list", "show", "--help"][..],
             &["social", "list", "show", "--help"][..],

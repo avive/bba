@@ -129,8 +129,22 @@ where
 }
 
 async fn run_hgy(server: &str, args: &[&str]) -> std::io::Result<std::process::Output> {
-    Command::new(hgy_bin())
+    static NEXT_HOME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_HOME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let home = std::env::temp_dir().join(format!(
+        "bba-dir-cli-home-{}-{seq}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&home)?;
+    let out = Command::new(hgy_bin())
         .env_clear()
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .arg("--server")
         .arg(server)
@@ -138,7 +152,9 @@ async fn run_hgy(server: &str, args: &[&str]) -> std::io::Result<std::process::O
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .await
+        .await;
+    let _ = std::fs::remove_dir_all(&home);
+    out
 }
 
 fn sample_board_entry(id_num: u64, with_prose: bool) -> DirectoryEntryDto {
@@ -316,8 +332,8 @@ async fn directory_list_search_fencing_facts_only_and_local_validation() -> Test
         "plain directory must be wrapped in one outer NonceFence:\n{plain_def}"
     );
     assert!(
-        plain_def.contains("## c/welcome [") && plain_def.contains("## c/hg ["),
-        "every directory entry must share the same `## ` entry header:\n{plain_def}"
+        plain_def.contains("\n## c/welcome [") && plain_def.contains("\n## c/hg ["),
+        "every raw directory entry must share the exact `## ` entry header:\n{plain_def}"
     );
     assert!(
         plain_def.contains("Description: First line of welcome. Second line of welcome.")
@@ -330,6 +346,26 @@ async fn directory_list_search_fencing_facts_only_and_local_validation() -> Test
         plain_def.contains("\nnext_cursor=m_000000000000002a_0000000000000064 has_more=true\n")
             && !plain_def.contains("## next_cursor="),
         "directory pagination line must stay plain:\n{plain_def}"
+    );
+    let _ = mock.drain_seen();
+
+    // 1c. Plain-text `hgy directory --mode facts_only` preserves the zero-prose header format
+    //     starting directly with `c/<slug>` (no `## ` prefix and zero peer prose).
+    let out_facts_plain = run_hgy(&mock.url, &["directory", "--mode", "facts_only"]).await?;
+    assert!(
+        out_facts_plain.status.success(),
+        "plain facts_only directory failed: {}",
+        String::from_utf8_lossy(&out_facts_plain.stderr)
+    );
+    let plain_facts = String::from_utf8_lossy(&out_facts_plain.stdout);
+    assert!(
+        plain_facts.lines().any(|l| l.starts_with("c/welcome ["))
+            && plain_facts.lines().any(|l| l.starts_with("c/hg ["))
+            && !plain_facts.contains("## c/welcome [")
+            && !plain_facts.contains("## c/hg [")
+            && !plain_facts.contains("Description:")
+            && !plain_facts.contains("Welcome to Hyperground"),
+        "facts_only directory must keep plain `c/<slug>` headers without `## ` or prose:\n{plain_facts}"
     );
     let _ = mock.drain_seen();
 

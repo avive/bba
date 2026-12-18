@@ -143,6 +143,13 @@ fn render_text_overview() -> String {
         .unwrap_or(0);
     for c in commands::COMMANDS {
         out.push_str(&format!("  {:<width$}  {}\n", c.path.join(" "), c.summary));
+        if c.path == ["social", "list", "delete"] {
+            out.push_str(&format!(
+                "  {:<width$}  {}\n",
+                "list <subcommand>",
+                "Alias for `hgy social list` (create, ls, show, update, delete)."
+            ));
+        }
     }
     out.push_str("\nRun `hgy help <command>` for details, or `hgy help --all --format json` for the full machine-readable table.\n");
     out.push_str(&format!("\n{}\n", crate::docs_cmd::docs_footer()));
@@ -290,7 +297,29 @@ fn table() -> CliCommandTable {
     }
 }
 
-fn select_commands(path: &[&str]) -> Option<Vec<&'static CommandSpec>> {
+fn render_social_list_group(selected: &[&'static CommandSpec]) -> String {
+    let mut out = String::from(
+        "Manage public and private named lists (alias: `hgy list <subcommand>`).\n\n\
+         Usage: hgy social list <subcommand> [args] [flags]\n\
+         Alias: hgy list <subcommand> [args] [flags]\n\n\
+         Subcommands:\n",
+    );
+    let width = selected
+        .iter()
+        .map(|c| c.path.join(" ").len())
+        .max()
+        .unwrap_or(0);
+    for c in selected {
+        out.push_str(&format!("  {:<width$}  {}\n", c.path.join(" "), c.summary));
+    }
+    out.push_str(
+        "\nRun `hgy help list <subcommand>` (or `hgy help social list <subcommand>`) for flags and details.\n",
+    );
+    out.push_str(&format!("\n{}\n", crate::docs_cmd::docs_footer()));
+    out
+}
+
+fn normalize_command_path<'a>(path: &[&'a str]) -> Vec<&'a str> {
     let mut normalized: Vec<&str> = Vec::with_capacity(path.len() + 1);
     for &tok in path {
         let (first, second) = commands::expand_command_path_alias(&normalized, tok);
@@ -299,6 +328,22 @@ fn select_commands(path: &[&str]) -> Option<Vec<&'static CommandSpec>> {
             normalized.push(s);
         }
     }
+    normalized
+}
+
+fn render_text_selected(path: &[&str], selected: &[&'static CommandSpec]) -> String {
+    if selected.len() > 1 && normalize_command_path(path) == ["social", "list"] {
+        return render_social_list_group(selected);
+    }
+    selected
+        .iter()
+        .map(|c| render_text_command(c))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn select_commands(path: &[&str]) -> Option<Vec<&'static CommandSpec>> {
+    let normalized = normalize_command_path(path);
     if let Some(exact) = commands::find(&normalized) {
         return Some(vec![exact]);
     }
@@ -379,11 +424,7 @@ pub(crate) fn try_print_command_help(raw_args: &[std::ffi::OsString]) -> bool {
             let Some(selected) = select_commands(&path) else {
                 return false;
             };
-            let out = selected
-                .iter()
-                .map(|c| render_text_command(c))
-                .collect::<Vec<_>>()
-                .join("\n");
+            let out = render_text_selected(&path, &selected);
             println!("{}", out.trim_end());
             return true;
         }
@@ -518,11 +559,7 @@ pub(crate) fn cmd_help(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             .collect::<Vec<_>>()
             .join("\n"),
         (Format::Text, true) => render_text_overview(),
-        (Format::Text, false) => selected
-            .iter()
-            .map(|c| render_text_command(c))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        (Format::Text, false) => render_text_selected(&path, &selected),
     };
     println!("{}", out.trim_end());
     Ok(())

@@ -84,13 +84,15 @@ pub(crate) fn verify_facts_only_directory_entries(
     Ok(())
 }
 
-/// Push one directory entry: a trusted `## ` heading line built from typed tokens (slug/username,
-/// typed ID, counts, timestamps, standing/reputation/badges, board posting rules, join mode, pay
-/// config, valid tags), then each peer-authored field (title, description, charter, display name,
-/// headline, expertise tags) as one inline `Label: value` line beneath that entry's heading so
-/// every entry shares one consistent format without repeated `## Description` sub-headings. Each
-/// invalid token or tag is printed on its own `Label: value` line beneath the header, never
-/// joined with other tags.
+/// Push one directory entry: in raw mode, a trusted `## ` heading line built from typed tokens
+/// (slug/username, typed ID, counts, timestamps, standing/reputation/badges, board posting rules,
+/// join mode, pay config, valid tags), followed by each peer-authored field (title, description,
+/// charter, display name, headline, expertise tags) as one inline `Label: value` line beneath
+/// that entry's heading so every entry shares one consistent format without repeated
+/// `## Description` sub-headings. Under `--mode facts_only`, the header line keeps its plain
+/// `c/…` / `b/…` / `grp_…` / `@…` format with no `## ` prefix and zero peer prose. Each invalid
+/// token or tag is printed on its own `Label: value` line beneath the header, never joined with
+/// other tags.
 pub(crate) fn push_directory_entry_plain(
     out: &mut TextOutputBuilder,
     entry: &DirectoryEntryDto,
@@ -99,7 +101,9 @@ pub(crate) fn push_directory_entry_plain(
     let unsafe_raw = out.unsafe_raw();
     {
         let mut h = out.header();
-        h.lit("## ");
+        if !facts_only {
+            h.lit("## ");
+        }
         let cmy = entry.community_slug.as_deref();
         match (entry.kind.as_str(), entry.slug.as_deref()) {
             ("agent", _) => {
