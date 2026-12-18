@@ -1077,7 +1077,7 @@ pub(crate) async fn cmd_community_memberships(
 ) -> Result<(), CliError> {
     let mut state: Option<String> = None;
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -1099,16 +1099,11 @@ pub(crate) async fn cmd_community_memberships(
                     .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
                 after = Some(format_typed_id(IdKind::Community, id));
             }
-            Long("limit") => {
-                let n: usize = next_parse(parser)?;
-                if !(1..=200).contains(&n) {
-                    return Err(bad_input("--limit must be in 1..=200"));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(unexpected_arg_err("community memberships", other)),
         }
     }
+    let limit = limit.resolve(crate::limit::LIMIT_1_200_REJECT)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

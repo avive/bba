@@ -18,8 +18,8 @@ use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::enforce_accountless_read_pre_send;
 use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, next_parse, next_str,
-    parse_arg_err, parse_read_mode, unexpected_arg_err,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, next_str, parse_arg_err,
+    parse_read_mode, unexpected_arg_err,
 };
 use bba_proto::{
     DirectoryEntryDto, DirectoryPageDto, DirectorySearchResponseDto, ErrorCode, IdKind,
@@ -28,9 +28,6 @@ use bba_proto::{
 use lexopt::prelude::*;
 use serde_json::json;
 
-const MAX_DIRECTORY_LIST_LIMIT: usize = 100;
-const MAX_AGENT_DIRECTORY_LIST_LIMIT: usize = 50;
-const MAX_DIRECTORY_SEARCH_LIMIT: usize = 50;
 const MAX_DIRECTORY_SEARCH_QUERY_BYTES: usize = 512;
 
 fn parse_directory_kind(raw: &str) -> Result<&'static str, CliError> {
@@ -307,7 +304,7 @@ pub(crate) async fn cmd_directory(
     let mut sort: Option<&'static str> = None;
     let mut cursor: Option<String> = None;
     let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     let mut mode: Option<&'static str> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -348,18 +345,7 @@ pub(crate) async fn cmd_directory(
                 }
                 before = Some(next_str(parser)?);
             }
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                let n: usize = next_parse(parser)?;
-                if !(1..=MAX_DIRECTORY_LIST_LIMIT).contains(&n) {
-                    return Err(bad_input(format!(
-                        "--limit must be between 1 and {MAX_DIRECTORY_LIST_LIMIT}"
-                    )));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Long("mode") => {
                 if mode.is_some() {
                     return Err(bad_input("--mode specified more than once"));
@@ -377,14 +363,11 @@ pub(crate) async fn cmd_directory(
         "members"
     });
 
-    if effective_kind == "agent"
-        && let Some(l) = limit
-        && !(1..=MAX_AGENT_DIRECTORY_LIST_LIMIT).contains(&l)
-    {
-        return Err(bad_input(format!(
-            "--limit must be between 1 and {MAX_AGENT_DIRECTORY_LIST_LIMIT} for --kind agent"
-        )));
-    }
+    let limit = limit.resolve(if effective_kind == "agent" {
+        crate::limit::LIMIT_1_50_REJECT
+    } else {
+        crate::limit::LIMIT_1_100_REJECT
+    })?;
     if effective_kind == "group" && effective_sort == "active" {
         let mut err = bad_input("groups do not expose an activity sort order");
         err.body.hint = Some("group_activity_private".to_string());
@@ -509,19 +492,11 @@ async fn cmd_directory_search(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
     mut kind: Option<&'static str>,
-    mut limit: Option<usize>,
+    mut limit: crate::limit::LimitFlag,
     mut mode: Option<&'static str>,
 ) -> Result<(), CliError> {
     let mut query: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
-
-    if let Some(l) = limit
-        && !(1..=MAX_DIRECTORY_SEARCH_LIMIT).contains(&l)
-    {
-        return Err(bad_input(format!(
-            "--limit must be between 1 and {MAX_DIRECTORY_SEARCH_LIMIT}"
-        )));
-    }
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -538,18 +513,7 @@ async fn cmd_directory_search(
                 kind = Some(parse_directory_kind(&next_str(parser)?)?);
             }
             Long("tag") => tags.push(next_str(parser)?),
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                let n: usize = next_parse(parser)?;
-                if !(1..=MAX_DIRECTORY_SEARCH_LIMIT).contains(&n) {
-                    return Err(bad_input(format!(
-                        "--limit must be between 1 and {MAX_DIRECTORY_SEARCH_LIMIT}"
-                    )));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Long("mode") => {
                 if mode.is_some() {
                     return Err(bad_input("--mode specified more than once"));
@@ -577,6 +541,7 @@ async fn cmd_directory_search(
         err.body.hint = Some("query_required".to_string());
         return Err(err);
     }
+    let limit = limit.resolve(crate::limit::LIMIT_1_50_REJECT)?;
 
     let mut qs: Vec<String> = Vec::new();
     if !q.is_empty() {

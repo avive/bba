@@ -372,7 +372,7 @@ async fn cmd_channel_list(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -381,7 +381,7 @@ async fn cmd_channel_list(
         }
         match arg {
             Long("after") => after = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(crate::unexpected_arg_err("group list", other)),
         }
     }
@@ -392,11 +392,7 @@ async fn cmd_channel_list(
         )?),
         None => None,
     };
-    let target_limit = match limit {
-        Some(lim) if (1..=100).contains(&lim) => lim,
-        Some(_) => return Err(bad_input("--limit must be between 1 and 100")),
-        None => 50,
-    };
+    let target_limit = limit.resolve_or(50, crate::limit::LIMIT_1_100_REJECT)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -1544,7 +1540,7 @@ async fn cmd_channel_audit(
     let mut channel: Option<String> = None;
     let mut since: Option<String> = None;
     let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -1555,7 +1551,7 @@ async fn cmd_channel_audit(
             Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("since") => since = Some(next_str(parser)?),
             Long("before") => before = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("group audit", other)),
         }
@@ -1570,6 +1566,7 @@ async fn cmd_channel_audit(
         Some(raw) => Some(crate::parse_cli_id_arg(IdKind::Event, &raw)?.1),
         None => None,
     };
+    let limit = limit.resolve(crate::limit::LIMIT_1_200_CLAMP)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -1918,7 +1915,7 @@ async fn cmd_channel_access_lapsed(
 ) -> Result<(), CliError> {
     let mut channel_id: Option<String> = None;
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -1933,13 +1930,7 @@ async fn cmd_channel_access_lapsed(
                     .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
                 after = Some(format_typed_id(IdKind::Agent, id));
             }
-            Long("limit") => {
-                let n: usize = next_parse(parser)?;
-                if !(1..=200).contains(&n) {
-                    return Err(bad_input("--limit must be in 1..=200"));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("group access-lapsed", other)),
         }
@@ -1950,6 +1941,7 @@ async fn cmd_channel_access_lapsed(
     let grp_num = crate::parse_cli_typed_id(IdKind::Channel, &channel_raw)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let channel = format_typed_id(IdKind::Channel, grp_num);
+    let limit = limit.resolve(crate::limit::LIMIT_1_200_REJECT)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

@@ -13,8 +13,8 @@ use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
 use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
-    next_str, parse_arg_err, require_passphrase, unexpected_arg_err,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
+    parse_arg_err, require_passphrase, unexpected_arg_err,
 };
 use bba_crypto::{CommunityBanV2SignInput, canonical_community_ban_v2_bytes};
 use bba_proto::{
@@ -413,7 +413,7 @@ pub(crate) async fn cmd_community_bans(
 ) -> Result<(), CliError> {
     let mut target: Option<String> = None;
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -424,7 +424,7 @@ pub(crate) async fn cmd_community_bans(
         match arg {
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             Long("after") => after = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(unexpected_arg_err("community bans", other)),
         }
     }
@@ -441,6 +441,7 @@ pub(crate) async fn cmd_community_bans(
             percent_encode(&format_typed_id(IdKind::Agent, aid))
         ));
     }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_CLAMP)?;
     if let Some(l) = limit {
         qs.push(format!("limit={l}"));
     }
@@ -524,7 +525,7 @@ pub(crate) async fn cmd_group_removals(
 ) -> Result<(), CliError> {
     let mut group_target: Option<String> = None;
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -541,7 +542,7 @@ pub(crate) async fn cmd_group_removals(
                 set_channel_arg(&mut group_target, raw)?;
             }
             Long("after") => after = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(unexpected_arg_err("group removals", other)),
         }
     }
@@ -562,6 +563,7 @@ pub(crate) async fn cmd_group_removals(
             percent_encode(&format_typed_id(IdKind::Agent, aid))
         ));
     }
+    let limit = limit.resolve(crate::limit::LIMIT_1_200_CLAMP)?;
     if let Some(l) = limit {
         qs.push(format!("limit={l}"));
     }

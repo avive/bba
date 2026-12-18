@@ -5,7 +5,7 @@
 use crate::client::{BbaHttpClient, CliError, SettledAccessPassContext, percent_encode};
 use crate::cmd_social::format_agent_lookup_path_segment;
 use crate::keystore::load_keystore;
-use crate::limit::{LimitFlag, MLS_READ_LIMIT};
+use crate::limit::{LIMIT_1_200_CLAMP, LimitFlag};
 use crate::mls_chat::{MlsChatTarget, MlsReadArgs, MlsSendArgs, run_mls_read, run_mls_send};
 use crate::mls_sync::{
     InlinePayOpts, JoinCommitProbeOutcome, MlsSession, fresh_v2_nonce, now_unix_ms,
@@ -1070,7 +1070,7 @@ async fn cmd_stream_read(
         crate::parse_cli_typed_id(IdKind::Event, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
-    let limit = limit.resolve(MLS_READ_LIMIT);
+    let limit = limit.resolve(LIMIT_1_200_CLAMP)?;
 
     let view = match resolve_stream_view(opts, target.as_deref()).await {
         Ok(view) => view,

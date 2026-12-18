@@ -12,7 +12,7 @@ use crate::keystore::load_keystore;
 use crate::text_fence::{HeaderLine, PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
-    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
+    keystore_err, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
     BOARD_FOLLOW_ACTION_FOLLOW, BOARD_FOLLOW_ACTION_UNFOLLOW, BoardFollowV2SignInput,
@@ -516,7 +516,7 @@ async fn cmd_social_edges(
 ) -> Result<(), CliError> {
     let mut target: Option<String> = None;
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     let mut boards_only = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -526,7 +526,7 @@ async fn cmd_social_edges(
         }
         match arg {
             Long("after") => after = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             Long("boards") if edge == "following" => boards_only = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => return Err(crate::unexpected_arg_err(&format!("social {edge}"), other)),
@@ -545,11 +545,7 @@ async fn cmd_social_edges(
         let _ = crate::parse_cli_typed_id(IdKind::Agent, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
-    if let Some(lim) = limit
-        && !(1..=100).contains(&lim)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
     let seg = match target {
         Some(t) => format_agent_lookup_path_segment(&t)?,
         None => {
@@ -694,7 +690,7 @@ async fn cmd_social_blocks(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -703,7 +699,7 @@ async fn cmd_social_blocks(
         }
         match arg {
             Long("after") => after = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(crate::unexpected_arg_err("social blocks", other)),
         }
     }
@@ -712,11 +708,7 @@ async fn cmd_social_blocks(
         let _ = crate::parse_cli_typed_id(IdKind::Agent, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
-    if let Some(lim) = limit
-        && !(1..=100).contains(&lim)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -893,18 +885,14 @@ async fn follow_or_unfollow_board_target(
 async fn cmd_social_following_boards(
     opts: &mut GlobalOpts,
     after: Option<String>,
-    limit: Option<usize>,
+    limit: crate::limit::LimitFlag,
 ) -> Result<(), CliError> {
     if let Some(ref cur) = after {
         screen_outbound_arg(cur)?;
         let _ = crate::parse_cli_typed_id(IdKind::Board, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
-    if let Some(lim) = limit
-        && !(1..=200).contains(&lim)
-    {
-        return Err(bad_input("--limit must be between 1 and 200"));
-    }
+    let limit = limit.resolve(crate::limit::LIMIT_1_200_REJECT)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

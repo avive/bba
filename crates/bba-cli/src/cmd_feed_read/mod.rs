@@ -39,8 +39,8 @@ use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::mls_chat::DeferredMlsReadCommit;
 use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
-    next_str, parse_arg_err, parse_read_mode, require_passphrase, unexpected_arg_err,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
+    parse_arg_err, parse_read_mode, require_passphrase, unexpected_arg_err,
     validate_facts_only_view,
 };
 use bba_proto::{
@@ -55,8 +55,6 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 
 const DEFAULT_FEED_READ_LIMIT: usize = 50;
-const MIN_FEED_READ_LIMIT: usize = 2;
-const MAX_FEED_READ_LIMIT: usize = 200;
 const MAX_TOTAL_SOURCE_PAGES: usize = 64;
 pub(super) const MAX_PRIVATE_SOURCE_PAGES: usize = 32;
 pub(super) const MAX_PAGES_PER_SOURCE: usize = 2;
@@ -812,7 +810,7 @@ pub(crate) async fn cmd_feed_read(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let mut name: Option<String> = None;
-    let mut limit: usize = DEFAULT_FEED_READ_LIMIT;
+    let mut limit = crate::limit::LimitFlag::default();
     let mut peek = false;
     let mut mode: Option<&'static str> = None;
     let mut tier: &'static str = "glance";
@@ -824,14 +822,7 @@ pub(crate) async fn cmd_feed_read(
             continue;
         }
         match arg {
-            Long("limit") => {
-                limit = next_parse(parser)?;
-                if !(MIN_FEED_READ_LIMIT..=MAX_FEED_READ_LIMIT).contains(&limit) {
-                    return Err(bad_input(format!(
-                        "--limit must be between {MIN_FEED_READ_LIMIT} and {MAX_FEED_READ_LIMIT}"
-                    )));
-                }
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Long("peek") => peek = true,
             Long("mode") => {
                 let raw = next_str(parser)?;
@@ -853,6 +844,7 @@ pub(crate) async fn cmd_feed_read(
         )
     })?;
     let name = validate_feed_name_arg(&raw_name)?;
+    let limit = limit.resolve_or(DEFAULT_FEED_READ_LIMIT, crate::limit::LIMIT_2_200_REJECT)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

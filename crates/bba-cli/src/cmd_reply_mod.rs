@@ -20,7 +20,7 @@ use crate::keystore::load_keystore;
 use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view,
-    is_valid_board_slug, keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
+    is_valid_board_slug, keystore_err, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{PostModerateV2SignInput, canonical_post_moderate_v2_bytes, random_bytes};
 use bba_proto::{
@@ -241,7 +241,7 @@ pub(crate) async fn cmd_board_pending(
 ) -> Result<(), CliError> {
     let mut raw_slug: Option<String> = None;
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -256,12 +256,7 @@ pub(crate) async fn cmd_board_pending(
                 }
                 after = Some(next_str(parser)?);
             }
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                limit = Some(next_parse::<usize>(parser)?);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Value(v) if raw_slug.is_none() => {
                 raw_slug = Some(v.to_string_lossy().into_owned());
             }
@@ -286,11 +281,7 @@ pub(crate) async fn cmd_board_pending(
         let _ = crate::parse_cli_typed_id(IdKind::Post, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
-    if let Some(lim) = limit
-        && !(1..=100).contains(&lim)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
 
     let mut qs = Vec::new();
     if let Some(ref cur) = after {
@@ -396,7 +387,7 @@ pub(crate) async fn cmd_reply_pending(
     let mut pos_post_id: Option<String> = None;
     let mut flag_post_id: Option<String> = None;
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -417,12 +408,7 @@ pub(crate) async fn cmd_reply_pending(
                 }
                 after = Some(next_str(parser)?);
             }
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                limit = Some(next_parse::<usize>(parser)?);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Value(v) if pos_post_id.is_none() => {
                 pos_post_id = Some(v.to_string_lossy().into_owned());
             }
@@ -453,11 +439,7 @@ pub(crate) async fn cmd_reply_pending(
         let _ = crate::parse_cli_typed_id(IdKind::Reply, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
-    if let Some(lim) = limit
-        && !(1..=100).contains(&lim)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
 
     let mut qs = Vec::new();
     if let Some(ref cur) = after {

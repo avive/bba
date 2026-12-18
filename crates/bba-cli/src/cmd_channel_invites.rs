@@ -16,8 +16,8 @@ use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
 use crate::mls_sync::MlsSession;
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
-    next_str, parse_arg_err, require_passphrase,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
+    parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
     canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes, random_bytes,
@@ -30,8 +30,6 @@ use bba_proto::{
 use lexopt::prelude::*;
 use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-const MAX_CHANNEL_INVITES_LIMIT: usize = 200;
 
 fn now_unix_ms() -> u64 {
     SystemTime::now()
@@ -49,7 +47,7 @@ pub(crate) async fn cmd_channel_invites(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -57,21 +55,11 @@ pub(crate) async fn cmd_channel_invites(
             continue;
         }
         match arg {
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                let n: usize = next_parse(parser)?;
-                if n == 0 || n > MAX_CHANNEL_INVITES_LIMIT {
-                    return Err(bad_input(format!(
-                        "--limit must be between 1 and {MAX_CHANNEL_INVITES_LIMIT}"
-                    )));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(crate::unexpected_arg_err("group invites", other)),
         }
     }
+    let limit = limit.resolve(crate::limit::LIMIT_1_200_REJECT)?;
 
     let path = match limit {
         Some(n) => format!("/v1/groups/invites?limit={n}"),

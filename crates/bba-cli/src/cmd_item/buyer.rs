@@ -31,8 +31,8 @@ use bba_crypto::{
 use bba_proto::{
     BuyItemRequestDto, CipherSuiteId, ErrorCode, IdKind, ItemContentDto, ItemDto,
     ItemPurchaseReceiptDto, ItemPurchaseState, ItemPurchaseSummaryDto, ItemRedeliverRequestDto,
-    ItemRedeliverResponseDto, MAX_ITEM_LIST_LIMIT, MyPurchasesResponseDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    ItemRedeliverResponseDto, MyPurchasesResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
+    b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{
     MAX_PAID_ITEM_TEXT_BYTES, sanitize_pure_text_capped, scan_local_prompt_injection,
@@ -927,7 +927,7 @@ pub(super) fn parse_item_purchases_args(
     parser: &mut lexopt::Parser,
 ) -> Result<ParsedItemPurchasesArgs, CliError> {
     let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -942,18 +942,7 @@ pub(super) fn parse_item_purchases_args(
                 }
                 before = Some(next_str(parser)?);
             }
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                let n = next_parse::<usize>(parser)?;
-                if !(1..=MAX_ITEM_LIST_LIMIT).contains(&n) {
-                    return Err(bad_input(format!(
-                        "--limit must be between 1 and {MAX_ITEM_LIST_LIMIT}"
-                    )));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(unexpected_arg_err("item purchases", other)),
         }
     }
@@ -967,6 +956,7 @@ pub(super) fn parse_item_purchases_args(
         }
         None => None,
     };
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
     Ok(ParsedItemPurchasesArgs { before, limit })
 }
 

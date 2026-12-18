@@ -20,7 +20,7 @@ use crate::keystore::load_keystore;
 use crate::text_fence::{HeaderLine, PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view,
-    frame_untrusted_field, is_valid_board_slug, keystore_err, next_parse, next_str, parse_arg_err,
+    frame_untrusted_field, is_valid_board_slug, keystore_err, next_str, parse_arg_err,
     require_passphrase, unexpected_arg_err,
 };
 use bba_crypto::{
@@ -994,7 +994,7 @@ async fn cmd_community_members(
 ) -> Result<(), CliError> {
     let mut target: Option<String> = None;
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -1004,7 +1004,7 @@ async fn cmd_community_members(
         match arg {
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             Long("after") => after = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(unexpected_arg_err("community members", other)),
         }
     }
@@ -1020,6 +1020,7 @@ async fn cmd_community_members(
             percent_encode(&format_typed_id(IdKind::Agent, aid))
         ));
     }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_CLAMP)?;
     if let Some(l) = limit {
         qs.push(format!("limit={l}"));
     }

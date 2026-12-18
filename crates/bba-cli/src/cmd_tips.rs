@@ -60,7 +60,7 @@ pub(crate) async fn cmd_tips(
     let mut pos_target: Option<String> = None;
     let mut flag_target: Option<String> = None;
     let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -81,12 +81,7 @@ pub(crate) async fn cmd_tips(
                 }
                 before = Some(next_str(parser)?);
             }
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                limit = Some(next_parse::<usize>(parser)?);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Value(v) if pos_target.is_none() => {
                 pos_target = Some(v.to_string_lossy().into_owned());
             }
@@ -117,11 +112,7 @@ pub(crate) async fn cmd_tips(
             return Err(bad_input("--before cursor must not be empty"));
         }
     }
-    if let Some(lim) = limit
-        && !(1..=100).contains(&lim)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
 
     let mut qs = Vec::new();
     if let Some(ref cur) = before {

@@ -6,8 +6,8 @@ use crate::cmd_channel::set_channel_arg;
 use crate::keystore::load_keystore;
 use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
-    next_str, parse_arg_err, require_passphrase,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
+    parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
     CHANNEL_JOIN_NOTE_HPKE_INFO, HpkePrivateKey, HpkePublicKey, PqHpkeBox, SavedDeviceSealSignItem,
@@ -317,7 +317,7 @@ pub(crate) async fn cmd_channel_join_requests(
 ) -> Result<(), CliError> {
     let mut channel: Option<String> = None;
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -327,7 +327,7 @@ pub(crate) async fn cmd_channel_join_requests(
         match arg {
             Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("after") => after = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("group join-requests", other)),
         }
@@ -340,6 +340,7 @@ pub(crate) async fn cmd_channel_join_requests(
         crate::parse_cli_typed_id(IdKind::Agent, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
+    let limit = limit.resolve(crate::limit::LIMIT_1_200_CLAMP)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

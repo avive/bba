@@ -8,7 +8,7 @@ use crate::cmd_dm_opening::{
     parse_dm_or_channel_lookup, render_pending_dm_read, resolve_dm_for_read,
 };
 use crate::keystore::load_keystore;
-use crate::limit::{LimitFlag, MLS_READ_LIMIT};
+use crate::limit::{LIMIT_1_200_CLAMP, LimitFlag};
 use crate::mls_chat::{
     MlsChatTarget, MlsReadArgs, MlsSendArgs, parse_mls_reaction_arg, run_mls_react, run_mls_read,
     run_mls_send,
@@ -425,7 +425,7 @@ fn strip_untrusted_dm_wire_fields(val: &mut Value, unsafe_raw: bool) {
 async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut view: Option<String> = None;
     let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = LimitFlag::default();
     let mut only_archived = false;
     let mut show_all = false;
     let mut no_filter = false;
@@ -449,7 +449,7 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
                 before = Some(raw);
             }
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             Long("archived") => only_archived = true,
             Long("all") => show_all = true,
             Long("no-filter") => no_filter = true,
@@ -459,10 +459,10 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     if only_archived && show_all {
         return Err(bad_input("--archived and --all are mutually exclusive"));
     }
+    let target_limit = limit.resolve_or(50, LIMIT_1_200_CLAMP)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let target_limit = limit.unwrap_or(50).clamp(1, 200);
     const MAX_DM_FOLLOW_PAGES: usize = 8;
 
     let client = BbaHttpClient::from_opts(opts);
@@ -1252,7 +1252,7 @@ async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         crate::parse_cli_typed_id(IdKind::Event, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
-    let limit = limit.resolve(MLS_READ_LIMIT);
+    let limit = limit.resolve(LIMIT_1_200_CLAMP)?;
     match resolve_dm_for_read(opts, &dm_id).await? {
         ResolvedDmForRead::Active { target, dm } => {
             run_mls_read(

@@ -26,8 +26,6 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
-const MAX_DOC_HISTORY_LIMIT: usize = 51;
-
 fn is_valid_doc_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
@@ -166,7 +164,7 @@ pub(crate) async fn cmd_doc_history(
     let mut channel: Option<String> = None;
     let mut doc_name: Option<String> = None;
     let mut before_version: Option<u64> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     let mut decrypt = false;
     let mut key_file: Option<PathBuf> = None;
     let mut explicit_epoch: Option<u64> = None;
@@ -204,18 +202,7 @@ pub(crate) async fn cmd_doc_history(
                 }
                 before_version = Some(bv);
             }
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                let n: usize = next_parse(parser)?;
-                if n == 0 || n > MAX_DOC_HISTORY_LIMIT {
-                    return Err(bad_input(format!(
-                        "--limit must be between 1 and {MAX_DOC_HISTORY_LIMIT}"
-                    )));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Long("decrypt") => {
                 decrypt = true;
             }
@@ -268,6 +255,7 @@ pub(crate) async fn cmd_doc_history(
             "doc_name must be 1..=128 ASCII chars in [A-Za-z0-9._/-], without leading/trailing `/` or `..`",
         ));
     }
+    let limit = limit.resolve(crate::limit::LIMIT_1_51_REJECT)?;
 
     let mut path = format!(
         "/v1/groups/{}/docs/{}/history",

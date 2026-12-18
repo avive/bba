@@ -4,7 +4,7 @@
 use crate::client::{BbaHttpClient, CliError, SettledAccessPassContext};
 use crate::cmd_channel::set_channel_arg;
 use crate::keystore::load_keystore;
-use crate::limit::{LimitFlag, MLS_READ_LIMIT};
+use crate::limit::{LIMIT_1_200_CLAMP, LimitFlag};
 use crate::mls_chat::{
     MlsChatTarget, MlsReadArgs, MlsSendArgs, parse_mls_reaction_arg, run_mls_react, run_mls_read,
     run_mls_send,
@@ -172,7 +172,7 @@ pub(crate) async fn cmd_channel_read(
         crate::parse_cli_typed_id(IdKind::Event, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
-    let limit = limit.resolve(MLS_READ_LIMIT);
+    let limit = limit.resolve(LIMIT_1_200_CLAMP)?;
     let target = MlsChatTarget::Channel {
         channel_id: channel_id.clone(),
     };

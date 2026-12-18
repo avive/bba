@@ -14,7 +14,7 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_mutes::mutate_mutes_state;
 use crate::cmd_posts::{
-    DEFAULT_POSTS_LIMIT, MAX_POSTS_LIMIT, PostsCursorArg, PostsQueryParams, build_posts_query_path,
+    DEFAULT_POSTS_LIMIT, PostsCursorArg, PostsQueryParams, build_posts_query_path,
     frame_post_page_item, parse_event_cursor_arg, parse_read_tier,
 };
 use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
@@ -28,8 +28,8 @@ use crate::text_fence::{is_safe_plain_slug, is_safe_typed_id};
 use crate::untrusted_fields::is_valid_plain_username;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, is_valid_board_slug,
-    keystore_err, next_parse, next_str, parse_arg_err, parse_read_mode, require_passphrase,
-    unexpected_arg_err, validate_facts_only_view,
+    keystore_err, next_str, parse_arg_err, parse_read_mode, require_passphrase, unexpected_arg_err,
+    validate_facts_only_view,
 };
 use bba_proto::{
     BoardSummaryDto, CommunityMembershipsPageDto, CommunityViewDto, ErrorCode,
@@ -641,7 +641,7 @@ pub(crate) async fn cmd_following(
 ) -> Result<(), CliError> {
     let mut within: Option<String> = None;
     let mut cursor: Option<PostsCursorArg> = None;
-    let mut limit: usize = DEFAULT_POSTS_LIMIT;
+    let mut limit = crate::limit::LimitFlag::default();
     let mut tier: &'static str = "glance";
     let mut mode: Option<&'static str> = None;
     let mut show_muted = false;
@@ -697,12 +697,7 @@ pub(crate) async fn cmd_following(
             }
             Long("limit") => {
                 saw_flag = true;
-                limit = next_parse(parser)?;
-                if !(1..=MAX_POSTS_LIMIT).contains(&limit) {
-                    return Err(bad_input(format!(
-                        "--limit must be between 1 and {MAX_POSTS_LIMIT}"
-                    )));
-                }
+                limit.parse_next(parser)?;
             }
             Long("tier") => {
                 saw_flag = true;
@@ -732,6 +727,7 @@ pub(crate) async fn cmd_following(
         }
     }
 
+    let limit = limit.resolve_or(DEFAULT_POSTS_LIMIT, crate::limit::LIMIT_1_100_REJECT)?;
     run_following_read(
         opts,
         FollowingReadArgs {

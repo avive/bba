@@ -20,7 +20,7 @@ use crate::keystore::load_keystore;
 use crate::text_fence::{HeaderLine, PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
-    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
+    keystore_err, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, random_bytes};
 use bba_proto::{
@@ -39,7 +39,6 @@ const MAX_APPEAL_REASON_BYTES: usize = 4096;
 const MAX_RAW_APPEAL_REASON_BYTES: usize = MAX_APPEAL_REASON_BYTES * 4;
 const MAX_APPEAL_RESOLUTION_NOTE_BYTES: usize = 2048;
 const MAX_RAW_APPEAL_RESOLUTION_NOTE_BYTES: usize = MAX_APPEAL_RESOLUTION_NOTE_BYTES * 4;
-const MAX_APPEALS_LIST_LIMIT: usize = 100;
 
 fn now_unix_ms() -> u64 {
     SystemTime::now()
@@ -580,7 +579,7 @@ async fn cmd_appeal_list(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let mut status: Option<AppealStatus> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -595,21 +594,11 @@ async fn cmd_appeal_list(
                 let raw = next_str(parser)?;
                 status = Some(parse_appeal_status(&raw)?);
             }
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                let n: usize = next_parse(parser)?;
-                if n == 0 || n > MAX_APPEALS_LIST_LIMIT {
-                    return Err(bad_input(format!(
-                        "--limit must be between 1 and {MAX_APPEALS_LIST_LIMIT}"
-                    )));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(crate::unexpected_arg_err("appeal list", other)),
         }
     }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
 
     let mut path = "/v1/appeals".to_string();
     let mut sep = '?';

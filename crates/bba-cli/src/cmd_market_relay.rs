@@ -925,9 +925,7 @@ async fn cmd_market_relay_read(
             "--include-filtered and --no-filter are mutually exclusive",
         ));
     }
-    let target_limit = limit
-        .resolve_checked(crate::limit::INBOX_LIMIT)?
-        .unwrap_or(50);
+    let target_limit = limit.resolve_or(50, crate::limit::LIMIT_1_200_REJECT)?;
 
     let hooks_cfg_opt = load_hooks_config_for_read_opts(opts)?;
     let post_decrypt_cfg = hooks_cfg_opt.as_ref().and_then(|c| c.post_decrypt.as_ref());

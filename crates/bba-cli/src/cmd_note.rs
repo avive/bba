@@ -14,7 +14,7 @@ use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::load_keystore;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
-    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
+    keystore_err, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{PROTOCOL_VERSION, canonical_community_note_bytes, canonical_note_rate_bytes};
 use bba_proto::{
@@ -317,7 +317,7 @@ async fn cmd_note_pending(
     let mut post_id: Option<String> = None;
     let mut board: Option<String> = None;
     let mut unrated_only = false;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     let mut before: Option<String> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -329,7 +329,7 @@ async fn cmd_note_pending(
             Long("post") => post_id = Some(next_str(parser)?),
             Long("board") => board = Some(next_str(parser)?),
             Long("unrated-only") => unrated_only = true,
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             Long("before") => before = Some(next_str(parser)?),
             other => return Err(crate::unexpected_arg_err("note pending", other)),
         }
@@ -347,6 +347,7 @@ async fn cmd_note_pending(
         crate::parse_cli_typed_id(IdKind::Note, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_CLAMP)?;
 
     let mut params = Vec::new();
     if let Some(ref b) = board {

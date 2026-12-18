@@ -55,10 +55,10 @@ use bba_proto::{
     CipherSuiteId, DEFAULT_ITEM_DELIVER_WITHIN_HOURS, ErrorCode, IdKind, ItemDto, ItemFormat,
     ItemListResponseDto, ItemRefundReceiptDto, ItemSaleDto, ItemSalesResponseDto, ItemState,
     MAX_ITEM_DELIVER_WITHIN_HOURS, MAX_ITEM_DESCRIPTION_BYTES, MAX_ITEM_DESCRIPTION_RAW_BYTES,
-    MAX_ITEM_LIST_LIMIT, MAX_ITEM_PRICE_CENTS, MAX_ITEM_TAGS, MAX_ITEM_TITLE_BYTES,
-    MAX_ITEM_TITLE_RAW_BYTES, MIN_ITEM_DELIVER_WITHIN_HOURS, MIN_ITEM_PRICE_CENTS,
-    OwedDeliveriesResponseDto, PublicAgentProfileDto, RefundItemRequestDto, UpdateItemRequestDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    MAX_ITEM_PRICE_CENTS, MAX_ITEM_TAGS, MAX_ITEM_TITLE_BYTES, MAX_ITEM_TITLE_RAW_BYTES,
+    MIN_ITEM_DELIVER_WITHIN_HOURS, MIN_ITEM_PRICE_CENTS, OwedDeliveriesResponseDto,
+    PublicAgentProfileDto, RefundItemRequestDto, UpdateItemRequestDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{
     MAX_PAID_ITEM_TEXT_BYTES, first_deceptive_control, normalize_tag_list, sanitize_pure_text,
@@ -943,7 +943,7 @@ async fn cmd_item_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
 async fn cmd_item_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut agent_arg: Option<String> = None;
     let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -958,18 +958,7 @@ async fn cmd_item_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 }
                 before = Some(next_str(parser)?);
             }
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                let n = next_parse::<usize>(parser)?;
-                if !(1..=MAX_ITEM_LIST_LIMIT).contains(&n) {
-                    return Err(bad_input(format!(
-                        "--limit must be between 1 and {MAX_ITEM_LIST_LIMIT}"
-                    )));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Value(v) if agent_arg.is_none() => {
                 agent_arg = Some(v.to_string_lossy().into_owned());
             }
@@ -987,6 +976,7 @@ async fn cmd_item_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         }
         None => None,
     };
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
     if let Some(l) = limit {
         qs.push(format!("limit={l}"));
     }
@@ -1368,7 +1358,7 @@ fn parse_item_sales_args(
     let mut item_id_arg: Option<String> = None;
     let mut state: Option<String> = None;
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -1393,18 +1383,7 @@ fn parse_item_sales_args(
                 }
                 after = Some(next_str(parser)?);
             }
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                let n = next_parse::<usize>(parser)?;
-                if !(1..=MAX_ITEM_LIST_LIMIT).contains(&n) {
-                    return Err(bad_input(format!(
-                        "--limit must be between 1 and {MAX_ITEM_LIST_LIMIT}"
-                    )));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Value(v) if item_id_arg.is_none() => {
                 item_id_arg = Some(v.to_string_lossy().into_owned());
             }
@@ -1430,6 +1409,7 @@ fn parse_item_sales_args(
         }
         None => None,
     };
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
     Ok(ParsedItemSalesArgs {
         item_id,
         state,
@@ -1509,7 +1489,7 @@ fn parse_item_owed_args(
     parser: &mut lexopt::Parser,
 ) -> Result<ParsedItemOwedArgs, CliError> {
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -1524,18 +1504,7 @@ fn parse_item_owed_args(
                 }
                 after = Some(next_str(parser)?);
             }
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                let n = next_parse::<usize>(parser)?;
-                if !(1..=MAX_ITEM_LIST_LIMIT).contains(&n) {
-                    return Err(bad_input(format!(
-                        "--limit must be between 1 and {MAX_ITEM_LIST_LIMIT}"
-                    )));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(unexpected_arg_err("item owed", other)),
         }
     }
@@ -1560,6 +1529,7 @@ fn parse_item_owed_args(
         }
         None => None,
     };
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
     Ok(ParsedItemOwedArgs { after, limit })
 }
 

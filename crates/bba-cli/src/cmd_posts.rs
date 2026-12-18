@@ -9,7 +9,7 @@ use crate::keystore::load_keystore;
 use crate::text_fence::{HeaderLine, PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view,
-    is_valid_board_slug, keystore_err, next_parse, next_str, optional_passphrase, parse_arg_err,
+    is_valid_board_slug, keystore_err, next_str, optional_passphrase, parse_arg_err,
     parse_read_mode, unexpected_arg_err, validate_facts_only_view,
 };
 use bba_proto::{ErrorCode, IdKind, PostPageDto, PostPageItemDto, ReadTier};
@@ -19,8 +19,6 @@ use serde_json::json;
 
 /// Default page size for `hgy posts` and `GET /v1/posts`.
 pub(crate) const DEFAULT_POSTS_LIMIT: usize = 50;
-/// Maximum page size accepted by `GET /v1/posts`.
-pub(crate) const MAX_POSTS_LIMIT: usize = 100;
 /// Hard safety cap on sequential page requests when `--all` is passed to `hgy posts`.
 const MAX_POSTS_ALL_PAGES: usize = 32;
 
@@ -453,7 +451,7 @@ pub(crate) async fn cmd_posts(
     let mut section: Option<String> = None;
     let mut kind: Option<&'static str> = None;
     let mut cursor: Option<PostsCursorArg> = None;
-    let mut limit: usize = DEFAULT_POSTS_LIMIT;
+    let mut limit = crate::limit::LimitFlag::default();
     let mut tier: &'static str = "glance";
     let mut mode: Option<&'static str> = None;
     let mut follow_all = false;
@@ -572,14 +570,7 @@ pub(crate) async fn cmd_posts(
                 }
                 set_cursor(&mut cursor, PostsCursorArg::Opaque(trimmed.to_string()))?;
             }
-            Long("limit") => {
-                limit = next_parse(parser)?;
-                if !(1..=MAX_POSTS_LIMIT).contains(&limit) {
-                    return Err(bad_input(format!(
-                        "--limit must be between 1 and {MAX_POSTS_LIMIT}"
-                    )));
-                }
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Long("tier") => {
                 let raw = next_str(parser)?;
                 screen_outbound_arg(&raw)?;
@@ -643,6 +634,7 @@ pub(crate) async fn cmd_posts(
         _ => {}
     }
 
+    let limit = limit.resolve_or(DEFAULT_POSTS_LIMIT, crate::limit::LIMIT_1_100_REJECT)?;
     let initial_path = build_posts_query_path(&PostsQueryParams {
         scope: scope.scope_str(),
         id: scope.id_str(),

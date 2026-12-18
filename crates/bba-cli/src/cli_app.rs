@@ -2066,7 +2066,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let mut min_rep_threshold: Option<u8> = None;
     let mut include_filtered = false;
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -2093,12 +2093,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 }
                 after = Some(next_str(parser)?);
             }
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                limit = Some(next_parse(parser)?);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Long("min-rep") => {
                 min_rep_threshold = Some(crate::min_rep_filter::parse_min_rep(&next_str(parser)?)?);
             }
@@ -2116,7 +2111,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             "--min-rep filters replies: pass it with --tree or --flat (the post itself is never hidden)",
         ));
     }
-    if (after.is_some() || limit.is_some()) && !flat {
+    if (after.is_some() || limit.is_set()) && !flat {
         return Err(bad_input(
             "--after and --limit are only supported with --flat",
         ));
@@ -2137,11 +2132,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         }
         None => None,
     };
-    if let Some(lim) = limit
-        && !(1..=100).contains(&lim)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
     let target = match (target, board_flag) {
         (Some(_), Some(_)) => {
             return Err(bad_input(
@@ -2751,7 +2742,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         if let Some(m) = mode {
             path.push_str(&format!("&mode={m}"));
         }
-        let limit = limit.resolve_checked(crate::limit::DIRECTORY_SEARCH_LIMIT)?;
+        let limit = limit.resolve(crate::limit::LIMIT_1_50_REJECT)?;
         if let Some(lim) = limit {
             path.push_str(&format!("&limit={lim}"));
         }
@@ -2840,7 +2831,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }
         None => None,
     };
-    let limit = limit.resolve_checked(crate::limit::POST_SEARCH_LIMIT)?;
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
     let min_rep = crate::min_rep_filter::MinRep::from_flags(min_rep_threshold, include_filtered)?;
 
     let mut path = format!("/v1/search?q={}", percent_encode(&q));
@@ -4761,9 +4752,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 "--run-hooks, --include-filtered, and --no-filter are not supported with --lane following (use --show-muted)",
             ));
         }
-        let lim = limit
-            .resolve_checked(crate::limit::POST_SEARCH_LIMIT)?
-            .unwrap_or(cmd_posts::DEFAULT_POSTS_LIMIT);
+        let lim = limit.resolve_or(
+            cmd_posts::DEFAULT_POSTS_LIMIT,
+            crate::limit::LIMIT_1_100_REJECT,
+        )?;
         let cursor = match since {
             Some(ref cur) => Some(cmd_posts::PostsCursorArg::After(
                 cmd_posts::parse_event_cursor_arg("--since", cur)?,
@@ -4807,9 +4799,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         Some(cur) => Some(crate::parse_cli_cursor_or_opaque_arg(IdKind::Event, &cur)?),
         None => None,
     };
-    let target_limit = limit
-        .resolve_checked(crate::limit::INBOX_LIMIT)?
-        .unwrap_or(50);
+    let target_limit = limit.resolve_or(50, crate::limit::LIMIT_1_200_REJECT)?;
     let multi_lane = lane.is_none();
     let target_lanes: Vec<String> = match lane {
         Some(l) => vec![l],

@@ -43,6 +43,7 @@ mod cli_inbox_recovery_quarantine_and_deadline_tightening;
 mod cli_inbox_staging_error_precedence;
 mod cli_item_large_history_pagination;
 mod cli_json_stderr_lines_contract;
+mod cli_limit_parsing_and_bounds;
 mod cli_key_package_pending_retry_and_outage_bounds_e2e;
 mod cli_keychain_unit_and_integration;
 mod cli_keystore_guardrails_profile_and_guide_contracts;

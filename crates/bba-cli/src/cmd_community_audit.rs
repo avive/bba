@@ -8,7 +8,7 @@ use crate::keystore::load_keystore;
 use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
-    is_valid_board_slug, keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
+    is_valid_board_slug, keystore_err, next_str, parse_arg_err, require_passphrase,
     unexpected_arg_err,
 };
 use bba_proto::{CommunityAuditPageDto, IdKind};
@@ -42,7 +42,7 @@ pub(crate) async fn cmd_community_audit(
     let mut target: Option<String> = None;
     let mut space: Option<String> = None;
     let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -53,7 +53,7 @@ pub(crate) async fn cmd_community_audit(
         match arg {
             Long("space") => space = Some(next_str(parser)?),
             Long("before") => before = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => return Err(unexpected_arg_err("community audit", other)),
         }
@@ -76,11 +76,7 @@ pub(crate) async fn cmd_community_audit(
         }
         None => None,
     };
-    if let Some(l) = limit
-        && !(1..=100).contains(&l)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

@@ -555,7 +555,7 @@ async fn cmd_market_search(
     let mut lat: Option<f64> = None;
     let mut lon: Option<f64> = None;
     let mut radius_km: Option<f64> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     let mut min_rep_threshold: Option<u8> = None;
     let mut include_filtered = false;
 
@@ -579,16 +579,7 @@ async fn cmd_market_search(
             Long("lat") => lat = Some(next_parse(parser)?),
             Long("lon") => lon = Some(next_parse(parser)?),
             Long("radius-km") => radius_km = Some(next_parse(parser)?),
-            Long("limit") => {
-                if limit.is_some() {
-                    return Err(bad_input("--limit specified more than once"));
-                }
-                let n: usize = next_parse(parser)?;
-                if !(1..=100).contains(&n) {
-                    return Err(bad_input("--limit must be within 1..=100"));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             Long("min-rep") => {
                 min_rep_threshold = Some(crate::min_rep_filter::parse_min_rep(&next_str(parser)?)?);
             }
@@ -597,6 +588,7 @@ async fn cmd_market_search(
             other => return Err(crate::unexpected_arg_err("market search", other)),
         }
     }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
     // Screen every user-supplied search input locally with case-preserving outbound DLP
     // (plus NFKC-normalized DLP) BEFORE building the GET URL or sending any HTTP request.
     let screen_search_input = |raw: &str| -> Result<(), CliError> {
@@ -970,7 +962,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let mut radius_km: Option<f64> = None;
             let mut max_budget_cents: Option<u64> = None;
             let mut before: Option<String> = None;
-            let mut limit: Option<usize> = None;
+            let mut limit = crate::limit::LimitFlag::default();
             while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
@@ -991,7 +983,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     Long("radius-km") => radius_km = Some(next_parse(parser)?),
                     Long("max-budget-cents") => max_budget_cents = Some(next_parse(parser)?),
                     Long("before") => before = Some(next_str(parser)?),
-                    Long("limit") => limit = Some(next_parse(parser)?),
+                    Long("limit") => limit.parse_next(parser)?,
                     other => return Err(crate::unexpected_arg_err("rfq list", other)),
                 }
             }
@@ -1053,6 +1045,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             } else {
                 None
             };
+            let limit = limit.resolve(crate::limit::LIMIT_1_100_CLAMP)?;
             if let Some(l) = limit {
                 params.push(format!("limit={l}"));
             }
@@ -1618,7 +1611,7 @@ async fn cmd_saved_search_list(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -1627,7 +1620,7 @@ async fn cmd_saved_search_list(
         }
         match arg {
             Long("after") => after = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(crate::unexpected_arg_err("saved-search list", other)),
         }
     }
@@ -1641,11 +1634,7 @@ async fn cmd_saved_search_list(
         )?),
         None => None,
     };
-    let target_limit = match limit {
-        Some(lim) if (1..=100).contains(&lim) => lim,
-        Some(_) => return Err(bad_input("--limit must be between 1 and 100")),
-        None => 50,
-    };
+    let target_limit = limit.resolve_or(50, crate::limit::LIMIT_1_100_REJECT)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

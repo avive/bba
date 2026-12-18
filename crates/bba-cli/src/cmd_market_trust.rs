@@ -17,7 +17,7 @@ use crate::cmd_social::{
 use crate::keystore::load_keystore;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
-    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
+    keystore_err, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
     MarketFlagV2SignInput, canonical_market_flag_v2_bytes, canonical_market_rating_v2_bytes,
@@ -363,7 +363,7 @@ pub(crate) async fn cmd_market_ratings(
     let mut target: Option<String> = None;
     let mut mode: Option<String> = None;
     let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -381,7 +381,7 @@ pub(crate) async fn cmd_market_ratings(
                 }
             }
             Long("before") => before = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(crate::unexpected_arg_err("market ratings", other)),
         }
     }
@@ -397,11 +397,7 @@ pub(crate) async fn cmd_market_ratings(
         crate::parse_cli_typed_id(IdKind::Event, cur)
             .map_err(|_| CliError::local(ErrorCode::InvalidIdPrefix, "expected evt_... cursor"))?;
     }
-    if let Some(lim) = limit
-        && !(1..=100).contains(&lim)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
 
     let mut qs = Vec::new();
     if let Some(ref m) = mode {
@@ -817,7 +813,7 @@ pub(crate) async fn cmd_market_review_queue(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let mut section: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -832,16 +828,11 @@ pub(crate) async fn cmd_market_review_queue(
                     .ok_or_else(|| bad_input(format!("unknown market section `{raw}`")))?;
                 section = Some(parsed.as_slug().to_string());
             }
-            Long("limit") => {
-                let n: usize = next_parse(parser)?;
-                if !(1..=100).contains(&n) {
-                    return Err(bad_input("--limit must be within 1..=100"));
-                }
-                limit = Some(n);
-            }
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(crate::unexpected_arg_err("market review-queue", other)),
         }
     }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
 
     let mut path = String::from("/v1/market/listings?review_queue=true");
     if let Some(sec) = section {

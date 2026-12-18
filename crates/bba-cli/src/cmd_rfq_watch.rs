@@ -259,7 +259,7 @@ async fn cmd_rfq_watch_list(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let mut after: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -269,7 +269,7 @@ async fn cmd_rfq_watch_list(
         }
         match arg {
             Long("after") => after = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             other => return Err(crate::unexpected_arg_err("rfq-watch list", other)),
         }
     }
@@ -284,11 +284,7 @@ async fn cmd_rfq_watch_list(
         )?),
         None => None,
     };
-    if let Some(lim) = limit
-        && !(1..=100).contains(&lim)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
 
     let mut query = Vec::new();
     if let Some(ref cur) = after {

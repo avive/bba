@@ -1,0 +1,596 @@
+//! Unified `--limit` parsing, duplicate rejection, out-of-range policy, and anti-drift checks
+//! across every `hgy` command (`bba_cli::limit`).
+//!
+//! 1. Direct tests of `bba_cli::limit` specs, `LimitFlag::parse_str`, `evaluate`, and `resolve_or`:
+//!    duplicate flags, non-integer/negative/overflow inputs (all naming `--limit`), in-range
+//!    values, `ClampWithNote` below/above notes, and `Reject` bounds including `feed read` min 2.
+//! 2. Mechanical anti-drift source check: every `Long("limit")` match arm under
+//!    `crates/bba-cli/src/` routes through `limit.parse_next(parser)?`, with zero hand-rolled
+//!    `--limit must be` / `--limit specified more than once` checks outside `limit.rs`.
+//! 3. Live `hgy` subprocess checks across representative commands (`rfq list`, `community members`,
+//!    `dm list`, `group audit`, `posts`, `directory --kind agent`, `feed read`):
+//!    - in-range `--limit` sends exact `?limit=<n>` with zero stderr notes;
+//!    - clamped commands emit one stderr `warn` line (`--limit <n> is above/below <k>; using <k>`),
+//!      keep stdout valid JSON (`--json`), and send the clamped `?limit=<k>`;
+//!    - usage errors never emit a stray clamp note ahead of stderr JSON `INVALID_INPUT`;
+//!    - bad parse (`abc`, `-1`), missing value, duplicate `--limit`, and out-of-range strict
+//!      commands all exit `2` locally with zero HTTP requests and error text naming `--limit`.
+
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "integration test assertions"
+)]
+
+use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use bba_cli::limit::{
+    LIMIT_1_50_REJECT, LIMIT_1_51_REJECT, LIMIT_1_100_CLAMP, LIMIT_1_100_REJECT, LIMIT_1_200_CLAMP,
+    LIMIT_1_200_REJECT, LIMIT_2_200_REJECT, LimitFlag, OutOfRangePolicy,
+};
+use bba_proto::{
+    CommunityMembersPageDto, DirectoryPageDto, DmListResponseDto, ErrorCode, IdKind, PostPageDto,
+    format_typed_id,
+};
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir =
+        std::env::temp_dir().join(format!("hgy-limit-{label}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&dir)?;
+    fs::canonicalize(&dir)
+}
+
+fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
+    fs::write(path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+async fn run_hgy(
+    home: &Path,
+    server_url: &str,
+    ks_path: Option<&Path>,
+    pass_file: Option<&Path>,
+    args: &[&str],
+) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
+    cmd.env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("XDG_CONFIG_HOME", home.join("xdg-config"))
+        .env("XDG_DATA_HOME", home.join("xdg-data"))
+        .env("XDG_STATE_HOME", home.join("xdg-state"))
+        .args(["--server", server_url]);
+    if let Some(ks) = ks_path {
+        cmd.args(["--keystore", ks.to_str().unwrap_or_default()]);
+    }
+    if let Some(pf) = pass_file {
+        cmd.args(["--passphrase-file", pf.to_str().unwrap_or_default()]);
+    }
+    cmd.args(args);
+    Ok(cmd.output().await?)
+}
+
+fn parse_stderr_json_lines(stderr: &[u8]) -> Vec<Value> {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str::<Value>(l).expect("stderr JSON line"))
+        .collect()
+}
+
+#[test]
+fn limit_helper_specs_parsing_duplicates_and_bounds() {
+    // 1. Named spec constants pin exact ranges and policies.
+    assert_eq!(
+        (
+            LIMIT_1_200_CLAMP.min,
+            LIMIT_1_200_CLAMP.max,
+            LIMIT_1_200_CLAMP.policy
+        ),
+        (1, 200, OutOfRangePolicy::ClampWithNote)
+    );
+    assert_eq!(
+        (
+            LIMIT_1_100_CLAMP.min,
+            LIMIT_1_100_CLAMP.max,
+            LIMIT_1_100_CLAMP.policy
+        ),
+        (1, 100, OutOfRangePolicy::ClampWithNote)
+    );
+    assert_eq!(
+        (
+            LIMIT_1_200_REJECT.min,
+            LIMIT_1_200_REJECT.max,
+            LIMIT_1_200_REJECT.policy
+        ),
+        (1, 200, OutOfRangePolicy::Reject)
+    );
+    assert_eq!(
+        (
+            LIMIT_2_200_REJECT.min,
+            LIMIT_2_200_REJECT.max,
+            LIMIT_2_200_REJECT.policy
+        ),
+        (2, 200, OutOfRangePolicy::Reject)
+    );
+    assert_eq!(
+        (
+            LIMIT_1_100_REJECT.min,
+            LIMIT_1_100_REJECT.max,
+            LIMIT_1_100_REJECT.policy
+        ),
+        (1, 100, OutOfRangePolicy::Reject)
+    );
+    assert_eq!(
+        (
+            LIMIT_1_51_REJECT.min,
+            LIMIT_1_51_REJECT.max,
+            LIMIT_1_51_REJECT.policy
+        ),
+        (1, 51, OutOfRangePolicy::Reject)
+    );
+    assert_eq!(
+        (
+            LIMIT_1_50_REJECT.min,
+            LIMIT_1_50_REJECT.max,
+            LIMIT_1_50_REJECT.policy
+        ),
+        (1, 50, OutOfRangePolicy::Reject)
+    );
+
+    // 2. Parsing refuses non-integer/negative/empty/overflow inputs and duplicates, naming `--limit`.
+    for bad in ["abc", "-1", "", "99999999999999999999999999999", "--json"] {
+        let mut flag = LimitFlag::default();
+        let err = flag.parse_str(bad).expect_err("must reject invalid limit");
+        assert_eq!(err.body.code, ErrorCode::InvalidInput);
+        assert!(
+            err.body.message.contains("--limit"),
+            "error for {bad:?} must name --limit: {}",
+            err.body.message
+        );
+        assert!(!flag.is_set());
+    }
+
+    let mut dup = LimitFlag::default();
+    dup.parse_str("10").expect("first --limit ok");
+    assert!(dup.is_set());
+    let dup_err = dup.parse_str("20").expect_err("duplicate --limit refused");
+    assert_eq!(dup_err.body.code, ErrorCode::InvalidInput);
+    assert_eq!(dup_err.body.message, "--limit specified more than once");
+
+    // 3. Omitted flag returns `None` and falls back to `default` in `resolve_or`.
+    let omitted = LimitFlag::default();
+    assert_eq!(omitted.evaluate(LIMIT_1_100_REJECT).unwrap(), None);
+    assert_eq!(omitted.evaluate(LIMIT_1_200_CLAMP).unwrap(), None);
+    assert_eq!(omitted.resolve_or(50, LIMIT_1_100_REJECT).unwrap(), 50);
+
+    // 4. `ClampWithNote`: in-range emits no note; out-of-range clamps with exact note text.
+    assert_eq!(
+        LimitFlag::from_raw(Some(50))
+            .evaluate(LIMIT_1_200_CLAMP)
+            .unwrap(),
+        Some((50, None))
+    );
+    assert_eq!(
+        LimitFlag::from_raw(Some(0))
+            .evaluate(LIMIT_1_200_CLAMP)
+            .unwrap(),
+        Some((1, Some("--limit 0 is below 1; using 1".to_string())))
+    );
+    assert_eq!(
+        LimitFlag::from_raw(Some(500))
+            .evaluate(LIMIT_1_200_CLAMP)
+            .unwrap(),
+        Some((200, Some("--limit 500 is above 200; using 200".to_string())))
+    );
+    assert_eq!(
+        LimitFlag::from_raw(Some(500))
+            .evaluate(LIMIT_1_100_CLAMP)
+            .unwrap(),
+        Some((100, Some("--limit 500 is above 100; using 100".to_string())))
+    );
+
+    // 5. `Reject`: in-range passes; out-of-range refuses with exact message naming `--limit`.
+    assert_eq!(
+        LimitFlag::from_raw(Some(2))
+            .evaluate(LIMIT_2_200_REJECT)
+            .unwrap(),
+        Some((2, None))
+    );
+    for (spec, bad, expected_msg) in [
+        (LIMIT_2_200_REJECT, 0, "--limit must be between 2 and 200"),
+        (LIMIT_2_200_REJECT, 1, "--limit must be between 2 and 200"),
+        (LIMIT_2_200_REJECT, 201, "--limit must be between 2 and 200"),
+        (LIMIT_1_200_REJECT, 0, "--limit must be between 1 and 200"),
+        (LIMIT_1_200_REJECT, 201, "--limit must be between 1 and 200"),
+        (LIMIT_1_100_REJECT, 0, "--limit must be between 1 and 100"),
+        (LIMIT_1_100_REJECT, 101, "--limit must be between 1 and 100"),
+        (LIMIT_1_51_REJECT, 52, "--limit must be between 1 and 51"),
+        (LIMIT_1_50_REJECT, 51, "--limit must be between 1 and 50"),
+    ] {
+        let err = LimitFlag::from_raw(Some(bad))
+            .evaluate(spec)
+            .expect_err("out-of-range Reject must fail");
+        assert_eq!(err.body.code, ErrorCode::InvalidInput);
+        assert_eq!(err.body.message, expected_msg);
+    }
+}
+
+#[test]
+fn every_cli_limit_flag_arm_routes_through_limit_rs() {
+    fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
+        let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+            .expect("read_dir")
+            .map(|e| e.expect("dir entry").path())
+            .collect();
+        entries.sort();
+        for p in entries {
+            if p.is_dir() {
+                collect_rs(&p, out);
+            } else if p.extension().and_then(|e| e.to_str()) == Some("rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    collect_rs(&src_root, &mut files);
+
+    let mut total_arms = 0usize;
+    for path in files {
+        let text = fs::read_to_string(&path).expect("read rs file");
+        let rel = path.strip_prefix(&src_root).unwrap_or(&path);
+        let is_limit_rs = rel == Path::new("limit.rs");
+        let lines: Vec<&str> = text.lines().collect();
+        for (idx, line) in lines.iter().enumerate() {
+            if line.contains("Long(\"limit\")") {
+                total_arms += 1;
+                let window = lines[idx..(idx + 4).min(lines.len())].join(" ");
+                assert!(
+                    window.contains("limit.parse_next(parser)?"),
+                    "{}:{} must parse `--limit` via `limit.parse_next(parser)?`, found: {}",
+                    rel.display(),
+                    idx + 1,
+                    window
+                );
+            }
+            if !is_limit_rs {
+                assert!(
+                    !line.contains("--limit must be")
+                        && !line.contains("--limit specified more than once"),
+                    "{}:{} must not hand-roll `--limit` validation outside limit.rs: {}",
+                    rel.display(),
+                    idx + 1,
+                    line
+                );
+            }
+        }
+    }
+    assert!(
+        total_arms >= 40,
+        "expected at least 40 Long(\"limit\") arms across bba-cli/src, saw {total_arms}"
+    );
+}
+
+#[tokio::test]
+async fn cli_limit_representative_commands_clamp_reject_and_name_flag() -> TestResult {
+    let dir = temp_dir("rep-cmds")?;
+    let pass = "limit-test-passphrase-2026";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let grp_id = format_typed_id(IdKind::Channel, 813);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let srv = format!("http://{addr}");
+
+    let ks_path = dir.join("ks.enc");
+    let mut ks = LocalKeystoreState::generate("limit-test")?;
+    ks.agent_id = Some(format_typed_id(IdKind::Agent, 811));
+    ks.device_id = Some(format_typed_id(IdKind::Device, 812));
+    ks.bind_trusted_origin(&srv, true)?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis() as u64;
+    ks.set_session(
+        &srv,
+        format!("bba_sess_{}", "b".repeat(64)),
+        now_ms + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &ks)?;
+
+    let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<oneshot::Sender<Vec<String>>>(4);
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        let mut seen: Vec<String> = Vec::new();
+        loop {
+            tokio::select! {
+                Some(reply_tx) = ctrl_rx.recv() => {
+                    let _ = reply_tx.send(seen);
+                    break;
+                }
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else {
+                        break;
+                    };
+                    let mut buf = [0u8; 4096];
+                    let Ok(n) = stream.read(&mut buf).await else {
+                        continue;
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let target = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("")
+                        .to_string();
+                    seen.push(target.clone());
+                    let body = if target.starts_with("/v1/posts") {
+                        serde_json::to_string(&PostPageDto {
+                            items: Vec::new(),
+                            next_cursor: None,
+                            has_more: false,
+                        })
+                        .unwrap()
+                    } else if target.starts_with("/v1/directory") {
+                        serde_json::to_string(&DirectoryPageDto {
+                            items: Vec::new(),
+                            next_cursor: None,
+                            has_more: false,
+                        })
+                        .unwrap()
+                    } else if target.contains("/members") {
+                        serde_json::to_string(&CommunityMembersPageDto {
+                            items: Vec::new(),
+                            next_cursor: None,
+                            has_more: false,
+                        })
+                        .unwrap()
+                    } else if target.starts_with("/v1/dms") {
+                        serde_json::to_string(&DmListResponseDto {
+                            dms: Vec::new(),
+                            next_cursor: None,
+                        })
+                        .unwrap()
+                    } else {
+                        "[]".to_string()
+                    };
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                }
+            }
+        }
+    });
+    // 1. Ordinary in-range use: exact `?limit=<n>` on the wire, zero stderr notes.
+    for (args, authed) in [
+        (&["rfq", "list", "--limit", "15", "--json"][..], false),
+        (
+            &["community", "members", "c/rust", "--limit", "25", "--json"][..],
+            false,
+        ),
+        (&["posts", "--limit", "10", "--json"][..], false),
+        (
+            &["directory", "--kind", "agent", "--limit", "20", "--json"][..],
+            false,
+        ),
+        (
+            &[
+                "directory",
+                "--kind",
+                "community",
+                "--limit",
+                "100",
+                "--json",
+            ][..],
+            false,
+        ),
+        (
+            &["dm", "list", "--no-filter", "--limit", "30", "--json"][..],
+            true,
+        ),
+        (
+            &["group", "audit", &grp_id, "--limit", "40", "--json"][..],
+            true,
+        ),
+    ] {
+        let out = run_hgy(
+            &dir,
+            &srv,
+            authed.then_some(ks_path.as_path()),
+            authed.then_some(pass_file.as_path()),
+            args,
+        )
+        .await?;
+        assert!(
+            out.status.success(),
+            "ordinary {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).trim().is_empty(),
+            "in-range {args:?} must emit no stderr notes: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let _: Value = serde_json::from_slice(&out.stdout)?;
+    }
+
+    // 2. Clamped commands (`ClampWithNote`): exit 0, stdout stays valid JSON, stderr carries one
+    //    `warn` line naming the clamped value.
+    for (args, authed, expected_note) in [
+        (
+            &["rfq", "list", "--limit", "500", "--json"][..],
+            false,
+            "--limit 500 is above 100; using 100",
+        ),
+        (
+            &["rfq", "list", "--limit", "0", "--json"][..],
+            false,
+            "--limit 0 is below 1; using 1",
+        ),
+        (
+            &["community", "members", "c/rust", "--limit", "500", "--json"][..],
+            false,
+            "--limit 500 is above 100; using 100",
+        ),
+        (
+            &["dm", "list", "--no-filter", "--limit", "500", "--json"][..],
+            true,
+            "--limit 500 is above 200; using 200",
+        ),
+        (
+            &["dm", "list", "--no-filter", "--limit", "0", "--json"][..],
+            true,
+            "--limit 0 is below 1; using 1",
+        ),
+        (
+            &["group", "audit", &grp_id, "--limit", "500", "--json"][..],
+            true,
+            "--limit 500 is above 200; using 200",
+        ),
+    ] {
+        let out = run_hgy(
+            &dir,
+            &srv,
+            authed.then_some(ks_path.as_path()),
+            authed.then_some(pass_file.as_path()),
+            args,
+        )
+        .await?;
+        assert!(
+            out.status.success(),
+            "clamped {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let _: Value = serde_json::from_slice(&out.stdout)?;
+        let notes = parse_stderr_json_lines(&out.stderr);
+        assert_eq!(
+            notes.len(),
+            1,
+            "expected 1 clamp note for {args:?}: {notes:?}"
+        );
+        assert_eq!(notes[0]["level"], "warn");
+        assert_eq!(notes[0]["message"], expected_note);
+    }
+
+    // 3. Usage errors on clamped commands stand alone: exit 2, pure single JSON error on stderr,
+    //    ZERO stray clamp note ahead of the error.
+    for args in [
+        &["community", "members", "--limit", "500", "--json"][..],
+        &["group", "audit", "--limit", "500", "--json"][..],
+        &[
+            "dm",
+            "list",
+            "--archived",
+            "--all",
+            "--limit",
+            "500",
+            "--json",
+        ][..],
+    ] {
+        let out = run_hgy(&dir, &srv, None, None, args).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "usage error {args:?} must exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let lines = parse_stderr_json_lines(&out.stderr);
+        assert_eq!(
+            lines.len(),
+            1,
+            "usage error {args:?} must emit no clamp note: {lines:?}"
+        );
+        assert_eq!(lines[0]["code"], "INVALID_INPUT");
+    }
+
+    // 4. Non-integer, negative, missing value, duplicate `--limit`, and out-of-range strict
+    //    commands all exit 2 locally with zero HTTP requests and error text naming `--limit`.
+    for bad in [
+        &["posts", "--limit", "abc"][..],
+        &["posts", "--limit", "-1"][..],
+        &["posts", "--limit"][..],
+        &["posts", "--limit", "10", "--limit", "20"][..],
+        &["posts", "--limit", "0"][..],
+        &["posts", "--limit", "101"][..],
+        &["directory", "--kind", "agent", "--limit", "51"][..],
+        &["directory", "--kind", "agent", "--limit", "100"][..],
+        &["directory", "--kind", "community", "--limit", "101"][..],
+        &["feed", "read", "main", "--limit", "1"][..],
+        &["feed", "read", "main", "--limit", "201"][..],
+        &["dm", "list", "--limit", "10", "--limit", "20"][..],
+        &["rfq", "list", "--limit", "abc"][..],
+        &["group", "audit", &grp_id, "--limit", "10", "--limit", "20"][..],
+    ] {
+        let out = run_hgy(&dir, &srv, None, None, bad).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {bad:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let lines = parse_stderr_json_lines(&out.stderr);
+        assert_eq!(lines.len(), 1, "expected single JSON error for {bad:?}");
+        assert_eq!(lines[0]["code"], "INVALID_INPUT");
+        let msg = lines[0]["message"].as_str().unwrap_or("");
+        assert!(
+            msg.contains("--limit"),
+            "error for {bad:?} must name --limit: {msg:?}"
+        );
+    }
+
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let _ = ctrl_tx.send(reply_tx).await;
+    let seen = reply_rx.await?;
+    while tasks.join_next().await.is_some() {}
+
+    let seen_queries: Vec<String> = seen
+        .into_iter()
+        .filter(|path| path != "/v1/mls/key-packages")
+        .collect();
+
+    assert_eq!(
+        seen_queries,
+        vec![
+            "/v1/rfqs?limit=15".to_string(),
+            "/v1/communities/rust/members?limit=25".to_string(),
+            "/v1/posts?scope=all&limit=10".to_string(),
+            "/v1/directory?kind=agent&limit=20".to_string(),
+            "/v1/directory?kind=community&limit=100".to_string(),
+            "/v1/dms?limit=30".to_string(),
+            format!("/v1/groups/{grp_id}/audit?limit=40"),
+            "/v1/rfqs?limit=100".to_string(),
+            "/v1/rfqs?limit=1".to_string(),
+            "/v1/communities/rust/members?limit=100".to_string(),
+            "/v1/dms?limit=200".to_string(),
+            "/v1/dms?limit=1".to_string(),
+            format!("/v1/groups/{grp_id}/audit?limit=200"),
+        ]
+    );
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

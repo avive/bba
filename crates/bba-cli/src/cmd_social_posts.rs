@@ -13,8 +13,7 @@ use crate::cmd_social::screen_outbound_arg;
 use crate::keystore::load_keystore;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view, keystore_err,
-    next_parse, next_str, parse_arg_err, parse_read_mode, require_passphrase,
-    validate_facts_only_view,
+    next_str, parse_arg_err, parse_read_mode, require_passphrase, validate_facts_only_view,
 };
 use bba_crypto::{
     QuotePostV2SignInput, SocialPostV2SignInput, canonical_post_pin_v2_bytes,
@@ -467,7 +466,7 @@ pub(crate) async fn cmd_social_quotes(
     let mut tier: Option<&'static str> = None;
     let mut mode: Option<&'static str> = None;
     let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit = crate::limit::LimitFlag::default();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -479,7 +478,7 @@ pub(crate) async fn cmd_social_quotes(
             Long("tier") => tier = Some(parse_tier_str(&next_str(parser)?)?),
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             Long("before") => before = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => limit.parse_next(parser)?,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => return Err(crate::unexpected_arg_err("social quotes", other)),
         }
@@ -491,11 +490,7 @@ pub(crate) async fn cmd_social_quotes(
     if let Some(ref cur) = before {
         let _ = parse_strict_post_id(cur)?;
     }
-    if let Some(lim) = limit
-        && !(1..=100).contains(&lim)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
+    let limit = limit.resolve(crate::limit::LIMIT_1_100_REJECT)?;
 
     let mut path = format!("/v1/posts/{}/quotes", percent_encode(&target_canonical));
     let mut sep = '?';

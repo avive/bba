@@ -81,7 +81,7 @@ pub mod inbox_recovery;
 pub mod keychain;
 pub mod keystore;
 pub mod last_error;
-mod limit;
+pub mod limit;
 mod market_attrs;
 mod min_rep_filter;
 pub mod mls_chat;
