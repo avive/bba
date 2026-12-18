@@ -534,8 +534,9 @@ async fn cmd_channel_create(
         .map(crate::group_name::validate_group_name)
         .transpose()?;
     // The owner's `[pre_send]` hook sees the name body before anything is created, so a hook
-    // refusal creates nothing either (design doc 16 §2.3).
-    if name.is_some() {
+    // refusal creates nothing either (design doc 16 §2.3). Every new group gets the name doc,
+    // named or not (§3.1), so the hook sees the empty body of an unnamed group too.
+    if !skip_group_name_setup_for_tests() {
         crate::mls_doc_rewrap::enforce_living_doc_pre_send_hook(
             opts,
             "(new group)",

@@ -2371,7 +2371,32 @@ impl MlsSession {
                 }
             }
 
-            if let Some((expected_v, _orig_pv, ref doc_plain)) = item.doc {
+            // Design doc 16 §1.1: `.hg/group-name` is re-sealed only as the name this device
+            // verified (its `<grp_id>.name.enc` record), padded to its fixed size, never from a
+            // cached plaintext alone.
+            let gated_doc: Option<(u64, std::borrow::Cow<'_, str>)> = match item.doc {
+                Some((expected_v, _orig_pv, ref doc_plain))
+                    if item.doc_name == crate::group_name::GROUP_NAME_DOC =>
+                {
+                    match crate::group_name::reseal_body(&self.group_store, channel_id, doc_plain) {
+                        Some(body) => Some((expected_v, std::borrow::Cow::Owned(body))),
+                        None => {
+                            settled_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                channel_id,
+                                &item.doc_name,
+                                false,
+                                new_epoch,
+                            );
+                            None
+                        }
+                    }
+                }
+                Some((expected_v, _orig_pv, ref doc_plain)) => {
+                    Some((expected_v, std::borrow::Cow::Borrowed(doc_plain.as_str())))
+                }
+                None => None,
+            };
+            if let Some((expected_v, ref doc_plain)) = gated_doc {
                 let next_v = expected_v.saturating_add(1);
                 let aad = living_doc_aead_aad(chn_raw, &item.doc_name, next_v, new_epoch);
                 let (nonce, ct) = aes256_gcm_seal(&key, &aad, doc_plain.as_bytes())
@@ -2420,12 +2445,22 @@ impl MlsSession {
                             &updated_doc.ciphertext_b64,
                         )
                         .or_else(|| Some(living_doc_envelope_sha384(&nonce, &ct)));
+                        if item.doc_name == crate::group_name::GROUP_NAME_DOC {
+                            crate::group_name::record_after_reseal(
+                                &self.group_store,
+                                channel_id,
+                                updated_doc.version,
+                                new_epoch,
+                                digest.clone(),
+                                doc_plain,
+                            );
+                        }
                         self.state.record_doc_snapshot(
                             channel_id,
                             &item.doc_name,
                             updated_doc.version,
                             new_epoch,
-                            doc_plain.clone(),
+                            doc_plain.to_string(),
                             now_unix_ms(),
                             digest,
                         );

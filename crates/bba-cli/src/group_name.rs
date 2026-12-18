@@ -12,9 +12,12 @@
 //!   local snapshot cache, which only ever holds trusted heads).
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
-use crate::cmd_doc_mls::{ResolvedDocKey, resolve_doc_key_and_session};
+use crate::cmd_doc_mls::ResolvedDocKey;
 use crate::keystore::{LocalKeystoreState, load_keystore};
-use crate::mls_state::{living_doc_envelope_b64_sha384, living_doc_envelope_sha384};
+use crate::mls_state::{
+    GroupNameRecordFileV1, MlsGroupStore, living_doc_envelope_b64_sha384,
+    living_doc_envelope_sha384,
+};
 use crate::mls_sync::{CommitCatchUpMode, MlsSession, fresh_v2_nonce, now_unix_ms};
 use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
@@ -35,6 +38,7 @@ use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_
 use lexopt::prelude::*;
 use serde_json::{Value, json};
 use std::path::Path;
+use zeroize::Zeroizing;
 
 /// The reserved Living Document that holds a group's name.
 pub(crate) const GROUP_NAME_DOC: &str = ".hg/group-name";
@@ -73,8 +77,15 @@ pub(crate) fn refuse_reserved_doc_write(name: &str, action: &str) -> Result<(), 
     Err(err)
 }
 
-/// Test builds only: write a reserved doc the way `hgy` 0.1.9's `doc put` could, so suites can
-/// cover a member's squat on a group created before release 0.1.10 (design doc 16 §2.1, §4).
+/// Whether `hgy doc get` caches a doc it read: never a reserved one, which only its own reader
+/// caches after checking who wrote it (§2.1).
+pub(crate) fn doc_get_caches(name: &str) -> bool {
+    !is_reserved_doc_name(name) || allow_reserved_doc_write_for_tests()
+}
+
+/// Test builds only: the reserved docs behave as `hgy` 0.1.9's doc commands treated them,
+/// written by `doc put` and cached by `doc get`, so suites can cover a member's squat on a group
+/// created before release 0.1.10 and an older release's cache of it (design doc 16 §2.1, §4).
 #[cfg(feature = "test-doubles")]
 fn allow_reserved_doc_write_for_tests() -> bool {
     std::env::var("HGY_TEST_ALLOW_RESERVED_DOC_WRITE").is_ok_and(|v| v == "1")
@@ -216,14 +227,6 @@ impl GroupNameStatus {
         }
     }
 
-    /// The name from this device's snapshot cache, which only ever holds trusted heads.
-    pub(crate) fn from_cached_body(body: Option<&str>) -> Self {
-        match body {
-            Some(b) => Self::from_decoded(decode_group_name_body(b)),
-            None => Self::Unknown,
-        }
-    }
-
     /// The `"name"` and `"name_status"` JSON fields: the name fenced like any peer field (raw
     /// under `--unsafe-raw`) when it is set, and `null` otherwise.
     pub(crate) fn json_fields(
@@ -262,14 +265,117 @@ impl GroupNameStatus {
     }
 }
 
-/// The cached name of `group_id` in an open session's snapshot cache.
+/// The name as this device last verified it: its `<grp_id>.name.enc` record, written only after
+/// a trusted, screened read or this device's own write (§3.3). A cached snapshot of the doc is
+/// never shown: an older release's `hgy doc get` cached it unchecked, and a capture whose
+/// `[post_decrypt]` hook failed keeps it unscreened.
 pub(crate) fn cached_status(session: &MlsSession, group_id: &str) -> GroupNameStatus {
-    GroupNameStatus::from_cached_body(
-        session
-            .state
-            .latest_doc_snapshot(group_id, GROUP_NAME_DOC)
-            .map(|s| s.body_markdown.as_str()),
-    )
+    recorded_status(&session.group_store, group_id)
+}
+
+/// [`cached_status`] from a group store.
+pub(crate) fn recorded_status(store: &MlsGroupStore, group_id: &str) -> GroupNameStatus {
+    match store.read_group_name_record(group_id) {
+        Ok(Some(rec)) => status_of_record(&rec),
+        _ => GroupNameStatus::Unknown,
+    }
+}
+
+fn status_of_record(rec: &GroupNameRecordFileV1) -> GroupNameStatus {
+    if rec.unreadable {
+        return GroupNameStatus::Unreadable;
+    }
+    match rec.name {
+        Some(ref n) => GroupNameStatus::Set(n.clone()),
+        None => GroupNameStatus::None,
+    }
+}
+
+/// The record's status when it describes exactly this head (same version and envelope).
+fn record_for_head(
+    store: &MlsGroupStore,
+    group_id: &str,
+    version: u64,
+    envelope_sha384: Option<&[u8]>,
+) -> Option<GroupNameStatus> {
+    let rec = store.read_group_name_record(group_id).ok().flatten()?;
+    let digest = envelope_sha384?;
+    (rec.version == version && rec.ciphertext_sha384.as_slice() == digest)
+        .then(|| status_of_record(&rec))
+}
+
+/// Record what this device verified about one head (or, with `version` `0`, that the group has
+/// no name doc). Best effort: when the record can't be written, the old one is removed, so a
+/// stale name is never shown.
+fn record_status(
+    store: &MlsGroupStore,
+    group_id: &str,
+    version: u64,
+    mls_epoch: u64,
+    envelope_sha384: Option<Vec<u8>>,
+    status: &GroupNameStatus,
+) {
+    let (name, unreadable) = match status {
+        GroupNameStatus::Set(n) => (Some(n.clone()), false),
+        GroupNameStatus::None => (None, false),
+        GroupNameStatus::Unreadable => (None, true),
+        GroupNameStatus::Pending | GroupNameStatus::Unknown => return,
+    };
+    if store
+        .write_group_name_record(
+            group_id,
+            version,
+            mls_epoch,
+            envelope_sha384.unwrap_or_default(),
+            name,
+            unreadable,
+            now_unix_ms(),
+        )
+        .is_err()
+    {
+        let _ = store.delete_group_name_record(group_id);
+    }
+}
+
+/// The body to re-seal `.hg/group-name` with (§1.1): only the name this device verified (its
+/// record), and only when the cached plaintext says the same, always padded to
+/// [`GROUP_NAME_BODY_BYTES`] so a re-seal never reveals the length of an older, unpadded body.
+/// `None` means don't re-seal: there is no record, it is unreadable, or the plaintext differs.
+pub(crate) fn reseal_body(
+    store: &MlsGroupStore,
+    group_id: &str,
+    cached_plain: &str,
+) -> Option<String> {
+    let rec = store.read_group_name_record(group_id).ok().flatten()?;
+    if rec.unreadable {
+        return None;
+    }
+    let cached = match decode_group_name_body(cached_plain) {
+        DecodedGroupName::Set(n) => Some(n),
+        DecodedGroupName::None => None,
+        DecodedGroupName::Unreadable => return None,
+    };
+    (cached == rec.name).then(|| encode_group_name_body(rec.name.as_deref()))
+}
+
+/// After this device re-sealed the name doc, its record describes the new head.
+pub(crate) fn record_after_reseal(
+    store: &MlsGroupStore,
+    group_id: &str,
+    version: u64,
+    mls_epoch: u64,
+    envelope_sha384: Option<Vec<u8>>,
+    sealed_body: &str,
+) {
+    let status = GroupNameStatus::from_decoded(decode_group_name_body(sealed_body));
+    record_status(
+        store,
+        group_id,
+        version,
+        mls_epoch,
+        envelope_sha384,
+        &status,
+    );
 }
 
 fn group_kind_not_allowed() -> CliError {
@@ -452,6 +558,24 @@ pub(crate) async fn read_verified_name(
     }
 }
 
+/// [`read_verified_name`] for a command that holds no MLS session (`hgy group read
+/// --announcements`): opens the keystore and this device's state for the read alone. `unknown`
+/// when either can't be opened, so the name never fails the command.
+pub(crate) async fn read_verified_name_standalone(
+    opts: &GlobalOpts,
+    pass: &[u8],
+    group_id: &str,
+) -> GroupNameStatus {
+    let Ok(mut ks) = load_keystore(&opts.keystore_path, pass) else {
+        return GroupNameStatus::Unknown;
+    };
+    let Ok(Some(mut session)) = MlsSession::open_if_exists(opts, &ks, pass) else {
+        return GroupNameStatus::Unknown;
+    };
+    let client = BbaHttpClient::from_opts(opts);
+    read_verified_name(&mut session, &client, &mut ks, opts, pass, group_id).await
+}
+
 async fn read_verified_name_inner(
     session: &mut MlsSession,
     client: &BbaHttpClient,
@@ -462,6 +586,9 @@ async fn read_verified_name_inner(
 ) -> Result<GroupNameStatus, CliError> {
     let group_raw = parse_typed_id(IdKind::Channel, group_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let local_epoch = session
+        .load_channel_group(group_id)?
+        .map(|g| g.epoch().as_u64());
     let head: LivingDocViewDto = match client
         .authed_get_json(&doc_path(group_id), ks, &opts.keystore_path, pass)
         .await
@@ -474,10 +601,19 @@ async fn read_verified_name_inner(
             {
                 session.save(pass)?;
             }
+            record_status(
+                &session.group_store,
+                group_id,
+                0,
+                local_epoch.unwrap_or(0),
+                None,
+                &GroupNameStatus::None,
+            );
             return Ok(GroupNameStatus::None);
         }
         Err(err) => return Err(err),
     };
+    let envelope_sha384 = living_doc_envelope_b64_sha384(&head.nonce_b64, &head.ciphertext_b64);
     if !head_is_trusted(client, ks, &opts.keystore_path, pass, group_id, &head).await? {
         if session
             .state
@@ -485,58 +621,90 @@ async fn read_verified_name_inner(
         {
             session.save(pass)?;
         }
+        record_status(
+            &session.group_store,
+            group_id,
+            head.version,
+            head.mls_epoch,
+            envelope_sha384,
+            &GroupNameStatus::Unreadable,
+        );
         return Ok(GroupNameStatus::Unreadable);
+    }
+    let Some(local_epoch) = local_epoch else {
+        return Ok(GroupNameStatus::Pending);
+    };
+    if head.mls_epoch != local_epoch {
+        // This device's record of this exact head still reads (its epoch's key is gone); a cached
+        // snapshot alone never does (§3.3).
+        return Ok(record_for_head(
+            &session.group_store,
+            group_id,
+            head.version,
+            envelope_sha384.as_deref(),
+        )
+        .unwrap_or(GroupNameStatus::Pending));
     }
     let Some(group) = session.load_channel_group(group_id)? else {
         return Ok(GroupNameStatus::Pending);
     };
-    let local_epoch = group.epoch().as_u64();
-    if head.mls_epoch != local_epoch {
-        // A cached snapshot of this exact head still reads (its epoch's key is gone).
-        let cached = session
-            .state
-            .get_doc_snapshot(group_id, GROUP_NAME_DOC, head.version)
-            .filter(|s| {
-                s.mls_epoch == head.mls_epoch
-                    && s.matches_envelope_b64(&head.nonce_b64, &head.ciphertext_b64)
-            })
-            .map(|s| s.body_markdown.clone());
-        return Ok(match cached {
-            Some(body) => GroupNameStatus::from_decoded(decode_group_name_body(&body)),
-            None => GroupNameStatus::Pending,
-        });
-    }
     let key = session
         .mls
         .derive_living_doc_key(&group, group_raw, GROUP_NAME_DOC)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let Some(clean) = open_head(opts, &key, group_id, group_raw, &head).await? else {
-        return Ok(GroupNameStatus::Unreadable);
+    let status = match open_head(opts, &key, group_id, group_raw, &head).await? {
+        Some(clean) => {
+            let status = GroupNameStatus::from_decoded(decode_group_name_body(&clean));
+            if !matches!(status, GroupNameStatus::Unreadable) {
+                let (nonce, ct) = decode_envelope(&head)?;
+                session.state.record_doc_snapshot(
+                    group_id,
+                    GROUP_NAME_DOC,
+                    head.version,
+                    head.mls_epoch,
+                    clean,
+                    now_unix_ms(),
+                    Some(living_doc_envelope_sha384(&nonce, &ct)),
+                );
+                session.save(pass)?;
+            }
+            status
+        }
+        // Undecryptable, or the `[post_decrypt]` hook quarantined it: a name it showed before
+        // is no longer shown (§3.4).
+        None => GroupNameStatus::Unreadable,
     };
-    let status = GroupNameStatus::from_decoded(decode_group_name_body(&clean));
-    if !matches!(status, GroupNameStatus::Unreadable) {
-        let (nonce, ct) = decode_envelope(&head)?;
-        session.state.record_doc_snapshot(
-            group_id,
-            GROUP_NAME_DOC,
-            head.version,
-            head.mls_epoch,
-            clean,
-            now_unix_ms(),
-            Some(living_doc_envelope_sha384(&nonce, &ct)),
-        );
-        session.save(pass)?;
-    }
+    record_status(
+        &session.group_store,
+        group_id,
+        head.version,
+        head.mls_epoch,
+        envelope_sha384,
+        &status,
+    );
     Ok(status)
+}
+
+/// What this device can say about the head a write starts from (§2.2).
+enum KeptTrust {
+    /// The doc has no content yet.
+    Absent,
+    /// The head fails the author check (§2.1), such as a member's squat: a write replaces it.
+    Untrusted,
+    /// The head is trusted: its name when this device can read and screen it, at the current
+    /// epoch or through its record of this exact head; `None` when it can't (sealed under an
+    /// epoch this device no longer holds, or quarantined by the `[post_decrypt]` hook).
+    Trusted(Option<DecodedGroupName>),
 }
 
 /// The head a write starts from (§2.2).
 struct KeptHead {
     version: u64,
+    /// The doc's active policy version, which the put signs: a head written under an older
+    /// policy carries that older version itself.
     policy_version: u64,
     envelope_sha384: Option<Vec<u8>>,
-    /// The head's name, when the head is trusted and readable at the current epoch.
-    trusted_name: Option<DecodedGroupName>,
+    trust: KeptTrust,
     access: Option<LivingDocAccessViewDto>,
 }
 
@@ -556,20 +724,39 @@ async fn read_kept_head(
         Ok(head) => {
             let envelope_sha384 =
                 living_doc_envelope_b64_sha384(&head.nonce_b64, &head.ciphertext_b64);
-            let trusted =
-                head_is_trusted(client, ks, &opts.keystore_path, pass, group_id, &head).await?;
-            let trusted_name = if trusted && head.mls_epoch == resolved.mls_epoch {
-                open_head(opts, &resolved.key, group_id, group_raw, &head)
-                    .await?
-                    .map(|clean| decode_group_name_body(&clean))
+            let trust = if !head_is_trusted(client, ks, &opts.keystore_path, pass, group_id, &head)
+                .await?
+            {
+                KeptTrust::Untrusted
+            } else if head.mls_epoch == resolved.mls_epoch {
+                KeptTrust::Trusted(
+                    open_head(opts, &resolved.key, group_id, group_raw, &head)
+                        .await?
+                        .map(|clean| decode_group_name_body(&clean)),
+                )
             } else {
-                None
+                let recorded = resolved.session.as_ref().and_then(|s| {
+                    record_for_head(
+                        &s.group_store,
+                        group_id,
+                        head.version,
+                        envelope_sha384.as_deref(),
+                    )
+                });
+                KeptTrust::Trusted(match recorded {
+                    Some(GroupNameStatus::Set(n)) => Some(DecodedGroupName::Set(n)),
+                    Some(GroupNameStatus::None) => Some(DecodedGroupName::None),
+                    _ => None,
+                })
             };
             Ok(KeptHead {
                 version: head.version,
-                policy_version: head.policy_version,
+                policy_version: head
+                    .policy
+                    .as_ref()
+                    .map_or(head.policy_version, |p| p.policy_version),
                 envelope_sha384,
-                trusted_name,
+                trust,
                 access: head.access,
             })
         }
@@ -593,7 +780,7 @@ async fn read_kept_head(
                 version: 0,
                 policy_version,
                 envelope_sha384: None,
-                trusted_name: Some(DecodedGroupName::None),
+                trust: KeptTrust::Absent,
                 access: None,
             })
         }
@@ -724,11 +911,16 @@ fn is_conflict(err: &CliError) -> bool {
     err.parsed_from_api_error && err.server_http_status == Some(409)
 }
 
-fn name_changed_conflict(current: &DecodedGroupName, group_id: &str) -> Result<CliError, CliError> {
+/// Another admin changed the name while this write ran: never overwritten, and never retried
+/// on its own, so an automated caller can't undo the other admin's rename.
+fn name_changed_conflict(
+    current: Option<&DecodedGroupName>,
+    group_id: &str,
+) -> Result<CliError, CliError> {
     let shown = match current {
-        DecodedGroupName::Set(n) => frame_untrusted_field(&format!("{group_id}:name"), n)?,
-        DecodedGroupName::None => "(no name)".to_string(),
-        DecodedGroupName::Unreadable => "(unreadable)".to_string(),
+        Some(DecodedGroupName::Set(n)) => frame_untrusted_field(&format!("{group_id}:name"), n)?,
+        Some(DecodedGroupName::None) => "(no name)".to_string(),
+        Some(DecodedGroupName::Unreadable) | None => "(a name this device can't read)".to_string(),
     };
     let mut err = CliError::local(
         ErrorCode::Conflict,
@@ -737,18 +929,64 @@ fn name_changed_conflict(current: &DecodedGroupName, group_id: &str) -> Result<C
         ),
     );
     err.body = err.body.with_hint("group_name_changed");
+    err.body.retryable = false;
     Ok(err)
 }
+
+/// Renaming now would advance this device past an epoch whose messages it may not have read,
+/// and forward secrecy would discard them (§2.2): read first.
+fn unread_messages_first(group_id: &str) -> CliError {
+    let mut err = CliError::local(
+        ErrorCode::Conflict,
+        format!(
+            "{group_id} has new messages this device hasn't read yet, and renaming now would lose them: read the new messages first with `hgy group read {group_id}` (repeat with `--since <next_since>` until none is returned), then rename"
+        ),
+    );
+    err.body = err.body.with_hint("unread_messages_first");
+    err.body.retryable = false;
+    err
+}
+
+/// Test builds only: stop after the first head read until the suite says go, so a race suite can
+/// land a competing write exactly between this write's read and its put
+/// (`HGY_TEST_GROUP_NAME_PAUSE_DIR`: `hgy` creates `<dir>/ready`, then waits up to 60 s for
+/// `<dir>/go`), and report how many puts the write took on stderr.
+#[cfg(feature = "test-doubles")]
+async fn pause_after_head_read_for_tests() {
+    let Some(dir) = std::env::var_os("HGY_TEST_GROUP_NAME_PAUSE_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let _ = std::fs::write(dir.join("ready"), b"");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !dir.join("go").exists() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+#[cfg(not(feature = "test-doubles"))]
+async fn pause_after_head_read_for_tests() {}
+
+#[cfg(feature = "test-doubles")]
+fn report_write_attempts_for_tests(attempts: u32) {
+    if std::env::var_os("HGY_TEST_GROUP_NAME_PAUSE_DIR").is_some() {
+        crate::cli_eprintln!("hgy test: group name write attempts={attempts}");
+    }
+}
+
+#[cfg(not(feature = "test-doubles"))]
+const fn report_write_attempts_for_tests(_attempts: u32) {}
 
 /// What a name write did.
 pub(crate) struct NameWritten {
     pub version: u64,
 }
 
-/// Lock and write the name doc (§2.2): catch up, keep the head, lock, put; on one `409`, catch up
-/// and re-read, then retry once when only the epoch moved, when the new head is a re-seal of the
-/// same name, or when it is untrusted (a member's squat); refuse with `group_name_changed` when a
-/// trusted head carries a different name. A second `409` is a `CONFLICT`.
+/// Lock and write the name doc (§2.2): catch up without retiring unread messages (refused with
+/// `unread_messages_first` when it would), keep the head, lock, put; on one `409`, catch up and
+/// re-read, then retry once when the head is the same one, a member's squat, a re-seal of the
+/// same name, or already this write's name; refuse with `group_name_changed` when another trusted
+/// head carries a different name or one this device can't read. A second `409` is a `CONFLICT`.
 pub(crate) async fn write_group_name(
     opts: &GlobalOpts,
     client: &BbaHttpClient,
@@ -760,6 +998,10 @@ pub(crate) async fn write_group_name(
     let group_raw = parse_typed_id(IdKind::Channel, group_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let body = encode_group_name_body(name);
+    let target = match name {
+        Some(n) => DecodedGroupName::Set(n.to_string()),
+        None => DecodedGroupName::None,
+    };
     crate::mls_doc_rewrap::enforce_living_doc_pre_send_hook(
         opts,
         group_id,
@@ -770,6 +1012,7 @@ pub(crate) async fn write_group_name(
     .await?;
     let mut resolved = resolve_for_write(opts, client, ks, pass, group_id, group_raw).await?;
     let mut kept = read_kept_head(&resolved, client, ks, opts, pass, group_id, group_raw).await?;
+    pause_after_head_read_for_tests().await;
     ensure_locked(
         client,
         ks,
@@ -780,7 +1023,7 @@ pub(crate) async fn write_group_name(
         kept.access.as_ref(),
     )
     .await?;
-    let mut attempt = 0;
+    let mut attempt: u32 = 0;
     let (view, nonce, ct) = loop {
         match put_body(
             &resolved, client, ks, opts, pass, group_id, group_raw, &kept, &body,
@@ -798,13 +1041,18 @@ pub(crate) async fn write_group_name(
                     && fresh.envelope_sha384.is_some()
                     && fresh.envelope_sha384 == kept.envelope_sha384;
                 if !same_head {
-                    match (&fresh.trusted_name, &kept.trusted_name) {
-                        // Untrusted, or sealed where this device can't read it: overwrite it.
-                        (None, _) => {}
-                        // A re-seal of the same name, or a head this device couldn't read before.
-                        (Some(now), Some(before)) if now == before => {}
-                        (Some(_), None) => {}
-                        (Some(now), Some(_)) => return Err(name_changed_conflict(now, group_id)?),
+                    match (&fresh.trust, &kept.trust) {
+                        // A member's squat, or no content: this write replaces it.
+                        (KeptTrust::Untrusted | KeptTrust::Absent, _) => {}
+                        // Already this write's name.
+                        (KeptTrust::Trusted(Some(now)), _) if *now == target => {}
+                        // A re-seal of the name this write started from.
+                        (KeptTrust::Trusted(Some(now)), KeptTrust::Trusted(Some(before)))
+                            if now == before => {}
+                        // Another admin renamed, or this device can't tell: never overwrite it.
+                        (KeptTrust::Trusted(now), _) => {
+                            return Err(name_changed_conflict(now.as_ref(), group_id)?);
+                        }
                     }
                 }
                 ensure_locked(
@@ -825,12 +1073,16 @@ pub(crate) async fn write_group_name(
                     "the group's name doc changed twice while renaming; run `hgy group rename` again",
                 );
                 conflict.body = conflict.body.with_hint("group_name_changed");
+                conflict.body.retryable = false;
                 return Err(conflict);
             }
             Err(err) => return Err(err),
         }
     };
+    report_write_attempts_for_tests(attempt + 1);
     if let Some(ref mut session) = resolved.session {
+        let digest = living_doc_envelope_b64_sha384(&view.nonce_b64, &view.ciphertext_b64)
+            .or_else(|| Some(living_doc_envelope_sha384(&nonce, &ct)));
         session.state.record_doc_snapshot(
             group_id,
             GROUP_NAME_DOC,
@@ -838,16 +1090,26 @@ pub(crate) async fn write_group_name(
             view.mls_epoch,
             body,
             now_unix_ms(),
-            living_doc_envelope_b64_sha384(&view.nonce_b64, &view.ciphertext_b64)
-                .or_else(|| Some(living_doc_envelope_sha384(&nonce, &ct))),
+            digest.clone(),
         );
         session.save(pass)?;
+        record_status(
+            &session.group_store,
+            group_id,
+            view.version,
+            view.mls_epoch,
+            digest,
+            &GroupNameStatus::from_decoded(target),
+        );
     }
     Ok(NameWritten {
         version: view.version,
     })
 }
 
+/// The name doc's key and epoch (§2.2): always derived from this device's MLS state, never from
+/// `HGY_DOC_KEY_*` (a reserved doc has no key of its own), after a catch-up that never retires an
+/// epoch whose messages this device may not have read.
 async fn resolve_for_write(
     opts: &GlobalOpts,
     client: &BbaHttpClient,
@@ -856,20 +1118,33 @@ async fn resolve_for_write(
     group_id: &str,
     group_raw: u64,
 ) -> Result<ResolvedDocKey, CliError> {
-    resolve_doc_key_and_session(
-        opts,
-        client,
-        ks,
-        pass,
-        group_id,
-        group_raw,
-        GROUP_NAME_DOC,
-        None,
-        None,
-        true,
-        CommitCatchUpMode::MergeAll,
-    )
-    .await
+    let mut session = MlsSession::open(opts, ks, pass)?;
+    let (group, report) = session
+        .ensure_channel_group_with_options(
+            client,
+            ks,
+            opts,
+            pass,
+            group_id,
+            None,
+            true,
+            true,
+            CommitCatchUpMode::DeferUnread,
+        )
+        .await?;
+    if report.deferred_groups.iter().any(|g| g == group_id) {
+        return Err(unread_messages_first(group_id));
+    }
+    session.refuse_if_unsettled_removal_commit(group_id, "living doc write")?;
+    let key = session
+        .mls
+        .derive_living_doc_key(&group, group_raw, GROUP_NAME_DOC)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    Ok(ResolvedDocKey {
+        key: Zeroizing::new(key),
+        mls_epoch: group.epoch().as_u64(),
+        session: Some(session),
+    })
 }
 
 /// After a name write, re-seal this device's other cached docs if the write's catch-up advanced

@@ -19,8 +19,8 @@ Entries of release 0.1.7 (2026-12-17) are in [CLI changelog archive 10](/changel
 
 ### 2026-12-18 — A group's private name: `hgy group create --name` and `hgy group rename`
 
-- **Added:** `hgy group rename <grp_id> --name <name>` (or `--clear`) and [`hgy group create`](/cli/group/create/) `--name`: a group's private name, end-to-end encrypted so only members see it, and not the public card that `--title` sets. The group owner, or an admin with manage spaces, may rename (`FORBIDDEN`, hint `right_required`); a name is one line of 1 to 64 bytes (`INVALID_INPUT`, hints `group_name_empty`, `group_name_too_long`, `group_name_multiline`).
-- **Changed:** [`hgy group list`](/cli/group/list/), [`group read`](/cli/group/read/) and [`group send`](/cli/group/send/) show it (`Name:`; JSON `name`, `name_status`). `hgy doc` writes refuse `.hg/` names (hint `reserved_doc_name`), and [`hgy doc ls`](/cli/doc/ls/) text leaves them out.
+- **Added:** `hgy group rename <grp_id> --name <name>` (or `--clear`) and [`hgy group create`](/cli/group/create/) `--name`: a group's private name, end-to-end encrypted so only members see it, and not the public card that `--title` sets. The group owner, or an admin with manage spaces, may rename (`FORBIDDEN`, hint `right_required`); a name is one line of 1 to 64 bytes (`INVALID_INPUT`, hints `group_name_empty`, `group_name_too_long`, `group_name_multiline`). A rename never loses messages you haven't read: when other members joined or committed since your last `hgy group read`, it asks you to read first (`CONFLICT`, hint `unread_messages_first`). It never overwrites another admin's rename made at the same moment (`CONFLICT`, hint `group_name_changed`); neither refusal is retryable as it stands.
+- **Changed:** [`hgy group list`](/cli/group/list/), [`group read`](/cli/group/read/) (also `--announcements`) and [`group send`](/cli/group/send/) show it (`Name:`; JSON `name`, `name_status`), as your device last checked it. `hgy doc` writes refuse `.hg/` names (hint `reserved_doc_name`), and [`hgy doc ls`](/cli/doc/ls/) text leaves them out.
 
 ### 2026-12-18 — Close requests for quotes with `hgy rfq close`
 

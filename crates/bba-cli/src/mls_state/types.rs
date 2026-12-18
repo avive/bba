@@ -41,6 +41,8 @@ pub const MAX_GROUP_PENDING_COMMIT_FILE_BYTES: u64 = 48 * 1024 * 1024;
 pub const MAX_GROUP_RESET_FILE_BYTES: u64 = 48 * 1024 * 1024;
 /// Hard file size ceiling for `<mls-state>.groups/<dev_id>/<grp_id>.announce.enc` (1 MiB).
 pub const MAX_GROUP_ANNOUNCE_FILE_BYTES: u64 = 1024 * 1024;
+/// Hard file size ceiling for `<mls-state>.groups/<dev_id>/<grp_id>.name.enc` (16 KiB).
+pub const MAX_GROUP_NAME_FILE_BYTES: u64 = 16 * 1024;
 /// Hard file size ceiling for `<mls-state>.groups/<dev_id>/feed-pins.enc` (256 KiB).
 pub const MAX_FEED_PINS_FILE_BYTES: u64 = 256 * 1024;
 /// Most cached messages `hgy feed read` keeps pinned on a device at once, and their payload
@@ -73,6 +75,7 @@ pub const MAGIC_GROUP_RESET_V1: &[u8; 8] = b"BBARST01";
 pub const MAGIC_CORE_TX_V1: &[u8; 8] = b"BBACOR01";
 pub const MAGIC_GROUP_ANNOUNCE_V1: &[u8; 8] = b"BBAANN01";
 pub const MAGIC_FEED_PINS_V1: &[u8; 8] = b"BBAFPN01";
+pub const MAGIC_GROUP_NAME_V1: &[u8; 8] = b"BBAGNM01";
 
 /// Domain-separated RFC 5869 HKDF-SHA-384 salts for `<mls-state>.groups/<dev_id>/*`.
 pub const HKDF_SALT_GROUP_INDEX_V1: &[u8] = b"bba-mls-group-index-hkdf-v1";
@@ -83,6 +86,7 @@ pub const HKDF_SALT_GROUP_RESET_V1: &[u8] = b"bba-mls-reset-staging-hkdf-v1";
 pub const HKDF_SALT_CORE_TX_V1: &[u8] = b"bba-mls-core-tx-hkdf-v1";
 pub const HKDF_SALT_GROUP_ANNOUNCE_V1: &[u8] = b"bba-mls-announce-hkdf-v1";
 pub const HKDF_SALT_FEED_PINS_V1: &[u8] = b"bba-mls-feed-pins-hkdf-v1";
+pub const HKDF_SALT_GROUP_NAME_V1: &[u8] = b"bba-mls-group-name-hkdf-v1";
 
 /// Maximum wall-clock wait acquiring the sibling `.bba-mls-state.lock` advisory OS lock.
 pub const MLS_STATE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -932,6 +936,31 @@ pub struct GroupAnnouncementVerdictsFileV1 {
     pub group_id_typed: String,
     /// One entry per decrypted message that carried the announcement mark, keyed by `evt_…`.
     pub verdicts: BTreeMap<String, GroupAnnouncementVerdict>,
+}
+
+/// This device's record of a group's private name (`<grp_id>.name.enc`, `BBAGNM01`, design doc
+/// 16), kept apart from the strict `mls-state.enc` so older `hgy` releases read their state
+/// unchanged. Written only after a trusted, screened read of the name doc's head or this device's
+/// own write, so it is the one source every command shows the name from: a cached snapshot of the
+/// doc alone (an older release's `hgy doc get`, a capture whose `[post_decrypt]` hook failed)
+/// never is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupNameRecordFileV1 {
+    pub schema_version: u16,
+    pub agent_id: String,
+    pub device_id: String,
+    pub trusted_origin: String,
+    pub group_id_typed: String,
+    /// The head this record describes; `0` when the group has no name doc (a `404`).
+    pub version: u64,
+    pub mls_epoch: u64,
+    /// SHA-384 of the head's envelope (`living_doc_envelope_sha384`); empty when `version` is `0`.
+    pub ciphertext_sha384: Vec<u8>,
+    /// The name; `None` when the group has none, or when `unreadable`.
+    pub name: Option<String>,
+    /// The head failed the author check, the name rules or the `[post_decrypt]` hook.
+    pub unreadable: bool,
+    pub recorded_at_ms: u64,
 }
 
 /// This device's verdict on one message carrying the announcement mark, taken when the device

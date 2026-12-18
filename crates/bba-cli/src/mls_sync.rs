@@ -442,8 +442,9 @@ pub(crate) struct ReadOnlyMlsSnapshot {
     /// from `cached_messages`, loaded only for the messages a caller asked for (the dead-letter
     /// rows a replay reads back).
     cached_decrypted: ReadBackPayloads,
-    /// The cached body of each group's name doc (design doc 16), by canonical group ID.
-    group_name_bodies: BTreeMap<String, String>,
+    /// Each group's private name as this device last verified it (its `<grp_id>.name.enc`
+    /// record, design doc 16 §3.3), by canonical group ID.
+    group_names: BTreeMap<String, crate::group_name::GroupNameStatus>,
 }
 
 /// Decrypted payloads by `(channel_id, msg_id)`: the sender and the raw payload bytes, scrubbed
@@ -526,14 +527,14 @@ impl ReadOnlyMlsSnapshot {
                 );
             }
         }
-        let group_name_bodies: BTreeMap<String, String> = session
+        let group_names: BTreeMap<String, crate::group_name::GroupNameStatus> = session
             .channel_group_ids
             .keys()
-            .filter_map(|chn_id| {
-                session
-                    .state
-                    .latest_doc_snapshot(chn_id, crate::group_name::GROUP_NAME_DOC)
-                    .map(|snap| (chn_id.clone(), snap.body_markdown.clone()))
+            .map(|chn_id| {
+                (
+                    chn_id.clone(),
+                    crate::group_name::recorded_status(&session.group_store, chn_id),
+                )
             })
             .collect();
         let MlsSession {
@@ -548,16 +549,17 @@ impl ReadOnlyMlsSnapshot {
             channel_group_ids,
             kept_decrypted,
             cached_decrypted,
-            group_name_bodies,
+            group_names,
         }))
     }
 
-    /// The group's name as this device last read it (design doc 16 §3.3): `unknown` when it has
-    /// never read it.
+    /// The group's name as this device last verified it (design doc 16 §3.3): `unknown` when it
+    /// has never read it.
     pub(crate) fn group_name(&self, channel_id: &str) -> crate::group_name::GroupNameStatus {
-        crate::group_name::GroupNameStatus::from_cached_body(
-            self.group_name_bodies.get(channel_id).map(String::as_str),
-        )
+        self.group_names
+            .get(channel_id)
+            .cloned()
+            .unwrap_or(crate::group_name::GroupNameStatus::Unknown)
     }
 
     /// The decrypted payload `(sender_agent_id, raw_payload_bytes)` this device still holds for

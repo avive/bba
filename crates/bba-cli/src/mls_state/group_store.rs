@@ -18,16 +18,17 @@ use super::types::{
     ChannelGroupIndexEntry, ChannelGroupIndexFileV1, ChannelGroupStateFileV1,
     ChannelMessageSecretsFileV1, ChannelMlsResetFileV1, ChannelPendingCommitFileV1,
     CoreStateTxFileV1, CoreTxGroupTarget, EXTERNAL_GROUP_STORE_SCHEMA_VERSION, FeedCachePinsFileV1,
-    GroupAnnouncementVerdictsFileV1, HKDF_SALT_CORE_TX_V1, HKDF_SALT_FEED_PINS_V1,
-    HKDF_SALT_GROUP_ANNOUNCE_V1, HKDF_SALT_GROUP_INDEX_V1, HKDF_SALT_GROUP_PENDING_COMMIT_V1,
-    HKDF_SALT_GROUP_RESET_V1, HKDF_SALT_GROUP_SECRETS_V1, HKDF_SALT_GROUP_STATE_V1,
-    LocalMlsStateV2, MAGIC_CORE_TX_V1, MAGIC_FEED_PINS_V1, MAGIC_GROUP_ANNOUNCE_V1,
-    MAGIC_GROUP_INDEX_V1, MAGIC_GROUP_PENDING_COMMIT_V1, MAGIC_GROUP_RESET_V1,
-    MAGIC_GROUP_SECRETS_V1, MAGIC_GROUP_STATE_V1, MAX_CORE_TX_FILE_BYTES, MAX_FEED_PINS_FILE_BYTES,
-    MAX_GROUP_ANNOUNCE_FILE_BYTES, MAX_GROUP_INDEX_FILE_BYTES, MAX_GROUP_PENDING_COMMIT_FILE_BYTES,
-    MAX_GROUP_RESET_FILE_BYTES, MAX_GROUP_SECRETS_FILE_BYTES, MAX_GROUP_STATE_FILE_BYTES,
-    MLS_STATE_SCHEMA_VERSION, MlsStateError, PendingCommitReplayPayload, PendingLocalMlsCommit,
-    PersistedMlsGroupState,
+    GroupAnnouncementVerdictsFileV1, GroupNameRecordFileV1, HKDF_SALT_CORE_TX_V1,
+    HKDF_SALT_FEED_PINS_V1, HKDF_SALT_GROUP_ANNOUNCE_V1, HKDF_SALT_GROUP_INDEX_V1,
+    HKDF_SALT_GROUP_NAME_V1, HKDF_SALT_GROUP_PENDING_COMMIT_V1, HKDF_SALT_GROUP_RESET_V1,
+    HKDF_SALT_GROUP_SECRETS_V1, HKDF_SALT_GROUP_STATE_V1, LocalMlsStateV2, MAGIC_CORE_TX_V1,
+    MAGIC_FEED_PINS_V1, MAGIC_GROUP_ANNOUNCE_V1, MAGIC_GROUP_INDEX_V1, MAGIC_GROUP_NAME_V1,
+    MAGIC_GROUP_PENDING_COMMIT_V1, MAGIC_GROUP_RESET_V1, MAGIC_GROUP_SECRETS_V1,
+    MAGIC_GROUP_STATE_V1, MAX_CORE_TX_FILE_BYTES, MAX_FEED_PINS_FILE_BYTES,
+    MAX_GROUP_ANNOUNCE_FILE_BYTES, MAX_GROUP_INDEX_FILE_BYTES, MAX_GROUP_NAME_FILE_BYTES,
+    MAX_GROUP_PENDING_COMMIT_FILE_BYTES, MAX_GROUP_RESET_FILE_BYTES, MAX_GROUP_SECRETS_FILE_BYTES,
+    MAX_GROUP_STATE_FILE_BYTES, MLS_STATE_SCHEMA_VERSION, MlsStateError,
+    PendingCommitReplayPayload, PendingLocalMlsCommit, PersistedMlsGroupState,
 };
 use bba_crypto::{
     EXTERNAL_STORE_KEY_FP_LEN, EXTERNAL_STORE_KEY_LEN, MlsAgentClient, MlsGroup,
@@ -64,6 +65,7 @@ const AAD_PREFIX_GROUP_PENDING_COMMIT: &[u8] = b"bba-mls-pending-commit-v1:";
 const AAD_PREFIX_GROUP_RESET: &[u8] = b"bba-mls-reset-v1:";
 const AAD_PREFIX_CORE_TX: &[u8] = b"bba-mls-core-tx-v1:";
 const AAD_PREFIX_GROUP_ANNOUNCE: &[u8] = b"bba-mls-announce-v1:";
+const AAD_PREFIX_GROUP_NAME: &[u8] = b"bba-mls-group-name-v1:";
 const AAD_PREFIX_FEED_PINS: &[u8] = b"bba-mls-feed-pins-v1:";
 /// The device's feed-pins file (never matches the orphan-temp sweep, never `.foreign-`).
 const FEED_PINS_FILE_NAME: &str = "feed-pins.enc";
@@ -791,6 +793,123 @@ impl MlsGroupStore {
             &sealed,
             "mls group announcements",
         )
+    }
+
+    /// Return `<mls-state-filename>.groups/<canonical_device_id>/<canonical_group_id>.name.enc`.
+    pub fn group_name_path(&self, group_id: &str) -> Result<PathBuf, MlsStateError> {
+        let canon = canonical_group_id(group_id)?;
+        Ok(self.device_dir.join(format!("{canon}.name.enc")))
+    }
+
+    /// Read this device's record of one group's private name (`None` when none was recorded, or
+    /// when the file was sealed under another key: the quarantine pass moves it aside).
+    pub fn read_group_name_record(
+        &self,
+        group_id: &str,
+    ) -> Result<Option<GroupNameRecordFileV1>, MlsStateError> {
+        let canon = canonical_group_id(group_id)?;
+        if !self.verify_existing_device_dir()? {
+            return Ok(None);
+        }
+        let path = self.device_dir.join(format!("{canon}.name.enc"));
+        let Some(raw) =
+            read_bounded_secret_file(&path, MAX_GROUP_NAME_FILE_BYTES, "mls group name")?
+        else {
+            return Ok(None);
+        };
+        let subkey = self.derive_subkey(HKDF_SALT_GROUP_NAME_V1, &self.group_hkdf_info(&canon))?;
+        let aad = build_scoped_aad(AAD_PREFIX_GROUP_NAME, &canon, &self.key_fp);
+        match open_binary_container::<GroupNameRecordFileV1>(
+            &raw,
+            MAGIC_GROUP_NAME_V1,
+            &self.key_fp,
+            &subkey,
+            &aad,
+            &path,
+            "mls group name",
+        )? {
+            ContainerOpenOutcome::Ok(file)
+                if file.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
+                    && file.agent_id == self.agent_id
+                    && file.device_id == self.device_id
+                    && crate::hooks_state::normalize_origin_key(&file.trusted_origin)
+                        == crate::hooks_state::normalize_origin_key(&self.trusted_origin)
+                    && file.group_id_typed == canon =>
+            {
+                Ok(Some(file))
+            }
+            ContainerOpenOutcome::Ok(_) => Err(MlsStateError::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "mls group name {} identity, group or schema mismatch",
+                    path.display()
+                ),
+            )),
+            ContainerOpenOutcome::WrongKeyFingerprint => Ok(None),
+        }
+    }
+
+    /// Atomically write this device's record of one group's private name. The record's
+    /// identity fields are this store's, whatever the caller passed.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one record's fields: the head it describes, the name, and when it was recorded"
+    )]
+    pub fn write_group_name_record(
+        &self,
+        group_id: &str,
+        version: u64,
+        mls_epoch: u64,
+        ciphertext_sha384: Vec<u8>,
+        name: Option<String>,
+        unreadable: bool,
+        recorded_at_ms: u64,
+    ) -> Result<(), MlsStateError> {
+        let canon = canonical_group_id(group_id)?;
+        let file = GroupNameRecordFileV1 {
+            schema_version: EXTERNAL_GROUP_STORE_SCHEMA_VERSION,
+            agent_id: self.agent_id.clone(),
+            device_id: self.device_id.clone(),
+            trusted_origin: self.trusted_origin.clone(),
+            group_id_typed: canon.clone(),
+            version,
+            mls_epoch,
+            ciphertext_sha384,
+            name,
+            unreadable,
+            recorded_at_ms,
+        };
+        self.ensure_device_dirs()?;
+        let subkey = self.derive_subkey(HKDF_SALT_GROUP_NAME_V1, &self.group_hkdf_info(&canon))?;
+        let aad = build_scoped_aad(AAD_PREFIX_GROUP_NAME, &canon, &self.key_fp);
+        let sealed = seal_binary_container(
+            MAGIC_GROUP_NAME_V1,
+            &self.key_fp,
+            &subkey,
+            &aad,
+            MAX_GROUP_NAME_FILE_BYTES,
+            &file,
+            "mls group name",
+            "",
+        )?;
+        let target = self.device_dir.join(format!("{canon}.name.enc"));
+        atomic_write_secret_file(
+            &self.device_dir,
+            &target,
+            &format!("gnm-{canon}"),
+            &sealed,
+            "mls group name",
+        )
+    }
+
+    /// Remove this device's record of one group's private name, if any.
+    pub fn delete_group_name_record(&self, group_id: &str) -> Result<(), MlsStateError> {
+        if !self.verify_existing_device_dir()? {
+            return Ok(());
+        }
+        let path = self.group_name_path(group_id)?;
+        let _ = unlink_regular_file_if_exists(&self.device_dir, &path, "mls group name")?;
+        Ok(())
     }
 
     fn feed_pins_hkdf_info(&self) -> Vec<u8> {
@@ -2014,6 +2133,7 @@ impl MlsGroupStore {
             if dir_exists {
                 for (path, label) in [
                     (self.group_announce_path(grp)?, "mls group announcements"),
+                    (self.group_name_path(grp)?, "mls group name"),
                     (self.group_reset_path(grp)?, "mls group reset"),
                     (self.group_pending_commit_path(grp)?, "mls pending commit"),
                     (self.group_secrets_path(grp)?, "mls group secrets"),
@@ -2760,6 +2880,7 @@ enum RecognizedGroupStoreFile {
     GroupPendingCommit(String),
     GroupReset(String),
     GroupAnnounce(String),
+    GroupName(String),
     FeedPins,
 }
 
@@ -2802,6 +2923,12 @@ fn classify_recognized_group_store_file(file_name: &str) -> Option<RecognizedGro
         }
         return None;
     }
+    if let Some(stem) = file_name.strip_suffix(".name.enc") {
+        if !stem.contains('.') && canonical_group_id(stem).ok().as_deref() == Some(stem) {
+            return Some(RecognizedGroupStoreFile::GroupName(stem.to_string()));
+        }
+        return None;
+    }
     parse_group_state_filename(file_name).map(RecognizedGroupStoreFile::GroupState)
 }
 
@@ -2812,6 +2939,37 @@ impl MlsGroupStore {
     fn verify_owned_recognized_file(&self, path: &Path, kind: &RecognizedGroupStoreFile) -> bool {
         let expected_origin_norm = crate::hooks_state::normalize_origin_key(&self.trusted_origin);
         match kind {
+            RecognizedGroupStoreFile::GroupName(canon_grp) => {
+                let Ok(Some(raw)) =
+                    read_bounded_secret_file(path, MAX_GROUP_NAME_FILE_BYTES, "mls group name")
+                else {
+                    return false;
+                };
+                let Ok(subkey) =
+                    self.derive_subkey(HKDF_SALT_GROUP_NAME_V1, &self.group_hkdf_info(canon_grp))
+                else {
+                    return false;
+                };
+                let aad = build_scoped_aad(AAD_PREFIX_GROUP_NAME, canon_grp, &self.key_fp);
+                matches!(
+                    open_binary_container::<GroupNameRecordFileV1>(
+                        &raw,
+                        MAGIC_GROUP_NAME_V1,
+                        &self.key_fp,
+                        &subkey,
+                        &aad,
+                        path,
+                        "mls group name",
+                    ),
+                    Ok(ContainerOpenOutcome::Ok(f))
+                        if f.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
+                            && f.agent_id == self.agent_id
+                            && f.device_id == self.device_id
+                            && crate::hooks_state::normalize_origin_key(&f.trusted_origin)
+                                == expected_origin_norm
+                            && f.group_id_typed == *canon_grp
+                )
+            }
             RecognizedGroupStoreFile::GroupAnnounce(canon_grp) => {
                 let Ok(Some(raw)) = read_bounded_secret_file(
                     path,

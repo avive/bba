@@ -925,7 +925,10 @@ pub(crate) async fn run_group_read_announcements(
             "filtered {filtered} announcement(s) by your mutes; pass --include-filtered or --no-filter to show them"
         );
     }
-    print_local_announcements(opts, channel_id, items)
+    // The group's private name, read and verified as `hgy group read` reads it (design doc 16
+    // §3.3), before the expiry check just before output.
+    let name = crate::group_name::read_verified_name_standalone(opts, pass, channel_id).await;
+    print_local_announcements(opts, channel_id, &name, items)
 }
 
 /// One announcement ready to show, with its local expiry (checked again just before output).
@@ -1068,6 +1071,7 @@ const ANNOUNCEMENTS_SCOPE_NOTE: &str = "Only announcements this device has alrea
 fn print_local_announcements(
     opts: &crate::GlobalOpts,
     channel_id: &str,
+    name: &crate::group_name::GroupNameStatus,
     items: Vec<LocalAnnouncementItem>,
 ) -> Result<(), CliError> {
     use std::io::Write as _;
@@ -1080,16 +1084,18 @@ fn print_local_announcements(
         .map(|item| item.json)
         .collect();
     if opts.json_output {
-        let out = json!({
+        let mut out = json!({
             "group_id": channel_id,
             "announcements": items,
             "catch_up_command": format!("hgy group read {channel_id}"),
             "note": ANNOUNCEMENTS_SCOPE_NOTE,
         });
+        name.insert_json(&mut out, channel_id, opts.unsafe_raw)?;
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
         return Ok(());
     }
     let mut text_out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+    name.push_text(&mut text_out);
     if items.is_empty() {
         text_out.push_label("(no announcements on this device)");
     }

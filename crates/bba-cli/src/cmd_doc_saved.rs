@@ -1016,7 +1016,7 @@ pub(crate) async fn cmd_doc(
                 // who wrote it first (design doc 16 §2.1).
                 if !doc_quarantined
                     && doc_pure_text_valid
-                    && !crate::group_name::is_reserved_doc_name(&name)
+                    && crate::group_name::doc_get_caches(&name)
                 {
                     session.state.record_doc_snapshot(
                         &channel,

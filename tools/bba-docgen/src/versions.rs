@@ -128,13 +128,13 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("group read"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Fetches, checks and caches the group's private name, and prints it first (`Name:`; JSON `name` and `name_status`). A name written by a member who was never the owner or an admin reads `unreadable`.",
+        line: "Fetches, checks and screens the group's private name, and prints it first (`Name:`; JSON `name` and `name_status`), with `--announcements` too. A name written by a member who was never the owner or an admin, or one your `[post_decrypt]` hook quarantines, reads `unreadable`.",
     },
     Change {
         item: Item::Command("group send"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "The confirmation is printed inside one fence, with the group's private name on a `Name:` line when this device knows it.",
+        line: "The confirmation is printed inside one fence, with the group's private name on a `Name:` line when this device knows it; `--json` adds `name` and `name_status`.",
     },
     Change {
         item: Item::Command("group update"),

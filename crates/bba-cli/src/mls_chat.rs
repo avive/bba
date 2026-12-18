@@ -927,6 +927,16 @@ pub(crate) async fn execute_mls_payload_send(
                         }
                     }
                 } else if !announce {
+                    // A group's send carries its private name from this device's record (design
+                    // doc 16 §3.4); a DM's never does.
+                    let mut resp_json = resp_json;
+                    if let MlsChatTarget::Channel { channel_id } = target {
+                        crate::group_name::cached_status(&session, channel_id).insert_json(
+                            &mut resp_json,
+                            channel_id,
+                            opts.unsafe_raw,
+                        )?;
+                    }
                     println!(
                         "{}",
                         serde_json::to_string_pretty(&resp_json).unwrap_or_default()
@@ -3998,6 +4008,26 @@ pub(crate) async fn run_mls_read(
         MlsIngestOutcome::Page(page) => *page,
     };
 
+    // A group's private name (design doc 16 §3.3): fetched, verified and cached on every group
+    // read, never on a DM or a followers-only stream. It never fails the read. Fetched before the
+    // deadline recheck below, so its requests and hook can't let a message print past its expiry.
+    let group_name = if page.dm_id.is_none() && args.stream_owner_agent_id.is_none() {
+        let handle = &mut page.commit_handle;
+        Some(
+            crate::group_name::read_verified_name(
+                &mut handle.session,
+                &handle.client,
+                &mut handle.ks,
+                opts,
+                pass,
+                &page.channel_id,
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+
     // Recheck recovered retention deadlines immediately before JSON serialization or text
     // emission so an item whose expiry elapsed while `[post_decrypt]` or later rows ran is never
     // displayed past its deadline or drained as shown.
@@ -4015,24 +4045,6 @@ pub(crate) async fn run_mls_read(
         .map(|(_, id)| id)
         .collect();
 
-    // A group's private name (design doc 16 §3.3): fetched, verified and cached on every group
-    // read, never on a DM or a followers-only stream. It never fails the read.
-    let group_name = if page.dm_id.is_none() && args.stream_owner_agent_id.is_none() {
-        let handle = &mut page.commit_handle;
-        Some(
-            crate::group_name::read_verified_name(
-                &mut handle.session,
-                &handle.client,
-                &mut handle.ks,
-                opts,
-                pass,
-                &page.channel_id,
-            )
-            .await,
-        )
-    } else {
-        None
-    };
     let mut stdout_ok = true;
     if opts.json_output {
         let mut out = json!({
