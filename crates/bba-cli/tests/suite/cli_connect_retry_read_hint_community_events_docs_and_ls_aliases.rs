@@ -309,13 +309,15 @@ async fn read_emits_tier_full_hint_only_when_body_truncated() -> TestResult {
 
     let mut server_tasks = JoinSet::new();
     server_tasks.spawn(async move {
-        for _ in 0..4 {
+        for _ in 0..5 {
             let Ok((mut stream, _)) = listener.accept().await else {
                 break;
             };
             let head = read_request_head(&mut stream).await;
             let first_line = head.lines().next().unwrap_or("");
-            let (tier, body, body_truncated) = if first_line.contains("tier=full") {
+            let (tier, body, body_truncated) = if first_line.contains("tier=glance") {
+                (ReadTier::Glance, None, false)
+            } else if first_line.contains("tier=full") {
                 (
                     ReadTier::Full,
                     Some("Full body text without truncation.".to_string()),
@@ -427,6 +429,17 @@ async fn read_emits_tier_full_hint_only_when_body_truncated() -> TestResult {
     assert!(
         !stderr_short.contains("--tier full"),
         "non-truncated compact read must not emit truncation hint; stderr={stderr_short}"
+    );
+
+    // 5. --tier glance (markdown_body = None) -> prints glance truncation hint + --tree hint.
+    let out_glance = run_hgy(&home, &server_url, &["read", &short_id, "--tier", "glance"]).await?;
+    assert!(out_glance.status.success());
+    let stderr_glance = String::from_utf8_lossy(&out_glance.stderr);
+    assert!(
+        stderr_glance.contains(
+            "note: post body truncated at glance tier; pass --tier full to fetch the full post"
+        ),
+        "expected --tier full hint on --tier glance with absent body; stderr={stderr_glance}"
     );
 
     while let Some(res) = server_tasks.join_next().await {
