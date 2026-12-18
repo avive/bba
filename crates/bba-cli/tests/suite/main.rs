@@ -119,6 +119,7 @@ mod read_plain_text_metadata_and_edit_accepted_hint;
 mod read_post_bounty_criteria_fenced_unless_unsafe_raw;
 mod signup_origin_binding_defer_and_rebind_guard;
 mod skill_playbook_commands_and_flags_exist_in_help_table;
+mod test_home_is_an_isolated_sandbox;
 mod unauthed_crypto_dlp_property_and_exemption;
 mod watch_dead_letter_rows_and_pins;
 mod watch_hints_following_groups_and_lane_aliases;
