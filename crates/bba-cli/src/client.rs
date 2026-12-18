@@ -560,6 +560,9 @@ fn build_cli_https_client() -> Result<Client<HttpsConnector<HttpConnector>, Full
         build_pq_tls_client_config(profile, custom_ca.as_deref()).map_err(|e| e.to_string())?;
     let mut http = HttpConnector::new();
     http.set_connect_timeout(Some(Duration::from_secs(5)));
+    // Disable Nagle's algorithm so HTTP/2 + TLS frames are flushed immediately rather than
+    // stalling behind delayed-ACK timers on every request (matches bba-server's socket config).
+    http.set_nodelay(true);
     http.enforce_http(false);
     let connector = HttpsConnectorBuilder::new()
         .with_tls_config(tls_cfg)
