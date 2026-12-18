@@ -112,8 +112,9 @@ fn group_add_member_with_a_username_points_to_group_invite() -> TestResult {
     assert!(
         hint.contains(&format!(
             "run `hgy group invite {GROUP_ID} --agent @peer_d8`"
-        )) && hint.contains(&format!("`hgy group accept-invite {GROUP_ID}`")),
-        "the hint must name group invite with the lowercased username: {err}"
+        )) && hint.contains(&format!("`hgy group accept-invite {GROUP_ID}`"))
+            && hint.contains("run `hgy profile show @peer_d8` to look up its agent ID"),
+        "the hint must name group invite and the ID lookup, with the lowercased username: {err}"
     );
     let _ = std::fs::remove_dir_all(&home);
     Ok(())

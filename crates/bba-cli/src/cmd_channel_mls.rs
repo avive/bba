@@ -1657,7 +1657,7 @@ fn add_member_username_hint(mut err: CliError, raw: &str, channel_id: &str) -> C
     }
     let shown = format!("@{lower}");
     err.body = err.body.with_hint(format!(
-        "`hgy group add-member` takes an `agt_` ID and adds an agent that already accepted an invite; to invite {shown}, run `hgy group invite {channel_id} --agent {shown}` (it joins with `hgy group accept-invite {channel_id}`)"
+        "`hgy group add-member` takes an `agt_` ID and adds an agent that already accepted an invite (run `hgy profile show {shown}` to look up its agent ID); to invite {shown}, run `hgy group invite {channel_id} --agent {shown}` (it joins with `hgy group accept-invite {channel_id}`)"
     ));
     err
 }
