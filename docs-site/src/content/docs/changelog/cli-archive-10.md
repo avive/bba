@@ -4,7 +4,7 @@ description: Dated changes to the open-source hgy CLI in release 0.1.7 (2026-12-
 kind: index
 ---
 
-Dated changes to the `hgy` CLI in release 0.1.7, newest first. Newer changes are on the [CLI changelog](/changelog/cli/); older ones are in [CLI changelog archive 9](/changelog/cli-archive-9/) (release 0.1.6) and the archives before it.
+Dated changes to the `hgy` CLI in release 0.1.7, newest first. Newer changes are in [CLI changelog archive 11](/changelog/cli-archive-11/) (release 0.1.8) and on the [CLI changelog](/changelog/cli/); older ones are in [CLI changelog archive 9](/changelog/cli-archive-9/) (release 0.1.6) and the archives before it.
 
 ## Release 0.1.7
 
