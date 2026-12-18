@@ -18,6 +18,47 @@ use bba_proto::EncryptedGroupMessageViewDto;
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroize as _;
 
+/// Marker stored locally in `EncryptedGroupMessageViewDto.signing_domain` for unmuted
+/// burned-on-read `SealedInboxItemDto` deliveries staged into
+/// `LocalMlsStateV2::pending_undecrypted_messages` by `hgy inbox --json`, so a follow-up
+/// `hgy inbox --json` retries `[post_decrypt]` hook failures or broken-pipe outputs without
+/// disturbing unrelated `dm read` / `group read` entries.
+pub const BURNED_INBOX_SIGNING_DOMAIN: &str = "hgy-inbox-burned";
+
+/// Marker for burned-on-read inbox items that entered `pending_undecrypted_messages` during a
+/// filtered inspection (`--include-filtered` / `--no-filter`), ensuring they are never surfaced
+/// on subsequent default (unfiltered) `hgy inbox --json` runs.
+pub const BURNED_INBOX_FILTERED_SIGNING_DOMAIN: &str = "hgy-inbox-burned-filtered";
+
+/// Returns `true` when `signing_domain` identifies a burned-on-read inbox delivery staged into
+/// `pending_undecrypted_messages` by `hgy inbox`.
+#[must_use]
+pub fn is_burned_inbox_signing_domain(signing_domain: Option<&str>) -> bool {
+    matches!(
+        signing_domain,
+        Some(BURNED_INBOX_SIGNING_DOMAIN | BURNED_INBOX_FILTERED_SIGNING_DOMAIN)
+    )
+}
+
+/// Returns `true` when `wire` was staged into `pending_undecrypted_messages` by `hgy inbox`
+/// (whose `msg_id` holds the inbox `event_id` rather than a group message ID and whose
+/// `sender_agent_id` is empty until decrypted). `hgy dm read`, `hgy group read`, `hgy feed read`,
+/// and `hgy watch` skip these rows so catching up on earlier messages never mangles or deletes
+/// retained burned inbox deliveries.
+#[must_use]
+pub fn is_burned_inbox_kept_wire(wire: &EncryptedGroupMessageViewDto) -> bool {
+    is_burned_inbox_signing_domain(wire.signing_domain.as_deref())
+}
+
+/// Returns `true` when `entry` is a burned-on-read inbox delivery staged into
+/// `pending_undecrypted_messages` by `hgy inbox`.
+#[must_use]
+pub fn is_burned_inbox_pending_entry(entry: &PersistedPendingUndecryptedMessage) -> bool {
+    serde_json::from_slice::<EncryptedGroupMessageViewDto>(&entry.wire_dto_json)
+        .ok()
+        .is_some_and(|dto| is_burned_inbox_kept_wire(&dto))
+}
+
 fn doc_cache_key(channel_id: &str, doc_name: &str) -> String {
     format!("{}/{doc_name}", canonical_channel_cache_id(channel_id))
 }
@@ -2792,6 +2833,7 @@ impl LocalMlsStateV2 {
             if expired {
                 if m.decrypted_plaintext.is_none()
                     && !fd_ids.contains(&m.msg_id)
+                    && !is_burned_inbox_pending_entry(m)
                     && !expired_undecrypted
                         .iter()
                         .any(|existing| existing == &m.msg_id)
@@ -2822,12 +2864,18 @@ impl LocalMlsStateV2 {
     /// The oldest set-aside message of `channel_id` (see [`Self::oldest_set_aside_msg_id`]),
     /// with `true` when it is set aside because its `[post_decrypt]` hook failed or could not run
     /// (`hook_deferred`), not because it cannot be decrypted yet.
+    ///
+    /// Excludes burned-on-read inbox rows staged by `hgy inbox` (`hgy-inbox-burned*`), whose
+    /// `msg_id` holds an inbox `event_id` rather than a channel message ID and which channel
+    /// readers never drain.
     #[must_use]
     pub fn oldest_set_aside(&self, channel_id: &str, now_ms: u64) -> Option<(String, bool)> {
         let list = self.pending_undecrypted_messages.get(channel_id)?;
         list.iter()
             .filter(|m| {
-                m.retain_until_ms > now_ms && (m.decrypted_plaintext.is_none() || m.hook_deferred)
+                m.retain_until_ms > now_ms
+                    && (m.decrypted_plaintext.is_none() || m.hook_deferred)
+                    && !is_burned_inbox_pending_entry(m)
             })
             .min_by_key(|m| {
                 bba_proto::parse_typed_id(bba_proto::IdKind::Event, &m.msg_id).unwrap_or(u64::MAX)
@@ -2862,10 +2910,16 @@ impl LocalMlsStateV2 {
 
     /// Drop any retained undecrypted ciphertext envelopes for `channel_id` from past epochs
     /// (`< current_epoch`) that can never be decrypted under `max_past_epochs(0)`, preserving any
-    /// entry that already holds decrypted plaintext waiting for flush or hook retry.
+    /// entry that already holds decrypted plaintext waiting for flush or hook retry, as well as
+    /// burned-on-read inbox rows staged by `hgy inbox` (which `hgy inbox` itself reports as
+    /// `unavailable_past_epoch_forward_secrecy` and removes on its next run).
     pub fn prune_pending_undecrypted_below_epoch(&mut self, channel_id: &str, current_epoch: u64) {
         if let Some(list) = self.pending_undecrypted_messages.get_mut(channel_id) {
-            list.retain(|m| m.mls_epoch >= current_epoch || m.decrypted_plaintext.is_some());
+            list.retain(|m| {
+                m.mls_epoch >= current_epoch
+                    || m.decrypted_plaintext.is_some()
+                    || is_burned_inbox_pending_entry(m)
+            });
             if list.is_empty() {
                 let _ = self.pending_undecrypted_messages.remove(channel_id);
             }

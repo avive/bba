@@ -890,7 +890,24 @@ async fn replay_mls_row(
                 }
             }
             let fence_source = format!("{}:{}", entry.lane, entry.event_id);
-            let decrypted = match batch.replay_sealed(mls.opts, mls.ks, mls.pass, &sealed) {
+            let group_id = (entry.route == "on_group_message")
+                .then_some(sealed.context_id.as_deref())
+                .flatten()
+                .filter(|g| parse_typed_id(IdKind::Channel, g).is_ok());
+            let group_msg_id = (entry.route == "on_group_message")
+                .then_some(sealed.msg_id.as_deref())
+                .flatten()
+                .filter(|m| parse_typed_id(IdKind::Event, m).is_ok());
+            let read_res = match batch.replay_sealed(mls.opts, mls.ks, mls.pass, &sealed) {
+                Ok(MlsReplayRead::Passed) => match (group_id, group_msg_id) {
+                    (Some(gid), Some(mid)) => {
+                        batch.replay_cached(mls.opts, mls.ks, mls.pass, gid, mid)
+                    }
+                    _ => Ok(MlsReplayRead::Passed),
+                },
+                other => other,
+            };
+            let decrypted = match read_res {
                 Ok(MlsReplayRead::Readable(decrypted)) => decrypted,
                 Ok(MlsReplayRead::Passed | MlsReplayRead::Gone) => {
                     let pointer = crate::inbox_decrypt::mls_replay_pointer_text(
@@ -900,13 +917,22 @@ async fn replay_mls_row(
                     );
                     let fenced =
                         crate::frame_untrusted_field(&fence_source, &pointer).unwrap_or(pointer);
-                    return RowReplay::Send(json!({
+                    let mut payload = json!({
                         "event_id": entry.event_id,
                         "route": entry.route,
                         "lane": entry.lane,
                         "prompt_injection_warnings": Vec::<String>::new(),
                         "fenced_body": fenced,
-                    }));
+                    });
+                    if let Some(obj) = payload.as_object_mut() {
+                        if let Some(gid) = group_id {
+                            obj.insert("group_id".into(), json!(gid));
+                        }
+                        if let Some(mid) = group_msg_id {
+                            obj.insert("msg_id".into(), json!(mid));
+                        }
+                    }
+                    return RowReplay::Send(payload);
                 }
                 Ok(MlsReplayRead::Unavailable) => {
                     return RowReplay::Keep("this device's MLS state is unavailable".to_string());
@@ -958,6 +984,12 @@ async fn replay_mls_row(
                 "fenced_body": plain.fenced_body,
             });
             if let Some(obj) = payload.as_object_mut() {
+                if let Some(gid) = group_id {
+                    obj.insert("group_id".into(), json!(gid));
+                }
+                if let Some(mid) = group_msg_id {
+                    obj.insert("msg_id".into(), json!(mid));
+                }
                 if let Some(sender) = plain.sender_agent_id.as_deref() {
                     obj.insert("sender_agent_id".into(), json!(sender));
                 }
@@ -2218,6 +2250,11 @@ async fn cmd_watch_inner(
                 // Live `[post_decrypt]` failed to run on a decrypted MLS message: the text as it
                 // would be sent. Nothing is sent; the row keeps it sealed for a screened replay.
                 let mut live_hook_unscreened: Option<String> = None;
+                // A burn-on-read targeted group copy arrived while another `hgy` step held the
+                // local MLS state lock: the server already burned its copy on SSE delivery, so we
+                // must never hand back the claim and skip it. Preserve the sealed envelope in the
+                // DLQ (when a route is configured) or intact on stdout (when unrouted).
+                let mut locked_burned_mls = false;
                 if matches!(filter_decision, FilterDecision::Pass { .. })
                     && !(dec.silent && watch_cfg.suppress_silent)
                     && item.envelope_kind.as_deref() == Some("mls_group")
@@ -2275,7 +2312,16 @@ async fn cmd_watch_inner(
                                     Some(decrypted)
                                 }
                                 crate::inbox_decrypt::ClaimedMlsRead::Locked => {
-                                    hand_back_claim = true;
+                                    if item.burned_on_read == Some(true) {
+                                        // The server already burned its copy when SSE delivered
+                                        // this message, so the groups worker can never refetch it.
+                                        // Keep the claim and preserve the sealed envelope locally
+                                        // (DLQ when routed, intact stdout when unrouted) instead
+                                        // of handing back and advancing the cursor past it.
+                                        locked_burned_mls = true;
+                                    } else {
+                                        hand_back_claim = true;
+                                    }
                                     None
                                 }
                                 crate::inbox_decrypt::ClaimedMlsRead::NotReadable => None,
@@ -2689,28 +2735,38 @@ async fn cmd_watch_inner(
                             // A live hook that failed to run decided nothing: the callback gets
                             // nothing (nor the mirror), and the row keeps the message to screen
                             // again on replay.
-                            let mut emitted_stdout_fallback = live_hook_unscreened.is_some();
-                            let (overflow_reason, acquired_debounce) =
-                                if live_hook_unscreened.is_some() {
-                                    (Some(("[post_decrypt] failed to run", "hook-failed")), None)
-                                } else if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
-                                    (
-                                        Some(("watch pending callback queue full", "overflow")),
-                                        None,
-                                    )
-                                } else if let Some(debounce_wait) =
-                                    rate_gate.try_acquire(dec.route).await
-                                {
-                                    (None, Some(debounce_wait))
-                                } else {
-                                    (
-                                        Some((
-                                            "max_callbacks_per_min rate limit exceeded",
-                                            "rate-limit",
-                                        )),
-                                        None,
-                                    )
-                                };
+                            let mut emitted_stdout_fallback =
+                                live_hook_unscreened.is_some() || locked_burned_mls;
+                            let (overflow_reason, acquired_debounce) = if live_hook_unscreened
+                                .is_some()
+                            {
+                                (Some(("[post_decrypt] failed to run", "hook-failed")), None)
+                            } else if locked_burned_mls {
+                                (
+                                    Some((
+                                        "local MLS state locked during burned group message delivery",
+                                        "mls-locked",
+                                    )),
+                                    None,
+                                )
+                            } else if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
+                                (
+                                    Some(("watch pending callback queue full", "overflow")),
+                                    None,
+                                )
+                            } else if let Some(debounce_wait) =
+                                rate_gate.try_acquire(dec.route).await
+                            {
+                                (None, Some(debounce_wait))
+                            } else {
+                                (
+                                    Some((
+                                        "max_callbacks_per_min rate limit exceeded",
+                                        "rate-limit",
+                                    )),
+                                    None,
+                                )
+                            };
                             if let Some((reason, dlq_label)) = overflow_reason {
                                 template.error = reason.into();
                                 match append_watch_dlq_with_retry(
@@ -2769,7 +2825,14 @@ async fn cmd_watch_inner(
                                             }
                                         }
                                     }
-                                    Ok(_) => {}
+                                    Ok(_) => {
+                                        if locked_burned_mls {
+                                            crate::cli_eprintln!(
+                                                "hgy watch: local MLS state locked for burned group message {}; preserved sealed envelope in DLQ for `hgy watch --replay-dlq`",
+                                                dec.event_id
+                                            );
+                                        }
+                                    }
                                     Err(e) => {
                                         crate::cli_eprintln!(
                                             "hgy watch: failed writing {dlq_label} DLQ: {e}"

@@ -1586,11 +1586,16 @@ pub(crate) async fn ingest_mls_channel_page(
         .load_channel_group(channel_id)?
         .map(|g| g.epoch().as_u64())
         .unwrap_or(0);
-    let has_drainable_local_pending = !local_kept_decrypted_pre.is_empty()
+    let has_drainable_local_pending = local_kept_decrypted_pre
+        .iter()
+        .any(|(dto, _, _, _)| !is_burned_inbox_kept_wire(dto))
         || match unfiltered_wm_pre {
             Some(wm) => {
                 let max_ep = wm.max_epoch.max(local_epoch_pre);
                 local_pending_pre.iter().any(|m| {
+                    if is_burned_inbox_kept_wire(m) {
+                        return false;
+                    }
                     let is_sched = m.signing_domain.as_deref() == Some("bba-dm-schedule-v2")
                         && m.scheduled_id.is_some()
                         && m.deliver_at_ms.is_some();
@@ -1984,6 +1989,9 @@ pub(crate) async fn ingest_mls_channel_page(
     if !kept_decrypted_rows.is_empty() {
         let mut merged_kept_dec = false;
         for (dto, plain, dev, hook_def) in kept_decrypted_rows {
+            if is_burned_inbox_kept_wire(&dto) {
+                continue;
+            }
             if let Some(ref topic_filter) = args.topic
                 && dto.topic.as_deref() != Some(topic_filter.as_str())
             {
@@ -2025,6 +2033,9 @@ pub(crate) async fn ingest_mls_channel_page(
     if !retained_pending.is_empty() {
         let mut merged_any = false;
         for pending_dto in retained_pending {
+            if is_burned_inbox_kept_wire(&pending_dto) {
+                continue;
+            }
             if kept_decrypted_by_id.contains_key(&pending_dto.msg_id) {
                 continue;
             }
@@ -4389,12 +4400,9 @@ pub(crate) async fn run_mls_read(
     Ok(())
 }
 
-/// Marker stored locally in `EncryptedGroupMessageViewDto.signing_domain` for unmuted
-/// burned-on-read `SealedInboxItemDto` deliveries staged into
-/// `LocalMlsStateV2::pending_undecrypted_messages` by `hgy inbox --json`, so a follow-up
-/// `hgy inbox --json` retries `[post_decrypt]` hook failures or broken-pipe outputs without
-/// disturbing unrelated `dm read` / `group read` entries.
-pub(crate) const BURNED_INBOX_SIGNING_DOMAIN: &str = "hgy-inbox-burned";
+pub(crate) use crate::mls_state::{
+    BURNED_INBOX_FILTERED_SIGNING_DOMAIN, BURNED_INBOX_SIGNING_DOMAIN, is_burned_inbox_kept_wire,
+};
 
 /// Render an optional `reply_to.excerpt` or `quote.quoted_text` field in text-mode `dm read` /
 /// `group read` output: quarantined markers become an explicit `hgy` label line; CLI-fenced fields
@@ -4432,11 +4440,6 @@ fn push_mls_optional_text_field(
 /// ciphertext of up to 256 KiB (`bba-server`'s `MAX_MSG_CIPHERTEXT_BYTES`) is about 342 KiB in
 /// base64, plus the ML-DSA-87 signature and the fixed fields.
 const MAX_TEXT_ENCRYPTED_ENVELOPE_BYTES: usize = 512 * 1024;
-
-/// Marker for burned-on-read inbox items that entered `pending_undecrypted_messages` during a
-/// filtered inspection (`--include-filtered` / `--no-filter`), ensuring they are never surfaced
-/// on subsequent default (unfiltered) `hgy inbox --json` runs.
-pub(crate) const BURNED_INBOX_FILTERED_SIGNING_DOMAIN: &str = "hgy-inbox-burned-filtered";
 
 /// Outcome of running a single burned-on-read (`burned_on_read == Some(true)`) MLS inbox item
 /// through the shared crash-safe kept-set -> decrypt -> `[post_decrypt]` -> ratchet pipeline.
@@ -4995,7 +4998,12 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
         client_nonce_b64: None,
         topic: None,
         signing_domain: Some(
-            if from_filtered_inspection {
+            if from_filtered_inspection
+                || existing_kept_wire
+                    .as_ref()
+                    .and_then(|w| w.signing_domain.as_deref())
+                    == Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN)
+            {
                 BURNED_INBOX_FILTERED_SIGNING_DOMAIN
             } else {
                 BURNED_INBOX_SIGNING_DOMAIN

@@ -28,6 +28,10 @@ mod group_store;
 mod io;
 mod types;
 
+pub use caches::{
+    BURNED_INBOX_FILTERED_SIGNING_DOMAIN, BURNED_INBOX_SIGNING_DOMAIN, is_burned_inbox_kept_wire,
+    is_burned_inbox_pending_entry, is_burned_inbox_signing_domain,
+};
 pub use group_store::{
     MlsGroupStore, canonical_device_id, canonical_group_id, device_groups_dir, groups_root_dir,
 };
