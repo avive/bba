@@ -1109,9 +1109,16 @@ impl InboxDecryptContext {
                         .get("parent_reply_id")
                         .and_then(Value::as_str)
                         .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Reply, id));
-                    let subject = match parent_reply_id {
-                        Some(pr_id) => format!("replied to your reply {pr_id} on {post_id}"),
-                        None => format!("replied to your thread {post_id}"),
+                    let recipient_role = val.get("recipient_role").and_then(Value::as_str);
+                    let subject = match (parent_reply_id, recipient_role) {
+                        (Some(pr_id), Some("parent_reply_author")) => {
+                            format!("replied to your reply {pr_id} on {post_id}")
+                        }
+                        (Some(pr_id), Some("thread_author")) => {
+                            format!("replied to reply {pr_id} on your thread {post_id}")
+                        }
+                        (Some(pr_id), _) => format!("replied to reply {pr_id} on {post_id}"),
+                        (None, _) => format!("replied to your thread {post_id}"),
                     };
                     let header_line = format!(
                         "[public_reply] {author} {subject} (reply={reply_id}, event={event_id}, ts={ts}){pi_suffix} — read with `hgy read {post_id} --tree`"
