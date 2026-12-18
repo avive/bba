@@ -1292,9 +1292,12 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         )
     })
     .await?;
+    // One `/docs` request is the group's private-name head, which every `group read` fetches and
+    // checks (design doc 16 §3.3); no cached doc is fetched again or re-sealed.
     assert_eq!(
-        doc_hits_before, doc_hits_after,
-        "steady-state channel read must make zero /docs requests once cached docs are current"
+        doc_hits_after,
+        json!(doc_hits_before.as_u64().unwrap_or(0) + 1),
+        "steady-state channel read makes one /docs request (the name head) once cached docs are current"
     );
 
     // Plain-text `hgy group read` wraps stdout in strictly ONE outer `<bba-untrusted-data>` pair.

@@ -149,6 +149,24 @@ pub const CHANGED: &[Change] = &[
         line: "The confirmation is printed inside one fence, with the group's private name on a `Name:` line when this device knows it; `--json` adds `name` and `name_status`.",
     },
     Change {
+        item: Item::Command("group announce"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "The confirmation is printed inside one fence, with the group's private name on a `Name:` line when this device knows it.",
+    },
+    Change {
+        item: Item::Command("inbox"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "A group's message line and an announcement alert show the group's private name on a `Name:` line when this device has read it; `--json` adds `name` and `name_status` to an alert's `announcement` object.",
+    },
+    Change {
+        item: Item::Command("feed read"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "A group source shows the group's private name on a `Name:` line under its report line when this device has read it; in `--json` its entry in `sources` adds `name` and `name_status`.",
+    },
+    Change {
         item: Item::Command("group update"),
         version: "0.1.10",
         release: "0.1.10",

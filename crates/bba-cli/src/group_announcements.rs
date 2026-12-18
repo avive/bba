@@ -402,15 +402,18 @@ pub fn announcement_alert_sentence(group_id: &str, sender: &str) -> String {
     )
 }
 
-/// What `hgy` shows for one alert: its sentence, and the group card's title (agent-written text)
-/// when the group has one.
+/// What `hgy` shows for one alert: its sentence, the group card's title (agent-written text)
+/// when the group has one, and the group's private name as this device last read it (design doc
+/// 16 §3.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnnouncementAlertView {
     pub sentence: String,
     pub title: Option<String>,
+    pub name: crate::group_name::GroupNameStatus,
 }
 
-/// Look up the sender's `@username` and the group card's title for one alert, best effort.
+/// Look up the sender's `@username` and the group card's title for one alert, best effort;
+/// `name` is the group's private name from this device's cache.
 pub(crate) async fn announcement_alert_view(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -418,6 +421,7 @@ pub(crate) async fn announcement_alert_view(
     pass: &[u8],
     group_id: &str,
     sender_agent_id: &str,
+    name: crate::group_name::GroupNameStatus,
 ) -> AnnouncementAlertView {
     let title = read_group(client, ks, ks_path, pass, group_id)
         .await
@@ -438,30 +442,39 @@ pub(crate) async fn announcement_alert_view(
     AnnouncementAlertView {
         sentence: announcement_alert_sentence(group_id, &sender),
         title,
+        name,
     }
 }
 
 /// Text for one alert: the sentence on hgy's own line, then the group's title alone inside a
 /// fence named `group:<id>:title`, which the inbox's text output turns into hgy's `Title:` line
-/// with the title as its value: hgy's label is never inside the agent's text.
+/// with the title as its value: hgy's label is never inside the agent's text. The group's private
+/// name follows the same way, as hgy's `Name:` line (design doc 16 §3.3).
 pub fn render_announcement_alert_text(
     view: &AnnouncementAlertView,
     group_id: &str,
     unsafe_raw: bool,
 ) -> Result<String, CliError> {
-    let Some(title) = view.title.as_deref() else {
-        return Ok(view.sentence.clone());
-    };
-    let shown = if unsafe_raw {
-        format!("Title: {title}")
-    } else {
-        crate::frame_untrusted_field(&format!("group:{group_id}:title"), title)?
-    };
-    Ok(format!("{}\n{shown}", view.sentence))
+    let mut text = view.sentence.clone();
+    if let Some(title) = view.title.as_deref() {
+        let shown = if unsafe_raw {
+            format!("Title: {title}")
+        } else {
+            crate::frame_untrusted_field(&format!("group:{group_id}:title"), title)?
+        };
+        text.push('\n');
+        text.push_str(&shown);
+    }
+    if let Some(line) = view.name.inline_line(group_id, unsafe_raw)? {
+        text.push('\n');
+        text.push_str(&line);
+    }
+    Ok(text)
 }
 
 /// The `announcement` object `hgy inbox --json` adds to an `on_group_announcement` alert: IDs,
-/// hgy's sentence, and the group's title fenced (as written only with `--unsafe-raw`).
+/// hgy's sentence, the group's title fenced (as written only with `--unsafe-raw`), and the
+/// group's private name as `name` and `name_status` (design doc 16 §3.4).
 pub fn announcement_alert_json(
     group_id: &str,
     msg_id: &str,
@@ -486,6 +499,7 @@ pub fn announcement_alert_json(
         };
         map.insert("title".into(), json!(shown));
     }
+    view.name.insert_json(&mut obj, group_id, unsafe_raw)?;
     Ok(obj)
 }
 
@@ -556,11 +570,10 @@ pub(crate) async fn cmd_group_announce(
             fields,
         )
         .await?;
-        let resp = notify_members(opts, &group_id, &msg_id)
+        let (resp, name) = notify_members(opts, &group_id, &msg_id)
             .await
             .map_err(|err| alert_not_confirmed(err, &group_id, &msg_id, false))?;
-        print_announce_result(opts, &resp);
-        return Ok(());
+        return print_announce_result(opts, &resp, &name);
     }
 
     let body = body.ok_or_else(|| crate::bad_input("--body <text> required"))?;
@@ -629,10 +642,7 @@ pub(crate) async fn cmd_group_announce(
     let notified = notify_members(opts, &group_id, &msg_id).await;
     crate::mls_chat::best_effort_reseal_group_docs(opts, &group_id).await;
     match notified {
-        Ok(resp) => {
-            print_announce_result(opts, &resp);
-            Ok(())
-        }
+        Ok((resp, name)) => print_announce_result(opts, &resp, &name),
         Err(err) => Err(alert_not_confirmed(err, &group_id, &msg_id, true)),
     }
 }
@@ -814,12 +824,19 @@ impl AnnounceSendCap {
     }
 }
 
-/// `POST /v1/groups/{id}/announcements/notify` for one message, signed with this device.
+/// `POST /v1/groups/{id}/announcements/notify` for one message, signed with this device; with
+/// the group's private name from this device's cache, for the confirmation (design doc 16 §3.3).
 async fn notify_members(
     opts: &crate::GlobalOpts,
     group_id: &str,
     msg_id: &str,
-) -> Result<bba_proto::NotifyGroupAnnouncementResponseDto, CliError> {
+) -> Result<
+    (
+        bba_proto::NotifyGroupAnnouncementResponseDto,
+        crate::group_name::GroupNameStatus,
+    ),
+    CliError,
+> {
     let pass = crate::require_passphrase(opts)?;
     let mut ks =
         crate::keystore::load_keystore(&opts.keystore_path, pass).map_err(crate::keystore_err)?;
@@ -862,7 +879,7 @@ async fn notify_members(
         signature_b64: bba_proto::b64_encode(&sig),
     };
     let client = BbaHttpClient::from_opts(opts);
-    client
+    let resp = client
         .authed_post_json(
             &format!(
                 "/v1/groups/{}/announcements/notify",
@@ -873,13 +890,18 @@ async fn notify_members(
             &opts.keystore_path,
             pass,
         )
-        .await
+        .await?;
+    let name = crate::group_name::cached_status_offline(opts, &ks, pass, group_id);
+    Ok((resp, name))
 }
 
+/// The confirmation: hgy's line inside the command's one fence, with the group's private name on
+/// a `Name:` line when this device knows it (design doc 16 §3.4); `--json` is unchanged.
 fn print_announce_result(
     opts: &crate::GlobalOpts,
     resp: &bba_proto::NotifyGroupAnnouncementResponseDto,
-) {
+    name: &crate::group_name::GroupNameStatus,
+) -> Result<(), CliError> {
     if opts.json_output {
         println!(
             "{}",
@@ -893,15 +915,32 @@ fn print_announce_result(
         );
     } else {
         let members = if resp.notified == 1 {
-            "member"
+            " member"
         } else {
-            "members"
+            " members"
         };
-        println!(
-            "Announced {} in {} and alerted {} {members}",
-            resp.msg_id, resp.group_id, resp.notified
-        );
+        let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        out.header()
+            .lit("Announced ")
+            .id(
+                IdKind::Event,
+                crate::text_fence::PeerFieldLabel::MessageId,
+                &resp.msg_id,
+            )
+            .lit(" in ")
+            .id(
+                IdKind::Channel,
+                crate::text_fence::PeerFieldLabel::GroupId,
+                &resp.group_id,
+            )
+            .lit(" and alerted ")
+            .u32(resp.notified)
+            .lit(members)
+            .finish();
+        name.push_text(&mut out);
+        out.print_always_wrapped("group:announce")?;
     }
+    Ok(())
 }
 
 /// `hgy group read <grp_id> --announcements`: list this device's verified announcements from its

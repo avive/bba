@@ -6261,6 +6261,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 &opts.keystore_path,
                                 pass,
                                 &mut inbox_sender_usernames,
+                                opts.unsafe_raw,
                             )
                             .await?;
                         let mut mls_mute_reason = rendered.mute_reason;
@@ -6312,6 +6313,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     ks,
                                     &opts.keystore_path,
                                     pass,
+                                    read_only_mls.as_ref(),
+                                    opts.unsafe_raw,
                                 )
                                 .await,
                             None,
@@ -6343,6 +6346,14 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             Some((group_id, _, sender))
                                 if !dec.quarantined_by_hook && !dec.decryption_failed =>
                             {
+                                // The group's private name from this device's record (design
+                                // doc 16 §3.3), from the inbox's snapshot when it opened one.
+                                let name = match read_only_mls.as_ref() {
+                                    Some(snap) => snap.group_name(&group_id),
+                                    None => crate::group_name::cached_status_offline(
+                                        opts, ks, pass, &group_id,
+                                    ),
+                                };
                                 let alert = crate::group_announcements::announcement_alert_view(
                                     &client,
                                     ks,
@@ -6350,6 +6361,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     pass,
                                     &group_id,
                                     &sender,
+                                    name,
                                 )
                                 .await;
                                 let rendered =
@@ -6416,6 +6428,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 dec.sanitized_body.as_deref(),
                             )
                     {
+                        let name = match read_only_mls.as_ref() {
+                            Some(snap) => snap.group_name(&group_id),
+                            None => {
+                                crate::group_name::cached_status_offline(opts, ks, pass, &group_id)
+                            }
+                        };
                         let alert = crate::group_announcements::announcement_alert_view(
                             &client,
                             ks,
@@ -6423,6 +6441,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             pass,
                             &group_id,
                             &sender,
+                            name,
                         )
                         .await;
                         let alert_json = crate::group_announcements::announcement_alert_json(

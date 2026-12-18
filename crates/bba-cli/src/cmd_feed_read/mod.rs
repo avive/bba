@@ -82,6 +82,11 @@ pub(super) struct FeedSourceReport {
     pub(super) expired_undecrypted_ids: Vec<String>,
     pub(super) pos_before: String,
     pub(super) pos_after: String,
+    /// A group source's private name from this device's cache (design doc 16 §3.3); `None` for
+    /// every other kind. Printed as `Name:` under the source's line, and as `name` and
+    /// `name_status` in `--json`.
+    #[serde(skip)]
+    pub(super) group_name: Option<crate::group_name::GroupNameStatus>,
 }
 
 impl FeedSourceReport {
@@ -104,6 +109,7 @@ impl FeedSourceReport {
             expired_undecrypted_ids: Vec::new(),
             pos_before: pos_before.to_string(),
             pos_after: pos_after.to_string(),
+            group_name: None,
         }
     }
 
@@ -1331,7 +1337,26 @@ pub(crate) async fn cmd_feed_read(
         &mut catchup_printed_updates,
     );
     source_reports.sort_by_key(|(orig_idx, _)| *orig_idx);
-    let reports: Vec<FeedSourceReport> = source_reports.into_iter().map(|(_, r)| r).collect();
+    let mut reports: Vec<FeedSourceReport> = source_reports.into_iter().map(|(_, r)| r).collect();
+    // Each group source's private name, from this device's cache with no request (design doc 16
+    // §3.3): the state is opened once, and only when the feed has a group source.
+    if reports
+        .iter()
+        .any(|r| r.kind == FeedSourceKind::Group.as_str())
+    {
+        let session = crate::mls_sync::MlsSession::open_if_exists(opts, &ks, pass)
+            .ok()
+            .flatten();
+        for rep in reports
+            .iter_mut()
+            .filter(|r| r.kind == FeedSourceKind::Group.as_str())
+        {
+            rep.group_name = Some(match session.as_ref() {
+                Some(s) => crate::group_name::cached_status(s, &rep.target_ref),
+                None => crate::group_name::GroupNameStatus::Unknown,
+            });
+        }
+    }
 
     // Step 4: Render & flush stdout BEFORE MLS Step 4 and before saving `pos`.
     // Settle every deferred MLS commit even if rendering errors so `.budget` leases never leak.
@@ -1556,6 +1581,22 @@ fn push_source_report_line(out: &mut TextOutputBuilder, rep: &FeedSourceReport) 
         .finish();
 }
 
+/// The `sources` array of `--json`: each report as it serializes, and a group source with its
+/// private name's `name` and `name_status` (design doc 16 §3.4).
+fn sources_json(reports: &[FeedSourceReport], unsafe_raw: bool) -> Result<Vec<Value>, CliError> {
+    reports
+        .iter()
+        .map(|rep| {
+            let mut val = serde_json::to_value(rep)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            if let Some(ref name) = rep.group_name {
+                name.insert_json(&mut val, &rep.target_ref, unsafe_raw)?;
+            }
+            Ok(val)
+        })
+        .collect()
+}
+
 fn render_and_flush_feed_output(
     opts: &GlobalOpts,
     feed_name: &str,
@@ -1605,7 +1646,7 @@ fn render_and_flush_feed_output(
             "limit": limit,
             "peek": peek,
             "items": json_items,
-            "sources": reports,
+            "sources": sources_json(reports, opts.unsafe_raw)?,
         });
         let mut out_stream = std::io::stdout().lock();
         let flushed = writeln!(
@@ -1651,6 +1692,9 @@ fn render_and_flush_feed_output(
         .finish();
     for rep in reports {
         push_source_report_line(&mut out, rep);
+        if let Some(ref name) = rep.group_name {
+            name.push_text(&mut out);
+        }
     }
     let rendered = out.finish_always_wrapped(&format!("feed:{feed_id}"))?;
     let mut out_stream = std::io::stdout().lock();

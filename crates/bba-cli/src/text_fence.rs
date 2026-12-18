@@ -559,6 +559,10 @@ impl PeerFieldLabel {
             Some(Self::Message)
         } else if source_label.ends_with(":title") {
             Some(Self::Title)
+        } else if source_label.ends_with(":group_name") {
+            // A group's private name (design doc 16 §3.4), as `GroupNameStatus::inline_line`
+            // fences it.
+            Some(Self::GroupName)
         } else if source_label.ends_with(":summary") {
             Some(Self::Summary)
         } else {

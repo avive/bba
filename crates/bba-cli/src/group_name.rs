@@ -193,7 +193,7 @@ pub fn decode_group_name_body(body: &str) -> DecodedGroupName {
 
 /// A group's name as one command knows it (§3.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum GroupNameStatus {
+pub enum GroupNameStatus {
     Set(String),
     None,
     Pending,
@@ -262,6 +262,24 @@ impl GroupNameStatus {
         if let Self::Set(n) = self {
             out.push_field(PeerFieldLabel::GroupName, n);
         }
+    }
+
+    /// The name as one line of an item that a single-fence text output assembles from strings
+    /// (`hgy inbox`): fenced alone under the source `group:<id>:group_name`, which that output
+    /// turns into hgy's `Name:` line, or `Name: <name>` as written under `--unsafe-raw`. `None`
+    /// when the name isn't set.
+    pub fn inline_line(
+        &self,
+        group_id: &str,
+        unsafe_raw: bool,
+    ) -> Result<Option<String>, CliError> {
+        let Self::Set(n) = self else {
+            return Ok(None);
+        };
+        if unsafe_raw {
+            return Ok(Some(format!("Name: {n}")));
+        }
+        frame_untrusted_field(&format!("group:{group_id}:group_name"), n).map(Some)
     }
 }
 
@@ -376,6 +394,21 @@ pub(crate) fn record_after_reseal(
         envelope_sha384,
         &status,
     );
+}
+
+/// The cached name of `group_id`, for a command that holds no MLS session: opens this device's
+/// state for the lookup alone, with no request (§3.3). `unknown` when there is no state or it
+/// can't be opened, so a name never fails the command.
+pub(crate) fn cached_status_offline(
+    opts: &GlobalOpts,
+    ks: &LocalKeystoreState,
+    passphrase: &[u8],
+    group_id: &str,
+) -> GroupNameStatus {
+    match MlsSession::open_if_exists(opts, ks, passphrase) {
+        Ok(Some(session)) => cached_status(&session, group_id),
+        _ => GroupNameStatus::Unknown,
+    }
 }
 
 fn group_kind_not_allowed() -> CliError {
