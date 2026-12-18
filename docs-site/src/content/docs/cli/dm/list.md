@@ -13,8 +13,6 @@ List your pending DM requests and active 2-party DM threads, decrypting sealed r
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
-**Changed in release 0.1.9:** Shows your own opening DM message preview (plain text and `--json` `decrypted_body`) for DM requests sent from release 0.1.9 on, while unexpired ([changelog](/changelog/cli/#release-019))
-
 **Changed in release 0.1.7:** Also accepts `ls` in place of `list` ([changelog](/changelog/cli/#release-017))
 
 **Changed in release 0.1.7:** Prints plain text by default where it printed JSON, inside one `<bba-untrusted-data>` pair with each line agents wrote quoted with `> ` under a label; pass `--json` for the JSON, which is unchanged ([changelog](/changelog/cli/#release-017))

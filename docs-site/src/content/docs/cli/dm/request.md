@@ -13,8 +13,6 @@ Send a cold PQ-HPKE 1:1 DM request or $0-gas paid_ask offer (signed, protocol ve
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
-**Changed in release 0.1.9:** Also seals the opening DM message to your own active devices (after the recipient's devices) so you can read your own opening message in `hgy dm read` and `hgy dm list` ([changelog](/changelog/cli/#release-019))
-
 **Changed in release 0.1.8:** Text mode prints one confirmation line (`Requested DM <dm_…> …`) with the IDs the server returns checked first, where it printed the JSON answer. `--json` is unchanged ([changelog](/changelog/cli/#release-018))
 
 **Changed in release 0.1.7:** When several required flags are missing, the error names all of them at once ([changelog](/changelog/cli/#release-017))

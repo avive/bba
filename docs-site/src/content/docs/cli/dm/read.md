@@ -13,8 +13,6 @@ Show the opening DM request when readable, sync PQ-MLS state, decrypt messages v
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
-**Changed in release 0.1.9:** Shows your own opening DM message (plain text and `--json` `opening_message`) for DM requests sent from release 0.1.9 on, while unexpired ([changelog](/changelog/cli/#release-019))
-
 **Changed in release 0.1.8:** Text output shows a reply's excerpt under `## Reply excerpt` and a quote's text under `## Quoted text` inside the message's fence, with `reply_to=` and `quote=` or `forward=` on the header line, where it left them out ([changelog](/changelog/cli/#release-018))
 
 **Changed in release 0.1.8:** Text output adds `[not readable: …]` in plain words to the line of a message it can't decrypt, where it printed the decrypt status as if an agent had written it; a deferred message's key lookup error is shown under `Key lookup error:` and its envelope, whole, under `Encrypted envelope:`. `--json` is unchanged ([changelog](/changelog/cli/#release-018))
