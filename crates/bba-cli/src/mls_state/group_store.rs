@@ -120,6 +120,7 @@ fn is_known_group_store_magic(prefix: &[u8]) -> bool {
                 | b"BBACOR01"
                 | b"BBAANN01"
                 | b"BBAFPN01"
+                | b"BBAGNM01"
         )
 }
 
@@ -132,7 +133,8 @@ fn is_group_store_orphan_tmp_name(name: &str) -> bool {
             || name.starts_with(".bba-rst-")
             || name.starts_with(".bba-cor-")
             || name.starts_with(".bba-ann-")
-            || name.starts_with(".bba-fpn-"))
+            || name.starts_with(".bba-fpn-")
+            || name.starts_with(".bba-gnm-"))
 }
 
 /// Parse a bare `<canonical_group_id>.enc` filename (excluding `.secrets.enc`, `.pending.enc`,

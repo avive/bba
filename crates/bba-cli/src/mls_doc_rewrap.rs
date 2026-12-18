@@ -730,6 +730,10 @@ impl MlsSession {
                         } else if doc.mls_epoch == cur_epoch {
                             let live_digest =
                                 living_doc_envelope_b64_sha384(&doc.nonce_b64, &doc.ciphertext_b64);
+                            // Design doc 16 §1.1: for the group-name doc, a cached copy counts only
+                            // when this device's name record describes the same head; otherwise
+                            // the head is verified and screened now, so a rename this device hasn't
+                            // read is recorded before the epoch retires.
                             let already_matched = self
                                 .state
                                 .get_doc_snapshot(channel_id, &doc_name, doc.version)
@@ -739,7 +743,14 @@ impl MlsSession {
                                             &doc.nonce_b64,
                                             &doc.ciphertext_b64,
                                         )
-                                });
+                                })
+                                && (doc_name != crate::group_name::GROUP_NAME_DOC
+                                    || crate::group_name::record_matches_head(
+                                        &self.group_store,
+                                        channel_id,
+                                        doc.version,
+                                        live_digest.as_deref(),
+                                    ));
                             if already_matched {
                                 cache_updated |= self.state.touch_doc_snapshot_saved_at(
                                     channel_id,
@@ -769,6 +780,16 @@ impl MlsSession {
                                     .await
                                 {
                                     Ok(LiveDocVerifyOutcome::Approved { clean, digest }) => {
+                                        if doc_name == crate::group_name::GROUP_NAME_DOC {
+                                            crate::group_name::record_verified_head(
+                                                &self.group_store,
+                                                channel_id,
+                                                doc.version,
+                                                doc.mls_epoch,
+                                                Some(digest.clone()),
+                                                &clean,
+                                            );
+                                        }
                                         match self.state.record_doc_snapshot_pinned_checked(
                                             channel_id,
                                             &doc_name,
@@ -872,6 +893,17 @@ impl MlsSession {
                                             || (err.parsed_from_api_error
                                                 && err.server_http_status == Some(404)) =>
                                     {
+                                        if doc_name == crate::group_name::GROUP_NAME_DOC
+                                            && crate::group_name::is_screening_refusal(&err)
+                                        {
+                                            crate::group_name::record_unreadable_head(
+                                                &self.group_store,
+                                                channel_id,
+                                                doc.version,
+                                                doc.mls_epoch,
+                                                live_digest.clone(),
+                                            );
+                                        }
                                         crate::cli_eprintln!(
                                             "hgy doc: skipping pre-advance capture of doc {channel_id}/{doc_name} (v{}): {}: {}",
                                             doc.version,
@@ -1812,6 +1844,16 @@ impl MlsSession {
                             .await
                         {
                             Ok(LiveDocVerifyOutcome::Approved { clean, digest }) => {
+                                if doc_name == crate::group_name::GROUP_NAME_DOC {
+                                    crate::group_name::record_verified_head(
+                                        &self.group_store,
+                                        channel_id,
+                                        doc.version,
+                                        doc.mls_epoch,
+                                        Some(digest.clone()),
+                                        &clean,
+                                    );
+                                }
                                 if self.state.record_doc_snapshot_pinned(
                                     channel_id,
                                     &doc_name,
@@ -1879,6 +1921,20 @@ impl MlsSession {
                                 if best_effort_for_remove
                                     && is_doc_content_or_policy_refusal(&err) =>
                             {
+                                if doc_name == crate::group_name::GROUP_NAME_DOC
+                                    && crate::group_name::is_screening_refusal(&err)
+                                {
+                                    crate::group_name::record_unreadable_head(
+                                        &self.group_store,
+                                        channel_id,
+                                        doc.version,
+                                        doc.mls_epoch,
+                                        living_doc_envelope_b64_sha384(
+                                            &doc.nonce_b64,
+                                            &doc.ciphertext_b64,
+                                        ),
+                                    );
+                                }
                                 doc_skipped = true;
                                 crate::cli_eprintln!(
                                     "hgy doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `hgy doc rollback` (if an earlier clean snapshot is cached) or `hgy doc put`",
@@ -1888,6 +1944,20 @@ impl MlsSession {
                                 );
                             }
                             Err(err) => {
+                                if doc_name == crate::group_name::GROUP_NAME_DOC
+                                    && crate::group_name::is_screening_refusal(&err)
+                                {
+                                    crate::group_name::record_unreadable_head(
+                                        &self.group_store,
+                                        channel_id,
+                                        doc.version,
+                                        doc.mls_epoch,
+                                        living_doc_envelope_b64_sha384(
+                                            &doc.nonce_b64,
+                                            &doc.ciphertext_b64,
+                                        ),
+                                    );
+                                }
                                 if cache_updated {
                                     let _ = self.save(passphrase);
                                 }
@@ -2446,7 +2516,7 @@ impl MlsSession {
                         )
                         .or_else(|| Some(living_doc_envelope_sha384(&nonce, &ct)));
                         if item.doc_name == crate::group_name::GROUP_NAME_DOC {
-                            crate::group_name::record_after_reseal(
+                            crate::group_name::record_verified_head(
                                 &self.group_store,
                                 channel_id,
                                 updated_doc.version,
@@ -2694,7 +2764,28 @@ impl MlsSession {
                         ) {
                             cache_updated = true;
                         }
-                        if live_doc.mls_epoch >= cur_epoch {
+                        // Design doc 16 §1.1: a group-name head whose author readers would no
+                        // longer trust (demoted, on a doc that was never locked) is never re-sealed
+                        // from cache, even when it matches this device's name record.
+                        let untrusted_name = doc_name == crate::group_name::GROUP_NAME_DOC
+                            && live_doc.mls_epoch < cur_epoch
+                            && !crate::group_name::head_is_trusted(
+                                client,
+                                ks,
+                                &opts.keystore_path,
+                                passphrase,
+                                channel_id,
+                                &live_doc,
+                            )
+                            .await
+                            .unwrap_or(false);
+                        if untrusted_name {
+                            cache_updated |=
+                                self.state.evict_doc_snapshots_only(channel_id, &doc_name);
+                            cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                channel_id, &doc_name, false, cur_epoch,
+                            );
+                        } else if live_doc.mls_epoch >= cur_epoch {
                             // Live head is already sealed at or ahead of `cur_epoch`; stop
                             // refetching this doc during subsequent `sync-mls` runs at `cur_epoch`.
                             cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(

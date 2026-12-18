@@ -292,6 +292,16 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
         gmap.insert(chn_foreign.clone(), g_f.group_id().as_slice().to_vec());
         loaded.persist_self_groups_locked(&gmap, pass, 10_000, &lock)?;
         foreign_grp_bytes = fs::read(dev_dir.join(format!("{canon_foreign}.enc")))?;
+        // A group name record (`<grp>.name.enc`, design doc 16) under key A too.
+        loaded.group_store.write_group_name_record(
+            &chn_a,
+            1,
+            0,
+            vec![7u8; 48],
+            Some("Name under key A".to_string()),
+            false,
+            10_000,
+        )?;
     }
 
     // 2. Remove `mls-state.enc` and reinitialize under a fresh external_store_key B so key A's
@@ -361,6 +371,16 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
             std::collections::BTreeSet::from(["evt_0000000000001".to_string()]),
         );
         loaded.group_store.write_feed_pins(&pins)?;
+        // And an owned group name record (`<grp>.name.enc`).
+        loaded.group_store.write_group_name_record(
+            &chn_b,
+            1,
+            0,
+            vec![8u8; 48],
+            Some("Name under key B".to_string()),
+            false,
+            20_060,
+        )?;
     }
 
     let foreign_index_path = dev_dir.join("index.enc.foreign-20000");
@@ -368,6 +388,13 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
     assert!(
         foreign_index_path.exists() && foreign_a_path.exists(),
         "reinitialization must quarantine prior key's files"
+    );
+    assert!(
+        dev_dir
+            .join(format!("{canon_a}.name.enc.foreign-20000"))
+            .exists()
+            && !dev_dir.join(format!("{canon_a}.name.enc")).exists(),
+        "a group name record sealed under the prior key is quarantined, never left in place"
     );
     let foreign_index_bytes = fs::read(&foreign_index_path)?;
     let foreign_a_bytes = fs::read(&foreign_a_path)?;
@@ -396,7 +423,8 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
     assert!(!dev_dir.join(format!("{canon_b}.pending.enc")).exists());
     assert!(!dev_dir.join(format!("{canon_b}.announce.enc")).exists());
     assert!(!dev_dir.join("feed-pins.enc").exists());
-    assert_eq!(report.removed_group_files.len(), 6);
+    assert!(!dev_dir.join(format!("{canon_b}.name.enc")).exists());
+    assert_eq!(report.removed_group_files.len(), 7);
 
     assert!(dev_dir.exists(), "non-empty device dir must be preserved");
     assert_eq!(fs::read(&foreign_index_path)?, foreign_index_bytes);

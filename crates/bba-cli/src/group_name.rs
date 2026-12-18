@@ -376,16 +376,18 @@ pub(crate) fn reseal_body(
     (cached == rec.name).then(|| encode_group_name_body(rec.name.as_deref()))
 }
 
-/// After this device re-sealed the name doc, its record describes the new head.
-pub(crate) fn record_after_reseal(
+/// Record a head this device authenticated (§2.1) and screened with its `[post_decrypt]` hook,
+/// or re-sealed itself: a live capture before an epoch retires, a re-seal, a read. A capture whose
+/// hook failed never comes here.
+pub(crate) fn record_verified_head(
     store: &MlsGroupStore,
     group_id: &str,
     version: u64,
     mls_epoch: u64,
     envelope_sha384: Option<Vec<u8>>,
-    sealed_body: &str,
+    verified_body: &str,
 ) {
-    let status = GroupNameStatus::from_decoded(decode_group_name_body(sealed_body));
+    let status = GroupNameStatus::from_decoded(decode_group_name_body(verified_body));
     record_status(
         store,
         group_id,
@@ -394,6 +396,43 @@ pub(crate) fn record_after_reseal(
         envelope_sha384,
         &status,
     );
+}
+
+/// Record that this head is unreadable here: the `[post_decrypt]` hook quarantined it, or the
+/// author check failed, so no command shows a name this device verified earlier (§3.4).
+pub(crate) fn record_unreadable_head(
+    store: &MlsGroupStore,
+    group_id: &str,
+    version: u64,
+    mls_epoch: u64,
+    envelope_sha384: Option<Vec<u8>>,
+) {
+    record_status(
+        store,
+        group_id,
+        version,
+        mls_epoch,
+        envelope_sha384,
+        &GroupNameStatus::Unreadable,
+    );
+}
+
+/// Whether this device's record describes exactly this head (same version and envelope).
+pub(crate) fn record_matches_head(
+    store: &MlsGroupStore,
+    group_id: &str,
+    version: u64,
+    envelope_sha384: Option<&[u8]>,
+) -> bool {
+    record_for_head(store, group_id, version, envelope_sha384).is_some()
+}
+
+/// Whether a live-doc check refused the head because the `[post_decrypt]` hook quarantined it
+/// (an explicit verdict, not a hook that failed to run).
+pub(crate) fn is_screening_refusal(err: &CliError) -> bool {
+    !err.hook_runtime_failure
+        && err.server_http_status.is_none()
+        && err.body.code == ErrorCode::LocalPolicyBlocked
 }
 
 /// The cached name of `group_id`, for a command that holds no MLS session: opens this device's
@@ -551,26 +590,34 @@ async fn open_head(
     let Ok(clean) = sanitize_pure_text(text) else {
         return Ok(None);
     };
-    let warnings = scan_local_prompt_injection(&clean);
+    if !screen_name_body(opts, group_id, head.version, &clean).await? {
+        return Ok(None);
+    }
+    Ok(Some(clean))
+}
+
+/// Run the owner's `[post_decrypt]` hook and the local prompt-injection scan on a name body, as
+/// `hgy doc get` does. `false` when the hook quarantines it or fails to run: a name is shown only
+/// once screened.
+async fn screen_name_body(
+    opts: &GlobalOpts,
+    group_id: &str,
+    version: u64,
+    body: &str,
+) -> Result<bool, CliError> {
+    let warnings = scan_local_prompt_injection(body);
     let cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
-    let src = crate::mls_doc_rewrap::living_doc_post_decrypt_source(
-        group_id,
-        GROUP_NAME_DOC,
-        head.version,
-    );
+    let src = crate::mls_doc_rewrap::living_doc_post_decrypt_source(group_id, GROUP_NAME_DOC, version);
     let pd = crate::hooks_runtime::apply_post_decrypt_hook(
         cfg.as_ref(),
         &src,
         crate::mls_doc_rewrap::LIVING_DOC_HOOK_LANE,
         &src,
-        &clean,
+        body,
         &warnings,
     )
     .await?;
-    if pd.quarantined {
-        return Ok(None);
-    }
-    Ok(Some(clean))
+    Ok(!pd.quarantined && !pd.hook_failed)
 }
 
 /// Read, verify and decrypt a group's name for `hgy group read`, and cache it (§3.3). Never fails
@@ -669,14 +716,30 @@ async fn read_verified_name_inner(
     };
     if head.mls_epoch != local_epoch {
         // This device's record of this exact head still reads (its epoch's key is gone); a cached
-        // snapshot alone never does (§3.3).
-        return Ok(record_for_head(
+        // snapshot alone never does (§3.3). The recorded name is screened again first, so a hook
+        // that now quarantines it withholds it here and in every later list or send.
+        let Some(recorded) = record_for_head(
             &session.group_store,
             group_id,
             head.version,
             envelope_sha384.as_deref(),
-        )
-        .unwrap_or(GroupNameStatus::Pending));
+        ) else {
+            return Ok(GroupNameStatus::Pending);
+        };
+        if let GroupNameStatus::Set(ref name) = recorded
+            && !screen_name_body(opts, group_id, head.version, &encode_group_name_body(Some(name)))
+                .await?
+        {
+            record_unreadable_head(
+                &session.group_store,
+                group_id,
+                head.version,
+                head.mls_epoch,
+                envelope_sha384,
+            );
+            return Ok(GroupNameStatus::Unreadable);
+        }
+        return Ok(recorded);
     }
     let Some(group) = session.load_channel_group(group_id)? else {
         return Ok(GroupNameStatus::Pending);
