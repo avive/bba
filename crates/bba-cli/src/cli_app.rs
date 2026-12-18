@@ -5125,6 +5125,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut fetched_irreplaceable_items = 0usize;
     let mut fetched_irreplaceable_bytes = 0usize;
     let mut stopped_for_recovery_budget = false;
+    let mut stopped_for_unstaged_burned_recovery = false;
     let mut paused_lane_for_recovery: Option<String> = None;
     let mut item_source_cursors: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
@@ -5137,10 +5138,24 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let empty_recovered_reasons: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     // Fresh burned MLS items that couldn't be staged in this device's MLS state, saved to the
-    // recovery store before any output (their only copy), and a failure to save one.
+    // recovery store before any output (their only copy), and any capacity drop or I/O failure.
     let mut unstaged_burned_ids: std::collections::HashSet<String> =
         std::collections::HashSet::new();
     let mut unstaged_burned_save_err: Option<CliError> = None;
+    let mut live_delivery_retry_sources: std::collections::HashMap<String, String> = preflight
+        .as_ref()
+        .map(|pf| pf.retained_delivery_retry_sources.clone())
+        .unwrap_or_default();
+    let mut unstaged_burned_displaced_ids: Vec<String> = Vec::new();
+    let mut unstaged_burned_displaced_sources: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut unstaged_burned_refused_ids: Vec<String> = Vec::new();
+    let mut unstaged_burned_refused_sources: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut unstaged_displaced_filtered_ids: Vec<String> = Vec::new();
+    let mut unstaged_displaced_filtered_sources: Vec<String> = Vec::new();
+    let mut recovery_not_retained_ids: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
 
     'lanes: for (lane_idx, active_lane) in target_lanes.iter().enumerate() {
         // Never fetch an item we will not show: once the shrinking `--limit` budget hits 0, skip
@@ -5312,6 +5327,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             // page 2 of the same lane or any subsequent lane (`social`, `market`, ...) — so a
             // stalled or killed follow-up network request can never lose an already-burned server
             // delivery. Text output and `--json` alike: the server deleted each one on delivery.
+            let mut page_unstaged_capacity_or_save_hit = false;
             if items.len() > page_start_idx {
                 let page_staged = crate::mls_chat::stage_burned_inbox_page(
                     opts,
@@ -5358,12 +5374,87 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         server_clock.map(|a| a.now_ms()),
                         Some(&mut recovery_key_cache),
                     ) {
-                        Ok(_) => {
-                            unstaged_burned_ids
-                                .extend(unstaged.iter().map(|(i, _, _)| i.event_id.clone()));
+                        Ok(outcome) => {
+                            let unstaged_sources: std::collections::HashMap<&str, String> =
+                                unstaged
+                                    .iter()
+                                    .map(|(item, _, _)| {
+                                        (
+                                            item.event_id.as_str(),
+                                            inbox_recovery::inbox_item_source_label(item),
+                                        )
+                                    })
+                                    .collect();
+                            let mut page_displaced_delivery_retry = false;
+                            let mut page_displaced_filtered = false;
+                            for displaced_id in &outcome.displaced_ids {
+                                unstaged_burned_ids.remove(displaced_id);
+                                recovery_not_retained_ids.insert(displaced_id.clone());
+                                if let Some(src) = live_delivery_retry_sources.remove(displaced_id)
+                                {
+                                    page_displaced_delivery_retry = true;
+                                    if !unstaged_burned_displaced_ids
+                                        .iter()
+                                        .any(|x| x == displaced_id)
+                                    {
+                                        unstaged_burned_displaced_ids.push(displaced_id.clone());
+                                    }
+                                    unstaged_burned_displaced_sources
+                                        .entry(displaced_id.clone())
+                                        .or_insert(src);
+                                } else {
+                                    page_displaced_filtered = true;
+                                    if !unstaged_displaced_filtered_ids
+                                        .iter()
+                                        .any(|x| x == displaced_id)
+                                    {
+                                        unstaged_displaced_filtered_ids.push(displaced_id.clone());
+                                    }
+                                }
+                            }
+                            if page_displaced_filtered {
+                                for src in &outcome.capacity_dropped_sources {
+                                    if !unstaged_displaced_filtered_sources.iter().any(|x| x == src)
+                                    {
+                                        unstaged_displaced_filtered_sources.push(src.clone());
+                                    }
+                                }
+                            }
+                            for refused_id in &outcome.refused_ids {
+                                unstaged_burned_ids.remove(refused_id);
+                                live_delivery_retry_sources.remove(refused_id);
+                                recovery_not_retained_ids.insert(refused_id.clone());
+                                if !unstaged_burned_refused_ids.iter().any(|x| x == refused_id) {
+                                    unstaged_burned_refused_ids.push(refused_id.clone());
+                                }
+                                let src = unstaged_sources
+                                    .get(refused_id.as_str())
+                                    .cloned()
+                                    .unwrap_or_else(|| active_lane.clone());
+                                unstaged_burned_refused_sources
+                                    .entry(refused_id.clone())
+                                    .or_insert(src);
+                            }
+                            for (item, _, _) in &unstaged {
+                                if outcome
+                                    .retained_inbox_deadlines
+                                    .contains_key(&item.event_id)
+                                {
+                                    unstaged_burned_ids.insert(item.event_id.clone());
+                                    live_delivery_retry_sources.insert(
+                                        item.event_id.clone(),
+                                        inbox_recovery::inbox_item_source_label(item),
+                                    );
+                                    recovery_not_retained_ids.remove(&item.event_id);
+                                }
+                            }
+                            if !outcome.refused_ids.is_empty() || page_displaced_delivery_retry {
+                                page_unstaged_capacity_or_save_hit = true;
+                            }
                         }
                         Err(err) => {
                             unstaged_burned_save_err.get_or_insert(err);
+                            page_unstaged_capacity_or_save_hit = true;
                         }
                     }
                 }
@@ -5389,6 +5480,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             lane_more_remaining = true;
             lane_resume_cursor = Some(nc);
             if items.len() >= target_limit {
+                break;
+            }
+            if page_unstaged_capacity_or_save_hit {
+                stopped_for_unstaged_burned_recovery = true;
+                paused_lane_for_recovery = Some(active_lane.clone());
                 break;
             }
             if is_default_filtered && let Some(ref pf) = preflight {
@@ -5430,7 +5526,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 since: lane_last_event_id,
             });
         }
-        if continuation_err.is_some() || stopped_for_recovery_budget {
+        if continuation_err.is_some()
+            || stopped_for_recovery_budget
+            || stopped_for_unstaged_burned_recovery
+        {
             if multi_lane && lane_idx + 1 < target_lanes.len() {
                 for unvisited_lane in &target_lanes[lane_idx + 1..] {
                     more_lanes.push(InboxMoreLane {
@@ -5460,7 +5559,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             "warning: inbox cursor predates 90-day retention window (X-BBA-Cursor-Truncated: true)"
         );
     }
-    if stopped_for_recovery_budget {
+    if stopped_for_unstaged_burned_recovery {
+        crate::cli_eprintln!(
+            "hgy inbox: paused pagination before consuming additional burned items because local encrypted recovery is full or unavailable"
+        );
+    } else if stopped_for_recovery_budget {
         let inspect_cmd = if multi_lane {
             match paused_lane_for_recovery.as_deref() {
                 Some(l) => format!("hgy inbox --lane {l} --include-filtered"),
@@ -5800,13 +5903,24 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         Vec::with_capacity(items.len());
     let mut decoded_views: Vec<(Option<u64>, Value)> = Vec::with_capacity(items.len());
     let mut recovered_displayed_ids: Vec<(Option<u64>, String)> = Vec::new();
+    let mut deferred_retained_notices: Vec<(Option<u64>, String, String)> = Vec::new();
     let mut burned_printed_drops: Vec<(String, String)> = Vec::new();
     // A burned item that could be neither staged nor saved to recovery is printed anyway, and
     // the failure is reported after the output.
-    let mut burned_save_err: Option<CliError> = staged_burned_page
-        .session_error
-        .clone()
-        .or(unstaged_burned_save_err);
+    let mut burned_save_err: Option<CliError> = match (
+        staged_burned_page.session_error.clone(),
+        unstaged_burned_save_err,
+    ) {
+        (Some(stage_err), Some(rec_err)) => {
+            let msg = rec_err.body.message.replace(['\r', '\n'], " ");
+            crate::cli_eprintln!(
+                "warning: burned MLS inbox item(s) could not be saved to local encrypted recovery ({msg}); keep this output, it may be the only copy"
+            );
+            Some(stage_err)
+        }
+        (Some(err), None) | (None, Some(err)) => Some(err),
+        (None, None) => None,
+    };
     let mut newly_suppressed: Vec<(SealedInboxItemDto, String)> = Vec::new();
     let mut newly_suppressed_mls_fps: Vec<(
         String,
@@ -6257,6 +6371,18 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                        burned_save_err: &mut Option<CliError>|
                        -> Result<(Option<u64>, bool, bool), CliError> {
                     if !opts.json_output {
+                        // Surface Step-1 per-item staging failures (such as kept-set capacity
+                        // full) on visible burned MLS items in plain-text mode as well as `--json`
+                        // so neither mode exits 0 after failing to stage a burned delivery.
+                        if dec.is_opaque
+                            && is_mls_item(item)
+                            && item.burned_on_read == Some(true)
+                            && burned_save_err.is_none()
+                            && let Some(err) =
+                                staged_burned_page.per_item_errors.get(&item.event_id)
+                        {
+                            *burned_save_err = Some(err.clone());
+                        }
                         return Ok((item_deadline, false, false));
                     }
                     decrypt_ctx
@@ -6355,6 +6481,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 Option<u64>,
                 String,
             )>,
+                                                  deferred_retained_notices: &mut Vec<(
+                Option<u64>,
+                String,
+                String,
+            )>,
                                                   burned_printed_drops: &mut Vec<(
                 String,
                 String,
@@ -6363,7 +6494,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     return;
                 }
                 if can_drain {
-                    recovered_displayed_ids.push((drain_deadline, item.event_id.clone()));
+                    if !recovery_not_retained_ids.contains(&item.event_id) {
+                        recovered_displayed_ids.push((drain_deadline, item.event_id.clone()));
+                    }
                     if !opts.json_output
                         && is_mls_item(item)
                         && item.burned_on_read == Some(true)
@@ -6371,26 +6504,45 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     {
                         burned_printed_drops.push((chn_id.to_string(), item.event_id.clone()));
                     }
+                } else if recovery_not_retained_ids.contains(&item.event_id) {
+                    // Already refused or displaced from local recovery — never emit a false
+                    // "retained ... recovery copy" notice for an item that is not on disk.
                 } else if dec.quarantined_by_hook {
-                    crate::cli_eprintln!(
-                        "retained recovery copy for {} because output was quarantined by [post_decrypt] hook",
-                        item.event_id
-                    );
+                    deferred_retained_notices.push((
+                        drain_deadline,
+                        item.event_id.clone(),
+                        format!(
+                            "retained recovery copy for {} because output was quarantined by [post_decrypt] hook",
+                            item.event_id
+                        ),
+                    ));
                 } else if dec.decryption_failed {
-                    crate::cli_eprintln!(
-                        "retained recovery copy for {} because local decryption failed",
-                        item.event_id
-                    );
+                    deferred_retained_notices.push((
+                        drain_deadline,
+                        item.event_id.clone(),
+                        format!(
+                            "retained recovery copy for {} because local decryption failed",
+                            item.event_id
+                        ),
+                    ));
                 } else if !opts.json_output && is_mls_item(item) {
-                    crate::cli_eprintln!(
-                        "retained encrypted recovery copy for {} because this device could not display usable plain text",
-                        item.event_id
-                    );
+                    deferred_retained_notices.push((
+                        drain_deadline,
+                        item.event_id.clone(),
+                        format!(
+                            "retained encrypted recovery copy for {} because this device could not display usable plain text",
+                            item.event_id
+                        ),
+                    ));
                 } else if !opts.json_output && dec.is_opaque {
-                    crate::cli_eprintln!(
-                        "retained opaque recovery copy for {} because plain text prints a summary only; inspect with --json to read and drain",
-                        item.event_id
-                    );
+                    deferred_retained_notices.push((
+                        drain_deadline,
+                        item.event_id.clone(),
+                        format!(
+                            "retained opaque recovery copy for {} because plain text prints a summary only; inspect with --json to read and drain",
+                            item.event_id
+                        ),
+                    ));
                 }
             };
             match decision {
@@ -6437,6 +6589,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 can_drain || burned_done,
                                 eff_deadline,
                                 &mut recovered_displayed_ids,
+                                &mut deferred_retained_notices,
                                 &mut burned_printed_drops,
                             );
                             // Keep `--run-hooks` muted for locally recovered items AND for any
@@ -6484,6 +6637,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     can_drain || burned_done,
                                     eff_deadline,
                                     &mut recovered_displayed_ids,
+                                    &mut deferred_retained_notices,
                                     &mut burned_printed_drops,
                                 );
                             }
@@ -6510,6 +6664,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     can_drain || burned_done,
                                     eff_deadline,
                                     &mut recovered_displayed_ids,
+                                    &mut deferred_retained_notices,
                                     &mut burned_printed_drops,
                                 );
                             }
@@ -6549,6 +6704,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 can_drain || burned_done,
                                 eff_deadline,
                                 &mut recovered_displayed_ids,
+                                &mut deferred_retained_notices,
                                 &mut burned_printed_drops,
                             );
                         }
@@ -6603,6 +6759,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     can_drain || burned_done,
                                     eff_deadline,
                                     &mut recovered_displayed_ids,
+                                    &mut deferred_retained_notices,
                                     &mut burned_printed_drops,
                                 );
                             }
@@ -6618,6 +6775,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut recovery_save_err: Option<CliError> = None;
     let save_envelopes = !include_filtered && !no_filter && !newly_suppressed.is_empty();
     let save_mls_fps = !newly_suppressed_mls_fps.is_empty();
+    let mut end_run_filtered_warned_ids: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
     if (save_envelopes || save_mls_fps) && !self_device_id.is_empty() {
         let save_now_ms = eval_now_ms.max(hooks_runtime::now_unix_ms());
         let save_server_now_ms = server_clock.map(|a| a.now_ms());
@@ -6683,13 +6842,55 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         burned_saved_to_recovery.push((chn_id, eid));
                     }
                 }
-                if !outcome.capacity_dropped_ids.is_empty() {
+                for (item, _) in &newly_suppressed {
+                    if outcome
+                        .retained_inbox_deadlines
+                        .contains_key(&item.event_id)
+                    {
+                        live_delivery_retry_sources.remove(&item.event_id);
+                    }
+                }
+                let mut filtered_displaced_ids: Vec<String> = Vec::new();
+                for displaced_id in &outcome.displaced_ids {
+                    recovery_not_retained_ids.insert(displaced_id.clone());
+                    if let Some(src) = live_delivery_retry_sources.remove(displaced_id) {
+                        if !unstaged_burned_displaced_ids
+                            .iter()
+                            .any(|x| x == displaced_id)
+                        {
+                            unstaged_burned_displaced_ids.push(displaced_id.clone());
+                        }
+                        unstaged_burned_displaced_sources
+                            .entry(displaced_id.clone())
+                            .or_insert(src);
+                    } else {
+                        filtered_displaced_ids.push(displaced_id.clone());
+                    }
+                }
+                for refused_id in &outcome.refused_ids {
+                    recovery_not_retained_ids.insert(refused_id.clone());
+                }
+                if !filtered_displaced_ids.is_empty() || !outcome.refused_ids.is_empty() {
+                    let mut filtered_dropped_ids = Vec::with_capacity(
+                        filtered_displaced_ids.len() + outcome.refused_ids.len(),
+                    );
+                    filtered_dropped_ids.extend(filtered_displaced_ids.iter().cloned());
+                    filtered_dropped_ids.extend(outcome.refused_ids.iter().cloned());
+                    end_run_filtered_warned_ids.extend(filtered_dropped_ids.iter().cloned());
+                    let filtered_outcome = inbox_recovery::SaveRecoveryOutcome {
+                        retained_total: outcome.retained_total,
+                        displaced_ids: filtered_displaced_ids,
+                        refused_ids: outcome.refused_ids.clone(),
+                        capacity_dropped_ids: filtered_dropped_ids,
+                        capacity_dropped_sources: outcome.capacity_dropped_sources.clone(),
+                        retained_inbox_deadlines: std::collections::HashMap::new(),
+                    };
                     crate::cli_eprintln!(
                         "{}",
                         inbox_recovery::format_capacity_drop_stderr(
                             "",
                             "inbox item(s)",
-                            &outcome,
+                            &filtered_outcome,
                             &lane_label,
                             "pass --include-filtered to inspect & drain retained items",
                         )
@@ -6731,6 +6932,71 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 &burned_saved_to_recovery,
                 &burned_failed_recovery,
             );
+        }
+    }
+
+    // Muted burned items suppressed into `newly_suppressed` are already handled by the filtered
+    // recovery path above (preserving anti-harassment exit 0 on muted floods). Only unmuted
+    // burned MLS items dropped from local recovery fail the command with exit non-zero.
+    let newly_suppressed_ids: std::collections::HashSet<&str> = newly_suppressed
+        .iter()
+        .map(|(item, _)| item.event_id.as_str())
+        .collect();
+    unstaged_burned_displaced_ids.retain(|id| !newly_suppressed_ids.contains(id.as_str()));
+    unstaged_burned_refused_ids.retain(|id| !newly_suppressed_ids.contains(id.as_str()));
+    unstaged_displaced_filtered_ids.retain(|id| !end_run_filtered_warned_ids.contains(id));
+    if !unstaged_displaced_filtered_ids.is_empty() {
+        let displaced_filtered_outcome = inbox_recovery::SaveRecoveryOutcome {
+            retained_total: 0,
+            displaced_ids: unstaged_displaced_filtered_ids.clone(),
+            refused_ids: Vec::new(),
+            capacity_dropped_ids: unstaged_displaced_filtered_ids,
+            capacity_dropped_sources: unstaged_displaced_filtered_sources,
+            retained_inbox_deadlines: std::collections::HashMap::new(),
+        };
+        crate::cli_eprintln!(
+            "{}",
+            inbox_recovery::format_capacity_drop_stderr(
+                "",
+                "inbox item(s)",
+                &displaced_filtered_outcome,
+                &lane_label,
+                "pass --include-filtered to inspect & drain retained items",
+            )
+        );
+    }
+    if !unstaged_burned_displaced_ids.is_empty() || !unstaged_burned_refused_ids.is_empty() {
+        let mut sources: Vec<String> = Vec::new();
+        for id in &unstaged_burned_displaced_ids {
+            if let Some(src) = unstaged_burned_displaced_sources.get(id)
+                && !sources.iter().any(|s| s == src)
+            {
+                sources.push(src.clone());
+            }
+        }
+        for id in &unstaged_burned_refused_ids {
+            if let Some(src) = unstaged_burned_refused_sources.get(id)
+                && !sources.iter().any(|s| s == src)
+            {
+                sources.push(src.clone());
+            }
+        }
+        let msg = inbox_recovery::format_burned_recovery_capacity_drop_message(
+            &unstaged_burned_displaced_ids,
+            &unstaged_burned_refused_ids,
+            &sources,
+            &lane_label,
+        );
+        let mut cap_err = CliError::local(ErrorCode::InternalError, msg);
+        cap_err.body.retryable = false;
+        cap_err.body = cap_err.body.with_hint(
+            "free local recovery capacity (for example by inspecting retained items with --include-filtered or initializing/syncing MLS state) before re-reading",
+        );
+        if burned_save_err.is_some() {
+            let clean_msg = cap_err.body.message.replace(['\r', '\n'], " ");
+            crate::cli_eprintln!("warning: {clean_msg}");
+        } else {
+            burned_save_err = Some(cap_err);
         }
     }
 
@@ -6796,9 +7062,17 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         .collect();
     let recovered_displayed_ids: Vec<String> = recovered_displayed_ids
         .into_iter()
-        .filter(|(d, _)| d.is_none_or(|deadline| emit_now_ms <= deadline))
+        .filter(|(d, id)| {
+            d.is_none_or(|deadline| emit_now_ms <= deadline)
+                && !recovery_not_retained_ids.contains(id)
+        })
         .map(|(_, id)| id)
         .collect();
+    for (deadline, id, notice) in deferred_retained_notices {
+        if deadline.is_none_or(|d| emit_now_ms <= d) && !recovery_not_retained_ids.contains(&id) {
+            crate::cli_eprintln!("{notice}");
+        }
+    }
 
     let stdout_ok = {
         use std::io::Write as _;
@@ -6852,6 +7126,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
 
     let safe_resume_cursor = resume_cursor.as_deref().filter(|s| is_safe_inbox_cursor(s));
     if let Some(mut err) = recovery_save_err {
+        if let Some(stage_err) = burned_save_err {
+            let msg = stage_err.body.message.replace(['\r', '\n'], " ");
+            crate::cli_eprintln!(
+                "warning: burned MLS inbox item(s) were not staged in local MLS state ({msg}); keep this output, it may be the only copy"
+            );
+        }
         if let Some(cursor) = safe_resume_cursor {
             let resume_hint = format!("more items remain on server; resume with --since {cursor}");
             err.body.hint = Some(match err.body.hint.take() {

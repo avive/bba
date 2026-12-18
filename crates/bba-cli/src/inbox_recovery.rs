@@ -227,6 +227,10 @@ pub struct InboxRecoveryPreflight {
     /// tighten matching stored deadlines on any server fetch without opening the recovery file
     /// when no retained ID matches.
     pub retained_inbox_deadlines: HashMap<String, (Option<bool>, u64)>,
+    /// Metadata-only index `event_id -> non-content source label` over ALL retained
+    /// delivery-retry (`UNSTAGED_BURNED_REASON`) inbox entries across all lanes so callers can
+    /// distinguish displaced unmuted burned deliveries from displaced muted/filtered items.
+    pub retained_delivery_retry_sources: HashMap<String, String>,
     /// Non-expired zero-content suppressed MLS ciphertext tombstones matching the requested lane,
     /// always populated on preflight so post-ratchet inbox polls keep muted MLS items suppressed.
     pub suppressed_mls_fingerprints: HashMap<String, SuppressedMlsFingerprintRecord>,
@@ -300,6 +304,17 @@ fn format_capped_metadata_list(items: &[String], cap: usize) -> String {
     }
 }
 
+/// Non-content source/sender metadata label for a sealed inbox item (initiator agent ID,
+/// context ID, or lane — never message prose).
+#[must_use]
+pub fn inbox_item_source_label(item: &SealedInboxItemDto) -> String {
+    item.dm_initiator_agent_id
+        .as_deref()
+        .or(item.context_id.as_deref())
+        .unwrap_or(item.lane.as_str())
+        .to_string()
+}
+
 /// Format the metadata-only stderr warning emitted when healthy Tier-1 local recovery reaches
 /// per-source or global capacity, reporting separate displaced and refused counts plus capped
 /// IDs and source labels (`+N more` when truncated) with zero muted message content.
@@ -322,6 +337,34 @@ pub fn format_capacity_drop_stderr(
         outcome.capacity_dropped_ids.len(),
         outcome.displaced_ids.len(),
         outcome.refused_ids.len(),
+    )
+}
+
+/// Format the metadata-only error/warning message emitted when burned-on-read MLS inbox item(s)
+/// could not be retained in local encrypted recovery because Tier-1 capacity is full, reporting
+/// separate displaced and refused counts plus capped IDs and source labels (`+N more` when
+/// truncated) with zero message content.
+#[must_use]
+pub fn format_burned_recovery_capacity_drop_message(
+    displaced_ids: &[String],
+    refused_ids: &[String],
+    sources: &[String],
+    fallback_source: &str,
+) -> String {
+    let mut combined = Vec::with_capacity(displaced_ids.len() + refused_ids.len());
+    combined.extend(displaced_ids.iter().cloned());
+    combined.extend(refused_ids.iter().cloned());
+    let ids_text = format_capped_metadata_list(&combined, 8);
+    let sources_text = if sources.is_empty() {
+        fallback_source.to_string()
+    } else {
+        format_capped_metadata_list(sources, 8)
+    };
+    format!(
+        "burned MLS inbox item(s) not retained in local encrypted recovery (local recovery tier full; dropped={}, displaced={}, refused={}; ids: {ids_text}; sources: {sources_text}); keep this output, it may be the only copy",
+        combined.len(),
+        displaced_ids.len(),
+        refused_ids.len(),
     )
 }
 
@@ -1669,11 +1712,17 @@ fn prune_and_bound_at_server_time(
                     entry.item.expires_at_ms = merged_expires_at_ms;
                     *existing = entry;
                 } else {
-                    if entry.saved_at_ms == existing.saved_at_ms
-                        && existing.saved_server_now_ms.is_none()
-                        && entry.saved_server_now_ms.is_some()
-                    {
-                        existing.saved_server_now_ms = entry.saved_server_now_ms;
+                    if entry.saved_at_ms == existing.saved_at_ms {
+                        if existing.saved_server_now_ms.is_none()
+                            && entry.saved_server_now_ms.is_some()
+                        {
+                            existing.saved_server_now_ms = entry.saved_server_now_ms;
+                        }
+                        if is_delivery_retry_reason(&existing.reason)
+                            && !is_delivery_retry_reason(&entry.reason)
+                        {
+                            existing.reason = entry.reason;
+                        }
                     }
                     existing.irreplaceable = merged_irreplaceable;
                     existing.item.burned_on_read = merged_burned;
@@ -2171,6 +2220,23 @@ pub fn preflight_inbox_recovery_cached(
         })
         .unwrap_or_default();
 
+    let retained_delivery_retry_sources: HashMap<String, String> = state_opt
+        .as_ref()
+        .map(|state| {
+            state
+                .entries
+                .iter()
+                .filter(|entry| is_delivery_retry_reason(&entry.reason))
+                .map(|entry| {
+                    (
+                        entry.item.event_id.clone(),
+                        inbox_item_source_label(&entry.item),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     let suppressed_mls_fingerprints: HashMap<String, SuppressedMlsFingerprintRecord> = state_opt
         .as_ref()
         .map(|state| {
@@ -2216,6 +2282,7 @@ pub fn preflight_inbox_recovery_cached(
     Ok(InboxRecoveryPreflight {
         recovered_for_lane,
         retained_inbox_deadlines,
+        retained_delivery_retry_sources,
         suppressed_mls_fingerprints,
         earliest_server_deadline_ms,
         retained_irreplaceable_items,
@@ -2582,13 +2649,7 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints_cached(
         if ctx.now_ms
             <= inbox_entry_effective_retain_until_ms(&effective_existing, ctx.now_ms, server_now_ms)
         {
-            let src = existing
-                .item
-                .dm_initiator_agent_id
-                .as_deref()
-                .or(existing.item.context_id.as_deref())
-                .unwrap_or(existing.item.lane.as_str())
-                .to_string();
+            let src = inbox_item_source_label(&existing.item);
             preexisting_live_tier1
                 .entry(existing.item.event_id.clone())
                 .or_insert(src);
@@ -2631,13 +2692,7 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints_cached(
                 <= inbox_entry_effective_retain_until_ms(&entry, ctx.now_ms, server_now_ms)
             && !preexisting_live_tier1.contains_key(&entry.item.event_id)
         {
-            let src = entry
-                .item
-                .dm_initiator_agent_id
-                .as_deref()
-                .or(entry.item.context_id.as_deref())
-                .unwrap_or(entry.item.lane.as_str())
-                .to_string();
+            let src = inbox_item_source_label(&entry.item);
             incoming_live_tier1.insert(entry.item.event_id.clone(), src);
         }
         state.entries.push(entry);
