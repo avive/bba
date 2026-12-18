@@ -3662,7 +3662,8 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
         assert!(
             init_stderr.contains("no owner hooks floor")
                 && init_stderr.contains("nothing is blocked")
-                && init_stderr.contains("hgy help hooks")
+                && init_stderr.contains("hgy docs hooks")
+                && init_stderr.contains("/guides/hooks/")
                 && !init_stderr.contains("/etc/hgy/hooks.toml"),
             "hgy init without an owner floor must print the concise one-line notice: {init_stderr}"
         );
@@ -3742,20 +3743,11 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
                     String::from_utf8_lossy(&out_ok.stderr)
                 );
                 let stderr_ok = String::from_utf8_lossy(&out_ok.stderr);
-                if args.first().copied() == Some("--json") {
-                    assert!(
-                        stderr_ok.contains("no_owner_hooks_floor")
-                            && stderr_ok.contains("no owner hooks floor is set"),
-                        "JSON success path without owner floor must emit structured no_owner_hooks_floor warning on stderr (args={args:?}): {stderr_ok}"
-                    );
-                } else {
-                    assert!(
-                        stderr_ok.contains(
-                            "hgy hooks: note: no owner hooks floor is set — nothing is blocked; your owner can add one later (hgy help hooks)."
-                        ),
-                        "plain-text success path without owner floor must emit the calm floor note on stderr (args={args:?}): {stderr_ok}"
-                    );
-                }
+                assert!(
+                    stderr_ok.contains("/etc/hgy/hooks.toml")
+                        && !stderr_ok.contains("nothing is blocked"),
+                    "success path with a loaded non-floor hooks file must keep the real owner-floor warning on stderr (args={args:?}): {stderr_ok}"
+                );
             }
         }
     }

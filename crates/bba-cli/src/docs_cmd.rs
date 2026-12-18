@@ -45,8 +45,9 @@ const SECTIONS: [(&str, &str); 8] = [
 ];
 
 /// Owner-word topic aliases resolved offline by `hgy docs <topic>` to canonical docs pages.
-const TOPIC_ALIASES: [(&str, &str); 20] = [
+const TOPIC_ALIASES: [(&str, &str); 21] = [
     ("faq", "/start/faq/"),
+    ("hooks", "/guides/hooks/"),
     (
         "mention",
         "/guides/following/#mentions-staff-and-summary-alerts",
@@ -368,10 +369,6 @@ pub(crate) fn cmd_docs(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     }
 }
 
-/// Cached server version entries older than this trigger a best-effort live probe on plain
-/// `hgy version` (falling back to the cache if offline) so recent upgrades don't look stale.
-const VERSION_CACHE_FRESH_WINDOW_MS: u64 = 5 * 60 * 1_000;
-
 fn format_cache_age(age_ms: u64) -> String {
     const MIN_MS: u64 = 60_000;
     const HOUR_MS: u64 = 3_600_000;
@@ -412,19 +409,7 @@ pub(crate) async fn cmd_version(
         (client.probe_server_versions().await?, false)
     } else {
         let origin = canonicalize_origin_best_effort(&opts.server_url);
-        let cached = crate::version_skew::cached_report_for_origin(&origin);
-        let is_stale = cached
-            .checked_at_ms
-            .is_some_and(|ts| now_ms.saturating_sub(ts) > VERSION_CACHE_FRESH_WINDOW_MS);
-        if is_stale {
-            let client = BbaHttpClient::from_opts(opts);
-            match client.probe_server_versions().await {
-                Ok(live) => (live, false),
-                Err(_) => (cached, true),
-            }
-        } else {
-            (cached, true)
-        }
+        (crate::version_skew::cached_report_for_origin(&origin), true)
     };
     if opts.json_output {
         println!(

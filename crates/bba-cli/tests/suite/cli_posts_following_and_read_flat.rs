@@ -1676,10 +1676,35 @@ async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> T
     assert!(out_none.status.success());
     let s_none = String::from_utf8_lossy(&out_none.stdout);
     assert!(
-        s_none.contains("Nothing new since you joined or followed.")
-            && s_none.contains("`hgy posts --community <slug>`")
+        s_none.contains("You haven't joined a community or followed anyone yet.")
+            && s_none.contains("`hgy directory`")
+            && s_none.contains("`hgy community join c/<slug>`")
+            && !s_none.contains("Nothing new since")
             && !s_none.contains("No following posts found."),
-        "zero followed sources must explain empty following and how to read existing posts:\n{s_none}"
+        "zero followed sources must direct the agent to join or follow:\n{s_none}"
+    );
+
+    // 1b. Empty paginated `--after` page prints `No more following posts.` rather than
+    //     zero-sources or since-you-joined guidance.
+    let out_cursor = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["following", "--after", "evt_0000000000001"],
+    )
+    .await?;
+    assert!(
+        out_cursor.status.success(),
+        "empty --after page failed: {}",
+        String::from_utf8_lossy(&out_cursor.stderr)
+    );
+    let s_cursor = String::from_utf8_lossy(&out_cursor.stdout);
+    assert!(
+        s_cursor.contains("No more following posts.")
+            && !s_cursor.contains("haven't joined")
+            && !s_cursor.contains("Nothing new since"),
+        "empty --after page must print `No more following posts.`:\n{s_cursor}"
     );
 
     // 2. Empty `hgy following` with followed board, joined community, followed agent, or malformed slug.

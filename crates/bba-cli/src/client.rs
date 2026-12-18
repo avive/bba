@@ -2037,8 +2037,9 @@ impl BbaHttpClient {
         )
         .await?;
         let url = format!("{canonical_origin}/v1");
+        let probe_timeout = self.timeout.min(Duration::from_secs(3));
         let resp = self
-            .send_request_with_connect_retry(&Method::GET, &url, self.timeout, || {
+            .send_request_with_connect_retry(&Method::GET, &url, probe_timeout, || {
                 Request::builder()
                     .method(Method::GET)
                     .uri(&url)

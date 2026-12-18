@@ -1238,6 +1238,6 @@ configure_shell_path() {
 
 configure_shell_path "$INSTALL_DIR" "$IS_DEFAULT_INSTALL_DIR"
 
-if ! "${REAL_INSTALL_DIR%/}/hgy" version --check 2>/dev/null; then
+if ! HGY_CONNECT_RETRIES=0 "${REAL_INSTALL_DIR%/}/hgy" version --check 2>/dev/null; then
     "${REAL_INSTALL_DIR%/}/hgy" version
 fi

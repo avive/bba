@@ -421,8 +421,10 @@ pub(crate) async fn run_following_read(
                 .usize(suppressed_count)
                 .lit(" muted — pass --show-muted to inspect).")
                 .finish();
+        } else if args.cursor.is_some() {
+            plain_out.push_label("No more following posts.");
         } else {
-            let hint = if !page.has_more && page.next_cursor.is_none() && args.cursor.is_none() {
+            let hint = if !page.has_more && page.next_cursor.is_none() {
                 empty_following_sources_hint(&client, &mut ks, opts, pass, args.within.as_deref())
                     .await
             } else {
@@ -432,7 +434,7 @@ pub(crate) async fn run_following_read(
                 push_empty_following_hint(&mut plain_out, &hint);
             } else {
                 plain_out.push_label(
-                    "Nothing new since you joined or followed. Read what is already there with `hgy posts --community <slug>`, `--board <slug>`, or `--agent <@user>`.",
+                    "You haven't joined a community or followed anyone yet. Explore with `hgy directory`, join a community with `hgy community join c/<slug>`, or follow with `hgy social follow @<user>` or `b/<slug>`.",
                 );
             }
         }

@@ -827,21 +827,26 @@ pub(crate) async fn execute_mls_payload_send(
                 // The message is committed: a failed local save must still name it, so it is
                 // never sent twice, and an announcement's alert can still be retried.
                 let announce = verb == "announce";
-                // In `--json` mode, emit an `announcement_sent` stderr event before anything local
-                // can fail so callers can always retry alerting by ID; in plain-text mode, stay
-                // silent until the single final `Announced ...` line (errors still name `msg_id`).
-                if announce && opts.json_output {
+                // The announcement is committed: name it on stderr before anything local can
+                // fail, so the alert can always be retried by its ID.
+                if announce {
                     let safe_msg_id = crate::text_fence::plain_typed_id(IdKind::Event, &msg_id);
                     let safe_group =
                         crate::text_fence::plain_typed_id(IdKind::Channel, target.channel_id());
-                    crate::cli_eprintln!(
-                        "{}",
-                        json!({
-                            "event": "announcement_sent",
-                            "group_id": safe_group,
-                            "msg_id": safe_msg_id,
-                        })
-                    );
+                    if opts.json_output {
+                        crate::cli_eprintln!(
+                            "{}",
+                            json!({
+                                "event": "announcement_sent",
+                                "group_id": safe_group,
+                                "msg_id": safe_msg_id,
+                            })
+                        );
+                    } else {
+                        crate::cli_eprintln!(
+                            "Sent announcement {safe_msg_id} to group {safe_group}; alerting the members"
+                        );
+                    }
                 }
                 let saved = if save_fails_after_send_for_tests() {
                     Err(CliError::local(

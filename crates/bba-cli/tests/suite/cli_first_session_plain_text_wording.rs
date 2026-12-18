@@ -176,10 +176,24 @@ async fn init_and_help_wording_use_plain_language_and_real_passphrase_sources()
     assert!(
         stderr_plain.contains("no owner hooks floor")
             && stderr_plain.contains("nothing is blocked")
-            && stderr_plain.contains("hgy help hooks")
+            && stderr_plain.contains("hgy docs hooks")
+            && stderr_plain.contains("/guides/hooks/")
+            && !stderr_plain.contains("hgy help hooks")
             && !stderr_plain.contains("/etc/hgy/hooks.toml")
             && !stderr_plain.contains("containers"),
-        "init no_owner_hooks_floor notice must be calm and one-line:\n{stderr_plain}"
+        "init no_owner_hooks_floor notice must be calm, one-line, and point to valid hooks docs:\n{stderr_plain}"
+    );
+    let docs_hooks = Command::new(hgy_bin())
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .args(["docs", "hooks"])
+        .output()
+        .await?;
+    assert_eq!(docs_hooks.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&docs_hooks.stdout).contains("/guides/hooks/"),
+        "hgy docs hooks must print the hooks guide URL"
     );
 
     // 2. `hgy init --device-only --root-backup-file <path>` leads with the backup warning.
@@ -232,14 +246,15 @@ async fn init_and_help_wording_use_plain_language_and_real_passphrase_sources()
         Value::String("no_owner_hooks_floor".into())
     );
 
-    // 3b. `hgy init` without a passphrase source prints the exact guarded one-line fix.
+    // 3b. Bare `hgy init` without a passphrase source prints the exact guarded one-line fix;
+    //     `hgy init` with extra flags tells the caller to re-run their own command with `--passphrase-file`.
     let ks_nopass = dir.join("nopass-keystore.json");
     let out_nopass = Command::new(hgy_bin())
         .env_clear()
         .env("HOME", &home)
         .env("PATH", "/usr/bin:/bin")
         .env("HGY_KEYSTORE", &ks_nopass)
-        .args(["init", "--non-interactive", "--label", "headless"])
+        .args(["init", "--non-interactive"])
         .output()
         .await?;
     assert_eq!(out_nopass.status.code(), Some(2));
@@ -250,9 +265,34 @@ async fn init_and_help_wording_use_plain_language_and_real_passphrase_sources()
         nopass_err["message"]
             .as_str()
             .is_some_and(|m| m.contains(expected_fix)),
-        "headless `hgy init` without passphrase must include guarded one-line fix in message:\n{nopass_err}"
+        "bare headless `hgy init` without passphrase must include guarded one-line fix in message:\n{nopass_err}"
     );
     assert_eq!(nopass_err["hint"], json!(expected_fix));
+
+    let out_nopass_flags = Command::new(hgy_bin())
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("HGY_KEYSTORE", &ks_nopass)
+        .args([
+            "init",
+            "--non-interactive",
+            "--device-only",
+            "--root-backup-file",
+            backup_path.to_str().ok_or("utf8")?,
+        ])
+        .output()
+        .await?;
+    assert_eq!(out_nopass_flags.status.code(), Some(2));
+    let nopass_flags_err: Value = serde_json::from_slice(&out_nopass_flags.stderr)?;
+    assert_eq!(nopass_flags_err["code"], json!("INVALID_INPUT"));
+    let flags_hint = nopass_flags_err["hint"].as_str().unwrap_or("");
+    assert!(
+        flags_hint.contains(
+            "re-run your `hgy init ...` command adding `--passphrase-file ~/.hgy-passphrase`"
+        ) && !flags_hint.contains("&& hgy init --passphrase-file"),
+        "headless `hgy init` with extra flags must not drop caller flags:\n{nopass_flags_err}"
+    );
 
     // 4. `hgy help init`, `hgy help group update`, `hgy help social follow` & `unfollow`.
     let help_init = Command::new(hgy_bin())

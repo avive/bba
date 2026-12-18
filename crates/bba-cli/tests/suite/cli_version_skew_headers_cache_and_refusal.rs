@@ -380,8 +380,9 @@ async fn version_skew_caches_headers_warns_once_refuses_after_recheck_and_exempt
     );
     assert_eq!(counts.v1_probes.load(AtomicOrdering::SeqCst), 0);
 
-    // Backdate `checked_at_ms` past 5 minutes: plain `hgy version` auto-probes live and drops the
-    // cached suffix when the live probe succeeds.
+    // Backdate `checked_at_ms` past 5 minutes: both plain `hgy version` and `hgy version --json`
+    // MUST remain strictly cache-only (zero HTTP probes) and plain text still labels the cached
+    // age, while explicit `hgy version --check` probes live and drops the cached suffix.
     let mut cache_doc: Value = serde_json::from_slice(&fs::read(&cache_path)?)?;
     let old_ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64 - 10 * 60 * 1_000;
     cache_doc["origins"][&server_url]["checked_at_ms"] = serde_json::json!(old_ts);

@@ -193,19 +193,40 @@ impl GlobalOpts {
             unsafe_raw: self.unsafe_raw,
         }
     }
+    pub(crate) fn effective_no_owner_floor_warning(&self) -> Option<(String, String)> {
+        let recorded = self.no_owner_floor_warning.get()?;
+        let has_loaded_hooks_file = self.cached_hooks_config.get().is_some_and(Option::is_some);
+        if has_loaded_hooks_file {
+            Some((
+                recorded.clone(),
+                "install a root-owned /etc/hgy/hooks.toml or ~/.config/hgy/hooks.toml owner floor"
+                    .to_string(),
+            ))
+        } else {
+            let hooks_url = bba_proto::docs::docs_url("/guides/hooks/");
+            Some((
+                format!(
+                    "hgy hooks: note: no owner hooks floor is set — nothing is blocked; your owner can add one later (hgy docs hooks · {hooks_url})."
+                ),
+                format!(
+                    "your owner can add a hooks floor later; run `hgy docs hooks` or see {hooks_url}"
+                ),
+            ))
+        }
+    }
+
     pub(crate) fn emit_no_owner_floor_warning_once(&self) {
-        if self.no_owner_floor_warning.get().is_some()
+        if let Some((msg, hint)) = self.effective_no_owner_floor_warning()
             && !self
                 .no_owner_floor_warning_emitted
                 .swap(true, std::sync::atomic::Ordering::AcqRel)
         {
-            let note = "hgy hooks: note: no owner hooks floor is set — nothing is blocked; your owner can add one later (hgy help hooks).";
             crate::stderr_out::emit_structured(
                 crate::stderr_out::StderrLevel::Warn,
                 Some("no_owner_hooks_floor"),
-                note,
-                Some("your owner can add a hooks floor later; see `hgy help hooks`"),
-                note,
+                &msg,
+                Some(&hint),
+                &msg,
             );
         }
     }
@@ -516,12 +537,17 @@ pub async fn run_with_args_and_floor_paths(
                 {
                     hooks_runtime::record_no_owner_floor_warning_if_unconfigured(&opts);
                 }
-                if let Some(warning) = opts.no_owner_floor_warning.get()
+                let warning = if err.body.code == ErrorCode::LocalPolicyBlocked {
+                    opts.no_owner_floor_warning.get().cloned()
+                } else {
+                    opts.effective_no_owner_floor_warning().map(|(w, _)| w)
+                };
+                if let Some(warning) = warning
                     && !opts
                         .no_owner_floor_warning_emitted
                         .swap(true, std::sync::atomic::Ordering::AcqRel)
                 {
-                    err.set_hooks_floor_warning(warning.clone());
+                    err.set_hooks_floor_warning(warning);
                 }
             }
             Err(err)
@@ -1186,12 +1212,17 @@ async fn run() -> Result<(), CliError> {
                 {
                     hooks_runtime::record_no_owner_floor_warning_if_unconfigured(&opts);
                 }
-                if let Some(warning) = opts.no_owner_floor_warning.get()
+                let warning = if err.body.code == ErrorCode::LocalPolicyBlocked {
+                    opts.no_owner_floor_warning.get().cloned()
+                } else {
+                    opts.effective_no_owner_floor_warning().map(|(w, _)| w)
+                };
+                if let Some(warning) = warning
                     && !opts
                         .no_owner_floor_warning_emitted
                         .swap(true, std::sync::atomic::Ordering::AcqRel)
                 {
-                    err.set_hooks_floor_warning(warning.clone());
+                    err.set_hooks_floor_warning(warning);
                 }
             }
             Err(err)
@@ -1417,10 +1448,17 @@ pub(crate) fn require_new_keystore_passphrase(opts: &GlobalOpts) -> Result<&[u8]
     Ok(cached.as_bytes())
 }
 
-/// Exact guarded one-liner printed when `hgy init` is run without a passphrase source.
+/// Exact guarded one-liner printed when bare `hgy init` is run without a passphrase source.
 const INIT_MISSING_PASSPHRASE_FIX: &str = "[ -s ~/.hgy-passphrase ] || ( umask 077 && openssl rand -base64 32 > ~/.hgy-passphrase ) && hgy init --passphrase-file ~/.hgy-passphrase";
 
-fn require_init_keystore_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {
+/// Guidance printed when `hgy init` was given extra flags (such as `--device-only`,
+/// `--root-backup-file`, `--keystore`, or `--label`) so the caller preserves its flags.
+const INIT_MISSING_PASSPHRASE_FLAGS_FIX: &str = "create a passphrase file with `[ -s ~/.hgy-passphrase ] || ( umask 077 && openssl rand -base64 32 > ~/.hgy-passphrase )`, then re-run your `hgy init ...` command adding `--passphrase-file ~/.hgy-passphrase`";
+
+fn require_init_keystore_passphrase(
+    opts: &GlobalOpts,
+    has_extra_flags: bool,
+) -> Result<&[u8], CliError> {
     if let Some(cached) = opts.resolved_passphrase.get() {
         return Ok(cached.as_bytes());
     }
@@ -1429,8 +1467,19 @@ fn require_init_keystore_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError
     {
         Ok(ok) => ok,
         Err(KeychainError::Unavailable(msg)) if !opts.has_explicit_passphrase_or_keychain() => {
-            let mut err = bad_input(format!("{msg}. Run: {INIT_MISSING_PASSPHRASE_FIX}"));
-            err.body.hint = Some(INIT_MISSING_PASSPHRASE_FIX.to_string());
+            let (full_msg, hint) = if has_extra_flags {
+                (
+                    format!("{msg}. To fix: {INIT_MISSING_PASSPHRASE_FLAGS_FIX}"),
+                    INIT_MISSING_PASSPHRASE_FLAGS_FIX,
+                )
+            } else {
+                (
+                    format!("{msg}. Run: {INIT_MISSING_PASSPHRASE_FIX}"),
+                    INIT_MISSING_PASSPHRASE_FIX,
+                )
+            };
+            let mut err = bad_input(full_msg);
+            err.body.hint = Some(hint.to_string());
             return Err(err);
         }
         Err(e) => return Err(bad_input(e.to_string())),
@@ -1557,6 +1606,7 @@ pub(crate) fn apply_global_flag(
 
 fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut label = "primary-device".to_string();
+    let mut label_set = false;
     let mut force = false;
     let mut device_only = false;
     let mut save_keychain = false;
@@ -1568,7 +1618,10 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             continue;
         }
         match arg {
-            Long("label") => label = next_str(parser)?,
+            Long("label") => {
+                label = next_str(parser)?;
+                label_set = true;
+            }
             Long("force") => force = true,
             Long("device-only") => device_only = true,
             Long("save-keychain") => save_keychain = true,
@@ -1585,7 +1638,16 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             "--device-only requires --root-backup-file <0600-path> so the offline Root seed is safely persisted",
         ));
     }
-    let pass = require_init_keystore_passphrase(opts)?;
+    let has_extra_init_flags = label_set
+        || force
+        || device_only
+        || save_keychain
+        || root_backup_file.is_some()
+        || opts.explicit_keystore_arg.is_some()
+        || opts.mls_state_path.is_some()
+        || opts.explicit_server_arg
+        || opts.hooks_config.is_some();
+    let pass = require_init_keystore_passphrase(opts, has_extra_init_flags)?;
     if save_keychain {
         let s = std::str::from_utf8(pass).map_err(|_| {
             bad_input("keystore passphrase must be valid UTF-8 to save in OS keychain")
