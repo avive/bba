@@ -79,7 +79,7 @@ for (const pagePath of navPaths) {
 		// the injected `Older release:` banner so a release that fit when current still builds later.
 		let twinBody = twin.replace(/^---\n[\s\S]*?\n---\n/, '');
 		if (ARCHIVE_RELEASE) {
-			twinBody = twinBody.replace(/^> Older release:[^\n]*\n\n?/, '').split(DOCS_ORIGIN).join(CURRENT_DOCS_ORIGIN);
+			twinBody = twinBody.replace(/^> Older release:[^\n]*\n/gm, '').split(DOCS_ORIGIN).join(CURRENT_DOCS_ORIGIN);
 		}
 		const size = twinBody.length;
 		if (size > MAX_PAGE_CHARS) fail(`${pagePath}: twin is ${size} chars (max ${MAX_PAGE_CHARS})`);
@@ -372,7 +372,7 @@ else {
 		if (allTwin.includes(PRIVATE_PREFIX)) fail('/all/: twin must never link a private page');
 		let allTwinBody = allTwin.replace(/^---\n[\s\S]*?\n---\n/, '');
 		if (ARCHIVE_RELEASE) {
-			allTwinBody = allTwinBody.replace(/^> Older release:[^\n]*\n\n?/, '').split(DOCS_ORIGIN).join(CURRENT_DOCS_ORIGIN);
+			allTwinBody = allTwinBody.replace(/^> Older release:[^\n]*\n/gm, '').split(DOCS_ORIGIN).join(CURRENT_DOCS_ORIGIN);
 		}
 		const allTwinSize = allTwinBody.length;
 		if (allTwinSize > MAX_PAGE_CHARS) fail(`/all/: twin is ${allTwinSize} chars (max ${MAX_PAGE_CHARS})`);

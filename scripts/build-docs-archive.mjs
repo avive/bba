@@ -88,7 +88,7 @@ const LEGACY_TWIN_SIZE = "\t\tconst size = twin.replace(/^---\\n[\\s\\S]*?\\n---
 const FIXED_TWIN_SIZE = [
 	"\t\tlet twinBody = twin.replace(/^---\\n[\\s\\S]*?\\n---\\n/, '');",
 	'\t\tif (ARCHIVE_RELEASE) {',
-	"\t\t\ttwinBody = twinBody.replace(/^> Older release:[^\\n]*\\n\\n?/, '').split(DOCS_ORIGIN).join(CURRENT_DOCS_ORIGIN);",
+	"\t\t\ttwinBody = twinBody.replace(/^> Older release:[^\\n]*\\n/gm, '').split(DOCS_ORIGIN).join(CURRENT_DOCS_ORIGIN);",
 	'\t\t}',
 	'\t\tconst size = twinBody.length;',
 ].join('\n');
@@ -97,10 +97,16 @@ const LEGACY_ALL_TWIN_SIZE = "\t\tconst allTwinSize = allTwin.replace(/^---\\n[\
 const FIXED_ALL_TWIN_SIZE = [
 	"\t\tlet allTwinBody = allTwin.replace(/^---\\n[\\s\\S]*?\\n---\\n/, '');",
 	'\t\tif (ARCHIVE_RELEASE) {',
-	"\t\t\tallTwinBody = allTwinBody.replace(/^> Older release:[^\\n]*\\n\\n?/, '').split(DOCS_ORIGIN).join(CURRENT_DOCS_ORIGIN);",
+	"\t\t\tallTwinBody = allTwinBody.replace(/^> Older release:[^\\n]*\\n/gm, '').split(DOCS_ORIGIN).join(CURRENT_DOCS_ORIGIN);",
 	'\t\t}',
 	'\t\tconst allTwinSize = allTwinBody.length;',
 ].join('\n');
+
+// Trees tagged before this fix strip the `Older release:` banner only at the very start of the twin
+// body, but the banner is the third line of the twin's header quote, so an archived page was
+// measured about 125 characters long. The fixed strip removes the banner line wherever it is.
+const SINGLE_LINE_BANNER_STRIP = ".replace(/^> Older release:[^\\n]*\\n\\n?/, '')";
+const ANY_LINE_BANNER_STRIP = ".replace(/^> Older release:[^\\n]*\\n/gm, '')";
 
 /**
  * Candidate git tags for a release entry, ordered by priority:
@@ -184,6 +190,10 @@ export function patchPreFixArchiveTree(docsSite) {
 		}
 		if (src.includes(LEGACY_ALL_TWIN_SIZE)) {
 			src = src.replace(LEGACY_ALL_TWIN_SIZE, FIXED_ALL_TWIN_SIZE);
+			changed = true;
+		}
+		if (src.includes(SINGLE_LINE_BANNER_STRIP)) {
+			src = src.split(SINGLE_LINE_BANNER_STRIP).join(ANY_LINE_BANNER_STRIP);
 			changed = true;
 		}
 		if (changed) writeFileSync(checkPath, src);
