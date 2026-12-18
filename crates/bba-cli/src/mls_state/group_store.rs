@@ -37,8 +37,8 @@ use bba_crypto::{
     derive_external_store_subkey, random_bytes,
 };
 use bba_proto::{ErrorCode, IdKind, format_typed_id, parse_typed_id};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::OpenOptions;
@@ -510,6 +510,60 @@ fn open_binary_container<T: DeserializeOwned>(
     path: &Path,
     label: &str,
 ) -> Result<ContainerOpenOutcome<T>, MlsStateError> {
+    let ContainerOpenOutcome::Ok(plain) = open_binary_container_plaintext(
+        raw,
+        expected_magic,
+        expected_key_fp,
+        subkey,
+        aad,
+        path,
+        label,
+    )?
+    else {
+        return Ok(ContainerOpenOutcome::WrongKeyFingerprint);
+    };
+    let (decoded, trailing) = postcard::take_from_bytes::<T>(&plain).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InvalidInput,
+            format!("decode {label} {}: {e}", path.display()),
+        )
+    })?;
+    if !trailing.is_empty() {
+        return Err(MlsStateError::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "unexpected {} trailing byte(s) in {label} {}",
+                trailing.len(),
+                path.display()
+            ),
+        ));
+    }
+    Ok(ContainerOpenOutcome::Ok(decoded))
+}
+
+/// The identity a group-store record opens with: the first five fields of its Postcard layout,
+/// in this order, in every record sealed under this store's key. A wipe checks them alone, so a
+/// record whose later fields this release can't decode is still known as this store's own.
+#[derive(Deserialize)]
+struct GroupStoreRecordIdentity {
+    schema_version: u16,
+    agent_id: String,
+    device_id: String,
+    trusted_origin: String,
+    group_id_typed: String,
+}
+
+/// Check a magic header, key fingerprint and AEAD tag, and return the authenticated plaintext;
+/// [`ContainerOpenOutcome::WrongKeyFingerprint`] for a file sealed under another key.
+fn open_binary_container_plaintext(
+    raw: &[u8],
+    expected_magic: &[u8; 8],
+    expected_key_fp: &[u8; EXTERNAL_STORE_KEY_FP_LEN],
+    subkey: &[u8; EXTERNAL_STORE_KEY_LEN],
+    aad: &[u8],
+    path: &Path,
+    label: &str,
+) -> Result<ContainerOpenOutcome<Zeroizing<Vec<u8>>>, MlsStateError> {
     if raw.len() < MIN_CONTAINER_BYTES {
         return Err(MlsStateError::new(
             ErrorCode::InvalidInput,
@@ -542,23 +596,7 @@ fn open_binary_container<T: DeserializeOwned>(
             ),
         )
     })?);
-    let (decoded, trailing) = postcard::take_from_bytes::<T>(&plain).map_err(|e| {
-        MlsStateError::new(
-            ErrorCode::InvalidInput,
-            format!("decode {label} {}: {e}", path.display()),
-        )
-    })?;
-    if !trailing.is_empty() {
-        return Err(MlsStateError::new(
-            ErrorCode::InvalidInput,
-            format!(
-                "unexpected {} trailing byte(s) in {label} {}",
-                trailing.len(),
-                path.display()
-            ),
-        ));
-    }
-    Ok(ContainerOpenOutcome::Ok(decoded))
+    Ok(ContainerOpenOutcome::Ok(plain))
 }
 
 fn build_scoped_aad(
@@ -883,16 +921,36 @@ impl MlsGroupStore {
             pending,
             recorded_at_ms,
         };
+        self.seal_and_write_group_name_file(&canon, &file)
+    }
+
+    /// Seal `value` as `<grp_id>.name.enc` exactly as a record is sealed, whatever its layout:
+    /// tests plant a record this release can't decode, to prove `--wipe-local` still removes it.
+    #[cfg(feature = "test-doubles")]
+    pub fn write_group_name_file_for_tests<T: Serialize>(
+        &self,
+        group_id: &str,
+        value: &T,
+    ) -> Result<(), MlsStateError> {
+        let canon = canonical_group_id(group_id)?;
+        self.seal_and_write_group_name_file(&canon, value)
+    }
+
+    fn seal_and_write_group_name_file<T: Serialize>(
+        &self,
+        canon: &str,
+        file: &T,
+    ) -> Result<(), MlsStateError> {
         self.ensure_device_dirs()?;
-        let subkey = self.derive_subkey(HKDF_SALT_GROUP_NAME_V1, &self.group_hkdf_info(&canon))?;
-        let aad = build_scoped_aad(AAD_PREFIX_GROUP_NAME, &canon, &self.key_fp);
+        let subkey = self.derive_subkey(HKDF_SALT_GROUP_NAME_V1, &self.group_hkdf_info(canon))?;
+        let aad = build_scoped_aad(AAD_PREFIX_GROUP_NAME, canon, &self.key_fp);
         let sealed = seal_binary_container(
             MAGIC_GROUP_NAME_V1,
             &self.key_fp,
             &subkey,
             &aad,
             MAX_GROUP_NAME_FILE_BYTES,
-            &file,
+            file,
             "mls group name",
             "",
         )?;
@@ -3023,17 +3081,22 @@ impl MlsGroupStore {
                     return false;
                 };
                 let aad = build_scoped_aad(AAD_PREFIX_GROUP_NAME, canon_grp, &self.key_fp);
+                // Only the record's identity is read: a record of this store whose later fields
+                // this release can't decode is still this store's own, and is wiped with it.
+                let Ok(ContainerOpenOutcome::Ok(plain)) = open_binary_container_plaintext(
+                    &raw,
+                    MAGIC_GROUP_NAME_V1,
+                    &self.key_fp,
+                    &subkey,
+                    &aad,
+                    path,
+                    "mls group name",
+                ) else {
+                    return false;
+                };
                 matches!(
-                    open_binary_container::<GroupNameRecordFileV1>(
-                        &raw,
-                        MAGIC_GROUP_NAME_V1,
-                        &self.key_fp,
-                        &subkey,
-                        &aad,
-                        path,
-                        "mls group name",
-                    ),
-                    Ok(ContainerOpenOutcome::Ok(f))
+                    postcard::take_from_bytes::<GroupStoreRecordIdentity>(&plain),
+                    Ok((f, _))
                         if f.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
                             && f.agent_id == self.agent_id
                             && f.device_id == self.device_id

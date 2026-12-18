@@ -604,6 +604,104 @@ async fn wipe_local_preserves_quarantined_foreign_sentinel_and_reports_skipped()
     Ok(())
 }
 
+/// A group-name record in a layout this release can't decode (here, one without the `pending`
+/// field) is still this device's own when its identity matches, and `--wipe-local` removes it;
+/// a record under the same key that names another device is left alone.
+#[cfg(feature = "test-doubles")]
+#[test]
+fn wipe_local_removes_an_owned_group_name_record_it_cannot_decode()
+-> Result<(), Box<dyn std::error::Error>> {
+    #[derive(serde::Serialize)]
+    struct NameRecordWithoutPending {
+        schema_version: u16,
+        agent_id: String,
+        device_id: String,
+        trusted_origin: String,
+        group_id_typed: String,
+        version: u64,
+        mls_epoch: u64,
+        ciphertext_sha384: Vec<u8>,
+        name: Option<String>,
+        unreadable: bool,
+        recorded_at_ms: u64,
+    }
+
+    let dir = TestDir::new("wipe-local-undecodable-name");
+    let pass = b"wipe-local-passphrase-1234";
+    let server_url = "http://127.0.0.1:9".to_string();
+    let agent_id = format_typed_id(IdKind::Agent, 72_001);
+    let dev_id = format_typed_id(IdKind::Device, 72_002);
+    let other_dev_id = format_typed_id(IdKind::Device, 72_003);
+    let canon_dev = canonical_device_id(&dev_id)?;
+    let chn_own = format_typed_id(IdKind::Channel, 72_010);
+    let chn_other = format_typed_id(IdKind::Channel, 72_011);
+    let canon_own = canonical_group_id(&chn_own)?;
+    let canon_other = canonical_group_id(&chn_other)?;
+    let ks_path = dir.path().join("keystore.json");
+    let mls_path = dir.path().join("mls-state.enc");
+    let dev_dir = device_groups_dir(&mls_path, &canon_dev)?;
+    let (_ks, signer) = make_enrolled_keystore(
+        &agent_id,
+        &dev_id,
+        "wipe_namer",
+        &server_url,
+        &ks_path,
+        pass,
+    )?;
+
+    let record = |device_id: &str, group_id: &str| NameRecordWithoutPending {
+        schema_version: 1,
+        agent_id: agent_id.clone(),
+        device_id: device_id.to_string(),
+        trusted_origin: server_url.clone(),
+        group_id_typed: group_id.to_string(),
+        version: 1,
+        mls_epoch: 0,
+        ciphertext_sha384: vec![9u8; 48],
+        name: Some("Harbour crew".to_string()),
+        unreadable: false,
+        // Its first varint byte (0xdc) is no boolean, so this release's decoder refuses it.
+        recorded_at_ms: 20_060,
+    };
+    {
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &mls_path,
+            pass,
+            &agent_id,
+            &dev_id,
+            &server_url,
+            &signer,
+            10_000,
+            &lock,
+        )?;
+        let store = &loaded.group_store;
+        store.write_group_name_file_for_tests(&chn_own, &record(&dev_id, &canon_own))?;
+        store.write_group_name_file_for_tests(&chn_other, &record(&other_dev_id, &canon_other))?;
+        assert!(
+            store.read_group_name_record(&chn_own).is_err(),
+            "this release can't decode the record"
+        );
+        save_mls_state_locked(&mls_path, pass, &mut loaded.state, &lock)?;
+    }
+    let own_path = dev_dir.join(format!("{canon_own}.name.enc"));
+    let other_path = dev_dir.join(format!("{canon_other}.name.enc"));
+    assert!(own_path.exists() && other_path.exists());
+
+    let report = wipe_mls_state_if_owned(&mls_path, pass, &agent_id, &dev_id, &server_url)?;
+    assert_eq!(report.outcome, LocalFileWipeOutcome::Removed);
+    assert!(
+        !own_path.exists(),
+        "an owned record is removed though it can't be decoded: {report:?}"
+    );
+    assert!(report.removed_group_files.contains(&own_path), "{report:?}");
+    assert!(
+        other_path.exists() && report.skipped_group_paths.contains(&other_path),
+        "a record naming another device is left alone: {report:?}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 #[allow(
     clippy::expect_used,

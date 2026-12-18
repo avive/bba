@@ -203,6 +203,10 @@ pub fn decode_group_name_body(body: &str) -> DecodedGroupName {
 const PENDING_NAME_LINE: &str =
     "Name: (pending until the group owner or an admin next uses hgy on this group)";
 
+/// [`PENDING_NAME_LINE`] after its `Name: ` label.
+const PENDING_NAME_VALUE: &str =
+    "(pending until the group owner or an admin next uses hgy on this group)";
+
 /// A group's name as one command knows it (§3.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupNameStatus {
@@ -281,15 +285,19 @@ impl GroupNameStatus {
 
     /// The name as one line of an item that a single-fence text output assembles from strings
     /// (`hgy inbox`): fenced alone under the source `group:<id>:group_name`, which that output
-    /// turns into hgy's `Name:` line, or `Name: <name>` as written under `--unsafe-raw`. `None`
-    /// when the name isn't set.
+    /// turns into hgy's `Name:` line, or `Name: <name>` as written under `--unsafe-raw`. A name
+    /// that waits for a re-seal shows the same way with hgy's pending words as its value (§1.4):
+    /// a plain line there would become the heading of a fenced body that follows it (design doc
+    /// 13), and a `Name:` line never does. `None` when there is no name to show.
     pub fn inline_line(
         &self,
         group_id: &str,
         unsafe_raw: bool,
     ) -> Result<Option<String>, CliError> {
-        let Self::Set(n) = self else {
-            return Ok(None);
+        let n = match self {
+            Self::Set(n) => n.as_str(),
+            Self::Pending => PENDING_NAME_VALUE,
+            _ => return Ok(None),
         };
         if unsafe_raw {
             return Ok(Some(format!("Name: {n}")));
