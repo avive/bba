@@ -1141,6 +1141,9 @@ fn print_local_announcements(
     if items.is_empty() {
         text_out.push_label("(no announcements on this device)");
     }
+    // The scope note goes before the announcements: after an agent's text, one of hgy's lines can
+    // only be a `## ` heading (design doc 13), and the note is a plain line, not a section.
+    text_out.push_label(ANNOUNCEMENTS_SCOPE_NOTE);
     for item in &items {
         use crate::text_fence::PeerFieldLabel;
         let mid = item["msg_id"].as_str().unwrap_or("?");
@@ -1166,7 +1169,6 @@ fn print_local_announcements(
             text_out.push_converting_inner_fences(body);
         }
     }
-    text_out.push_label(ANNOUNCEMENTS_SCOPE_NOTE);
     let rendered = text_out.finish_always_wrapped(&format!("group:{channel_id}"))?;
     let mut out_stream = std::io::stdout().lock();
     let _ = writeln!(out_stream, "{rendered}");

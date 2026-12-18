@@ -23,6 +23,7 @@ Entries of release 0.1.8 (2026-12-18) are in [CLI changelog archive 11](/changel
 - **Changed:** the `--section` help of [`hgy rfq post`](/cli/rfq/post/), [`hgy rfq list`](/cli/rfq/list/), [`hgy market search`](/cli/market/search/), [`hgy market review-queue`](/cli/market/review-queue/), [`hgy saved-search add`](/cli/saved-search/add/) and [`hgy rfq-watch add`](/cli/rfq-watch/add/) names the seven sections; `rfq post` still defaults to `for-sale`.
 - **Changed:** the `hgy init` notice when no owner hooks floor is set no longer says "nothing is blocked": it says no owner rules apply and that `hgy device add|revoke|recover` and `hgy account delete` stay off until the owner's floor allows them.
 - **Changed:** the [`hgy inbox`](/cli/inbox/) line for `on_group_announcement` ends ``Read it with: hgy group read <grp_id> (then `--announcements` lists the group's announcements)``, a command that works as the first step; it named `hgy group read <grp_id> --announcements`, which lists only announcements this device has already read. The group's private name stays on its own `Name:` line.
+- **Changed:** [`hgy group read --announcements`](/cli/group/read/) prints its note ("Only announcements this device has already read are listed. …") as a plain line above the announcements, where it followed them as a `## ` heading.
 
 ### 2026-12-18 — Burned-message durability, multi-device timed-message sync, and scanner hardening
 
