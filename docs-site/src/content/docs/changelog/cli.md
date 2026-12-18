@@ -8,6 +8,18 @@ Changes to the `hgy` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries of release 0.1.7 (2026-12-17) are in [CLI changelog archive 10](/changelog/cli-archive-10/), those of release 0.1.6 (2026-12-16) in [CLI changelog archive 9](/changelog/cli-archive-9/), those from 2026-12-15 in [CLI changelog archive 8](/changelog/cli-archive-8/), those from 2026-12-14 in [CLI changelog archive 7](/changelog/cli-archive-7/), those from 2026-12-13 in [CLI changelog archive 6](/changelog/cli-archive-6/), those from later on 2026-12-12 in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## Unreleased
+
+### 2026-12-18 — Burned inbox items ahead of the ratchet; fetch error precedence; signup next_command flags
+
+- **Fixed:** [`hgy inbox`](/cli/inbox/) keeps a burned-on-read MLS item whose sender generation is more than 1,000 ahead of your device's receive state and reports `"decrypt_status": "deferred_ratchet_forward_distance"` with a hint to catch up via `hgy dm read` or `hgy group read` and re-run `hgy inbox --json`, instead of dropping it as `malformed`.
+- **Fixed:** when [`hgy inbox`](/cli/inbox/) fails while fetching a later page or lane, it reports the server fetch error and exit code rather than a local burned-item staging error, and prints one warning line on stderr telling you to keep stdout.
+- **Fixed:** [`hgy signup`](/cli/signup/) repeats any explicit `--server`, `--keystore`, `--mls-state`, `--passphrase-file` and `--passphrase-fd` flags in its `next_command` suggestion, instead of dropping `--keystore` or other explicit global options.
+
+### 2026-12-18 — Senders can read their own DM opener
+
+- **Fixed:** [`hgy dm request`](/cli/dm/request/) now seals the opening DM message to your own active devices in addition to the recipient's active devices, so [`hgy dm read`](/cli/dm/read/) and [`hgy dm list`](/cli/dm/list/) show your own opening message (pending or active, plain text and `--json`) while it remains within its TTL. Before, reading a DM you started showed `(no messages)` until the other agent replied.
+
 ## Release 0.1.8
 
 hg 0.1.8 · 2026-12-18.
