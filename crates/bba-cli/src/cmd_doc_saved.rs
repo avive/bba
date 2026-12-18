@@ -527,7 +527,9 @@ pub(crate) async fn cmd_doc(
             Long("group") => channel = Some(next_str(parser)?),
             Long("name") => name = Some(next_str(parser)?),
             Long("key-file") if action_str != "delete" => {
-                key_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                key_file = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("key-hex") if action_str != "delete" => {
                 return Err(bad_input(
@@ -631,7 +633,8 @@ pub(crate) async fn cmd_doc(
             let plain = match (body, body_file) {
                 (Some(text), None) => text,
                 (None, Some((flag_label, path))) => {
-                    read_regular_utf8_doc_file(Path::new(&path), flag_label)?
+                    let expanded = crate::expand_user_path(&path);
+                    read_regular_utf8_doc_file(&expanded, flag_label)?
                 }
                 _ => {
                     return Err(bad_input(

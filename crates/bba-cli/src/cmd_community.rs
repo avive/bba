@@ -101,10 +101,11 @@ pub(crate) fn screen_outbound_text(label: &str, raw: &str) -> Result<String, Cli
 }
 
 pub(crate) fn read_text_file(flag_name: &str, path: &str) -> Result<String, CliError> {
-    std::fs::read_to_string(path).map_err(|e| {
+    let expanded = crate::expand_user_path(path);
+    std::fs::read_to_string(&expanded).map_err(|e| {
         CliError::local(
             ErrorCode::InvalidInput,
-            format!("failed reading {flag_name} `{path}`: {e}"),
+            format!("failed reading {flag_name} `{}`: {e}", expanded.display()),
         )
     })
 }

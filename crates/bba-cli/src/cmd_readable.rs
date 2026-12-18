@@ -350,7 +350,7 @@ pub(crate) async fn cmd_readable(
                 if p.trim().is_empty() {
                     return Err(bad_input("--out path must not be empty"));
                 }
-                out_path = Some(PathBuf::from(p));
+                out_path = Some(crate::expand_user_path(p));
             }
             other => return Err(unexpected_arg_err("readable", other)),
         }

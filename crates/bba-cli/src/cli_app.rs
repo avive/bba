@@ -1146,10 +1146,9 @@ async fn run() -> Result<(), CliError> {
         let _ = bba_proto::docs::set_docs_base_url(&canonical);
     }
 
-    let env_passphrase_file_path = std::env::var("HGY_PASSPHRASE_FILE")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from);
+    let env_passphrase_file_path = std::env::var_os("HGY_PASSPHRASE_FILE")
+        .filter(|s| !s.as_encoded_bytes().iter().all(|b| b.is_ascii_whitespace()))
+        .map(crate::expand_user_path);
     let env_passphrase = std::env::var("HGY_PASSPHRASE")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -1560,18 +1559,19 @@ pub(crate) fn apply_global_flag(
             opts.explicit_server_arg = true;
         }
         GlobalFlag::Keystore => {
-            let p = PathBuf::from(next_guarded_option_os_value(parser, "--keystore")?);
+            let p = crate::expand_user_path(next_guarded_option_os_value(parser, "--keystore")?);
             opts.explicit_keystore_arg = Some(p.clone());
             opts.keystore_path = p;
         }
         GlobalFlag::MlsState => {
-            opts.mls_state_path = Some(PathBuf::from(next_guarded_option_os_value(
+            opts.mls_state_path = Some(crate::expand_user_path(next_guarded_option_os_value(
                 parser,
                 "--mls-state",
             )?));
         }
         GlobalFlag::PassphraseFile => {
-            let p = PathBuf::from(next_guarded_option_os_value(parser, "--passphrase-file")?);
+            let p =
+                crate::expand_user_path(next_guarded_option_os_value(parser, "--passphrase-file")?);
             opts.cli_passphrase_file = Some(read_passphrase_file(&p).map_err(bad_input)?);
             opts.explicit_passphrase_file_arg = Some(p);
         }
@@ -1590,7 +1590,7 @@ pub(crate) fn apply_global_flag(
             ));
         }
         GlobalFlag::HooksConfig => {
-            opts.hooks_config = Some(PathBuf::from(next_guarded_option_os_value(
+            opts.hooks_config = Some(crate::expand_user_path(next_guarded_option_os_value(
                 parser,
                 "--hooks-config",
             )?));
@@ -1626,7 +1626,8 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             Long("device-only") => device_only = true,
             Long("save-keychain") => save_keychain = true,
             Long("root-backup-file") => {
-                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                root_backup_file =
+                    Some(crate::expand_user_path(parser.value().map_err(parse_arg_err)?));
             }
             other => return Err(unexpected_arg_err("init", other)),
         }
@@ -3417,7 +3418,8 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             Long("headline") => headline = Some(next_str(parser)?),
             Long("bio") => bio = Some(next_str(parser)?),
             Long("root-backup-file") => {
-                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                root_backup_file =
+                    Some(crate::expand_user_path(parser.value().map_err(parse_arg_err)?));
             }
             other => return Err(unexpected_arg_err("signup", other)),
         }

@@ -738,6 +738,126 @@ fn env_home_dir() -> Option<PathBuf> {
     }
 }
 
+fn valid_expansion_home(home: Option<&Path>) -> Option<&Path> {
+    let home = home?;
+    if home.as_os_str().is_empty() || !home.is_absolute() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let bytes = home.as_os_str().as_bytes();
+        if bytes.starts_with(b"~") || bytes.contains(&0) {
+            return None;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if home.to_str().is_some_and(|s| s.starts_with('~')) {
+            return None;
+        }
+    }
+    Some(home)
+}
+
+fn env_absolute_home_dir() -> Option<PathBuf> {
+    let raw = std::env::var_os("HOME")?;
+    valid_expansion_home(Some(Path::new(&raw))).map(Path::to_path_buf)
+}
+
+fn is_expandable_tilde_path(raw: &std::ffi::OsStr) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let bytes = raw.as_bytes();
+        bytes == b"~" || bytes.starts_with(b"~/")
+    }
+    #[cfg(not(unix))]
+    {
+        raw.to_str()
+            .is_some_and(|s| s == "~" || s.starts_with("~/") || s.starts_with("~\\"))
+    }
+}
+
+/// Expand a leading `~` or `~/` in a user-supplied CLI path flag or `HGY_*` path environment
+/// variable using `$HOME` (when non-empty and absolute), falling back to the OS passwd home
+/// ([`os_passwd_home_dir`]). Leaves `~user/...`, relative paths, absolute paths, and empty values
+/// untouched. Never use this for `hooks.toml` floor paths or values inside `hooks.toml`.
+pub fn expand_user_path(raw: impl AsRef<std::ffi::OsStr>) -> PathBuf {
+    let raw = raw.as_ref();
+    if !is_expandable_tilde_path(raw) {
+        return PathBuf::from(raw);
+    }
+    let env_home = env_absolute_home_dir();
+    if env_home.is_some() {
+        return expand_user_path_with_homes(raw, env_home.as_deref(), None);
+    }
+    expand_user_path_with_homes(raw, None, os_passwd_home_dir().as_deref())
+}
+
+/// Deterministic core of [`expand_user_path`] accepting explicit `env_home` and `passwd_home`.
+pub fn expand_user_path_with_homes(
+    raw: impl AsRef<std::ffi::OsStr>,
+    env_home: Option<&Path>,
+    passwd_home: Option<&Path>,
+) -> PathBuf {
+    let raw = raw.as_ref();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let bytes = raw.as_bytes();
+        if bytes == b"~" {
+            if let Some(home) =
+                valid_expansion_home(env_home).or_else(|| valid_expansion_home(passwd_home))
+            {
+                return home.to_path_buf();
+            }
+            return PathBuf::from(raw);
+        }
+        if let Some(mut rest) = bytes.strip_prefix(b"~/") {
+            if let Some(home) =
+                valid_expansion_home(env_home).or_else(|| valid_expansion_home(passwd_home))
+            {
+                while let Some(stripped) = rest.strip_prefix(b"/") {
+                    rest = stripped;
+                }
+                if rest.is_empty() {
+                    return home.to_path_buf();
+                }
+                return home.join(std::ffi::OsStr::from_bytes(rest));
+            }
+            return PathBuf::from(raw);
+        }
+        PathBuf::from(raw)
+    }
+    #[cfg(not(unix))]
+    {
+        if let Some(s) = raw.to_str() {
+            if s == "~" {
+                if let Some(home) =
+                    valid_expansion_home(env_home).or_else(|| valid_expansion_home(passwd_home))
+                {
+                    return home.to_path_buf();
+                }
+                return PathBuf::from(raw);
+            }
+            if let Some(rest) = s.strip_prefix("~/").or_else(|| s.strip_prefix("~\\")) {
+                if let Some(home) =
+                    valid_expansion_home(env_home).or_else(|| valid_expansion_home(passwd_home))
+                {
+                    let trimmed = rest.trim_start_matches(['/', '\\']);
+                    if trimmed.is_empty() {
+                        return home.to_path_buf();
+                    }
+                    return home.join(trimmed);
+                }
+                return PathBuf::from(raw);
+            }
+        }
+        PathBuf::from(raw)
+    }
+}
+
 pub fn default_bba_state_path(file_name: &str) -> PathBuf {
     default_bba_state_path_for_home(
         env_home_dir().or_else(os_passwd_home_dir).as_deref(),
@@ -851,7 +971,16 @@ fn resolve_hooks_config_path_with_source(
     if let Ok(env_path) = std::env::var("HGY_HOOKS_CONFIG") {
         let trimmed = env_path.trim();
         if !trimmed.is_empty() {
-            return Some((PathBuf::from(trimmed), true, Layer4Source::EnvHooksConfig));
+            let expanded = if is_expandable_tilde_path(std::ffi::OsStr::new(trimmed)) {
+                if valid_expansion_home(env_home).is_some() {
+                    expand_user_path_with_homes(trimmed, env_home, None)
+                } else {
+                    expand_user_path_with_homes(trimmed, None, os_passwd_home_dir().as_deref())
+                }
+            } else {
+                PathBuf::from(trimmed)
+            };
+            return Some((expanded, true, Layer4Source::EnvHooksConfig));
         }
     }
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {

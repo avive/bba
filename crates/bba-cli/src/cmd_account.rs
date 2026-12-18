@@ -634,11 +634,15 @@ async fn cmd_account_delete(
             Long("force-unverified") => force_unverified = true,
             Long("confirm-username") => confirm_username = Some(next_str(parser)?),
             Long("email-file") => {
-                email_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                email_file = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("email-stdin") => email_stdin = true,
             Long("root-seed-file") => {
-                root_seed_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                root_seed_file = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("token") => token = Some(next_str(parser)?),
             Long("generation") => generation = Some(next_str(parser)?),

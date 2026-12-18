@@ -351,7 +351,9 @@ async fn cmd_state_put(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 if file_arg.is_some() {
                     return Err(bad_input("--file specified more than once"));
                 }
-                file_arg = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                file_arg = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("expected-version") => {
                 if expected_version.is_some() {

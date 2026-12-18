@@ -105,10 +105,14 @@ fn open_read_only_decrypt_context(
             session: None,
         });
     }
-    if let Ok(path) = std::env::var("HGY_DOC_KEY_FILE")
-        && !path.trim().is_empty()
+    if let Some(path) = std::env::var_os("HGY_DOC_KEY_FILE")
+        && !path
+            .as_encoded_bytes()
+            .iter()
+            .all(|b| b.is_ascii_whitespace())
     {
-        let key = read_key_hex_file(Path::new(&path), "HGY_DOC_KEY_FILE").map_err(bad_input)?;
+        let expanded = crate::expand_user_path(path);
+        let key = read_key_hex_file(&expanded, "HGY_DOC_KEY_FILE").map_err(bad_input)?;
         return Ok(ReadOnlyDocDecryptContext {
             key: Some(key),
             local_epoch: Some(explicit_epoch.unwrap_or(0)),
@@ -210,7 +214,9 @@ pub(crate) async fn cmd_doc_history(
                 if key_file.is_some() {
                     return Err(bad_input("--key-file specified more than once"));
                 }
-                key_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                key_file = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("key-hex") => {
                 return Err(bad_input(

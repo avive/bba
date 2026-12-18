@@ -329,16 +329,22 @@ async fn cmd_device_add(
                 hpke_suite = Some(parse_hpke_suite_flag(&next_str(parser)?)?);
             }
             Long("out-keystore") => {
-                out_keystore = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                out_keystore = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("out-passphrase-file") => {
-                out_passphrase_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                out_passphrase_file = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("out-passphrase-fd") => {
                 out_passphrase_fd = Some(next_parse(parser)?);
             }
             Long("root-backup-file") => {
-                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                root_backup_file = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             other => return Err(crate::unexpected_arg_err("device add", other)),
         }
@@ -557,7 +563,9 @@ async fn cmd_device_bind(
             Long("device") => device_id = Some(next_str(parser)?),
             Long("device-only") => device_only = true,
             Long("root-backup-file") => {
-                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                root_backup_file = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             other => return Err(crate::unexpected_arg_err("device bind", other)),
         }
@@ -790,7 +798,9 @@ async fn cmd_device_revoke(
         }
         match arg {
             Long("root-backup-file") => {
-                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                root_backup_file = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Value(v) if device_id.is_none() => {
                 device_id = Some(v.to_string_lossy().into_owned());
@@ -974,13 +984,19 @@ async fn cmd_device_recover(
             }
             Long("revoke-device") => revoke_device = Some(next_str(parser)?),
             Long("root-backup-file") => {
-                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                root_backup_file = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("out-keystore") => {
-                out_keystore = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                out_keystore = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("out-passphrase-file") => {
-                out_passphrase_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                out_passphrase_file = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("out-passphrase-fd") => {
                 out_passphrase_fd = Some(next_parse(parser)?);

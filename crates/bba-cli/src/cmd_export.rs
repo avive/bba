@@ -476,7 +476,9 @@ pub(crate) async fn cmd_export(
         }
         match arg {
             Long("out") => {
-                out_dir = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                out_dir = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("section") => {
                 let raw = next_str(parser)?;

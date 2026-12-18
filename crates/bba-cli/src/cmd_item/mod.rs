@@ -493,7 +493,7 @@ async fn parse_item_create_args(
                 if file_path.is_some() {
                     return Err(bad_input("--file specified more than once"));
                 }
-                file_path = Some(PathBuf::from(next_str(parser)?));
+                file_path = Some(crate::expand_user_path(next_str(parser)?));
             }
             Long("deliver-within-hours") => {
                 if deliver_within_hours.is_some() {

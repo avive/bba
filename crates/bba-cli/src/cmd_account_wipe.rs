@@ -130,10 +130,13 @@ fn collect_preserved_hooks_paths(opts: &GlobalOpts) -> Vec<PathBuf> {
     {
         candidates.push(PathBuf::from(xdg).join("hgy").join("hooks.toml"));
     }
-    if let Ok(env_hooks) = std::env::var("HGY_HOOKS_CONFIG")
-        && !env_hooks.trim().is_empty()
+    if let Some(env_hooks) = std::env::var_os("HGY_HOOKS_CONFIG")
+        && !env_hooks
+            .as_encoded_bytes()
+            .iter()
+            .all(|b| b.is_ascii_whitespace())
     {
-        candidates.push(PathBuf::from(env_hooks));
+        candidates.push(crate::expand_user_path(env_hooks));
     }
     if let Some(ref cli_hooks) = opts.hooks_config {
         candidates.push(cli_hooks.clone());

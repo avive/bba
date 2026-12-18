@@ -132,6 +132,7 @@ pub(crate) use client::CliError;
 pub use cmd_device::{format_device_recover_plain, format_device_revoke_plain};
 #[cfg(feature = "test-doubles")]
 pub use cmd_market_trust::run_market_get_with_keychain_for_test;
+pub use hooks_config::{expand_user_path, expand_user_path_with_homes};
 pub use hooks_runtime::{
     PostDecryptOutcome, ResolvedPaymentDetails, apply_post_decrypt_hook, dispatch_watch_route,
     resolve_authoritative_payment_details, resolve_watch_route_name,

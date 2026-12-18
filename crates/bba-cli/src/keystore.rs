@@ -847,13 +847,41 @@ pub fn write_root_backup_file(path: &Path, root_seed: &[u8; 32]) -> Result<(), S
 }
 
 pub fn default_keystore_path() -> PathBuf {
-    if let Ok(p) = std::env::var("HGY_KEYSTORE")
-        && !p.trim().is_empty()
+    if let Some(p) = std::env::var_os("HGY_KEYSTORE")
+        && !p.as_encoded_bytes().iter().all(|b| b.is_ascii_whitespace())
     {
-        return PathBuf::from(p);
+        return crate::expand_user_path(p);
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".hgy").join("keystore.json")
+    crate::hooks_config::default_bba_state_path("keystore.json")
+}
+
+/// Deterministic core of [`default_keystore_path`] accepting explicit environment and passwd-home
+/// inputs so tests can verify `HOME`-unset fallback without mutating process environment variables.
+pub fn default_keystore_path_with_homes(
+    env_keystore: Option<&std::ffi::OsStr>,
+    env_home: Option<&Path>,
+    passwd_home: Option<&Path>,
+) -> PathBuf {
+    if let Some(p) = env_keystore
+        && !p.as_encoded_bytes().iter().all(|b| b.is_ascii_whitespace())
+    {
+        return crate::expand_user_path_with_homes(p, env_home, passwd_home);
+    }
+    let home = env_home
+        .and_then(|p| {
+            let trimmed = p.to_str().map(str::trim);
+            match trimmed {
+                Some("") => None,
+                Some(t) => Some(PathBuf::from(t)),
+                None if p.as_os_str().is_empty() => None,
+                None => Some(p.to_path_buf()),
+            }
+        })
+        .or_else(|| passwd_home.map(Path::to_path_buf));
+    if let Some(h) = home {
+        return h.join(".hgy").join("keystore.json");
+    }
+    PathBuf::from(".hgy").join("keystore.json")
 }
 
 fn ensure_private_parent_dir(parent: &Path) -> Result<(), String> {

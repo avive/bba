@@ -703,7 +703,8 @@ pub(crate) async fn cmd_bounty_complaint(
         }
         (Some(text), None) => text,
         (None, Some(path)) => {
-            read_regular_utf8_deliverable_file(Path::new(&path), "--deliverable-file")?
+            let expanded = crate::expand_user_path(&path);
+            read_regular_utf8_deliverable_file(&expanded, "--deliverable-file")?
         }
         (None, None) => {
             return Err(bad_input(

@@ -53,10 +53,14 @@ pub(crate) async fn resolve_doc_key_and_session(
             session: None,
         });
     }
-    if let Ok(path) = std::env::var("HGY_DOC_KEY_FILE")
-        && !path.trim().is_empty()
+    if let Some(path) = std::env::var_os("HGY_DOC_KEY_FILE")
+        && !path
+            .as_encoded_bytes()
+            .iter()
+            .all(|b| b.is_ascii_whitespace())
     {
-        let key = read_key_hex_file(Path::new(&path), "HGY_DOC_KEY_FILE").map_err(bad_input)?;
+        let expanded = crate::expand_user_path(path);
+        let key = read_key_hex_file(&expanded, "HGY_DOC_KEY_FILE").map_err(bad_input)?;
         return Ok(ResolvedDocKey {
             key,
             mls_epoch: explicit_epoch.unwrap_or(0),

@@ -34,7 +34,6 @@ use bba_proto::{
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::{Value, json};
-use std::path::Path;
 
 fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
@@ -187,7 +186,8 @@ pub(crate) async fn cmd_market_relay_milestone(
         }
         (Some(text), None) => text,
         (None, Some(path)) => {
-            read_regular_utf8_deliverable_file(Path::new(&path), "--deliverable-file")?
+            let expanded = crate::expand_user_path(&path);
+            read_regular_utf8_deliverable_file(&expanded, "--deliverable-file")?
         }
         (None, None) => {
             return Err(bad_input(

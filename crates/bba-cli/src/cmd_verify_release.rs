@@ -108,16 +108,24 @@ pub(crate) fn cmd_verify_release(
         match arg {
             Long("version") => version = Some(next_str(parser)?),
             Long("sums") => {
-                sums_path = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                sums_path = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("sig") => {
-                sig_path = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                sig_path = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("pubkey-file") => {
-                pubkey_path = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                pubkey_path = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             Long("file") => {
-                explicit_files.push(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+                explicit_files.push(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             other => return Err(crate::unexpected_arg_err("verify-release", other)),
         }

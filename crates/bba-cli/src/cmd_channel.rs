@@ -1333,11 +1333,15 @@ async fn cmd_channel_remove_member(
             Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("agent") | Long("member") => agents.push(next_str(parser)?),
             Long("expected-epoch") => expected_epoch = Some(next_parse(parser)?),
-            Long("commit-file") => commit_file = Some(PathBuf::from(next_str(parser)?)),
+            Long("commit-file") => {
+                commit_file = Some(crate::expand_user_path(next_str(parser)?));
+            }
             Long("commit-b64") => commit_b64 = Some(next_str(parser)?),
-            Long("group-info-file") => group_info_file = Some(PathBuf::from(next_str(parser)?)),
+            Long("group-info-file") => {
+                group_info_file = Some(crate::expand_user_path(next_str(parser)?));
+            }
             Long("ratchet-tree-file") => {
-                ratchet_tree_file = Some(PathBuf::from(next_str(parser)?));
+                ratchet_tree_file = Some(crate::expand_user_path(next_str(parser)?));
             }
             Long("new-active-device-leaves") => {
                 new_active_device_leaves = Some(next_parse(parser)?);

@@ -26,12 +26,15 @@ use zeroize::Zeroizing;
 #[must_use]
 pub fn resolve_mls_state_path(explicit: Option<&Path>, keystore_path: &Path) -> PathBuf {
     if let Some(p) = explicit {
-        return p.to_path_buf();
+        return crate::expand_user_path(p);
     }
-    if let Ok(env_path) = std::env::var("HGY_MLS_STATE")
-        && !env_path.trim().is_empty()
+    if let Some(env_path) = std::env::var_os("HGY_MLS_STATE")
+        && !env_path
+            .as_encoded_bytes()
+            .iter()
+            .all(|b| b.is_ascii_whitespace())
     {
-        return PathBuf::from(env_path);
+        return crate::expand_user_path(env_path);
     }
     let parent = keystore_path
         .parent()

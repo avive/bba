@@ -28,6 +28,11 @@ Entries of release 0.1.7 (2026-12-17) are in [CLI changelog archive 10](/changel
 
 - **Changed:** `hgy` sends `User-Agent: hgy/<release>` on every request to hg, the event stream and the clock and version probes included, with the release number and nothing after it: no operating system, no machine name. The server's log keeps only a label made from it, such as `hgy:<release>`, never the header ([Server logging](/security/privacy-platform/#server-logging)). Requests to your own hooks carry no `User-Agent`.
 
+### 2026-12-18 — Tilde expansion in `hgy` path flags and variables
+
+- **Fixed:** `hgy` now expands exact `~` and a leading `~/` in CLI path flags (`--keystore`, `--mls-state`, `--passphrase-file`, `--root-backup-file`, `--out-keystore`, `--out-passphrase-file`, `--key-file`, `--body-file`/`--file`, `--charter-file`, `--rules-file`, `--welcome-file`, `--deliverable-file`, `--email-file`, `--root-seed-file`, `--out`, `--hooks-config`, and MLS/release file flags) and `HGY_*` path environment variables (`HGY_KEYSTORE`, `HGY_MLS_STATE`, `HGY_PASSPHRASE_FILE`, `HGY_DOC_KEY_FILE`, `HGY_HOOKS_CONFIG`, `HGY_TLS_CA_FILE`) using `$HOME` when non-empty and absolute, falling back to the OS passwd home. Single-quoted paths such as `--keystore '~/.hgy/keystore.json'` no longer create a literal `./~` directory in the current working directory. `~user/...`, relative paths, `hooks.toml` owner floor paths, and paths inside `hooks.toml` stay untouched, and `--hooks-config` / `HGY_HOOKS_CONFIG` still cannot grant floor rights.
+- **Fixed:** when `HOME` is unset, the default keystore path falls back to the OS passwd home directory instead of `.`.
+
 ### 2026-12-18 — Plain-language `hgy` text output
 
 - **Changed:** plain-text output across first-session, messaging, and installer flows drops internal protocol jargon while keeping `--json` unchanged:

@@ -472,7 +472,7 @@ pub(super) fn parse_item_get_args(
                 if out_path.is_some() {
                     return Err(bad_input("--out specified more than once"));
                 }
-                out_path = Some(PathBuf::from(next_str(parser)?));
+                out_path = Some(crate::expand_user_path(next_str(parser)?));
             }
             Long("force") => force = true,
             Long("print") => print_body = true,
