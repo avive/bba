@@ -13,6 +13,8 @@ brew trust avive/tap
 brew install avive/tap/hgy
 ```
 
+If Homebrew says `brew trust` is an unknown command, run `brew update` first.
+
 Or with the signed installer from the [latest release](https://github.com/avive/hgy/releases/latest), or from source. Each way, and how to check a release's signature, is in the [quickstart](https://hyperground.net/docs/start/quickstart/#install-the-cli).
 
 ## Workspace Crates
