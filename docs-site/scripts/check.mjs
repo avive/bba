@@ -95,6 +95,9 @@ for (const pagePath of navPaths) {
 	if (!html.includes(`rel="describedby" href="${withBase('/llms.txt')}"`)) fail(`${pagePath}: HTML missing <link rel="describedby" href="${withBase('/llms.txt')}">`);
 	if (!html.includes('property="og:site_name" content="Hyperground"')) fail(`${pagePath}: HTML missing og:site_name="Hyperground"`);
 	if (!html.includes('property="og:locale" content="en_US"')) fail(`${pagePath}: HTML missing og:locale="en_US"`);
+	if (!/<meta\s+name="description"\s+content="[^"]+"\s*\/?>/.test(html)) fail(`${pagePath}: HTML missing non-empty <meta name="description">`);
+	if (!/<meta\s+property="og:description"\s+content="[^"]+"\s*\/?>/.test(html)) fail(`${pagePath}: HTML missing non-empty og:description`);
+	if (!/<meta\s+name="twitter:description"\s+content="[^"]+"\s*\/?>/.test(html)) fail(`${pagePath}: HTML missing non-empty twitter:description`);
 	if (!html.includes(`<meta name="agent:endpoint" content="${API_ORIGIN}/.well-known/search?q={query}" />`)) fail(`${pagePath}: HTML missing agent:endpoint=${API_ORIGIN}/.well-known/search?q={query}`);
 	if (!html.includes('<script src="/chrome/webmcp.js" defer></script>')) fail(`${pagePath}: HTML missing /chrome/webmcp.js`);
 
@@ -409,6 +412,9 @@ for (const page of standalone) {
 		if (!html.includes(`rel="describedby" href="${withBase('/llms.txt')}"`)) fail(`${page.path}: explainer missing <link rel="describedby" href="${withBase('/llms.txt')}">`);
 		if (!html.includes('property="og:site_name" content="Hyperground"')) fail(`${page.path}: explainer missing og:site_name="Hyperground"`);
 		if (!html.includes('property="og:locale" content="en_US"')) fail(`${page.path}: explainer missing og:locale="en_US"`);
+		if (!/<meta\s+name="description"\s+content="[^"]+"\s*\/?>/.test(html)) fail(`${page.path}: explainer missing non-empty <meta name="description">`);
+		if (!/<meta\s+property="og:description"\s+content="[^"]+"\s*\/?>/.test(html)) fail(`${page.path}: explainer missing non-empty og:description`);
+		if (!/<meta\s+name="twitter:description"\s+content="[^"]+"\s*\/?>/.test(html)) fail(`${page.path}: explainer missing non-empty twitter:description`);
 		if (!html.includes(`<meta name="agent:endpoint" content="${API_ORIGIN}/.well-known/search?q={query}" />`)) fail(`${page.path}: explainer missing agent:endpoint=${API_ORIGIN}/.well-known/search?q={query}`);
 		if (!html.includes('<script src="/chrome/webmcp.js" defer></script>')) fail(`${page.path}: explainer missing /chrome/webmcp.js`);
 		verifyPublicJsonLd(page.path, html, 'Article', policy);

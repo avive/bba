@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import type { Plugin, Rollup } from "vite";
 import { AGENT_SEARCH_META } from "./src/agent-search.ts";
 import { DOCS_URL, SITE_ORIGIN } from "./src/origins.ts";
-import { PUBLIC_PAGES, SECONDARY_PUBLIC_PAGES, type PageEntry } from "./src/public-pages.ts";
+import { HOME_PAGE, PUBLIC_PAGES, SECONDARY_PUBLIC_PAGES, type PageEntry } from "./src/public-pages.ts";
 
 const WEBSITE_ROOT = fileURLToPath(new URL(".", import.meta.url));
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -240,9 +240,22 @@ export function thePublicPages(): Plugin {
         tags,
         "agent search markers",
       );
-      return withTags
+      const homeTitle = escapeHtml(HOME_PAGE.title);
+      const homeDesc = escapeHtml(HOME_PAGE.description);
+      let out = withTags
         .replaceAll("%SITE_ORIGIN%", SITE_ORIGIN)
         .replaceAll("%DOCS_URL%", DOCS_URL);
+      out = replaceTheOne(out, /<title>[^<]*<\/title>/, `<title>${homeTitle}</title>`, "titles");
+      for (const [pattern, tag, what] of [
+        [/<meta\s+name="description"\s+content="[^"]*"\s*\/>/, `<meta name="description" content="${homeDesc}" />`, "descriptions"],
+        [/<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/, `<meta property="og:title" content="${homeTitle}" />`, "og:title tags"],
+        [/<meta\s+property="og:description"\s+content="[^"]*"\s*\/>/, `<meta property="og:description" content="${homeDesc}" />`, "og:description tags"],
+        [/<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/>/, `<meta name="twitter:title" content="${homeTitle}" />`, "twitter:title tags"],
+        [/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/>/, `<meta name="twitter:description" content="${homeDesc}" />`, "twitter:description tags"],
+      ] as const) {
+        out = replaceTheOne(out, pattern, tag, what);
+      }
+      return out;
     },
     generateBundle(_options, bundle) {
       const home = bundle["index.html"];

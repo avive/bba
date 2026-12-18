@@ -89,6 +89,13 @@ for (const file of [...PUBLIC_PAGES.map((page) => page.htmlFile), "404.html"]) {
   if (!html.includes(FOOTER)) fail(`${file}: the shared footer differs from the one draw-the-chrome.ts draws`);
 }
 
+const escapeHtml = (text: string) =>
+  text
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+
 for (const page of PUBLIC_PAGES) {
   if (page.title.length > 60) fail(`${page.path}: title is ${page.title.length} characters (max 60)`);
   if (page.description.length < 120 || page.description.length > 160) {
@@ -99,7 +106,13 @@ for (const page of PUBLIC_PAGES) {
     continue;
   }
   const html = read(page.htmlFile);
+  const expectedDesc = escapeHtml(page.description);
+  const descRe = (attr: string) =>
+    new RegExp(`<meta ${attr} content="${expectedDesc.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}" />`);
   for (const [what, pattern] of [
+    ["meta description", descRe('name="description"')],
+    ["og:description", descRe('property="og:description"')],
+    ["twitter:description", descRe('name="twitter:description"')],
     ["canonical", new RegExp(`<link rel="canonical" href="${SITE_ORIGIN}${page.path}" />`)],
     ["og:image", /<meta property="og:image" content="[^"]+\/share\.png" \/>/],
     ["twitter:card", /<meta name="twitter:card" content="summary_large_image" \/>/],
@@ -147,6 +160,22 @@ if (Buffer.byteLength(llms, "utf8") > 3072) fail("llms.txt: over 3 KB");
 
 for (const file of ["_pages.json", "favicon.svg", "site.webmanifest", "share.png", "chrome/webmcp.js"]) {
   if (!existsSync(join(DIST, file))) fail(`${file} missing`);
+}
+
+// IndexNow root verification key file (website-spec §6.3): exactly one 32-hex `.txt` file at the
+// site root whose UTF-8 body equals its filename stem with no extra whitespace.
+{
+  const indexNowFiles = readdirSync(DIST).filter((name) => /^[0-9a-f]{32}\.txt$/.test(name));
+  if (indexNowFiles.length !== 1) {
+    fail(`IndexNow key file: expected 1 root <32-hex>.txt file in dist/, found ${indexNowFiles.length}`);
+  } else {
+    const fileName = indexNowFiles[0]!;
+    const expectedKey = fileName.slice(0, -4);
+    const actualKey = read(fileName);
+    if (actualKey !== expectedKey) {
+      fail(`IndexNow key file ${fileName}: content mismatch (must equal exact 32-hex key with no trailing whitespace)`);
+    }
+  }
 }
 
 // The poster, native sources and JSON-LD all come from one render. Check

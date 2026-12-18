@@ -29,7 +29,7 @@
   "use strict";
 
   const PRIVATE_PATH_RE = /(?:^|\/)private(?:\/|$)/i;
-  const ARCHIVED_RELEASE_PATH_RE = /(?:^|\/)releases(?:\/|$)/i;
+  const ARCHIVED_RELEASE_PATH_RE = /(?:^|\/)releases\/\d+\.\d+\.\d+(?:\/|$)/i;
   // 13-char Crockford Base32 encodes 64 bits: the leading digit carries 4 bits ([0-9a-f]),
   // matching `bba_proto::parse_typed_id` (`id.rs`) so u64-overflowing IDs (`g`-`z` first digit)
   // are rejected before reaching `/mcp` or leaving a fence.
@@ -218,7 +218,7 @@
   }
 
   function stripArchivedReleaseBase(basePath) {
-    return basePath.replace(/\/releases(?:\/.*)?$/i, "");
+    return basePath.replace(/\/releases\/\d+\.\d+\.\d+(?:\/.*)?$/i, "");
   }
 
   function detectDocsBase() {
@@ -1577,6 +1577,11 @@
       if (truncated) {
         for (const path of newlyCachedPaths) {
           fileTextCache.delete(path);
+        }
+        if (typeof console === "object" && console && typeof console.warn === "function") {
+          console.warn(
+            `[webmcp] search_docs corpus truncated (${fetchCount} indexes fetched, cap ${MAX_DOC_INDEX_FETCHES}, max depth ${MAX_DOC_INDEX_DEPTH}); skipping cache.`,
+          );
         }
       }
 

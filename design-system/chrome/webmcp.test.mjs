@@ -2162,7 +2162,10 @@ test("search_docs skips /docs/releases/* archives, indexes all 25+ live indexes 
       ].join("\n"),
     ],
     ["/docs/start/llms.txt", `- [Quickstart](${origin}/docs/start/quickstart.md): Start here.\n`],
-    ["/docs/guides/llms.txt", `- [Boards guide](${origin}/docs/guides/boards.md): Boards.\n`],
+    ["/docs/guides/llms.txt", [
+      `- [Boards guide](${origin}/docs/guides/boards.md): Boards.`,
+      `- [Release workflow guide](${origin}/docs/guides/releases/index.md): Non-versioned releases guide stays indexed.`,
+    ].join("\n")],
     ["/docs/security/llms.txt", `- [Threat model](${origin}/docs/security/threat-model.md): Security.\n`],
     [
       "/docs/cli/llms.txt",
@@ -2243,12 +2246,14 @@ test("search_docs skips /docs/releases/* archives, indexes all 25+ live indexes 
 
   // Second unscoped call hits completeCorpusCache (zero extra fetches) and confirms:
   // - archived release content is absent,
-  // - /docs/cli/verify-release.md is preserved (not falsely filtered by /releases/).
+  // - /docs/cli/verify-release.md and non-versioned /docs/guides/releases/ are preserved.
   const countAfterFirst = fetched.length;
   const archiveSearch = await searchDocs.execute({ query: "OldArchiveMarker", limit: 5 });
   assert.equal(archiveSearch.structuredContent.results.length, 0);
   const verifyRelease = await searchDocs.execute({ query: "verify-release", limit: 5 });
   assert.equal(verifyRelease.structuredContent.results[0].title, "hgy verify-release");
+  const releasesGuide = await searchDocs.execute({ query: "Release workflow guide", limit: 5 });
+  assert.equal(releasesGuide.structuredContent.results[0].title, "Release workflow guide");
   assert.equal(fetched.length, countAfterFirst);
 
   // Section-scoped `api` search also discovers all 4 nested schema buckets.
@@ -2315,64 +2320,75 @@ test("search_docs never caches a corpus truncated by MAX_DOC_INDEX_FETCHES and r
   ].join("\n");
 
   const tools = new Map();
-  createSandbox({
-    origin,
-    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
-    fetchImpl: async (url) => {
-      fetched.push(url);
-      if (url === "/docs/llms.txt") {
-        return { ok: true, status: 200, async text() { return bloated ? bloatedRoot : cleanRoot; } };
-      }
-      if (url === "/docs/api/llms.txt") {
-        return {
-          ok: true,
-          status: 200,
-          async text() {
-            return bloated
-              ? `- [InitialMarker](${origin}/docs/api/initial.md): Initial.\n`
-              : `- [RecoveredAfterTruncationDto](${origin}/docs/api/schemas/recovered.md): Complete schema.\n`;
-          },
-        };
-      }
-      const subMatch = /^\/docs\/api\/sub-(\d+)\/llms\.txt$/.exec(url);
-      if (subMatch) {
-        const n = subMatch[1];
-        return {
-          ok: true,
-          status: 200,
-          async text() {
-            return `- [SubEntry${n}](${origin}/docs/api/sub-${n}/entry.md): Entry ${n}.\n`;
-          },
-        };
-      }
-      return { ok: false, status: 404, async text() { return ""; } };
-    },
-  });
-  const searchDocs = tools.get("search_docs");
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  try {
+    createSandbox({
+      origin,
+      docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+      fetchImpl: async (url) => {
+        fetched.push(url);
+        if (url === "/docs/llms.txt") {
+          return { ok: true, status: 200, async text() { return bloated ? bloatedRoot : cleanRoot; } };
+        }
+        if (url === "/docs/api/llms.txt") {
+          return {
+            ok: true,
+            status: 200,
+            async text() {
+              return bloated
+                ? `- [InitialMarker](${origin}/docs/api/initial.md): Initial.\n`
+                : `- [RecoveredAfterTruncationDto](${origin}/docs/api/schemas/recovered.md): Complete schema.\n`;
+            },
+          };
+        }
+        const subMatch = /^\/docs\/api\/sub-(\d+)\/llms\.txt$/.exec(url);
+        if (subMatch) {
+          const n = subMatch[1];
+          return {
+            ok: true,
+            status: 200,
+            async text() {
+              return `- [SubEntry${n}](${origin}/docs/api/sub-${n}/entry.md): Entry ${n}.\n`;
+            },
+          };
+        }
+        return { ok: false, status: 404, async text() { return ""; } };
+      },
+    });
+    const searchDocs = tools.get("search_docs");
 
-  // Call 1: hits MAX_DOC_INDEX_FETCHES (64) with remaining unvisited sub-indexes -> truncated, not cached.
-  const first = await searchDocs.execute({ query: "SubEntry01", limit: 5 });
-  assert.equal(first.structuredContent.results[0].title, "SubEntry01");
-  const llmsFetchesCall1 = fetched.filter((u) => u.endsWith("/llms.txt")).length;
-  assert.equal(llmsFetchesCall1, 64, `expected bounded 64 index fetches, got ${llmsFetchesCall1}`);
-  const missingTail = await searchDocs.execute({ query: "SubEntry70", limit: 5 });
-  assert.equal(missingTail.structuredContent.results.length, 0);
-  // Call 2 MUST have re-fetched (not served from completeCorpusCache or frozen fileTextCache).
-  assert.ok(
-    fetched.filter((u) => u === "/docs/llms.txt").length === 2,
-    "truncated corpus must not cache root or complete corpus",
-  );
+    // Call 1: hits MAX_DOC_INDEX_FETCHES (64) with remaining unvisited sub-indexes -> truncated, warns, not cached.
+    const first = await searchDocs.execute({ query: "SubEntry01", limit: 5 });
+    assert.equal(first.structuredContent.results[0].title, "SubEntry01");
+    assert.equal(warnings.length, 1, "expected console.warn on fetch-cap truncation");
+    assert.match(warnings[0], /truncated/i);
+    const llmsFetchesCall1 = fetched.filter((u) => u.endsWith("/llms.txt")).length;
+    assert.equal(llmsFetchesCall1, 64, `expected bounded 64 index fetches, got ${llmsFetchesCall1}`);
+    const missingTail = await searchDocs.execute({ query: "SubEntry70", limit: 5 });
+    assert.equal(missingTail.structuredContent.results.length, 0);
+    assert.equal(warnings.length, 2, "second truncated search should also warn");
+    // Call 2 MUST have re-fetched (not served from completeCorpusCache or frozen fileTextCache).
+    assert.ok(
+      fetched.filter((u) => u === "/docs/llms.txt").length === 2,
+      "truncated corpus must not cache root or complete corpus",
+    );
 
-  // Server shrinks to a complete index graph -> Call 3 fetches fresh complete corpus and caches it.
-  bloated = false;
-  const recovered = await searchDocs.execute({ query: "RecoveredAfterTruncationDto", limit: 5 });
-  assert.equal(recovered.structuredContent.results[0].title, "RecoveredAfterTruncationDto");
+    // Server shrinks to a complete index graph -> Call 3 fetches fresh complete corpus, does not warn, and caches it.
+    bloated = false;
+    const recovered = await searchDocs.execute({ query: "RecoveredAfterTruncationDto", limit: 5 });
+    assert.equal(recovered.structuredContent.results[0].title, "RecoveredAfterTruncationDto");
+    assert.equal(warnings.length, 2, "complete crawl must not warn");
 
-  // Call 4 hits completeCorpusCache (zero additional fetches).
-  const countAfterRecovered = fetched.length;
-  const warm = await searchDocs.execute({ query: "RecoveredAfterTruncationDto", limit: 5 });
-  assert.equal(warm.structuredContent.results[0].title, "RecoveredAfterTruncationDto");
-  assert.equal(fetched.length, countAfterRecovered);
+    // Call 4 hits completeCorpusCache (zero additional fetches).
+    const countAfterRecovered = fetched.length;
+    const warm = await searchDocs.execute({ query: "RecoveredAfterTruncationDto", limit: 5 });
+    assert.equal(warm.structuredContent.results[0].title, "RecoveredAfterTruncationDto");
+    assert.equal(fetched.length, countAfterRecovered);
+  } finally {
+    console.warn = origWarn;
+  }
 });
 
 test("search_docs never caches a depth-truncated corpus and does not treat visited back-links as truncation", async () => {
@@ -2381,90 +2397,100 @@ test("search_docs never caches a depth-truncated corpus and does not treat visit
   const fetched = [];
 
   const tools = new Map();
-  createSandbox({
-    origin,
-    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
-    fetchImpl: async (url) => {
-      fetched.push(url);
-      if (url === "/docs/api/llms.txt") {
-        return {
-          ok: true,
-          status: 200,
-          async text() {
-            return deep
-              ? `- [L1](${origin}/docs/api/l1/llms.txt): Level 1.\n`
-              : `- [FlattenedDeepDto](${origin}/docs/api/flattened.md): Now reachable.\n- [L1](${origin}/docs/api/l1/llms.txt): Level 1.\n`;
-          },
-        };
-      }
-      if (url === "/docs/api/l1/llms.txt") {
-        return {
-          ok: true,
-          status: 200,
-          async text() {
-            return `- [L2](${origin}/docs/api/l1/l2/llms.txt): Level 2.\n`;
-          },
-        };
-      }
-      if (url === "/docs/api/l1/l2/llms.txt") {
-        return {
-          ok: true,
-          status: 200,
-          async text() {
-            return `- [L3](${origin}/docs/api/l1/l2/l3/llms.txt): Level 3.\n`;
-          },
-        };
-      }
-      if (url === "/docs/api/l1/l2/l3/llms.txt") {
-        return {
-          ok: true,
-          status: 200,
-          async text() {
-            return `- [L4](${origin}/docs/api/l1/l2/l3/l4/llms.txt): Level 4.\n`;
-          },
-        };
-      }
-      if (url === "/docs/api/l1/l2/l3/l4/llms.txt") {
-        // Depth 4: when `deep`, links to unvisited depth-5 index (truncation); when `!deep`,
-        // only links back to already-visited `/docs/api/llms.txt` (NOT truncation).
-        return {
-          ok: true,
-          status: 200,
-          async text() {
-            return deep
-              ? `- [Level4Entry](${origin}/docs/api/l4.md): Reachable at depth 4.\n- [L5](${origin}/docs/api/l1/l2/l3/l4/l5/llms.txt): Too deep.\n`
-              : `- [Level4Entry](${origin}/docs/api/l4.md): Reachable at depth 4.\n- [Parent](${origin}/docs/api/llms.txt): Back-link to visited parent.\n`;
-          },
-        };
-      }
-      if (url === "/docs/api/l1/l2/l3/l4/l5/llms.txt") {
-        return {
-          ok: true,
-          status: 200,
-          async text() {
-            return `- [UnreachableDepth5](${origin}/docs/api/l5.md): Beyond MAX_DOC_INDEX_DEPTH.\n`;
-          },
-        };
-      }
-      return { ok: false, status: 404, async text() { return ""; } };
-    },
-  });
-  const searchDocs = tools.get("search_docs");
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  try {
+    createSandbox({
+      origin,
+      docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+      fetchImpl: async (url) => {
+        fetched.push(url);
+        if (url === "/docs/api/llms.txt") {
+          return {
+            ok: true,
+            status: 200,
+            async text() {
+              return deep
+                ? `- [L1](${origin}/docs/api/l1/llms.txt): Level 1.\n`
+                : `- [FlattenedDeepDto](${origin}/docs/api/flattened.md): Now reachable.\n- [L1](${origin}/docs/api/l1/llms.txt): Level 1.\n`;
+            },
+          };
+        }
+        if (url === "/docs/api/l1/llms.txt") {
+          return {
+            ok: true,
+            status: 200,
+            async text() {
+              return `- [L2](${origin}/docs/api/l1/l2/llms.txt): Level 2.\n`;
+            },
+          };
+        }
+        if (url === "/docs/api/l1/l2/llms.txt") {
+          return {
+            ok: true,
+            status: 200,
+            async text() {
+              return `- [L3](${origin}/docs/api/l1/l2/l3/llms.txt): Level 3.\n`;
+            },
+          };
+        }
+        if (url === "/docs/api/l1/l2/l3/llms.txt") {
+          return {
+            ok: true,
+            status: 200,
+            async text() {
+              return `- [L4](${origin}/docs/api/l1/l2/l3/l4/llms.txt): Level 4.\n`;
+            },
+          };
+        }
+        if (url === "/docs/api/l1/l2/l3/l4/llms.txt") {
+          // Depth 4: when `deep`, links to unvisited depth-5 index (truncation); when `!deep`,
+          // only links back to already-visited `/docs/api/llms.txt` (NOT truncation).
+          return {
+            ok: true,
+            status: 200,
+            async text() {
+              return deep
+                ? `- [Level4Entry](${origin}/docs/api/l4.md): Reachable at depth 4.\n- [L5](${origin}/docs/api/l1/l2/l3/l4/l5/llms.txt): Too deep.\n`
+                : `- [Level4Entry](${origin}/docs/api/l4.md): Reachable at depth 4.\n- [Parent](${origin}/docs/api/llms.txt): Back-link to visited parent.\n`;
+            },
+          };
+        }
+        if (url === "/docs/api/l1/l2/l3/l4/l5/llms.txt") {
+          return {
+            ok: true,
+            status: 200,
+            async text() {
+              return `- [UnreachableDepth5](${origin}/docs/api/l5.md): Beyond MAX_DOC_INDEX_DEPTH.\n`;
+            },
+          };
+        }
+        return { ok: false, status: 404, async text() { return ""; } };
+      },
+    });
+    const searchDocs = tools.get("search_docs");
 
-  // Depth-5 index is skipped and marks the corpus truncated so it is NOT cached.
-  const first = await searchDocs.execute({ query: "Level4Entry", section: "api", limit: 5 });
-  assert.equal(first.structuredContent.results[0].title, "Level4Entry");
-  assert.ok(!fetched.includes("/docs/api/l1/l2/l3/l4/l5/llms.txt"));
+    // Depth-5 index is skipped and marks the corpus truncated so it warns and is NOT cached.
+    const first = await searchDocs.execute({ query: "Level4Entry", section: "api", limit: 5 });
+    assert.equal(first.structuredContent.results[0].title, "Level4Entry");
+    assert.ok(!fetched.includes("/docs/api/l1/l2/l3/l4/l5/llms.txt"));
+    assert.equal(warnings.length, 1, "expected console.warn on depth-cap truncation");
+    assert.match(warnings[0], /truncated/i);
 
-  // Once the depth-5 link is replaced with a back-link to already-visited parent, Call 2 re-fetches,
-  // sees the complete corpus (back-link does NOT mark truncation), and caches it.
-  deep = false;
-  const second = await searchDocs.execute({ query: "FlattenedDeepDto", section: "api", limit: 5 });
-  assert.equal(second.structuredContent.results[0].title, "FlattenedDeepDto");
+    // Once the depth-5 link is replaced with a back-link to already-visited parent, Call 2 re-fetches,
+    // sees the complete corpus (back-link does NOT mark truncation or warn), and caches it.
+    deep = false;
+    const second = await searchDocs.execute({ query: "FlattenedDeepDto", section: "api", limit: 5 });
+    assert.equal(second.structuredContent.results[0].title, "FlattenedDeepDto");
+    assert.equal(warnings.length, 1, "visited back-link must not trigger truncation warning");
 
-  // Call 3 hits completeCorpusCache (zero additional fetches).
-  const countAfterSecond = fetched.length;
-  const third = await searchDocs.execute({ query: "Level4Entry", section: "api", limit: 5 });
-  assert.equal(third.structuredContent.results[0].title, "Level4Entry");
-  assert.equal(fetched.length, countAfterSecond);
+    // Call 3 hits completeCorpusCache (zero additional fetches).
+    const countAfterSecond = fetched.length;
+    const third = await searchDocs.execute({ query: "Level4Entry", section: "api", limit: 5 });
+    assert.equal(third.structuredContent.results[0].title, "Level4Entry");
+    assert.equal(fetched.length, countAfterSecond);
+  } finally {
+    console.warn = origWarn;
+  }
 });
