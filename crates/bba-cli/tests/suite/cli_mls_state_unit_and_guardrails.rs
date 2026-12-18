@@ -18,7 +18,7 @@ use bba_cli::mls_state::{
     acquire_mls_state_lock, append_burned_watch_spool_entry,
     append_burned_watch_spool_entry_with_caps, append_burned_watch_spool_filtered_entry,
     burned_watch_spool_lock_path, burned_watch_spool_path, living_doc_envelope_sha384,
-    load_or_init_mls_state, prune_expired_burned_watch_spool_entries,
+    load_or_init_mls_state, preflight_burned_watch_spool, prune_expired_burned_watch_spool_entries,
     remove_burned_watch_spool_entries, remove_burned_watch_spool_filtered_entries,
     rotate_mls_state_for_device_recovery, save_mls_state_locked, wipe_mls_state_if_owned,
 };
@@ -1702,6 +1702,7 @@ fn burned_spool_capacity_refusal_perms_expiry_prune_wipe_and_rotation() {
         event_id: format_typed_id(IdKind::Event, 9_200 + seq),
         group_msg_id: Some(format_typed_id(IdKind::Event, 9_300 + seq)),
         retain_until_ms,
+        server_retain_until_ms: Some(retain_until_ms + 1_000),
         item: SealedInboxItemDto {
             event_id: format_typed_id(IdKind::Event, 9_200 + seq),
             lane: "dm".to_string(),
@@ -1867,8 +1868,18 @@ fn burned_spool_capacity_refusal_perms_expiry_prune_wipe_and_rotation() {
             err.contains("refusing insecure burned-watch spool"),
             "unexpected 0644 spool error: {err}"
         );
+        let pf_err = preflight_burned_watch_spool(&mls_path, pass, &agent, &dev1, origin, t0, None)
+            .expect_err(
+                "preflight_burned_watch_spool must refuse 0644 spool BEFORE connecting SSE",
+            );
+        assert!(
+            pf_err.contains("refusing insecure burned-watch spool"),
+            "unexpected preflight 0644 spool error: {pf_err}"
+        );
         std::fs::set_permissions(&spool_path, std::fs::Permissions::from_mode(0o600))
             .expect("restore spool 0600");
+        preflight_burned_watch_spool(&mls_path, pass, &agent, &dev1, origin, t0, None)
+            .expect("preflight succeeds on valid 0600 spool");
     }
 
     // 3. Independent expiry pruning unlinks expired spool even with empty `event_ids`.
@@ -2207,6 +2218,7 @@ fn burned_spool_absorption_respects_256_per_channel_cap_and_refuses_advancement_
             event_id: ev_id.clone(),
             group_msg_id: Some(format_typed_id(IdKind::Event, 9_900 + seq)),
             retain_until_ms: t0 + 900_000 + seq,
+            server_retain_until_ms: Some(t0 + 901_000 + seq),
             item: SealedInboxItemDto {
                 event_id: ev_id,
                 lane: "dm".to_string(),
@@ -2344,6 +2356,91 @@ fn burned_spool_absorption_respects_256_per_channel_cap_and_refuses_advancement_
     assert!(
         grp1_list.iter().any(|m| m.msg_id == old_inbox_id),
         "older burned inbox message M_old must remain preserved after bounded spool absorption"
+    );
+    let absorbed_one = grp1_list
+        .iter()
+        .find(|m| m.msg_id == format_typed_id(IdKind::Event, 9_601))
+        .expect("first absorbed spool row present");
+    assert_eq!(
+        absorbed_one.kept_server_retain_until_ms(),
+        Some(t0 + 901_001),
+        "absorbed spool rows must carry their original receipt-anchored server_retain_until_ms"
+    );
+    // Also verify a filtered spool entry carries `server_retain_until_ms` through absorption into
+    // `grp2`'s pending set so `--include-filtered` enforces the server cutoff independently of
+    // backward local clock steps.
+    let filt_ev_id = format_typed_id(IdKind::Event, 9_888);
+    let filt_srv_dl = t0 + 902_345;
+    let filt_ct = alice_mls
+        .encrypt_application_bytes(&mut alice_grp2, b"filtered spool server cutoff payload")
+        .expect("encrypt filtered spool ct");
+    append_burned_watch_spool_filtered_entry(
+        &mls_path,
+        pass,
+        &bob_agent,
+        &bob_dev,
+        origin,
+        BurnedWatchSpoolEntry {
+            channel_id: grp2_id.clone(),
+            event_id: filt_ev_id.clone(),
+            group_msg_id: Some(format_typed_id(IdKind::Event, 9_889)),
+            retain_until_ms: t0 + 900_000,
+            server_retain_until_ms: Some(filt_srv_dl),
+            item: SealedInboxItemDto {
+                event_id: filt_ev_id.clone(),
+                lane: "dm".to_string(),
+                silent: false,
+                created_at_ms: t0 + 1_000,
+                expires_at_ms: t0 + 1_000,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                encapsulated_key_b64: String::new(),
+                ciphertext_b64: b64_encode(&filt_ct),
+                device_seals: Vec::new(),
+                envelope_kind: Some("mls_group".to_string()),
+                context_id: Some(grp2_id.clone()),
+                dm_initiator_agent_id: None,
+                dm_recipient_agent_id: None,
+                burned_on_read: Some(true),
+                disappearing: Some(true),
+                msg_id: Some(format_typed_id(IdKind::Event, 9_889)),
+            },
+        },
+        t0 + 7_000,
+        None,
+    )
+    .expect("append filtered spool entry");
+    let ordinary_ct3 = alice_mls
+        .encrypt_application_bytes(&mut alice_grp2, b"second ordinary message advancing grp2")
+        .expect("encrypt ordinary grp2 #2");
+    let _ = reloaded
+        .client
+        .decrypt_application_bytes(&mut bob_grp2_re, &ordinary_ct3)
+        .expect("bob decrypt ordinary grp2 #2");
+    let mut idx_dirty3 = false;
+    reloaded
+        .group_store
+        .persist_dirty_groups_and_state(
+            &mut reloaded.state,
+            &mut reloaded.group_index,
+            &mut idx_dirty3,
+            &reloaded.client,
+            &gmap,
+            std::slice::from_ref(&grp2_id),
+            pass,
+            t0 + 8_000,
+            &lock,
+        )
+        .expect("absorb filtered spool on grp2 advance");
+    let absorbed_filt = reloaded
+        .state
+        .pending_undecrypted_messages
+        .get(&grp2_id)
+        .and_then(|l| l.iter().find(|m| m.msg_id == filt_ev_id))
+        .expect("filtered spool entry absorbed into grp2 pending list");
+    assert_eq!(
+        absorbed_filt.kept_server_retain_until_ms(),
+        Some(filt_srv_dl),
+        "filtered spool absorption must carry original server_retain_until_ms into kept wire metadata"
     );
     assert!(
         spool_path.exists(),

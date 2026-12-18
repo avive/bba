@@ -24,7 +24,9 @@ use crate::hooks_config::{
 use crate::hooks_runtime::{
     enforce_account_lifecycle_floor, enforce_pre_delete_hook, load_hooks_config_for_read_opts,
 };
-use crate::hooks_state::{normalize_origin_key, wipe_watch_dlq_for_account};
+use crate::hooks_state::{
+    normalize_origin_key, watch_dlq_seal_state_path, wipe_watch_dlq_for_account,
+};
 use crate::inbox_recovery::wipe_inbox_recovery_if_owned;
 use crate::keychain::{OsKeychainBackend, keychain_account_for_keystore};
 use crate::keystore::{
@@ -556,6 +558,12 @@ pub(crate) async fn cmd_account_delete_wipe_local(
     } else if dlq_outcome.skipped_foreign {
         push_unique_path(&mut skipped_foreign, &watch_dlq_path);
     }
+    if dlq_outcome.removed_seal_state_file {
+        push_unique_path(
+            &mut removed_paths,
+            &watch_dlq_seal_state_path(&watch_dlq_path),
+        );
+    }
 
     let account = keychain_account_for_keystore(&opts.keystore_path);
     let (ks_outcome, kc_outcome) = wipe_keystore_and_keychain_if_owned(
@@ -595,7 +603,10 @@ pub(crate) async fn cmd_account_delete_wipe_local(
     }
 
     let result = WipeLocalAccountResultDto {
-        wiped: !removed_paths.is_empty() || keychain_removed || dlq_lines_removed > 0,
+        wiped: !removed_paths.is_empty()
+            || keychain_removed
+            || dlq_lines_removed > 0
+            || dlq_outcome.seal_state_entries_removed > 0,
         mode,
         server_origin: canonical_origin,
         agent_id,

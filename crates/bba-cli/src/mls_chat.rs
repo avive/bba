@@ -3912,7 +3912,12 @@ pub(crate) async fn ingest_mls_channel_page(
                 (entry.wire.expires_at_ms > 0).then_some(entry.wire.expires_at_ms)
             }
         });
-        let disappearing = is_timer_mls_message(&entry.wire);
+        let disappearing = crate::hooks_state::is_group_message_disappearing(
+            entry.wire.created_at_ms,
+            entry.wire.expires_at_ms,
+            entry.wire.delete_after_read_ms,
+            entry.wire.expires_in_ms,
+        );
         let dlq_local_deadline_ms = kept_dl.and_then(|k| k.dlq_retain_until_ms).or_else(|| {
             disappearing.then(|| now.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS))
         });
@@ -4593,6 +4598,15 @@ pub(crate) struct BurnedInboxIngestResult {
     pub expired_dropped: bool,
     /// `true` strictly when usable unquarantined plaintext was emitted into `view`.
     pub decrypted_usable_plaintext: bool,
+    /// `true` when decryption reused an already-retained plaintext copy from `mls-state.enc`
+    /// (`existing_kept.decrypted_plaintext`), meaning the original MLS receive key may already
+    /// have been retired by a prior `hgy dm read` / epoch advance and a failed `--run-hooks`
+    /// callback must persist an independently sealed, screened copy before stdout drains the inbox
+    /// copy.
+    pub used_kept_plaintext: bool,
+    /// Stage-0-sanitized text parts captured from the rendered payload for mute evaluation when
+    /// persisting an independently sealed, screened `LocalSealed` callback copy.
+    pub screened_text_parts: Vec<String>,
     /// `true` when the `[post_decrypt]` hook quarantined the item by its own verdict (a non-zero
     /// exit, or a JSON answer that quarantines or doesn't allow it), not when it timed out,
     /// crashed or answered unreadably: the item is done, and its kept copy is dropped through
@@ -4635,7 +4649,17 @@ pub(crate) fn load_kept_burned_inbox_items(
     let mut out = Vec::new();
     for (channel_id, entries) in &session.state.pending_undecrypted_messages {
         for entry in entries {
-            let kept_server_dl = entry.kept_server_retain_until_ms();
+            let Ok(wire) =
+                serde_json::from_slice::<EncryptedGroupMessageViewDto>(&entry.wire_dto_json)
+            else {
+                continue;
+            };
+            let kept_server_dl = entry.kept_server_retain_until_ms().or_else(|| {
+                (wire.expires_at_ms > 0).then(|| {
+                    wire.expires_at_ms
+                        .saturating_add(crate::mls_state::PENDING_UNDECRYPTED_RETRY_TTL_MS)
+                })
+            });
             if entry.retain_until_ms <= now_ms
                 || server_now_ms
                     .zip(kept_server_dl)
@@ -4643,11 +4667,6 @@ pub(crate) fn load_kept_burned_inbox_items(
             {
                 continue;
             }
-            let Ok(wire) =
-                serde_json::from_slice::<EncryptedGroupMessageViewDto>(&entry.wire_dto_json)
-            else {
-                continue;
-            };
             let (matches_domain, is_filtered) = match wire.signing_domain.as_deref() {
                 Some(BURNED_INBOX_SIGNING_DOMAIN) => (true, false),
                 Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN) => (include_filtered_entries, true),
@@ -5059,6 +5078,8 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
         output_deadline: rec_deadline,
         expired_dropped: false,
         decrypted_usable_plaintext: false,
+        used_kept_plaintext: false,
+        screened_text_parts: Vec::new(),
         hook_quarantined: false,
         pending_flush_drop: None,
         save_error: pre_staged_err.cloned(),
@@ -5079,6 +5100,8 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                 output_deadline: rec_deadline,
                 expired_dropped: false,
                 decrypted_usable_plaintext: false,
+                used_kept_plaintext: false,
+                screened_text_parts: Vec::new(),
                 hook_quarantined: false,
                 pending_flush_drop: None,
                 save_error: Some(pre_staged_err.cloned().unwrap_or(err)),
@@ -5113,6 +5136,8 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                     output_deadline: rec_deadline,
                     expired_dropped: false,
                     decrypted_usable_plaintext: false,
+                    used_kept_plaintext: false,
+                    screened_text_parts: Vec::new(),
                     hook_quarantined: false,
                     pending_flush_drop: None,
                     save_error: Some(pre_staged_err.cloned().unwrap_or(err)),
@@ -5250,39 +5275,97 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
     // Decrypt using either the kept plaintext (on `hook_deferred` / broken-pipe retry) or
     // OpenMLS `decrypt_application_with_sender_bytes` on the loaded group, in memory only: the
     // advanced ratchet is dropped with the session.
-    let (plain, sender_agent_id, sender_device_id): (Vec<u8>, Option<String>, Option<String>) =
-        if let Some(kept_plain) = existing_kept
+    let (plain, sender_agent_id, sender_device_id, used_kept_plaintext): (
+        Vec<u8>,
+        Option<String>,
+        Option<String>,
+        bool,
+    ) = if let Some(kept_plain) = existing_kept
+        .as_ref()
+        .and_then(|e| e.decrypted_plaintext.clone())
+    {
+        let sender_aid = existing_kept_wire
             .as_ref()
-            .and_then(|e| e.decrypted_plaintext.clone())
-        {
-            let sender_aid = existing_kept_wire
-                .as_ref()
-                .map(|w| w.sender_agent_id.clone())
-                .filter(|s| !s.is_empty());
-            let sender_did = existing_kept
-                .as_ref()
-                .and_then(|e| e.decrypted_sender_device_id.clone());
-            (kept_plain, sender_aid, sender_did)
-        } else {
-            let Some(ref mut grp) = group_opt else {
-                return Ok(default_untouched());
-            };
-            let cur_epoch = grp.epoch().as_u64();
-            if msg_epoch > cur_epoch {
-                if let Some(obj) = view.as_object_mut() {
-                    obj.remove("next_command");
-                    obj.insert("decrypt_status".into(), json!("deferred_future_epoch"));
-                }
-                return Ok(BurnedInboxIngestResult {
-                    output_deadline,
-                    expired_dropped: false,
-                    decrypted_usable_plaintext: false,
-                    hook_quarantined: false,
-                    pending_flush_drop: None,
-                    save_error: step1_failed_write_err,
-                });
+            .map(|w| w.sender_agent_id.clone())
+            .filter(|s| !s.is_empty());
+        let sender_did = existing_kept
+            .as_ref()
+            .and_then(|e| e.decrypted_sender_device_id.clone());
+        (kept_plain, sender_aid, sender_did, true)
+    } else {
+        let Some(ref mut grp) = group_opt else {
+            return Ok(default_untouched());
+        };
+        let cur_epoch = grp.epoch().as_u64();
+        if msg_epoch > cur_epoch {
+            if let Some(obj) = view.as_object_mut() {
+                obj.remove("next_command");
+                obj.insert("decrypt_status".into(), json!("deferred_future_epoch"));
             }
-            if msg_epoch < cur_epoch {
+            return Ok(BurnedInboxIngestResult {
+                output_deadline,
+                expired_dropped: false,
+                decrypted_usable_plaintext: false,
+                used_kept_plaintext: false,
+                screened_text_parts: Vec::new(),
+                hook_quarantined: false,
+                pending_flush_drop: None,
+                save_error: step1_failed_write_err,
+            });
+        }
+        if msg_epoch < cur_epoch {
+            if step1_failed_write_err.is_none()
+                && remove_burned_inbox_pending_message(
+                    &mut session.state,
+                    channel_id,
+                    &item.event_id,
+                )
+            {
+                let _ = session.save_core_only(pass);
+            }
+            if let Some(obj) = view.as_object_mut() {
+                obj.remove("next_command");
+                obj.insert(
+                    "decrypt_status".into(),
+                    json!("unavailable_past_epoch_forward_secrecy"),
+                );
+            }
+            return Ok(BurnedInboxIngestResult {
+                output_deadline,
+                expired_dropped: false,
+                decrypted_usable_plaintext: false,
+                used_kept_plaintext: false,
+                screened_text_parts: Vec::new(),
+                hook_quarantined: false,
+                pending_flush_drop: None,
+                save_error: step1_failed_write_err,
+            });
+        }
+        match session
+            .mls
+            .decrypt_application_with_sender_bytes(grp, &ct_bytes)
+        {
+            Ok(dec_app) => {
+                let sender_aid = dec_app
+                    .sender_device
+                    .map(|(aid, _)| format_typed_id(IdKind::Agent, aid));
+                let sender_did = dec_app
+                    .sender_device
+                    .map(|(_, did)| format_typed_id(IdKind::Device, did));
+                if let Some(ref aid) = sender_aid {
+                    wire.sender_agent_id = aid.clone();
+                }
+                (dec_app.plaintext, sender_aid, sender_did, false)
+            }
+            Err(err) => {
+                let err_s = err.to_string();
+                let status = if err_s.contains("SecretReuseError")
+                    || err_s.contains("CannotDecryptOwnMessage")
+                {
+                    "already_decrypted_locally"
+                } else {
+                    "malformed"
+                };
                 if step1_failed_write_err.is_none()
                     && remove_burned_inbox_pending_message(
                         &mut session.state,
@@ -5294,69 +5377,21 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                 }
                 if let Some(obj) = view.as_object_mut() {
                     obj.remove("next_command");
-                    obj.insert(
-                        "decrypt_status".into(),
-                        json!("unavailable_past_epoch_forward_secrecy"),
-                    );
+                    obj.insert("decrypt_status".into(), json!(status));
                 }
                 return Ok(BurnedInboxIngestResult {
                     output_deadline,
                     expired_dropped: false,
                     decrypted_usable_plaintext: false,
+                    used_kept_plaintext: false,
+                    screened_text_parts: Vec::new(),
                     hook_quarantined: false,
                     pending_flush_drop: None,
                     save_error: step1_failed_write_err,
                 });
             }
-            match session
-                .mls
-                .decrypt_application_with_sender_bytes(grp, &ct_bytes)
-            {
-                Ok(dec_app) => {
-                    let sender_aid = dec_app
-                        .sender_device
-                        .map(|(aid, _)| format_typed_id(IdKind::Agent, aid));
-                    let sender_did = dec_app
-                        .sender_device
-                        .map(|(_, did)| format_typed_id(IdKind::Device, did));
-                    if let Some(ref aid) = sender_aid {
-                        wire.sender_agent_id = aid.clone();
-                    }
-                    (dec_app.plaintext, sender_aid, sender_did)
-                }
-                Err(err) => {
-                    let err_s = err.to_string();
-                    let status = if err_s.contains("SecretReuseError")
-                        || err_s.contains("CannotDecryptOwnMessage")
-                    {
-                        "already_decrypted_locally"
-                    } else {
-                        "malformed"
-                    };
-                    if step1_failed_write_err.is_none()
-                        && remove_burned_inbox_pending_message(
-                            &mut session.state,
-                            channel_id,
-                            &item.event_id,
-                        )
-                    {
-                        let _ = session.save_core_only(pass);
-                    }
-                    if let Some(obj) = view.as_object_mut() {
-                        obj.remove("next_command");
-                        obj.insert("decrypt_status".into(), json!(status));
-                    }
-                    return Ok(BurnedInboxIngestResult {
-                        output_deadline,
-                        expired_dropped: false,
-                        decrypted_usable_plaintext: false,
-                        hook_quarantined: false,
-                        pending_flush_drop: None,
-                        save_error: step1_failed_write_err,
-                    });
-                }
-            }
-        };
+        }
+    };
 
     // Build local reply-excerpt cache from `cached_messages` for this group.
     let mut cached_bodies: BTreeMap<String, String> = BTreeMap::new();
@@ -5397,6 +5432,8 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                     output_deadline,
                     expired_dropped: false,
                     decrypted_usable_plaintext: false,
+                    used_kept_plaintext,
+                    screened_text_parts: Vec::new(),
                     hook_quarantined: false,
                     pending_flush_drop: None,
                     save_error,
@@ -5419,6 +5456,8 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
             output_deadline,
             expired_dropped: true,
             decrypted_usable_plaintext: false,
+            used_kept_plaintext,
+            screened_text_parts: Vec::new(),
             hook_quarantined: false,
             pending_flush_drop: None,
             save_error,
@@ -5455,6 +5494,8 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
             output_deadline,
             expired_dropped: true,
             decrypted_usable_plaintext: false,
+            used_kept_plaintext,
+            screened_text_parts: Vec::new(),
             hook_quarantined: false,
             pending_flush_drop: None,
             save_error,
@@ -5519,6 +5560,24 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
         }
     }
 
+    let mut screened_text_parts = Vec::new();
+    if !quarantined && !hook_failed {
+        if let Some(ref s) = rendered.sanitized_body
+            && !s.is_empty()
+        {
+            screened_text_parts.push(s.clone());
+        }
+        if let Some(ref s) = rendered.sanitized_reply_excerpt
+            && !s.is_empty()
+        {
+            screened_text_parts.push(s.clone());
+        }
+        if let Some(ref s) = rendered.sanitized_quoted_text
+            && !s.is_empty()
+        {
+            screened_text_parts.push(s.clone());
+        }
+    }
     let mut decrypted_usable_plaintext = false;
     if let Some(obj) = view.as_object_mut() {
         obj.remove("next_command");
@@ -5632,6 +5691,12 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
         output_deadline,
         expired_dropped: false,
         decrypted_usable_plaintext,
+        used_kept_plaintext,
+        screened_text_parts: if decrypted_usable_plaintext {
+            screened_text_parts
+        } else {
+            Vec::new()
+        },
         hook_quarantined: quarantined && !hook_failed,
         pending_flush_drop,
         save_error,

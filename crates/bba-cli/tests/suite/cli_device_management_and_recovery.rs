@@ -3217,6 +3217,7 @@ async fn device_recover_rotates_standalone_owned_burned_spool_and_preserves_fore
         event_id: format_typed_id(IdKind::Event, 950_000 + seq),
         group_msg_id: Some(format_typed_id(IdKind::Event, 960_000 + seq)),
         retain_until_ms: now_ms + 900_000,
+        server_retain_until_ms: Some(now_ms + 901_000),
         item: SealedInboxItemDto {
             event_id: format_typed_id(IdKind::Event, 950_000 + seq),
             lane: "dm".to_string(),

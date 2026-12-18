@@ -156,11 +156,12 @@ fn compute_kept_dlq_deadlines(
     now_ms: u64,
     server_now_ms: Option<u64>,
 ) -> (Option<u64>, Option<u64>) {
-    let is_disappearing = dto.delete_after_read_ms.is_some()
-        || dto.expires_in_ms.is_some()
-        || (dto.expires_at_ms > 0
-            && dto.expires_at_ms.saturating_sub(dto.created_at_ms)
-                < bba_proto::InboxRetentionTier::Hours24.retention_ms());
+    let is_disappearing = crate::hooks_state::is_group_message_disappearing(
+        dto.created_at_ms,
+        dto.expires_at_ms,
+        dto.delete_after_read_ms,
+        dto.expires_in_ms,
+    );
     if !is_disappearing {
         return (None, None);
     }

@@ -1118,6 +1118,27 @@ fn dlq_now_unix_ms() -> u64 {
 ///
 /// Ordinary non-disappearing (`24h+` / untimed without `disappearing == Some(true)`) rows with
 /// `> 15 min` remaining return `(None, None)` unchanged.
+/// Return `true` when an MLS group/DM message is disappearing under either a per-message timer
+/// (`delete_after_read_ms` or `expires_in_ms`) OR a group-wide auto-delete TTL shorter than
+/// `DEFAULT_RELAY_RETENTION_MS` (90 days, e.g. 24 hours or 7 days via `--auto-delete-ttl-ms`
+/// where per-message timer fields are absent).
+///
+/// Shared across kept-message DLQ deadline capture (`mls_state/caches.rs`), MLS page ingestion
+/// (`mls_chat.rs`), and failed `on_group_message` callback retention (`watch_hints.rs`) so all
+/// three layers classify group auto-delete messages identically.
+#[must_use]
+pub fn is_group_message_disappearing(
+    created_at_ms: u64,
+    expires_at_ms: u64,
+    delete_after_read_ms: Option<u64>,
+    expires_in_ms: Option<u64>,
+) -> bool {
+    let has_group_short_retention = created_at_ms > 0
+        && expires_at_ms > 0
+        && expires_at_ms.saturating_sub(created_at_ms) < bba_proto::DEFAULT_RELAY_RETENTION_MS;
+    delete_after_read_ms.is_some() || expires_in_ms.is_some() || has_group_short_retention
+}
+
 #[must_use]
 pub fn callback_failure_retain_deadlines_for_item_at_server_time(
     created_at_ms: u64,
@@ -1316,6 +1337,35 @@ fn evict_one_dlq_entry_fairly(entries: &mut Vec<WatchDlqEntry>) {
     } else if !entries.is_empty() {
         entries.remove(0);
     }
+}
+
+fn write_watch_dlq_lossless_unlocked(path: &Path, entries: &[WatchDlqEntry]) -> Result<(), String> {
+    if entries.len() > MAX_WATCH_DLQ_LINES {
+        return Err(format!(
+            "legacy DLQ migration would require {} rows (limit {MAX_WATCH_DLQ_LINES}); refusing to evict live rows",
+            entries.len()
+        ));
+    }
+    let mut buf = Vec::new();
+    for item in entries {
+        let line = serde_json::to_vec(item).map_err(|e| format!("encode DLQ entry: {e}"))?;
+        if buf.len().saturating_add(line.len() + 1) > MAX_WATCH_DLQ_BYTES {
+            return Err(format!(
+                "legacy DLQ migration exceeds MAX_WATCH_DLQ_BYTES ({MAX_WATCH_DLQ_BYTES} bytes); refusing to evict live rows"
+            ));
+        }
+        buf.extend_from_slice(&line);
+        buf.push(b'\n');
+    }
+    if entries.is_empty() {
+        if let Err(e) = fs::remove_file(path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("remove empty DLQ file {}: {e}", path.display()));
+        }
+        return Ok(());
+    }
+    write_atomic_private_file(path, &buf)
 }
 
 fn write_watch_dlq_bounded_unlocked(
@@ -1577,12 +1627,10 @@ fn derive_legacy_v019_sealed_item_deadlines(
     let short_ttl = has_exp
         && sealed.expires_at_ms.saturating_sub(sealed.created_at_ms)
             < bba_proto::InboxRetentionTier::Hours24.retention_ms();
-    let expires_soon_on_server = has_exp
-        && current_server_now_ms.is_some_and(|s| {
-            sealed.expires_at_ms
-                <= s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS)
-                    .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
-        });
+    // Classify strictly from original receipt/failure conditions (NEVER against upgrade-time
+    // `current_server_now_ms`) so a genuinely untimed ordinary 24-hour 0.1.9 failure upgraded
+    // hours later when its inbox lifetime approaches expiry is preserved rather than reclassified
+    // as timed and immediately pruned at `failed_at_ms + 15 min`.
     let expires_soon_local = has_exp
         && sealed.expires_at_ms
             <= entry
@@ -1590,12 +1638,7 @@ fn derive_legacy_v019_sealed_item_deadlines(
                 .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS);
     let had_plain_deadline =
         entry.retain_until_ms.is_some() || entry.server_retain_until_ms.is_some();
-    if is_disappearing
-        || short_ttl
-        || expires_soon_on_server
-        || expires_soon_local
-        || had_plain_deadline
-    {
+    if is_disappearing || short_ttl || expires_soon_local || had_plain_deadline {
         let translated_exp = has_exp.then(|| match current_server_now_ms {
             Some(s) => crate::inbox_recovery::translate_server_deadline_to_local(
                 sealed.expires_at_ms,
@@ -1817,7 +1860,10 @@ pub fn upgrade_legacy_v019_sealed_item_rows_if_needed(
                 kept.push(entry);
             }
             if dlq_changed {
-                write_watch_dlq_bounded_unlocked(path, kept, &[])?;
+                // Preflight the expanded migrated DLQ and fail WITHOUT touching the original file
+                // or watermark if lossless migration cannot fit within `MAX_WATCH_DLQ_BYTES` /
+                // `MAX_WATCH_DLQ_LINES`.
+                write_watch_dlq_lossless_unlocked(path, &kept)?;
             }
         }
 
@@ -1907,6 +1953,25 @@ pub fn append_watch_dlq_entries(
             let mut item = entry.clone();
             if item.entry_id.trim().is_empty() {
                 item.entry_id = generate_dlq_entry_id();
+            }
+            // When persisting a `LocalSealed` row (e.g. a later explicit `[post_decrypt]`
+            // quarantine verdict or a screened retained-plaintext copy), atomically retire any
+            // earlier replayable `SealedItem` rows for the same `(origin, agent, device, route,
+            // event_id)` in the same locked write so an unhooked replay can never re-dispatch the
+            // earlier unscreened/unquarantined envelope alongside or instead of the replacement.
+            if item.entry_kind == WatchDlqEntryKind::CallbackFailure
+                && matches!(item.mls_replay, Some(DlqMlsReplay::LocalSealed))
+            {
+                let norm_origin = normalize_origin_key(&item.server_url);
+                existing.retain(|e| {
+                    !(e.entry_kind == WatchDlqEntryKind::CallbackFailure
+                        && matches!(e.mls_replay, Some(DlqMlsReplay::SealedItem { .. }))
+                        && normalize_origin_key(&e.server_url) == norm_origin
+                        && e.agent_id == item.agent_id
+                        && e.device_id == item.device_id
+                        && e.route == item.route
+                        && e.event_id == item.event_id)
+                });
             }
             // Deduplicate repeated failed writes for the same burn-on-read `SealedItem` delivery
             // (e.g. repeated `hgy inbox --run-hooks` attempts with closed stdout) by
@@ -2222,58 +2287,164 @@ pub fn mark_watch_dlq_clock_step_withheld(
     })
 }
 
+/// Atomically retire every earlier replayable `SealedItem` callback-failure row for
+/// `(server_url, agent_id, device_id, route, event_id)` under the interprocess DLQ lock.
+///
+/// Used when a later retry accepts an explicit `[post_decrypt]` quarantine verdict (including when
+/// its notice callback succeeds) or delivers a screened retained-plaintext copy, so an earlier
+/// failed `SealedItem` row can never survive in `watch-dlq.jsonl` to re-dispatch the original
+/// plaintext on an unhooked replay.
+pub fn retire_dlq_sealed_item_rows_for_delivery(
+    path: &Path,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+    route: &str,
+    event_id: &str,
+) -> Result<usize, String> {
+    if matches!(fs::symlink_metadata(path), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(0);
+    }
+    let norm_origin = normalize_origin_key(server_url);
+    with_private_file_lock(path, || {
+        let existing_raw = read_watch_dlq_unlocked(path)?;
+        if existing_raw.is_empty() {
+            return Ok(0);
+        }
+        let mut kept = Vec::with_capacity(existing_raw.len());
+        let mut removed = 0usize;
+        for entry in existing_raw {
+            let matches_target = entry.entry_kind == WatchDlqEntryKind::CallbackFailure
+                && matches!(entry.mls_replay, Some(DlqMlsReplay::SealedItem { .. }))
+                && normalize_origin_key(&entry.server_url) == norm_origin
+                && entry.agent_id == agent_id
+                && entry.device_id == device_id
+                && entry.route == route
+                && entry.event_id == event_id;
+            if matches_target {
+                removed += 1;
+            } else {
+                kept.push(entry);
+            }
+        }
+        if removed > 0 {
+            write_watch_dlq_bounded_unlocked(path, kept, &[])?;
+        }
+        Ok(removed)
+    })
+}
+
 /// Result of wiping a deleted account's rows from a shared `watch-dlq.jsonl` under both the
 /// replay lock and the interprocess DLQ file lock.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WatchDlqWipeOutcome {
     pub existed: bool,
     pub removed_file: bool,
     pub lines_removed: u64,
     pub skipped_foreign: bool,
+    pub removed_seal_state_file: bool,
+    pub seal_state_entries_removed: u64,
 }
 
-/// Remove strictly lines bound to `(server_origin, agent_id)` from `watch-dlq.jsonl` under the
-/// interprocess replay and DLQ locks, preserving all other accounts' lines verbatim and removing
-/// the file only when every line belonged to `(server_origin, agent_id)`. Never follows symlinks.
+fn wipe_watch_dlq_seal_state_for_account_unlocked(
+    path: &Path,
+    norm_origin: &str,
+    agent_id: &str,
+) -> Result<(bool, u64), String> {
+    let seal_path = watch_dlq_seal_state_path(path);
+    match fs::symlink_metadata(&seal_path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((false, 0)),
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => return Ok((false, 0)),
+        Ok(_) => {}
+        Err(e) => {
+            return Err(format!(
+                "stat DLQ seal state file {}: {e}",
+                seal_path.display()
+            ));
+        }
+    }
+    let Some(mut seal_state) = read_watch_dlq_seal_state_unlocked(path)? else {
+        return Ok((false, 0));
+    };
+    let seal_key_prefix = format!("{norm_origin}|{agent_id}|");
+    let before = seal_state.entries.len();
+    seal_state
+        .entries
+        .retain(|k, _| !k.starts_with(&seal_key_prefix));
+    let removed_entries = before.saturating_sub(seal_state.entries.len());
+    if removed_entries == 0 {
+        return Ok((false, 0));
+    }
+    let removed_file = seal_state.entries.is_empty();
+    write_watch_dlq_seal_state_unlocked(path, &seal_state)?;
+    Ok((
+        removed_file,
+        u64::try_from(removed_entries).unwrap_or(u64::MAX),
+    ))
+}
+
+/// Remove strictly lines bound to `(server_origin, agent_id)` from `watch-dlq.jsonl` — and any
+/// account-specific watermarks in `.watch-dlq.jsonl.seal-state` even when `watch-dlq.jsonl` has
+/// already been removed by a successful replay — under the interprocess replay and DLQ locks,
+/// preserving all other accounts' entries verbatim and removing each file only when every entry
+/// belonged to `(server_origin, agent_id)`. Never follows symlinks.
 pub fn wipe_watch_dlq_for_account(
     path: &Path,
     server_origin: &str,
     agent_id: &str,
 ) -> Result<WatchDlqWipeOutcome, String> {
-    match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(WatchDlqWipeOutcome {
-                existed: false,
-                removed_file: false,
-                lines_removed: 0,
-                skipped_foreign: false,
-            });
-        }
-        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
-            return Ok(WatchDlqWipeOutcome {
-                existed: true,
-                removed_file: false,
-                lines_removed: 0,
-                skipped_foreign: true,
-            });
-        }
-        Ok(_) => {}
+    let dlq_meta = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(m) => Some(m),
         Err(e) => return Err(format!("stat DLQ file {}: {e}", path.display())),
+    };
+    let seal_path = watch_dlq_seal_state_path(path);
+    let seal_exists = match fs::symlink_metadata(&seal_path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Ok(_) => true,
+        Err(e) => {
+            return Err(format!(
+                "stat DLQ seal state file {}: {e}",
+                seal_path.display()
+            ));
+        }
+    };
+    if dlq_meta.is_none() && !seal_exists {
+        return Ok(WatchDlqWipeOutcome::default());
     }
     let norm_origin = normalize_origin_key(server_origin);
     let _replay_lock = acquire_dlq_replay_lock(path)?;
     with_private_file_lock(path, || {
-        // Also prune this account's migration watermarks from `.watch-dlq.jsonl.seal-state` when
-        // present so account wipe leaves zero per-device seal-state residue.
-        let seal_key_prefix = format!("{norm_origin}|{agent_id}|");
-        if let Ok(Some(mut seal_state)) = read_watch_dlq_seal_state_unlocked(path) {
-            let before = seal_state.entries.len();
-            seal_state
-                .entries
-                .retain(|k, _| !k.starts_with(&seal_key_prefix));
-            if seal_state.entries.len() != before {
-                let _ = write_watch_dlq_seal_state_unlocked(path, &seal_state);
+        // Prune this account's migration watermarks from `.watch-dlq.jsonl.seal-state`
+        // independently of whether `watch-dlq.jsonl` still exists (a drained replay removes
+        // `watch-dlq.jsonl` while leaving `.watch-dlq.jsonl.seal-state` behind).
+        let (removed_seal_state_file, seal_state_entries_removed) =
+            wipe_watch_dlq_seal_state_for_account_unlocked(path, &norm_origin, agent_id)
+                .unwrap_or((false, 0));
+
+        match &dlq_meta {
+            None => {
+                return Ok(WatchDlqWipeOutcome {
+                    existed: false,
+                    removed_file: false,
+                    lines_removed: 0,
+                    skipped_foreign: false,
+                    removed_seal_state_file,
+                    seal_state_entries_removed,
+                });
             }
+            Some(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
+                return Ok(WatchDlqWipeOutcome {
+                    existed: true,
+                    removed_file: false,
+                    lines_removed: 0,
+                    skipped_foreign: true,
+                    removed_seal_state_file,
+                    seal_state_entries_removed,
+                });
+            }
+            Some(_) => {}
         }
         let Some(raw) = read_private_regular_file(path, "DLQ file", MAX_WATCH_DLQ_BYTES)? else {
             return Ok(WatchDlqWipeOutcome {
@@ -2281,6 +2452,8 @@ pub fn wipe_watch_dlq_for_account(
                 removed_file: false,
                 lines_removed: 0,
                 skipped_foreign: false,
+                removed_seal_state_file,
+                seal_state_entries_removed,
             });
         };
         let Ok(text) = String::from_utf8(raw) else {
@@ -2289,6 +2462,8 @@ pub fn wipe_watch_dlq_for_account(
                 removed_file: false,
                 lines_removed: 0,
                 skipped_foreign: true,
+                removed_seal_state_file,
+                seal_state_entries_removed,
             });
         };
         let mut kept_lines: Vec<&str> = Vec::new();
@@ -2314,6 +2489,8 @@ pub fn wipe_watch_dlq_for_account(
                 removed_file: false,
                 lines_removed: 0,
                 skipped_foreign: !kept_lines.is_empty(),
+                removed_seal_state_file,
+                seal_state_entries_removed,
             });
         }
         if kept_lines.is_empty() {
@@ -2324,6 +2501,8 @@ pub fn wipe_watch_dlq_for_account(
                 removed_file: true,
                 lines_removed,
                 skipped_foreign: false,
+                removed_seal_state_file,
+                seal_state_entries_removed,
             });
         }
         let mut buf = Vec::new();
@@ -2337,6 +2516,8 @@ pub fn wipe_watch_dlq_for_account(
             removed_file: false,
             lines_removed,
             skipped_foreign: false,
+            removed_seal_state_file,
+            seal_state_entries_removed,
         })
     })
 }

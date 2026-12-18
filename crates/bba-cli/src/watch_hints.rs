@@ -166,11 +166,15 @@ pub fn compute_group_callback_dlq_retention(
     server_now_at_fetch_ms: Option<u64>,
 ) -> (Option<u64>, Option<u64>) {
     let burned_on_read = Some(delete_after_read_ms == Some(0));
-    let has_group_short_retention = created_at_ms > 0
-        && expires_at_ms > 0
-        && expires_at_ms.saturating_sub(created_at_ms) < bba_proto::DEFAULT_RELAY_RETENTION_MS;
-    let is_disappearing =
-        Some(disappearing || delete_after_read_ms.is_some() || has_group_short_retention);
+    let is_disappearing = Some(
+        disappearing
+            || crate::hooks_state::is_group_message_disappearing(
+                created_at_ms,
+                expires_at_ms,
+                delete_after_read_ms,
+                None,
+            ),
+    );
     let effective_expires_at_ms = match delete_after_read_ms {
         Some(dar) if dar > 0 => match server_now_at_fetch_ms.or(server_now_ms) {
             Some(srv_fetch) => {

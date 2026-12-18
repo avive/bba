@@ -91,6 +91,12 @@ pub struct BurnedWatchSpoolEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_msg_id: Option<String>,
     pub retain_until_ms: u64,
+    /// Original receipt-anchored server-clock cutoff (`received_server_now + slack + 15 min`, or
+    /// `item.expires_at_ms + 15 min` for burn-on-read envelopes) carried through spool storage and
+    /// absorption so filtered/watch retained rows enforce server deadlines independently of local
+    /// clock steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_retain_until_ms: Option<u64>,
     pub item: SealedInboxItemDto,
 }
 
@@ -498,6 +504,15 @@ pub fn append_burned_watch_spool_entry_with_caps(
         .find(|e| e.channel_id == entry.channel_id && e.event_id == entry.event_id)
     {
         existing.retain_until_ms = existing.retain_until_ms.min(entry.retain_until_ms);
+        existing.server_retain_until_ms = match (
+            existing.server_retain_until_ms,
+            entry.server_retain_until_ms,
+        ) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
         if existing.group_msg_id.is_none() {
             existing.group_msg_id = entry.group_msg_id;
         }
@@ -713,6 +728,116 @@ pub fn remove_burned_watch_spool_filtered_entries(
         now_ms,
         key_cache,
     );
+}
+
+/// Verify that `<mls-state>.burned-watch.enc` (and its sibling `.burned-watch.lock`), when
+/// present on disk, are regular `0o600` non-symlink files cryptographically owned by
+/// `(agent_id, device_id, trusted_origin)`, pruning any expired entries and unlinking the file if
+/// empty.
+///
+/// Called BEFORE `hgy watch` connects or reconnects to the consuming SSE stream so an unusable
+/// spool (insecure permissions, symlink, corruption, or wrong-owner state) fails closed before any
+/// burn-on-read server delivery is consumed. Fast-paths `Ok(())` without creating a lock file when
+/// neither the spool nor its lock file exists.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "verifies spool identity, origin, permissions, and writability before connecting SSE"
+)]
+pub fn preflight_burned_watch_spool(
+    mls_state_path: &Path,
+    passphrase: &[u8],
+    agent_id: &str,
+    device_id: &str,
+    trusted_origin: &str,
+    now_ms: u64,
+    mut key_cache: Option<&mut InboxRecoveryKeyCache>,
+) -> Result<(), String> {
+    let spool_path = burned_watch_spool_path(mls_state_path);
+    let lock_path = burned_watch_spool_lock_path(mls_state_path);
+    let spool_present = match std::fs::symlink_metadata(&spool_path) {
+        Ok(m) if m.file_type().is_symlink() => {
+            return Err(format!(
+                "refusing symlink burned-watch spool {}",
+                spool_path.display()
+            ));
+        }
+        Ok(m) if !m.file_type().is_file() => {
+            return Err(format!(
+                "burned-watch spool {} must be a regular file",
+                spool_path.display()
+            ));
+        }
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(format!("stat {}: {e}", spool_path.display())),
+    };
+    let lock_present = match std::fs::symlink_metadata(&lock_path) {
+        Ok(m) if m.file_type().is_symlink() => {
+            return Err(format!(
+                "refusing symlink burned-watch spool lock {}",
+                lock_path.display()
+            ));
+        }
+        Ok(m) if !m.file_type().is_file() => {
+            return Err(format!(
+                "burned-watch spool lock {} must be a regular file",
+                lock_path.display()
+            ));
+        }
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(format!("stat {}: {e}", lock_path.display())),
+    };
+    if !spool_present && !lock_present {
+        return Ok(());
+    }
+    let _lock = acquire_spool_lock(&lock_path)?;
+    let Some(mut spool) = read_spool_locked(
+        &spool_path,
+        passphrase,
+        agent_id,
+        device_id,
+        trusted_origin,
+        key_cache.as_deref_mut(),
+    )?
+    else {
+        return Ok(());
+    };
+    let before = spool
+        .entries
+        .len()
+        .saturating_add(spool.filtered_entries.len());
+    spool.entries.retain(|e| e.retain_until_ms > now_ms);
+    spool
+        .filtered_entries
+        .retain(|e| e.retain_until_ms > now_ms);
+    let after = spool
+        .entries
+        .len()
+        .saturating_add(spool.filtered_entries.len());
+    if after == 0 {
+        if let Err(e) = std::fs::remove_file(&spool_path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!(
+                "remove empty burned-watch spool {}: {e}",
+                spool_path.display()
+            ));
+        }
+        return Ok(());
+    }
+    if after != before {
+        let (_, max_plain_bytes, max_file_bytes) = configured_spool_caps();
+        write_spool_locked(
+            &spool_path,
+            passphrase,
+            &spool,
+            max_plain_bytes,
+            max_file_bytes,
+            key_cache,
+        )?;
+    }
+    Ok(())
 }
 
 /// Best-effort prune expired entries from `<mls-state>.burned-watch.enc` independently of any
@@ -1074,10 +1199,19 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
         if !known_channels.contains(&canon) {
             return;
         }
+        let eff_srv_dl = entry.server_retain_until_ms.or_else(|| {
+            (entry.item.expires_at_ms > 0).then(|| {
+                entry
+                    .item
+                    .expires_at_ms
+                    .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
+            })
+        });
         if let Some(list) = state.pending_undecrypted_messages.get_mut(&canon) {
             if filtered {
                 // Keep watch-filtered rows distinct from `hgy-watch-burned` rows, while tightening
-                // and retagging any matching `hgy-inbox-burned*` row in place.
+                // and retagging any matching `hgy-inbox-burned*` row in place and carrying the
+                // stricter receipt-anchored server cutoff.
                 if let Some(existing) = list
                     .iter_mut()
                     .find(|m| m.msg_id == entry.event_id && is_burned_inbox_pending_entry(m))
@@ -1085,14 +1219,35 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
                     existing.retain_until_ms = existing.retain_until_ms.min(entry.retain_until_ms);
                     if let Ok(Value::Object(mut map)) =
                         serde_json::from_slice::<Value>(&existing.wire_dto_json)
-                        && map.get("signing_domain").and_then(Value::as_str)
-                            != Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN)
                     {
-                        map.insert(
-                            "signing_domain".into(),
-                            json!(BURNED_INBOX_FILTERED_SIGNING_DOMAIN),
-                        );
-                        if let Ok(encoded) = serde_json::to_vec(&Value::Object(map)) {
+                        let mut changed = false;
+                        if map.get("signing_domain").and_then(Value::as_str)
+                            != Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN)
+                        {
+                            map.insert(
+                                "signing_domain".into(),
+                                json!(BURNED_INBOX_FILTERED_SIGNING_DOMAIN),
+                            );
+                            changed = true;
+                        }
+                        if let Some(srv_dl) = eff_srv_dl {
+                            let merged_srv = map
+                                .get(KEPT_SERVER_RETAIN_UNTIL_MS_KEY)
+                                .and_then(Value::as_u64)
+                                .map_or(srv_dl, |prev| prev.min(srv_dl));
+                            if map
+                                .get(KEPT_SERVER_RETAIN_UNTIL_MS_KEY)
+                                .and_then(Value::as_u64)
+                                != Some(merged_srv)
+                            {
+                                map.insert(
+                                    KEPT_SERVER_RETAIN_UNTIL_MS_KEY.into(),
+                                    json!(merged_srv),
+                                );
+                                changed = true;
+                            }
+                        }
+                        if changed && let Ok(encoded) = serde_json::to_vec(&Value::Object(map)) {
                             existing.wire_dto_json = encoded;
                         }
                     }
@@ -1104,6 +1259,25 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
                 .find(|m| m.msg_id == entry.event_id && is_burned_watch_pending_entry(m))
             {
                 existing.retain_until_ms = existing.retain_until_ms.min(entry.retain_until_ms);
+                if let Some(srv_dl) = eff_srv_dl
+                    && let Ok(Value::Object(mut map)) =
+                        serde_json::from_slice::<Value>(&existing.wire_dto_json)
+                {
+                    let merged_srv = map
+                        .get(KEPT_SERVER_RETAIN_UNTIL_MS_KEY)
+                        .and_then(Value::as_u64)
+                        .map_or(srv_dl, |prev| prev.min(srv_dl));
+                    if map
+                        .get(KEPT_SERVER_RETAIN_UNTIL_MS_KEY)
+                        .and_then(Value::as_u64)
+                        != Some(merged_srv)
+                    {
+                        map.insert(KEPT_SERVER_RETAIN_UNTIL_MS_KEY.into(), json!(merged_srv));
+                        if let Ok(encoded) = serde_json::to_vec(&Value::Object(map)) {
+                            existing.wire_dto_json = encoded;
+                        }
+                    }
+                }
                 absorbed.watch_event_ids.insert(entry.event_id);
                 return;
             }
@@ -1145,11 +1319,15 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
         let Ok(mut val) = serde_json::to_value(&wire) else {
             return;
         };
-        if let Some(ref gmid) = entry.group_msg_id
-            && parse_typed_id(IdKind::Event, gmid).is_ok()
-            && let Some(map) = val.as_object_mut()
-        {
-            map.insert(KEPT_GROUP_MSG_ID_KEY.into(), json!(gmid));
+        if let Some(map) = val.as_object_mut() {
+            if let Some(ref gmid) = entry.group_msg_id
+                && parse_typed_id(IdKind::Event, gmid).is_ok()
+            {
+                map.insert(KEPT_GROUP_MSG_ID_KEY.into(), json!(gmid));
+            }
+            if let Some(srv_dl) = eff_srv_dl {
+                map.insert(KEPT_SERVER_RETAIN_UNTIL_MS_KEY.into(), json!(srv_dl));
+            }
         }
         let Ok(wire_dto_json) = serde_json::to_vec(&val) else {
             return;

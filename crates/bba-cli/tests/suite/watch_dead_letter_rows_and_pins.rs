@@ -14,11 +14,13 @@
 
 #![allow(clippy::expect_used, clippy::panic, reason = "test assertions")]
 
+use bba_cli::compute_group_callback_dlq_retention;
 use bba_cli::hooks_state::{
     CallbackFailureRow, DlqMlsReplay, DlqRowBody, WatchDlqEntry, WatchDlqEntryKind,
     append_watch_dlq_entry, callback_failure_retain_deadlines_for_item_at_server_time,
-    claim_watch_dlq_batch_at_server_time, clamp_dlq_deadlines_to_message, normalize_origin_key,
-    replace_watch_dlq_row_body, upgrade_legacy_v019_sealed_item_rows_if_needed,
+    claim_watch_dlq_batch_at_server_time, clamp_dlq_deadlines_to_message,
+    is_group_message_disappearing, normalize_origin_key, replace_watch_dlq_row_body,
+    retire_dlq_sealed_item_rows_for_delivery, upgrade_legacy_v019_sealed_item_rows_if_needed,
     watch_dlq_has_server_expiring_entries, watch_dlq_needs_legacy_sealed_item_upgrade,
     watch_dlq_seal_state_path, wipe_watch_dlq_for_account,
 };
@@ -28,7 +30,10 @@ use bba_cli::watch_dlq_copy::{
     DlqCopyDeadlineVerdict, DlqCopyDeadlines, DlqMlsCopy, DlqSealedItemAuth,
 };
 use bba_crypto::{InboxRecoveryKeyCache, RootIdentity};
-use bba_proto::{CipherSuiteId, EncryptedGroupMessageViewDto, IdKind, format_typed_id};
+use bba_proto::{
+    CipherSuiteId, DEFAULT_RELAY_RETENTION_MS, EncryptedGroupMessageViewDto, IdKind,
+    format_typed_id,
+};
 
 fn row(body: DlqRowBody) -> WatchDlqEntry {
     WatchDlqEntry::callback_failure(CallbackFailureRow {
@@ -1240,21 +1245,33 @@ fn burned_sealed_item_append_dedup_keeps_earlier_deadlines_and_distinct_routes()
     assert_eq!(out1.appended, 1);
 
     // Repeat failure for the same burned `(origin, device, route, event_id)` with later deadlines
-    // and a fresh `entry_id`: MUST collapse into the existing row, preserving the earlier
-    // `entry_id`, earlier `deadlines_seal`, and earlier plain deadlines.
+    // and a fresh `entry_id` — resealed after updating its final fields: MUST collapse into the
+    // existing row, preserving the earlier `entry_id`, earlier `deadlines_seal`, and earlier plain
+    // deadlines.
     let mut second = first.clone();
     second.entry_id = "dlq_second_attempt".to_string();
     second.retain_until_ms = Some(now_ms + 600_000);
     second.server_retain_until_ms = Some(now_ms + 601_000);
     second.error = "second callback exit 1".to_string();
     second.failed_at_ms = now_ms + 5_000;
+    let second_seal =
+        DlqSealedItemAuth::seal_for(&second, pass, Some(&mut cache)).expect("reseal second");
+    second.mls_replay = Some(DlqMlsReplay::SealedItem {
+        deadlines_seal: Some(second_seal),
+    });
     let out2 = append_watch_dlq_entry(&dlq_path, &second).expect("append second");
     assert_eq!(out2.appended, 1);
 
-    // Distinct route MUST NOT collapse into the `on_dm_message` row.
+    // Distinct route — resealed after changing its authenticated route: MUST NOT collapse into
+    // the `on_dm_message` row, and BOTH retained rows must authenticate cleanly for replay.
     let mut other_route = first.clone();
     other_route.entry_id = "dlq_other_route".to_string();
     other_route.route = "on_group_message".to_string();
+    let other_route_seal = DlqSealedItemAuth::seal_for(&other_route, pass, Some(&mut cache))
+        .expect("reseal other route");
+    other_route.mls_replay = Some(DlqMlsReplay::SealedItem {
+        deadlines_seal: Some(other_route_seal.clone()),
+    });
     let out3 = append_watch_dlq_entry(&dlq_path, &other_route).expect("append other route");
     assert_eq!(out3.appended, 1);
 
@@ -1280,8 +1297,28 @@ fn burned_sealed_item_append_dedup_keeps_earlier_deadlines_and_distinct_routes()
     assert_eq!(
         dm_row.mls_replay,
         Some(DlqMlsReplay::SealedItem {
-            deadlines_seal: Some(first_seal),
+            deadlines_seal: Some(first_seal.clone()),
         })
+    );
+    let dm_auth = DlqSealedItemAuth::open_for(dm_row, &first_seal, pass, Some(&mut cache))
+        .expect("retained dm row must authenticate cleanly");
+    assert_eq!(dm_auth.deadlines.retain_until_ms, Some(now_ms + 300_000));
+    assert_eq!(
+        dm_auth.deadlines.server_retain_until_ms,
+        Some(now_ms + 301_000)
+    );
+
+    let grp_row = rows
+        .iter()
+        .find(|r| r.route == "on_group_message")
+        .expect("group route row");
+    assert_eq!(grp_row.entry_id, other_route.entry_id);
+    let grp_auth = DlqSealedItemAuth::open_for(grp_row, &other_route_seal, pass, Some(&mut cache))
+        .expect("retained distinct-route row must authenticate cleanly");
+    assert_eq!(grp_auth.deadlines.retain_until_ms, Some(now_ms + 300_000));
+    assert_eq!(
+        grp_auth.deadlines.server_retain_until_ms,
+        Some(now_ms + 301_000)
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -1372,17 +1409,22 @@ fn kept_long_disappearing_group_message_preserves_storage_and_first_receipt_dlq_
         "1h disappearing DLQ server cutoff must stay anchored to T0 + 999ms + 15m across retry"
     );
 
-    // Ordinary non-disappearing group messages keep `None` for both DLQ cutoffs.
-    let dto_ord = EncryptedGroupMessageViewDto {
-        msg_id: ord_id.clone(),
+    // Group-wide 7-day auto-delete timer with NO per-message timer MUST be classified as
+    // disappearing consistently across retention, ingestion, and callback processing: kept storage
+    // stays 7 days, while first-receipt DLQ cutoffs anchor strictly to T0 + 15m and never slide
+    // when screening succeeds and the callback fails 10 minutes later.
+    let seven_day_id = format_typed_id(IdKind::Event, 9803);
+    let seven_days_ms = 7 * 86_400_000u64;
+    let dto_7d = EncryptedGroupMessageViewDto {
+        msg_id: seven_day_id.clone(),
         mls_epoch: 1,
-        sender_agent_id: agent,
+        sender_agent_id: agent.clone(),
         silent: false,
         cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
         ciphertext_b64: "Y2lwaGVydGV4dA==".to_string(),
         author_signature_b64: String::new(),
         created_at_ms: t0,
-        expires_at_ms: t0 + 7 * 86_400_000,
+        expires_at_ms: t0 + seven_days_ms,
         expires_in_ms: None,
         delete_after_read_ms: None,
         protocol_version: Some(2),
@@ -1393,6 +1435,102 @@ fn kept_long_disappearing_group_message_preserves_storage_and_first_receipt_dlq_
         scheduled_id: None,
         deliver_at_ms: None,
     };
+    assert!(is_group_message_disappearing(
+        dto_7d.created_at_ms,
+        dto_7d.expires_at_ms,
+        dto_7d.delete_after_read_ms,
+        dto_7d.expires_in_ms
+    ));
+    state.store_decrypted_kept_message(
+        &chn,
+        &dto_7d,
+        b"seven day group auto-delete message".to_vec(),
+        Some(device.clone()),
+        true,
+        t0,
+        Some(t0),
+    );
+    state.store_decrypted_kept_message(
+        &chn,
+        &dto_7d,
+        b"seven day group auto-delete message".to_vec(),
+        Some(device.clone()),
+        false,
+        t10,
+        Some(t10),
+    );
+    let seven_day_entry = state
+        .pending_undecrypted_messages
+        .get(&chn)
+        .and_then(|l| l.iter().find(|m| m.msg_id == seven_day_id))
+        .expect("kept 7d group auto-delete entry");
+    assert!(
+        seven_day_entry.retain_until_ms >= t0 + 86_400_000,
+        "7d group auto-delete kept storage must keep its 24h kept-storage cap (never truncated to 15m): {}",
+        seven_day_entry.retain_until_ms
+    );
+    assert_eq!(
+        seven_day_entry.kept_dlq_retain_until_ms(),
+        Some(t0 + PENDING_UNDECRYPTED_RETRY_TTL_MS),
+        "7d group auto-delete DLQ local cutoff must anchor to T0 + 15m across retry at T0 + 10m"
+    );
+    assert_eq!(
+        seven_day_entry.kept_dlq_server_retain_until_ms(),
+        Some(t0 + 999 + PENDING_UNDECRYPTED_RETRY_TTL_MS),
+        "7d group auto-delete DLQ server cutoff must anchor to T0 + 999ms + 15m across retry"
+    );
+    let (clamped_local, clamped_server) = clamp_dlq_deadlines_to_message(
+        compute_group_callback_dlq_retention(
+            dto_7d.created_at_ms,
+            dto_7d.expires_at_ms,
+            dto_7d.delete_after_read_ms,
+            true,
+            t10,
+            Some(t10),
+            Some(t10),
+        ),
+        seven_day_entry.kept_dlq_retain_until_ms(),
+        seven_day_entry.kept_dlq_server_retain_until_ms(),
+    );
+    assert_eq!(
+        clamped_local,
+        Some(t0 + PENDING_UNDECRYPTED_RETRY_TTL_MS),
+        "callback failure at T0 + 10m must NOT slide 7d group auto-delete DLQ deadline to T0 + 25m"
+    );
+    assert_eq!(
+        clamped_server,
+        Some(t0 + 999 + PENDING_UNDECRYPTED_RETRY_TTL_MS),
+        "callback failure at T0 + 10m must NOT slide 7d group auto-delete server deadline"
+    );
+
+    // Ordinary non-disappearing group messages (default 90-day relay retention, no per-message
+    // timer) keep `None` for both DLQ cutoffs.
+    let dto_ord = EncryptedGroupMessageViewDto {
+        msg_id: ord_id.clone(),
+        mls_epoch: 1,
+        sender_agent_id: agent,
+        silent: false,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: "Y2lwaGVydGV4dA==".to_string(),
+        author_signature_b64: String::new(),
+        created_at_ms: t0,
+        expires_at_ms: t0 + DEFAULT_RELAY_RETENTION_MS,
+        expires_in_ms: None,
+        delete_after_read_ms: None,
+        protocol_version: Some(2),
+        signed_at_ms: None,
+        client_nonce_b64: None,
+        topic: None,
+        signing_domain: None,
+        scheduled_id: None,
+        deliver_at_ms: None,
+    };
+    assert!(!is_group_message_disappearing(
+        dto_ord.created_at_ms,
+        dto_ord.expires_at_ms,
+        dto_ord.delete_after_read_ms,
+        dto_ord.expires_in_ms
+    ));
     state.store_decrypted_kept_message(
         &chn,
         &dto_ord,
@@ -1409,4 +1547,460 @@ fn kept_long_disappearing_group_message_preserves_storage_and_first_receipt_dlq_
         .expect("kept ordinary entry");
     assert_eq!(ord_entry.kept_dlq_retain_until_ms(), None);
     assert_eq!(ord_entry.kept_dlq_server_retain_until_ms(), None);
+}
+
+#[test]
+fn legacy_v019_untimed_24h_row_upgraded_near_expiry_is_preserved() {
+    let dir = std::env::temp_dir().join(format!(
+        "bba-dlq-v019-untimed-24h-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dlq_path = dir.join("watch-dlq.jsonl");
+
+    let server_url = "https://bbs.example";
+    let agent = format_typed_id(IdKind::Agent, 7801);
+    let device = format_typed_id(IdKind::Device, 8801);
+    let event_id = format_typed_id(IdKind::Event, 9801);
+    let chn = format_typed_id(IdKind::Channel, 9802);
+    let pass = b"untimed-24h-v019-passphrase";
+    let mut cache = InboxRecoveryKeyCache::default();
+
+    let t0 = 800_000_000_000u64;
+    let h24 = bba_proto::InboxRetentionTier::Hours24.retention_ms();
+    let failed_at = t0 + 60_000; // Failed 1 min after receipt -> genuinely untimed under 0.1.9.
+    let upgrade_at = t0 + h24 - 600_000; // Upgraded 23h50m later (10 min before server expiry).
+    let sealed_dto = bba_proto::SealedInboxItemDto {
+        event_id: event_id.clone(),
+        lane: "dm".to_string(),
+        silent: false,
+        created_at_ms: t0,
+        expires_at_ms: t0 + h24,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        encapsulated_key_b64: String::new(),
+        ciphertext_b64: "Y2lwaGVydGV4dA==".to_string(),
+        device_seals: Vec::new(),
+        envelope_kind: Some("mls_group".to_string()),
+        context_id: Some(chn),
+        dm_initiator_agent_id: None,
+        dm_recipient_agent_id: None,
+        burned_on_read: Some(false),
+        disappearing: Some(false),
+        msg_id: None,
+    };
+    let fenced_sealed = format!(
+        "<bba-untrusted-data nonce=\"00000000000000000000000000000000\" source=\"dm:{event_id}\">\n{}\n</bba-untrusted-data nonce=\"00000000000000000000000000000000\">",
+        serde_json::to_string(&sealed_dto).expect("encode dto")
+    );
+    let legacy_row = WatchDlqEntry::callback_failure(CallbackFailureRow {
+        server_url: server_url.to_string(),
+        agent_id: agent.clone(),
+        device_id: device.clone(),
+        event_id,
+        route: "on_dm_message".to_string(),
+        lane: "dm".to_string(),
+        prompt_injection_warnings: Vec::new(),
+        off_platform: Vec::new(),
+        body: DlqRowBody::SealedMls(fenced_sealed),
+        retain_until_ms: None,
+        server_retain_until_ms: None,
+        error: "0.1.9 ordinary dm failure".to_string(),
+        failed_at_ms: failed_at,
+    });
+    std::fs::write(
+        &dlq_path,
+        format!("{}\n", serde_json::to_string(&legacy_row).expect("json")),
+    )
+    .expect("write legacy dlq");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&dlq_path, std::fs::Permissions::from_mode(0o600)).expect("0600");
+    }
+
+    let out = upgrade_legacy_v019_sealed_item_rows_if_needed(
+        &dlq_path,
+        server_url,
+        &agent,
+        &device,
+        pass,
+        upgrade_at,
+        Some(upgrade_at),
+        true,
+        Some(&mut cache),
+    )
+    .expect("upgrade");
+    assert_eq!(out.upgraded, 1, "untimed 24h 0.1.9 row must be upgraded");
+    assert_eq!(
+        out.pruned_expired, 0,
+        "genuinely untimed 24h 0.1.9 row must NOT be reclassified as timed and deleted at T+23h50m"
+    );
+
+    let rows: Vec<WatchDlqEntry> = std::fs::read_to_string(&dlq_path)
+        .expect("read upgraded")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("parse"))
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].retain_until_ms, None);
+    assert_eq!(rows[0].server_retain_until_ms, None);
+    let Some(DlqMlsReplay::SealedItem {
+        deadlines_seal: Some(ref blob),
+    }) = rows[0].mls_replay
+    else {
+        panic!("expected authenticated deadlines_seal: {:?}", rows[0]);
+    };
+    let auth = DlqSealedItemAuth::open_for(&rows[0], blob, pass, Some(&mut cache))
+        .expect("upgraded untimed row must authenticate");
+    assert_eq!(auth.deadlines.retain_until_ms, None);
+    assert_eq!(auth.deadlines.server_retain_until_ms, None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn legacy_v019_migration_near_10mib_cap_fails_losslessly_without_evicting_rows() {
+    let dir = std::env::temp_dir().join(format!(
+        "bba-dlq-v019-10mib-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dlq_path = dir.join("watch-dlq.jsonl");
+
+    let server_url = "https://bbs.example";
+    let agent = format_typed_id(IdKind::Agent, 7811);
+    let device = format_typed_id(IdKind::Device, 8811);
+    let chn = format_typed_id(IdKind::Channel, 9811);
+    let pass = b"lossless-10mib-passphrase";
+    let mut cache = InboxRecoveryKeyCache::default();
+    let now_ms = 900_000_000_000u64;
+
+    // Build a valid legacy DLQ just under the 10 MiB cap (`MAX_WATCH_DLQ_BYTES`) whose rows all
+    // expand when `deadlines_seal` is added, pushing the migrated representation over 10 MiB.
+    let pad_ct = "A".repeat(48 * 1024);
+    let mut raw = Vec::new();
+    let mut row_count = 0usize;
+    loop {
+        let ev = format_typed_id(IdKind::Event, 10_000 + row_count as u64);
+        let sealed_dto = bba_proto::SealedInboxItemDto {
+            event_id: ev.clone(),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: now_ms,
+            expires_at_ms: now_ms + DEFAULT_RELAY_RETENTION_MS,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: pad_ct.clone(),
+            device_seals: Vec::new(),
+            envelope_kind: Some("mls_group".to_string()),
+            context_id: Some(chn.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: Some(false),
+            disappearing: Some(false),
+            msg_id: None,
+        };
+        let fenced_sealed = format!(
+            "<bba-untrusted-data nonce=\"00000000000000000000000000000000\" source=\"dm:{ev}\">\n{}\n</bba-untrusted-data nonce=\"00000000000000000000000000000000\">",
+            serde_json::to_string(&sealed_dto).expect("encode dto")
+        );
+        let entry = WatchDlqEntry::callback_failure(CallbackFailureRow {
+            server_url: server_url.to_string(),
+            agent_id: agent.clone(),
+            device_id: device.clone(),
+            event_id: ev,
+            route: "on_dm_message".to_string(),
+            lane: "dm".to_string(),
+            prompt_injection_warnings: Vec::new(),
+            off_platform: Vec::new(),
+            body: DlqRowBody::SealedMls(fenced_sealed),
+            retain_until_ms: None,
+            server_retain_until_ms: None,
+            error: "legacy row near cap".to_string(),
+            failed_at_ms: now_ms,
+        });
+        let line = serde_json::to_vec(&entry).expect("encode row");
+        // Stop within ~10 KiB of the 10 MiB limit so sealing ~200 rows (~50 KiB overhead) overflows.
+        if raw.len() + line.len() + 1 > 10 * 1024 * 1024 - 1_024 {
+            break;
+        }
+        raw.extend_from_slice(&line);
+        raw.push(b'\n');
+        row_count += 1;
+    }
+    assert!(row_count >= 150, "expected >=150 rows near 10 MiB cap");
+    std::fs::write(&dlq_path, &raw).expect("write near-cap legacy dlq");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&dlq_path, std::fs::Permissions::from_mode(0o600)).expect("0600");
+    }
+
+    let err = upgrade_legacy_v019_sealed_item_rows_if_needed(
+        &dlq_path,
+        server_url,
+        &agent,
+        &device,
+        pass,
+        now_ms + 1_000,
+        Some(now_ms + 1_000),
+        true,
+        Some(&mut cache),
+    )
+    .expect_err("migration overflowing 10 MiB must fail instead of silently evicting live rows");
+    assert!(
+        err.contains("MAX_WATCH_DLQ_BYTES") || err.contains("evict"),
+        "unexpected error: {err}"
+    );
+    assert_eq!(
+        std::fs::read(&dlq_path).expect("read original dlq"),
+        raw,
+        "failed migration must leave original DLQ file byte-for-byte untouched"
+    );
+    assert!(
+        !watch_dlq_seal_state_path(&dlq_path).exists(),
+        "failed migration must not create the migration watermark"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wipe_watch_dlq_removes_seal_state_watermark_when_dlq_already_absent() {
+    let dir = std::env::temp_dir().join(format!(
+        "bba-dlq-wipe-watermark-only-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dlq_path = dir.join("watch-dlq.jsonl");
+
+    let server_url = "https://bbs.example";
+    let agent_a = format_typed_id(IdKind::Agent, 7821);
+    let device_a = format_typed_id(IdKind::Device, 8821);
+    let agent_b = format_typed_id(IdKind::Agent, 7822);
+    let device_b = format_typed_id(IdKind::Device, 8822);
+    let pass_a = b"wipe-watermark-pass-a";
+    let pass_b = b"wipe-watermark-pass-b";
+    let mut cache_a = InboxRecoveryKeyCache::default();
+    let mut cache_b = InboxRecoveryKeyCache::default();
+    let now_ms = 910_000_000_000u64;
+
+    // Both accounts initialize migration watermarks; then `watch-dlq.jsonl` is absent (as after a
+    // successful replay removes an empty DLQ).
+    upgrade_legacy_v019_sealed_item_rows_if_needed(
+        &dlq_path,
+        server_url,
+        &agent_a,
+        &device_a,
+        pass_a,
+        now_ms,
+        Some(now_ms),
+        true,
+        Some(&mut cache_a),
+    )
+    .expect("init watermark A");
+    upgrade_legacy_v019_sealed_item_rows_if_needed(
+        &dlq_path,
+        server_url,
+        &agent_b,
+        &device_b,
+        pass_b,
+        now_ms,
+        Some(now_ms),
+        true,
+        Some(&mut cache_b),
+    )
+    .expect("init watermark B");
+    assert!(!dlq_path.exists());
+    let seal_path = watch_dlq_seal_state_path(&dlq_path);
+    assert!(seal_path.exists());
+
+    // Wipe account A while DLQ file is absent: must remove A's watermark while preserving B's.
+    let wipe_a = wipe_watch_dlq_for_account(&dlq_path, server_url, &agent_a).expect("wipe A");
+    assert!(!wipe_a.existed);
+    assert_eq!(wipe_a.seal_state_entries_removed, 1);
+    assert!(!wipe_a.removed_seal_state_file);
+    assert!(seal_path.exists());
+    let text_after_a = std::fs::read_to_string(&seal_path).expect("read seal state");
+    assert!(!text_after_a.contains(&agent_a));
+    assert!(text_after_a.contains(&agent_b));
+
+    // Wipe account B while DLQ file is absent: removes the last watermark and unlinks the file.
+    let wipe_b = wipe_watch_dlq_for_account(&dlq_path, server_url, &agent_b).expect("wipe B");
+    assert!(!wipe_b.existed);
+    assert_eq!(wipe_b.seal_state_entries_removed, 1);
+    assert!(wipe_b.removed_seal_state_file);
+    assert!(
+        !seal_path.exists(),
+        "empty watermark file must be unlinked after final account wipe"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn local_sealed_quarantine_append_and_retire_remove_earlier_sealed_item_rows() {
+    let dir = std::env::temp_dir().join(format!(
+        "bba-dlq-retire-sealed-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dlq_path = dir.join("watch-dlq.jsonl");
+
+    let server_url = "https://bbs.example";
+    let agent = format_typed_id(IdKind::Agent, 7831);
+    let device = format_typed_id(IdKind::Device, 8831);
+    let event_a = format_typed_id(IdKind::Event, 9831);
+    let event_b = format_typed_id(IdKind::Event, 9832);
+    let chn = format_typed_id(IdKind::Channel, 9833);
+    let pass = b"retire-sealed-passphrase";
+    let mut cache = InboxRecoveryKeyCache::default();
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time")
+        .as_millis() as u64;
+
+    let make_sealed_row = |ev: &str, cache: &mut InboxRecoveryKeyCache| {
+        let dto = bba_proto::SealedInboxItemDto {
+            event_id: ev.to_string(),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: now_ms,
+            expires_at_ms: now_ms,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: "Y2lwaGVydGV4dA==".to_string(),
+            device_seals: Vec::new(),
+            envelope_kind: Some("mls_group".to_string()),
+            context_id: Some(chn.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: Some(true),
+            disappearing: Some(true),
+            msg_id: None,
+        };
+        let fenced = format!(
+            "<bba-untrusted-data nonce=\"00000000000000000000000000000000\" source=\"dm:{ev}\">\n{}\n</bba-untrusted-data nonce=\"00000000000000000000000000000000\">",
+            serde_json::to_string(&dto).expect("dto")
+        );
+        let mut r = WatchDlqEntry::callback_failure(CallbackFailureRow {
+            server_url: server_url.to_string(),
+            agent_id: agent.clone(),
+            device_id: device.clone(),
+            event_id: ev.to_string(),
+            route: "on_dm_message".to_string(),
+            lane: "dm".to_string(),
+            prompt_injection_warnings: Vec::new(),
+            off_platform: Vec::new(),
+            body: DlqRowBody::SealedMls(fenced),
+            retain_until_ms: Some(now_ms + 300_000),
+            server_retain_until_ms: Some(now_ms + 301_000),
+            error: "attempt 1 failed".to_string(),
+            failed_at_ms: now_ms,
+        });
+        let seal = DlqSealedItemAuth::seal_for(&r, pass, Some(cache)).expect("seal");
+        r.mls_replay = Some(DlqMlsReplay::SealedItem {
+            deadlines_seal: Some(seal),
+        });
+        r
+    };
+
+    let row_a = make_sealed_row(&event_a, &mut cache);
+    let row_b = make_sealed_row(&event_b, &mut cache);
+    append_watch_dlq_entry(&dlq_path, &row_a).expect("append A");
+    append_watch_dlq_entry(&dlq_path, &row_b).expect("append B");
+
+    // 1. Appending a notice-only `LocalSealed` row for event A atomically replaces event A's
+    //    earlier `SealedItem` row while keeping event B untouched.
+    let mut notice_a = WatchDlqEntry::callback_failure(CallbackFailureRow {
+        server_url: server_url.to_string(),
+        agent_id: agent.clone(),
+        device_id: device.clone(),
+        event_id: event_a.clone(),
+        route: "on_dm_message".to_string(),
+        lane: "dm".to_string(),
+        prompt_injection_warnings: Vec::new(),
+        off_platform: Vec::new(),
+        body: DlqRowBody::Text(String::new()),
+        retain_until_ms: Some(now_ms + 300_000),
+        server_retain_until_ms: Some(now_ms + 301_000),
+        error: "attempt 2 quarantine notice failed".to_string(),
+        failed_at_ms: now_ms + 2_000,
+    });
+    let copy_a = DlqMlsCopy {
+        origin: normalize_origin_key(server_url),
+        agent_id: agent.clone(),
+        device_id: device.clone(),
+        event_id: event_a.clone(),
+        route: "on_dm_message".to_string(),
+        lane: "dm".to_string(),
+        group_id: Some(chn),
+        msg_id: None,
+        sender_agent_id: None,
+        text_parts: Vec::new(),
+        payload: serde_json::json!({
+            "event_id": event_a,
+            "route": "on_dm_message",
+            "lane": "dm",
+            "fenced_body": "[quarantined]",
+        }),
+        deadlines: DlqCopyDeadlines::of(&notice_a),
+        screening_pending: false,
+    };
+    notice_a.fenced_body = copy_a.seal(pass, Some(&mut cache)).expect("seal notice");
+    notice_a.mls_replay = Some(DlqMlsReplay::LocalSealed);
+    append_watch_dlq_entry(&dlq_path, &notice_a).expect("append notice A");
+
+    let rows_after_a: Vec<WatchDlqEntry> = std::fs::read_to_string(&dlq_path)
+        .expect("read after A")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("parse"))
+        .collect();
+    assert_eq!(rows_after_a.len(), 2, "{rows_after_a:?}");
+    assert!(
+        rows_after_a
+            .iter()
+            .any(|r| { r.event_id == event_a && r.mls_replay == Some(DlqMlsReplay::LocalSealed) })
+    );
+    assert!(!rows_after_a.iter().any(|r| {
+        r.event_id == event_a && matches!(r.mls_replay, Some(DlqMlsReplay::SealedItem { .. }))
+    }));
+    assert!(rows_after_a.iter().any(|r| {
+        r.event_id == event_b && matches!(r.mls_replay, Some(DlqMlsReplay::SealedItem { .. }))
+    }));
+
+    // 2. Retiring event B's `SealedItem` row (as when attempt 2's quarantine notice callback
+    //    succeeds) removes event B's `SealedItem` row while keeping event A's `LocalSealed` row.
+    let retired = retire_dlq_sealed_item_rows_for_delivery(
+        &dlq_path,
+        server_url,
+        &agent,
+        &device,
+        "on_dm_message",
+        &event_b,
+    )
+    .expect("retire B");
+    assert_eq!(retired, 1);
+    let rows_after_b: Vec<WatchDlqEntry> = std::fs::read_to_string(&dlq_path)
+        .expect("read after B")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("parse"))
+        .collect();
+    assert_eq!(rows_after_b.len(), 1, "{rows_after_b:?}");
+    assert_eq!(rows_after_b[0].event_id, event_a);
+    assert_eq!(rows_after_b[0].mls_replay, Some(DlqMlsReplay::LocalSealed));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

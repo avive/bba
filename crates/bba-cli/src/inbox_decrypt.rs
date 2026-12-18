@@ -239,6 +239,10 @@ pub struct MlsPlainTextRender {
     /// out, crashed, answered unreadably or ran out of time: a burned item quarantined
     /// this way is done, as `hgy inbox --json` drops it, while a failed hook keeps it for a retry.
     pub hook_quarantined: bool,
+    /// Independently sealable screened plaintext copy when a burned-on-read message was rendered
+    /// from retained plaintext in `mls-state.enc` (`kept_decrypted_payload`, where the original
+    /// MLS key may already be retired) and passed `[post_decrypt]` cleanly.
+    pub screened_kept_copy: Option<crate::cmd_watch::InboxMlsScreenedCopy>,
 }
 
 /// Result of evaluating client-side MLS mutes read-only in memory for `hgy inbox --json`.
@@ -1550,6 +1554,7 @@ impl InboxDecryptContext {
                     fingerprint_hex,
                     decrypted_usable_plaintext: false,
                     hook_quarantined: false,
+                    screened_kept_copy: None,
                 });
             }
             ReadOnlyMlsDecryptOutcome::AlreadyDecryptedLocally => {
@@ -1564,12 +1569,14 @@ impl InboxDecryptContext {
                     fingerprint_hex,
                     decrypted_usable_plaintext: false,
                     hook_quarantined: false,
+                    screened_kept_copy: None,
                 });
             }
             ReadOnlyMlsDecryptOutcome::Decrypted {
                 sender_agent_id: sender_agent_str,
                 rendered: mut ren,
                 fingerprint_hex: dec_fp,
+                from_kept_plaintext,
             } => {
                 let sender_display = match sender_agent_str.as_deref() {
                     Some(id) if crate::text_fence::is_safe_typed_id(IdKind::Agent, id) => {
@@ -1622,6 +1629,7 @@ impl InboxDecryptContext {
                         fingerprint_hex: Some(dec_fp),
                         decrypted_usable_plaintext: false,
                         hook_quarantined: false,
+                        screened_kept_copy: None,
                     });
                 }
                 let mut quarantined_fenced: Option<String> = None;
@@ -1663,14 +1671,29 @@ impl InboxDecryptContext {
                         // before expiry can still read the message.
                         decrypted_usable_plaintext: false,
                         hook_quarantined,
+                        screened_kept_copy: None,
                     });
                 }
+                let pi_warnings_owned: Vec<String> =
+                    ren.pi_warnings.iter().map(|s| (*s).to_string()).collect();
+                let screened_parts_owned: Vec<String> =
+                    hook_parts.iter().map(|s| (*s).to_string()).collect();
                 match ren.rendered {
                     RenderedMlsPayload::Message {
                         fenced_body,
                         reply_to,
                         quote,
                     } => {
+                        let screened_kept_copy = (from_kept_plaintext
+                            && item.burned_on_read == Some(true))
+                        .then(|| crate::cmd_watch::InboxMlsScreenedCopy {
+                            fenced_body: fenced_body.clone(),
+                            sender_agent_id: sender_agent_str.clone(),
+                            group_id: item.context_id.clone(),
+                            msg_id: item.msg_id.clone(),
+                            pi_warnings: pi_warnings_owned,
+                            text_parts: screened_parts_owned,
+                        });
                         let mut lines = vec![header, fenced_body];
                         if let Some(r) = reply_to
                             && let Some(ex) = r.fenced_excerpt
@@ -1689,6 +1712,7 @@ impl InboxDecryptContext {
                             fingerprint_hex: Some(dec_fp),
                             decrypted_usable_plaintext: true,
                             hook_quarantined: false,
+                            screened_kept_copy,
                         });
                     }
                     RenderedMlsPayload::UnsupportedVersion { fenced_notice, .. } => {
@@ -1703,6 +1727,7 @@ impl InboxDecryptContext {
                             // retention window can still decode and read them.
                             decrypted_usable_plaintext: false,
                             hook_quarantined: false,
+                            screened_kept_copy: None,
                         });
                     }
                     RenderedMlsPayload::Reaction {
@@ -1722,6 +1747,7 @@ impl InboxDecryptContext {
                                 fingerprint_hex: Some(dec_fp),
                                 decrypted_usable_plaintext: true,
                                 hook_quarantined: false,
+                                screened_kept_copy: None,
                             });
                         }
                         let fence = NonceFence::generate()?;
@@ -1737,6 +1763,7 @@ impl InboxDecryptContext {
                             fingerprint_hex: Some(dec_fp),
                             decrypted_usable_plaintext: true,
                             hook_quarantined: false,
+                            screened_kept_copy: None,
                         });
                     }
                 }
@@ -1770,6 +1797,7 @@ impl InboxDecryptContext {
             fingerprint_hex,
             decrypted_usable_plaintext: false,
             hook_quarantined: false,
+            screened_kept_copy: None,
         })
     }
 
@@ -1862,6 +1890,7 @@ impl InboxDecryptContext {
                 sender_agent_id,
                 mut rendered,
                 fingerprint_hex,
+                ..
             } => {
                 let matched = {
                     let text_parts = collect_mls_text_parts(&rendered);
@@ -1921,6 +1950,7 @@ enum ReadOnlyMlsDecryptOutcome {
         sender_agent_id: Option<String>,
         rendered: Box<RenderedMlsMessage>,
         fingerprint_hex: String,
+        from_kept_plaintext: bool,
     },
     PriorEpoch(u64),
     AlreadyDecryptedLocally,
@@ -2054,6 +2084,7 @@ fn try_decrypt_mls_channel_read_only(
                 sender_agent_id: kept_sender.map(ToString::to_string),
                 rendered: Box::new(rendered),
                 fingerprint_hex,
+                from_kept_plaintext: true,
             },
             Err(_) => ReadOnlyMlsDecryptOutcome::Unavailable,
         };
@@ -2099,6 +2130,7 @@ fn try_decrypt_mls_channel_read_only(
                     sender_agent_id,
                     rendered: Box::new(rendered),
                     fingerprint_hex,
+                    from_kept_plaintext: false,
                 },
                 Err(_) => ReadOnlyMlsDecryptOutcome::Unavailable,
             }

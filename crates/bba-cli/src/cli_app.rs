@@ -6279,18 +6279,20 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     });
                 Ok(quarantine)
             };
-            type RenderedInboxItemTuple = (
-                String,
-                Option<&'static str>,
-                bool,
-                Option<cmd_watch::InboxMlsQuarantine>,
-            );
-            type EnrichedBurnedJsonTuple = (
-                Option<u64>,
-                bool,
-                bool,
-                Option<cmd_watch::InboxMlsQuarantine>,
-            );
+            struct InboxMlsHookMeta {
+                quarantine: Option<cmd_watch::InboxMlsQuarantine>,
+                screened_copy: Option<cmd_watch::InboxMlsScreenedCopy>,
+            }
+            impl InboxMlsHookMeta {
+                const fn empty() -> Self {
+                    Self {
+                        quarantine: None,
+                        screened_copy: None,
+                    }
+                }
+            }
+            type RenderedInboxItemTuple = (String, Option<&'static str>, bool, InboxMlsHookMeta);
+            type EnrichedBurnedJsonTuple = (Option<u64>, bool, bool, InboxMlsHookMeta);
             let mut render_text_item =
                 async |decrypt_ctx: &mut InboxDecryptContext,
                        ks: &mut crate::keystore::LocalKeystoreState,
@@ -6385,7 +6387,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         let can_drain = !(dec.is_opaque && is_mls_env)
                             && !dec.quarantined_by_hook
                             && !dec.decryption_failed;
-                        return Ok((dec.fenced_body.clone(), mls_mute_reason, can_drain, None));
+                        return Ok((
+                            dec.fenced_body.clone(),
+                            mls_mute_reason,
+                            can_drain,
+                            InboxMlsHookMeta::empty(),
+                        ));
                     }
                     let is_mls_envelope = is_mls_item(item);
                     if dec.is_opaque && is_mls_envelope {
@@ -6458,7 +6465,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             rendered.text,
                             mls_mute_reason,
                             rendered.decrypted_usable_plaintext || burned_quarantined,
-                            text_mls_quarantine,
+                            InboxMlsHookMeta {
+                                quarantine: text_mls_quarantine,
+                                screened_copy: rendered.screened_kept_copy,
+                            },
                         ))
                     } else if dec.is_opaque {
                         // Plain-text mode only prints a one-line summary (`inspect with --json`) for
@@ -6478,7 +6488,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 .await,
                             None,
                             false,
-                            None,
+                            InboxMlsHookMeta::empty(),
                         ))
                     } else if item.envelope_kind.as_deref() == Some("dm_request") {
                         let text = InboxDecryptContext::format_dm_request_inbox_text(
@@ -6493,7 +6503,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             text,
                             None,
                             !dec.quarantined_by_hook && !dec.decryption_failed,
-                            None,
+                            InboxMlsHookMeta::empty(),
                         ))
                     } else {
                         // A group announcement alert (doc 05 §3.5a) reads as hgy's sentence, naming
@@ -6587,7 +6597,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             text,
                             None,
                             !dec.quarantined_by_hook && !dec.decryption_failed,
-                            None,
+                            InboxMlsHookMeta::empty(),
                         ))
                     }
                 };
@@ -6620,7 +6630,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         {
                             *burned_save_err = Some(err.clone());
                         }
-                        return Ok((item_deadline, false, false, None));
+                        return Ok((item_deadline, false, false, InboxMlsHookMeta::empty()));
                     }
                     decrypt_ctx
                         .enrich_mls_inbox_json(item, view, &client, ks, &opts.keystore_path, pass)
@@ -6684,7 +6694,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             *burned_save_err = Some(err);
                         }
                         if res.expired_dropped {
-                            return Ok((res.output_deadline, true, false, None));
+                            return Ok((
+                                res.output_deadline,
+                                true,
+                                false,
+                                InboxMlsHookMeta::empty(),
+                            ));
                         }
                         if let Some(drop_key) = res.pending_flush_drop {
                             burned_printed_drops.push(drop_key);
@@ -6734,14 +6749,50 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         } else {
                             None
                         };
+                        let burned_screened_copy = if res.used_kept_plaintext
+                            && res.decrypted_usable_plaintext
+                            && !res.hook_quarantined
+                            && let Some(fenced_body) = view
+                                .get("fenced")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                        {
+                            let sender_agent_id = view
+                                .get("sender_agent_id")
+                                .and_then(Value::as_str)
+                                .map(str::to_string);
+                            let pi_warnings = view
+                                .get("pi_warnings")
+                                .and_then(Value::as_array)
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(Value::as_str)
+                                        .map(str::to_string)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            Some(cmd_watch::InboxMlsScreenedCopy {
+                                fenced_body,
+                                sender_agent_id,
+                                group_id: item.context_id.clone(),
+                                msg_id: item.msg_id.clone(),
+                                pi_warnings,
+                                text_parts: res.screened_text_parts,
+                            })
+                        } else {
+                            None
+                        };
                         return Ok((
                             eff_deadline,
                             false,
                             res.decrypted_usable_plaintext || res.hook_quarantined,
-                            burned_quarantine,
+                            InboxMlsHookMeta {
+                                quarantine: burned_quarantine,
+                                screened_copy: burned_screened_copy,
+                            },
                         ));
                     }
-                    Ok((item_deadline, false, false, None))
+                    Ok((item_deadline, false, false, InboxMlsHookMeta::empty()))
                 };
 
             // Text output: a burned item staged in this device's MLS state (or merged back from it)
@@ -6843,16 +6894,15 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         obj.insert("quality_filter_status".into(), json!(status));
                     }
                     let mut json_mls_plain = None;
-                    let (text_repr, mls_mute_reason, can_drain, text_mls_quarantine) =
-                        render_text_item(
-                            &mut decrypt_ctx,
-                            &mut ks,
-                            &mut mls_groups,
-                            filter_engine.as_ref(),
-                            include_filtered || no_filter,
-                            &mut json_mls_plain,
-                        )
-                        .await?;
+                    let (text_repr, mls_mute_reason, can_drain, text_mls_meta) = render_text_item(
+                        &mut decrypt_ctx,
+                        &mut ks,
+                        &mut mls_groups,
+                        filter_engine.as_ref(),
+                        include_filtered || no_filter,
+                        &mut json_mls_plain,
+                    )
+                    .await?;
                     let json_mls_quarantine = if mls_mute_reason.is_none() {
                         apply_json_mls_plaintext(json_mls_plain, &mut view).await?
                     } else {
@@ -6860,7 +6910,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     };
                     let effective_mute_reason = mls_mute_reason.or(recovered_reason);
                     if no_filter {
-                        let (eff_deadline, expired_dropped, burned_done, burned_quarantine) =
+                        let (eff_deadline, expired_dropped, burned_done, burned_meta) =
                             enrich_and_maybe_decrypt_burned_json(
                                 &mut decrypt_ctx,
                                 &mut ks,
@@ -6886,13 +6936,16 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             // dropped when Tier 1 was full).
                             if recovered_reason.is_none() && mls_mute_reason.is_none() {
                                 let mls_quarantine = json_mls_quarantine
-                                    .or(burned_quarantine)
-                                    .or(text_mls_quarantine);
+                                    .or(burned_meta.quarantine)
+                                    .or(text_mls_meta.quarantine);
+                                let mls_screened_copy =
+                                    burned_meta.screened_copy.or(text_mls_meta.screened_copy);
                                 hook_eligible_items.push(cmd_watch::InboxHookItem {
                                     dec,
                                     local_deadline_ms: eff_deadline,
                                     server_deadline_ms: item_server_deadline,
                                     mls_quarantine,
+                                    mls_screened_copy,
                                 });
                             }
                         }
@@ -6942,7 +6995,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             newly_suppressed.push((item.clone(), mute_reason.to_string()));
                         }
                     } else {
-                        let (eff_deadline, expired_dropped, burned_done, burned_quarantine) =
+                        let (eff_deadline, expired_dropped, burned_done, burned_meta) =
                             enrich_and_maybe_decrypt_burned_json(
                                 &mut decrypt_ctx,
                                 &mut ks,
@@ -6966,13 +7019,16 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 );
                             }
                             let mls_quarantine = json_mls_quarantine
-                                .or(burned_quarantine)
-                                .or(text_mls_quarantine);
+                                .or(burned_meta.quarantine)
+                                .or(text_mls_meta.quarantine);
+                            let mls_screened_copy =
+                                burned_meta.screened_copy.or(text_mls_meta.screened_copy);
                             hook_eligible_items.push(cmd_watch::InboxHookItem {
                                 dec,
                                 local_deadline_ms: eff_deadline,
                                 server_deadline_ms: item_server_deadline,
                                 mls_quarantine,
+                                mls_screened_copy,
                             });
                         }
                     }
