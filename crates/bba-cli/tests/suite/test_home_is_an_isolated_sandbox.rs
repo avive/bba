@@ -73,11 +73,19 @@ fn test_process_and_in_process_paths_use_the_sandbox_home() {
             "{var} must point inside the sandbox HOME"
         );
     }
+    // Every variable `.config/nextest-test-home.sh` refuses to start with.
     for var in [
         "HGY_PASSPHRASE",
         "HGY_PASSPHRASE_FILE",
         "HGY_KEYSTORE",
+        "HGY_MLS_STATE",
         "HGY_SERVER",
+        "HGY_USE_KEYCHAIN",
+        "HGY_HOOKS_CONFIG",
+        "HGY_DOC_KEY_FILE",
+        "HGY_DOC_KEY_HEX",
+        "HGY_TLS_CA_FILE",
+        "HGY_TLS_PROFILE",
     ] {
         assert!(
             std::env::var_os(var).is_none_or(|v| v.is_empty()),
