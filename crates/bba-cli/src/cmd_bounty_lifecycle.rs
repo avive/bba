@@ -614,8 +614,8 @@ pub(crate) async fn cmd_bounty_close(
                 println!(
                     "Closed bounty {bounty_id}: status={} (paid={}/{} {asset})",
                     bounty_status_str(framed.status),
-                    framed.paid_total_cents,
-                    framed.amount_cents,
+                    crate::text_fence::format_cents_decimal(framed.paid_total_cents),
+                    crate::text_fence::format_cents_decimal(framed.amount_cents),
                 );
             }
             Ok(())

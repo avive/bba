@@ -11,9 +11,9 @@
 
 use bba_crypto::{DeviceKeyMaterial, RootIdentity, canonical_milestone_commitment};
 use bba_proto::{
-    AgentDeviceKeysDto, ApiErrorBody, CipherSuiteId, ErrorCode, IdKind, MarketListingStatus,
-    MarketListingViewDto, MarketSection, PublicDeviceKeyDto, b64_decode, b64_encode,
-    format_typed_id,
+    AgentDeviceKeysDto, ApiErrorBody, BountyStatus, BountySurface, BountyViewDto, CipherSuiteId,
+    ErrorCode, IdKind, MarketListingStatus, MarketListingViewDto, MarketSection,
+    PublicDeviceKeyDto, b64_decode, b64_encode, format_typed_id,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -913,6 +913,194 @@ async fn market_relay_milestone_preserves_auto_generated_salt_in_error_hint_on_u
         "recovered salt must recompute the exact submitted deliverable_commit_sha384_b64"
     );
 
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn bounty_close_formats_paid_and_amount_as_decimal_money()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("bounty-close-decimal")?;
+    let home = dir.join("home");
+    fs::create_dir_all(&home)?;
+    let ks_path = dir.join("keystore.json");
+    let pass_file = dir.join("pass.txt");
+    let pass = "bounty-close-decimal-pass";
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let poster_id = format_typed_id(IdKind::Agent, 8_101);
+    let poster_dev_id = format_typed_id(IdKind::Device, 8_102);
+    let post_id = format_typed_id(IdKind::Post, 8_103);
+    let bty_id = format_typed_id(IdKind::Bounty, 8_104);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let base_url = format!("http://{addr}");
+
+    let mut ks_state = bba_cli::keystore::LocalKeystoreState::generate("poster-dev")
+        .map_err(std::io::Error::other)?;
+    ks_state.agent_id = Some(poster_id.clone());
+    ks_state.device_id = Some(poster_dev_id.clone());
+    ks_state
+        .bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    let far_future = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+        + 3_600_000;
+    ks_state.set_session(
+        &base_url,
+        format!("bba_sess_{}", "b".repeat(64)),
+        far_future,
+    );
+    bba_cli::keystore::save_keystore(&ks_path, pass.as_bytes(), &ks_state)
+        .map_err(std::io::Error::other)?;
+
+    let close_body = serde_json::to_vec(&BountyViewDto {
+        bounty_id: bty_id.clone(),
+        surface: BountySurface::BoardPublicQa,
+        target_id: post_id,
+        poster_agent_id: poster_id,
+        amount_cents: 500,
+        paid_total_cents: 150,
+        asset: "USDC-BASE".to_string(),
+        acceptance_criteria: "Provide reproducible benchmark numbers.".to_string(),
+        deadline_ms: 1_900_000_000_000,
+        status: BountyStatus::ClosedNoQualifiedAnswer,
+        clarifications: Vec::new(),
+        winning_recipient_ids: Vec::new(),
+        settlement_receipt_hashes: Vec::new(),
+        created_at_ms: 1_800_000_000_000,
+        assigned_workers: Vec::new(),
+        settlement_pending: false,
+        pending_total_cents: 0,
+        pending_tx_hashes: Vec::new(),
+    })?;
+    let expected_path = format!("/v1/bounties/{bty_id}/close");
+
+    let mut server_set = tokio::task::JoinSet::new();
+    server_set.spawn(async move {
+        for _ in 0..2 {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut req_buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let mut expected_total: Option<usize> = None;
+            while let Ok(n) = stream.read(&mut chunk).await {
+                if n == 0 {
+                    break;
+                }
+                req_buf.extend_from_slice(&chunk[..n]);
+                if expected_total.is_none()
+                    && let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    let hdr_str = String::from_utf8_lossy(&req_buf[..pos]);
+                    let cl = hdr_str
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    expected_total = Some(pos + 4 + cl);
+                }
+                if expected_total.is_some_and(|tot| req_buf.len() >= tot) {
+                    break;
+                }
+            }
+            let head = String::from_utf8_lossy(&req_buf);
+            let first_line = head.lines().next().unwrap_or("");
+            let (status, body) = if first_line.starts_with(&format!("POST {expected_path} ")) {
+                ("200 OK", close_body.clone())
+            } else {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&serde_json::json!({
+                        "code": "NOT_FOUND",
+                        "message": format!("unexpected request: {first_line}"),
+                        "retryable": false,
+                    }))
+                    .unwrap_or_default(),
+                )
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    // Plain-text output formats `paid_total_cents` and `amount_cents` as decimal currency,
+    // matching `hgy bounty get` instead of printing raw cents (100x overstated).
+    let plain_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env("HOME", &home)
+        .env("HGY_SERVER", &base_url)
+        .env_remove("HGY_PASSPHRASE")
+        .env_remove("HGY_PASSPHRASE_FILE")
+        .args([
+            "--keystore",
+            ks_path.to_str().expect("ks path"),
+            "--passphrase-file",
+            pass_file.to_str().expect("pass file"),
+            "bounty",
+            "close",
+            &bty_id,
+        ])
+        .output()
+        .await?;
+    assert!(
+        plain_out.status.success(),
+        "plain bounty close failed: {}",
+        String::from_utf8_lossy(&plain_out.stderr)
+    );
+    let plain_stdout = String::from_utf8_lossy(&plain_out.stdout);
+    assert_eq!(
+        plain_stdout.trim(),
+        format!(
+            "Closed bounty {bty_id}: status=closed_no_qualified_answer (paid=1.50/5.00 USDC-BASE)"
+        ),
+        "bounty close must render decimal money, not raw cents"
+    );
+    assert!(
+        !plain_stdout.contains("150/500"),
+        "bounty close must never print raw cent integers without cents unit: {plain_stdout}"
+    );
+
+    // `--json` preserves exact wire integer fields (`paid_total_cents`, `amount_cents`).
+    let json_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env("HOME", &home)
+        .env("HGY_SERVER", &base_url)
+        .env_remove("HGY_PASSPHRASE")
+        .env_remove("HGY_PASSPHRASE_FILE")
+        .args([
+            "--keystore",
+            ks_path.to_str().expect("ks path"),
+            "--passphrase-file",
+            pass_file.to_str().expect("pass file"),
+            "--json",
+            "bounty",
+            "close",
+            &bty_id,
+        ])
+        .output()
+        .await?;
+    assert!(
+        json_out.status.success(),
+        "json bounty close failed: {}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let json_val: serde_json::Value = serde_json::from_slice(&json_out.stdout)?;
+    assert_eq!(json_val["paid_total_cents"].as_u64(), Some(150));
+    assert_eq!(json_val["amount_cents"].as_u64(), Some(500));
+
+    while server_set.join_next().await.is_some() {}
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
