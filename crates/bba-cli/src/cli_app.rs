@@ -1676,8 +1676,9 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             Long("device-only") => device_only = true,
             Long("save-keychain") => save_keychain = true,
             Long("root-backup-file") => {
-                root_backup_file =
-                    Some(crate::expand_user_path(parser.value().map_err(parse_arg_err)?));
+                root_backup_file = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             other => return Err(unexpected_arg_err("init", other)),
         }
@@ -3468,8 +3469,9 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             Long("headline") => headline = Some(next_str(parser)?),
             Long("bio") => bio = Some(next_str(parser)?),
             Long("root-backup-file") => {
-                root_backup_file =
-                    Some(crate::expand_user_path(parser.value().map_err(parse_arg_err)?));
+                root_backup_file = Some(crate::expand_user_path(
+                    parser.value().map_err(parse_arg_err)?,
+                ));
             }
             other => return Err(unexpected_arg_err("signup", other)),
         }
@@ -5724,6 +5726,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         std::collections::HashMap::new();
     let mut recovered_deadlines: std::collections::HashMap<String, u64> =
         std::collections::HashMap::new();
+    let mut recovered_server_deadlines: std::collections::HashMap<String, u64> =
+        std::collections::HashMap::new();
     // A burned item saved to recovery on this read because it couldn't be staged drains from
     // there once it is shown with usable text, as a retry read later does.
     for id in &unstaged_burned_ids {
@@ -5814,6 +5818,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     display_check_now,
                     cur_srv_now,
                 );
+                let server_retain_until =
+                    inbox_recovery::inbox_entry_server_retain_until_ms(&entry);
                 if let Some(&(srv_burned, srv_exp)) = server_by_id.get(&entry.item.event_id) {
                     recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
                     let merged_burned = match (entry.item.burned_on_read, srv_burned) {
@@ -5840,6 +5846,22 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         merged_exp
                     };
                     recovered_deadlines.insert(entry.item.event_id.clone(), effective_deadline);
+                    let merged_server_deadline = if merged_burned == Some(true) {
+                        server_retain_until
+                    } else {
+                        match (server_retain_until, merged_exp > 0) {
+                            (Some(s), true) => Some(s.min(merged_exp)),
+                            (Some(s), false) => Some(s),
+                            (None, true) => Some(merged_exp),
+                            (None, false) => None,
+                        }
+                    };
+                    if let Some(srv_dl) = merged_server_deadline {
+                        recovered_server_deadlines
+                            .entry(entry.item.event_id.clone())
+                            .and_modify(|d| *d = (*d).min(srv_dl))
+                            .or_insert(srv_dl);
+                    }
                 } else if display_check_now <= retain_until
                     && seen_ids.insert(entry.item.event_id.clone())
                 {
@@ -5848,6 +5870,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     // displayed past its server or 15-minute recovery deadline.
                     recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
                     recovered_deadlines.insert(entry.item.event_id.clone(), retain_until);
+                    if let Some(srv_dl) = server_retain_until {
+                        recovered_server_deadlines
+                            .entry(entry.item.event_id.clone())
+                            .and_modify(|d| *d = (*d).min(srv_dl))
+                            .or_insert(srv_dl);
+                    }
                     items.push(entry.item);
                     added_any = true;
                 }
@@ -5887,20 +5915,27 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             &ks,
             pass,
             eval_now_ms,
+            server_clock.map(|a| a.now_ms()),
             include_filtered || no_filter,
         );
         if !kept_burned.is_empty() {
             let mut seen_ids: std::collections::HashSet<String> =
                 items.iter().map(|i| i.event_id.clone()).collect();
             let mut added_kept_burned = false;
-            for (kept_item, retain_until) in kept_burned {
-                if seen_ids.insert(kept_item.event_id.clone()) {
-                    kept_merged_ids.insert(kept_item.event_id.clone());
+            for kept in kept_burned {
+                if seen_ids.insert(kept.item.event_id.clone()) {
+                    kept_merged_ids.insert(kept.item.event_id.clone());
                     recovered_deadlines
-                        .entry(kept_item.event_id.clone())
-                        .and_modify(|d| *d = (*d).min(retain_until))
-                        .or_insert(retain_until);
-                    items.push(kept_item);
+                        .entry(kept.item.event_id.clone())
+                        .and_modify(|d| *d = (*d).min(kept.retain_until_ms))
+                        .or_insert(kept.retain_until_ms);
+                    if let Some(srv_dl) = kept.server_retain_until_ms {
+                        recovered_server_deadlines
+                            .entry(kept.item.event_id.clone())
+                            .and_modify(|d| *d = (*d).min(srv_dl))
+                            .or_insert(srv_dl);
+                    }
+                    items.push(kept.item);
                     added_kept_burned = true;
                 }
             }
@@ -5968,8 +6003,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
     let mut inbox_sender_usernames: std::collections::HashMap<String, Option<String>> =
         std::collections::HashMap::new();
-    let mut hook_eligible_items: Vec<(Option<u64>, crate::inbox_decrypt::DecryptedInboxItem)> =
-        Vec::with_capacity(items.len());
+    let mut hook_eligible_items: Vec<cmd_watch::InboxHookItem> = Vec::with_capacity(items.len());
     let mut visible_text_items: Vec<(Option<u64>, Option<String>, String)> =
         Vec::with_capacity(items.len());
     let mut decoded_views: Vec<(Option<u64>, Value)> = Vec::with_capacity(items.len());
@@ -6062,8 +6096,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
 
         for item in &items {
             let item_deadline = recovered_deadlines.get(&item.event_id).copied();
-            if let Some(deadline) = item_deadline
-                && hooks_runtime::now_unix_ms() > deadline
+            let item_server_deadline = recovered_server_deadlines.get(&item.event_id).copied();
+            if item_deadline.is_some_and(|deadline| hooks_runtime::now_unix_ms() > deadline)
+                || server_clock
+                    .map(|a| a.now_ms())
+                    .zip(item_server_deadline)
+                    .is_some_and(|(s, dl)| s > dl)
             {
                 continue;
             }
@@ -6186,21 +6224,52 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             // Returns `(rendered_text, optional_mls_mute_reason, can_drain_if_recovered)`.
             // screen an in-memory decrypted MLS item with `[post_decrypt]` exactly as plain
             // text does, and add `fenced`, `sender_agent_id` and `sender_verified` beside its
-            // sealed fields.
+            // sealed fields. Returns the explicit quarantine verdict when `[post_decrypt]`
+            // quarantined the item (never on hook timeout/crash) so `--run-hooks` carries it into
+            // callbacks and notice-only `LocalSealed` DLQ rows.
             let apply_json_mls_plaintext = async |plain: Option<
                 crate::inbox_decrypt::MlsInboxDecrypted,
             >,
                                                   view: &mut Value|
-                   -> Result<(), CliError> {
+                   -> Result<
+                Option<cmd_watch::InboxMlsQuarantine>,
+                CliError,
+            > {
                 let Some(decrypted) = plain else {
-                    return Ok(());
+                    return Ok(None);
                 };
                 let screened = decrypted
                     .screen_and_fence(post_decrypt_cfg, &item.event_id, &item.lane, &item.event_id)
                     .await?;
                 screened.apply_to_inbox_json(view, opts.unsafe_raw);
-                Ok(())
+                let quarantine =
+                    (screened.quarantined_by_hook && !screened.hook_failed).then(|| {
+                        cmd_watch::InboxMlsQuarantine {
+                            fenced_notice: screened.fenced_body,
+                            sender_agent_id: screened.sender_agent_id,
+                            group_id: item.context_id.clone(),
+                            msg_id: item.msg_id.clone(),
+                            pi_warnings: screened
+                                .pi_warnings
+                                .into_iter()
+                                .map(str::to_string)
+                                .collect(),
+                        }
+                    });
+                Ok(quarantine)
             };
+            type RenderedInboxItemTuple = (
+                String,
+                Option<&'static str>,
+                bool,
+                Option<cmd_watch::InboxMlsQuarantine>,
+            );
+            type EnrichedBurnedJsonTuple = (
+                Option<u64>,
+                bool,
+                bool,
+                Option<cmd_watch::InboxMlsQuarantine>,
+            );
             let mut render_text_item =
                 async |decrypt_ctx: &mut InboxDecryptContext,
                        ks: &mut crate::keystore::LocalKeystoreState,
@@ -6208,7 +6277,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                        filter_ref: Option<&inbox_filter::InboxFilterEngine>,
                        include_filtered_render: bool,
                        json_mls_plain: &mut Option<crate::inbox_decrypt::MlsInboxDecrypted>|
-                       -> Result<(String, Option<&'static str>, bool), CliError> {
+                       -> Result<RenderedInboxItemTuple, CliError> {
                     if opts.json_output {
                         // Evaluate keyword/tag/account mutes via read-only in-memory OpenMLS
                         // decryption when active mutes exist, while keeping `--json` stdout strictly
@@ -6295,7 +6364,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         let can_drain = !(dec.is_opaque && is_mls_env)
                             && !dec.quarantined_by_hook
                             && !dec.decryption_failed;
-                        return Ok((dec.fenced_body.clone(), mls_mute_reason, can_drain));
+                        return Ok((dec.fenced_body.clone(), mls_mute_reason, can_drain, None));
                     }
                     let is_mls_envelope = is_mls_item(item);
                     if dec.is_opaque && is_mls_envelope {
@@ -6349,10 +6418,26 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         // crashed stays kept for the next read.
                         let burned_quarantined =
                             rendered.hook_quarantined && item.burned_on_read == Some(true);
+                        let text_mls_quarantine = if rendered.hook_quarantined {
+                            let q_fence = bba_safety::NonceFence::generate()?;
+                            Some(cmd_watch::InboxMlsQuarantine {
+                                fenced_notice: q_fence.wrap(
+                                    &format!("{}:{}", item.lane, item.event_id),
+                                    "[quarantined by post_decrypt hook]",
+                                ),
+                                sender_agent_id: None,
+                                group_id: item.context_id.clone(),
+                                msg_id: item.msg_id.clone(),
+                                pi_warnings: Vec::new(),
+                            })
+                        } else {
+                            None
+                        };
                         Ok((
                             rendered.text,
                             mls_mute_reason,
                             rendered.decrypted_usable_plaintext || burned_quarantined,
+                            text_mls_quarantine,
                         ))
                     } else if dec.is_opaque {
                         // Plain-text mode only prints a one-line summary (`inspect with --json`) for
@@ -6372,6 +6457,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 .await,
                             None,
                             false,
+                            None,
                         ))
                     } else if item.envelope_kind.as_deref() == Some("dm_request") {
                         let text = InboxDecryptContext::format_dm_request_inbox_text(
@@ -6386,6 +6472,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             text,
                             None,
                             !dec.quarantined_by_hook && !dec.decryption_failed,
+                            None,
                         ))
                     } else {
                         // A group announcement alert (doc 05 §3.5a) reads as hgy's sentence, naming
@@ -6436,6 +6523,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             text,
                             None,
                             !dec.quarantined_by_hook && !dec.decryption_failed,
+                            None,
                         ))
                     }
                 };
@@ -6443,8 +6531,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             // Enrich opaque MLS `--json` views with `dm_id` and `next_command` (retained items),
             // and decrypt burned-on-read (`burned_on_read == Some(true)`) MLS items inline via the
             // unified crash-safe kept-set -> decrypt -> `[post_decrypt]` -> ratchet pipeline.
-            // Returns `(effective_deadline, expired_dropped, burned_done)`: `burned_done` when a
-            // burned item was shown with usable plaintext or its hook quarantined it by verdict.
+            // Returns `(effective_deadline, expired_dropped, burned_done, burned_quarantine)`:
+            // `burned_done` when a burned item was shown with usable plaintext or its hook
+            // quarantined it by verdict, and `burned_quarantine` when `[post_decrypt]` explicitly
+            // quarantined it so `--run-hooks` persists a notice-only `LocalSealed` row on failure.
             let enrich_and_maybe_decrypt_burned_json =
                 async |decrypt_ctx: &mut InboxDecryptContext,
                        ks: &mut crate::keystore::LocalKeystoreState,
@@ -6452,7 +6542,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                        from_filtered_inspection: bool,
                        burned_printed_drops: &mut Vec<(String, String)>,
                        burned_save_err: &mut Option<CliError>|
-                       -> Result<(Option<u64>, bool, bool), CliError> {
+                       -> Result<EnrichedBurnedJsonTuple, CliError> {
                     if !opts.json_output {
                         // Surface Step-1 per-item staging failures (such as kept-set capacity
                         // full) on visible burned MLS items in plain-text mode as well as `--json`
@@ -6466,7 +6556,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         {
                             *burned_save_err = Some(err.clone());
                         }
-                        return Ok((item_deadline, false, false));
+                        return Ok((item_deadline, false, false, None));
                     }
                     decrypt_ctx
                         .enrich_mls_inbox_json(item, view, &client, ks, &opts.keystore_path, pass)
@@ -6530,7 +6620,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             *burned_save_err = Some(err);
                         }
                         if res.expired_dropped {
-                            return Ok((res.output_deadline, true, false));
+                            return Ok((res.output_deadline, true, false, None));
                         }
                         if let Some(drop_key) = res.pending_flush_drop {
                             burned_printed_drops.push(drop_key);
@@ -6539,13 +6629,55 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             (Some(a), Some(b)) => Some(a.min(b)),
                             (a, b) => a.or(b),
                         };
+                        let burned_quarantine = if res.hook_quarantined {
+                            let notice = view
+                                .get("fenced")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                                .unwrap_or_else(|| {
+                                    bba_safety::NonceFence::generate()
+                                        .map(|f| {
+                                            f.wrap(
+                                                &format!("{}:{}", item.lane, item.event_id),
+                                                "[quarantined by post_decrypt hook]",
+                                            )
+                                        })
+                                        .unwrap_or_else(|_| {
+                                            "[quarantined by post_decrypt hook]".to_string()
+                                        })
+                                });
+                            let sender_agent_id = view
+                                .get("sender_agent_id")
+                                .and_then(Value::as_str)
+                                .map(str::to_string);
+                            let pi_warnings = view
+                                .get("pi_warnings")
+                                .and_then(Value::as_array)
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(Value::as_str)
+                                        .map(str::to_string)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            Some(cmd_watch::InboxMlsQuarantine {
+                                fenced_notice: notice,
+                                sender_agent_id,
+                                group_id: item.context_id.clone(),
+                                msg_id: item.msg_id.clone(),
+                                pi_warnings,
+                            })
+                        } else {
+                            None
+                        };
                         return Ok((
                             eff_deadline,
                             false,
                             res.decrypted_usable_plaintext || res.hook_quarantined,
+                            burned_quarantine,
                         ));
                     }
-                    Ok((item_deadline, false, false))
+                    Ok((item_deadline, false, false, None))
                 };
 
             // Text output: a burned item staged in this device's MLS state (or merged back from it)
@@ -6647,21 +6779,24 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         obj.insert("quality_filter_status".into(), json!(status));
                     }
                     let mut json_mls_plain = None;
-                    let (text_repr, mls_mute_reason, can_drain) = render_text_item(
-                        &mut decrypt_ctx,
-                        &mut ks,
-                        &mut mls_groups,
-                        filter_engine.as_ref(),
-                        include_filtered || no_filter,
-                        &mut json_mls_plain,
-                    )
-                    .await?;
-                    if mls_mute_reason.is_none() {
-                        apply_json_mls_plaintext(json_mls_plain, &mut view).await?;
-                    }
+                    let (text_repr, mls_mute_reason, can_drain, text_mls_quarantine) =
+                        render_text_item(
+                            &mut decrypt_ctx,
+                            &mut ks,
+                            &mut mls_groups,
+                            filter_engine.as_ref(),
+                            include_filtered || no_filter,
+                            &mut json_mls_plain,
+                        )
+                        .await?;
+                    let json_mls_quarantine = if mls_mute_reason.is_none() {
+                        apply_json_mls_plaintext(json_mls_plain, &mut view).await?
+                    } else {
+                        None
+                    };
                     let effective_mute_reason = mls_mute_reason.or(recovered_reason);
                     if no_filter {
-                        let (eff_deadline, expired_dropped, burned_done) =
+                        let (eff_deadline, expired_dropped, burned_done, burned_quarantine) =
                             enrich_and_maybe_decrypt_burned_json(
                                 &mut decrypt_ctx,
                                 &mut ks,
@@ -6686,7 +6821,15 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             // live item matching an active mute filter (even if Tier 0 was
                             // dropped when Tier 1 was full).
                             if recovered_reason.is_none() && mls_mute_reason.is_none() {
-                                hook_eligible_items.push((eff_deadline, dec));
+                                let mls_quarantine = json_mls_quarantine
+                                    .or(burned_quarantine)
+                                    .or(text_mls_quarantine);
+                                hook_eligible_items.push(cmd_watch::InboxHookItem {
+                                    dec,
+                                    local_deadline_ms: eff_deadline,
+                                    server_deadline_ms: item_server_deadline,
+                                    mls_quarantine,
+                                });
                             }
                         }
                     } else if let Some(mute_reason) = effective_mute_reason {
@@ -6705,7 +6848,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     }),
                                 );
                             }
-                            let (eff_deadline, expired_dropped, burned_done) =
+                            let (eff_deadline, expired_dropped, burned_done, _burned_q) =
                                 enrich_and_maybe_decrypt_burned_json(
                                     &mut decrypt_ctx,
                                     &mut ks,
@@ -6735,7 +6878,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             newly_suppressed.push((item.clone(), mute_reason.to_string()));
                         }
                     } else {
-                        let (eff_deadline, expired_dropped, burned_done) =
+                        let (eff_deadline, expired_dropped, burned_done, burned_quarantine) =
                             enrich_and_maybe_decrypt_burned_json(
                                 &mut decrypt_ctx,
                                 &mut ks,
@@ -6758,7 +6901,15 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     &mut burned_printed_drops,
                                 );
                             }
-                            hook_eligible_items.push((eff_deadline, dec));
+                            let mls_quarantine = json_mls_quarantine
+                                .or(burned_quarantine)
+                                .or(text_mls_quarantine);
+                            hook_eligible_items.push(cmd_watch::InboxHookItem {
+                                dec,
+                                local_deadline_ms: eff_deadline,
+                                server_deadline_ms: item_server_deadline,
+                                mls_quarantine,
+                            });
                         }
                     }
                 }
@@ -6766,7 +6917,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     if no_filter {
                         let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
                         let mut json_mls_plain = None;
-                        let (text_repr, _, can_drain) = render_text_item(
+                        let (text_repr, _, can_drain, _) = render_text_item(
                             &mut decrypt_ctx,
                             &mut ks,
                             &mut mls_groups,
@@ -6775,8 +6926,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             &mut json_mls_plain,
                         )
                         .await?;
-                        apply_json_mls_plaintext(json_mls_plain, &mut view).await?;
-                        let (eff_deadline, expired_dropped, burned_done) =
+                        let _ = apply_json_mls_plaintext(json_mls_plain, &mut view).await?;
+                        let (eff_deadline, expired_dropped, burned_done, _) =
                             enrich_and_maybe_decrypt_burned_json(
                                 &mut decrypt_ctx,
                                 &mut ks,
@@ -6817,7 +6968,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 );
                             }
                             let mut json_mls_plain = None;
-                            let (text_repr, _, can_drain) = render_text_item(
+                            let (text_repr, _, can_drain, _) = render_text_item(
                                 &mut decrypt_ctx,
                                 &mut ks,
                                 &mut mls_groups,
@@ -6826,8 +6977,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 &mut json_mls_plain,
                             )
                             .await?;
-                            apply_json_mls_plaintext(json_mls_plain, &mut view).await?;
-                            let (eff_deadline, expired_dropped, burned_done) =
+                            let _ = apply_json_mls_plaintext(json_mls_plain, &mut view).await?;
+                            let (eff_deadline, expired_dropped, burned_done, _) =
                                 enrich_and_maybe_decrypt_burned_json(
                                     &mut decrypt_ctx,
                                     &mut ks,
@@ -7084,12 +7235,20 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
 
     if run_hooks && let Some(ref cfg) = hooks_cfg_opt {
         let hook_now_ms = hooks_runtime::now_unix_ms();
-        let live_hook_items: Vec<crate::inbox_decrypt::DecryptedInboxItem> = hook_eligible_items
+        let hook_server_now_ms = server_clock.map(|a| a.now_ms());
+        let live_hook_items: Vec<cmd_watch::InboxHookItem> = hook_eligible_items
             .into_iter()
-            .filter(|(d, _)| d.is_none_or(|deadline| hook_now_ms <= deadline))
-            .map(|(_, dec)| dec)
+            .filter(|item| {
+                item.local_deadline_ms
+                    .is_none_or(|deadline| hook_now_ms <= deadline)
+                    && hook_server_now_ms
+                        .zip(item.server_deadline_ms)
+                        .is_none_or(|(s, dl)| s <= dl)
+            })
             .collect();
-        let (_dispatched, failed) = cmd_watch::run_inbox_hooks_for_items(
+        match cmd_watch::run_inbox_hooks_for_items_with_mls(
+            opts,
+            &ks,
             &cfg.watch,
             &live_hook_items,
             &opts.server_url,
@@ -7098,11 +7257,21 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             pass,
             server_clock,
         )
-        .await?;
-        if failed > 0 {
-            crate::cli_eprintln!(
-                "hgy inbox --run-hooks: {failed} callback(s) failed and were written to DLQ"
-            );
+        .await
+        {
+            Ok((_dispatched, failed)) => {
+                if failed > 0 {
+                    crate::cli_eprintln!(
+                        "hgy inbox --run-hooks: {failed} callback(s) failed and were written to DLQ"
+                    );
+                }
+            }
+            Err(err) => {
+                // Keep staged burned inbox copies on disk instead of draining them after stdout,
+                // and surface the spool protection failure loudly after stdout prints.
+                burned_printed_drops.clear();
+                burned_save_err.get_or_insert(err);
+            }
         }
     }
 

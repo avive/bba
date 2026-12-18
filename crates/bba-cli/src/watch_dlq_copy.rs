@@ -289,6 +289,91 @@ impl DlqSealedItemAuth {
     }
 }
 
+/// Authenticated per-`(origin, agent_id, device_id)` watermark persisted beside `watch-dlq.jsonl`
+/// once legacy `v0.1.9` unsealed `{"kind":"sealed_item"}` rows have been upgraded (or once this
+/// device writes its first `0.1.10+` sealed `SealedItem` row). Once present, any `SealedItem` row
+/// missing `deadlines_seal` is rejected fail-closed so stripping `deadlines_seal` from new rows
+/// can never bypass deadline authentication.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DlqSealedAuthMarker {
+    pub origin: String,
+    pub agent_id: String,
+    pub device_id: String,
+    pub sealed_since_ms: u64,
+}
+
+impl DlqSealedAuthMarker {
+    /// Seal a migration/enforcement marker for `(server_url, agent_id, device_id)`.
+    ///
+    /// # Errors
+    /// Sealing failed (an empty passphrase, or no randomness).
+    pub fn seal_for(
+        server_url: &str,
+        agent_id: &str,
+        device_id: &str,
+        sealed_since_ms: u64,
+        passphrase: &[u8],
+        cache: Option<&mut InboxRecoveryKeyCache>,
+    ) -> Result<String, CliError> {
+        let marker = Self {
+            origin: normalize_origin_key(server_url),
+            agent_id: agent_id.to_string(),
+            device_id: device_id.to_string(),
+            sealed_since_ms,
+        };
+        let plain = Zeroizing::new(serde_json::to_vec(&marker).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("encode dead-letter seal marker: {e}"),
+            )
+        })?);
+        let sealed = seal_watch_dlq_copy_cached(passphrase, &plain, cache).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("seal dead-letter marker: {e}"),
+            )
+        })?;
+        let blob = serde_json::to_vec(&sealed).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("encode sealed dead-letter marker: {e}"),
+            )
+        })?;
+        Ok(b64_encode(&blob))
+    }
+
+    /// Open `blob_b64` and verify it binds `(server_url, agent_id, device_id)`.
+    ///
+    /// # Errors
+    /// The blob doesn't open with this passphrase, is malformed, or belongs to another identity.
+    pub fn open_for(
+        server_url: &str,
+        agent_id: &str,
+        device_id: &str,
+        blob_b64: &str,
+        passphrase: &[u8],
+        cache: Option<&mut InboxRecoveryKeyCache>,
+    ) -> Result<Self, String> {
+        let blob = b64_decode(blob_b64.trim())
+            .map_err(|_| "the DLQ seal marker is not base64".to_string())?;
+        let sealed: SealedKeystore = serde_json::from_slice(&blob)
+            .map_err(|_| "the DLQ seal marker is malformed".to_string())?;
+        let plain = Zeroizing::new(
+            open_watch_dlq_copy_cached(passphrase, &sealed, cache)
+                .map_err(|_| "the DLQ seal marker does not open with this keystore".to_string())?,
+        );
+        let marker: Self = serde_json::from_slice(&plain)
+            .map_err(|_| "the DLQ seal marker is malformed".to_string())?;
+        let matches_identity = marker.origin == normalize_origin_key(server_url)
+            && marker.agent_id == agent_id
+            && marker.device_id == device_id;
+        if !matches_identity {
+            return Err("the DLQ seal marker belongs to another identity".to_string());
+        }
+        Ok(marker)
+    }
+}
+
 /// The text inside one fenced field of a group read's JSON (`body`, an excerpt, a quote), without
 /// the fence's own lines.
 #[must_use]

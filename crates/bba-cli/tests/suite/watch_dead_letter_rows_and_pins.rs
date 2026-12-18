@@ -18,7 +18,9 @@ use bba_cli::hooks_state::{
     CallbackFailureRow, DlqMlsReplay, DlqRowBody, WatchDlqEntry, WatchDlqEntryKind,
     append_watch_dlq_entry, callback_failure_retain_deadlines_for_item_at_server_time,
     claim_watch_dlq_batch_at_server_time, clamp_dlq_deadlines_to_message, normalize_origin_key,
-    replace_watch_dlq_row_body, watch_dlq_has_server_expiring_entries,
+    replace_watch_dlq_row_body, upgrade_legacy_v019_sealed_item_rows_if_needed,
+    watch_dlq_has_server_expiring_entries, watch_dlq_needs_legacy_sealed_item_upgrade,
+    watch_dlq_seal_state_path, wipe_watch_dlq_for_account,
 };
 use bba_cli::inbox_recovery::INBOX_RECOVERY_TTL_MS;
 use bba_cli::mls_state::{CachedMlsMessage, LocalMlsStateV2, PENDING_UNDECRYPTED_RETRY_TTL_MS};
@@ -541,16 +543,79 @@ fn sealed_item_auth_mixed_edit_claim_and_quarantine_replace() {
         "legacy non-MLS rows without server_retain_until_ms must not trigger HEAD /v1 probe"
     );
 
-    let mut mixed_local = row(DlqRowBody::LocalSealed("c2VhbGVk".to_string()));
-    mixed_local.event_id = format_typed_id(IdKind::Event, 9311);
+    let mut mixed_local = WatchDlqEntry::callback_failure(CallbackFailureRow {
+        server_url: "https://bbs.example".to_string(),
+        agent_id: format_typed_id(IdKind::Agent, 7301),
+        device_id: format_typed_id(IdKind::Device, 8301),
+        event_id: format_typed_id(IdKind::Event, 9311),
+        route: "on_group_message".to_string(),
+        lane: "group".to_string(),
+        prompt_injection_warnings: Vec::new(),
+        off_platform: Vec::new(),
+        body: DlqRowBody::LocalSealed(String::new()),
+        retain_until_ms: Some(now_ms + 60_000),
+        server_retain_until_ms: Some(now_ms + 60_000),
+        error: "callback command exited with Some(1)".to_string(),
+        failed_at_ms: now_ms,
+    });
+    let mixed_local_copy = DlqMlsCopy {
+        origin: normalize_origin_key(&mixed_local.server_url),
+        agent_id: mixed_local.agent_id.clone(),
+        device_id: mixed_local.device_id.clone(),
+        event_id: mixed_local.event_id.clone(),
+        route: mixed_local.route.clone(),
+        lane: mixed_local.lane.clone(),
+        group_id: Some(format_typed_id(IdKind::Channel, 9411)),
+        msg_id: Some(mixed_local.event_id.clone()),
+        sender_agent_id: Some(format_typed_id(IdKind::Agent, 7399)),
+        text_parts: vec!["expired mixed-edit copy".to_string()],
+        payload: serde_json::json!({
+            "event_id": mixed_local.event_id,
+            "route": mixed_local.route,
+            "lane": mixed_local.lane,
+            "fenced_body": "<bba-untrusted-data>expired mixed-edit copy</bba-untrusted-data>",
+        }),
+        deadlines: DlqCopyDeadlines::of(&mixed_local),
+        screening_pending: false,
+    };
+    mixed_local.fenced_body = mixed_local_copy
+        .seal(pass, Some(&mut cache))
+        .expect("seal mixed_local copy");
+    // Mixed tamper AFTER sealing: stretch plain `retain_until_ms` far into the future and strip
+    // plain `server_retain_until_ms`.
     mixed_local.retain_until_ms = Some(u64::MAX / 2);
     mixed_local.server_retain_until_ms = None;
     mixed_local.failed_at_ms = u64::MAX / 4;
-    let mut mixed_sealed = sealed_item.clone();
-    mixed_sealed.event_id = format_typed_id(IdKind::Event, 9312);
+
+    let mut mixed_sealed = WatchDlqEntry::callback_failure(CallbackFailureRow {
+        server_url: "https://bbs.example".to_string(),
+        agent_id: format_typed_id(IdKind::Agent, 7301),
+        device_id: format_typed_id(IdKind::Device, 8301),
+        event_id: format_typed_id(IdKind::Event, 9312),
+        route: "on_dm_message".to_string(),
+        lane: "dm".to_string(),
+        prompt_injection_warnings: Vec::new(),
+        off_platform: Vec::new(),
+        body: DlqRowBody::SealedMls(
+            "<bba-untrusted-data>{\"ciphertext_b64\":\"abc\"}</bba-untrusted-data>".to_string(),
+        ),
+        retain_until_ms: Some(now_ms + 60_000),
+        server_retain_until_ms: Some(now_ms + 60_000),
+        error: "callback command exited with Some(1)".to_string(),
+        failed_at_ms: now_ms,
+    });
+    let mixed_sealed_blob = DlqSealedItemAuth::seal_for(&mixed_sealed, pass, Some(&mut cache))
+        .expect("seal mixed_sealed auth");
+    mixed_sealed.mls_replay = Some(DlqMlsReplay::SealedItem {
+        deadlines_seal: Some(mixed_sealed_blob),
+    });
+    // Mixed tamper AFTER sealing: stretch plain `retain_until_ms`, strip plain
+    // `server_retain_until_ms`, and seed non-empty warnings to verify `replace_watch_dlq_row_body`
+    // clears them.
     mixed_sealed.retain_until_ms = Some(u64::MAX / 2);
     mixed_sealed.server_retain_until_ms = None;
     mixed_sealed.failed_at_ms = u64::MAX / 4;
+    mixed_sealed.prompt_injection_warnings = vec!["instruction_override".to_string()];
     append_watch_dlq_entry(&dlq_path, &mixed_local).expect("append mixed local");
     append_watch_dlq_entry(&dlq_path, &mixed_sealed).expect("append mixed sealed");
 
@@ -582,9 +647,53 @@ fn sealed_item_auth_mixed_edit_claim_and_quarantine_replace() {
         2,
         "both LocalSealed and SealedItem rows reach authenticated deadline evaluation"
     );
+    let claimed_local = claim
+        .matched
+        .iter()
+        .find(|e| e.entry_id == mixed_local.entry_id)
+        .expect("claimed mixed_local");
+    let opened_local =
+        DlqMlsCopy::open_for(claimed_local, pass, Some(&mut cache)).expect("open mixed_local");
+    assert!(
+        matches!(
+            opened_local
+                .deadlines
+                .judge(claimed_local, now_ms + 70_000, Some(now_ms + 70_000)),
+            DlqCopyDeadlineVerdict::Expired
+        ),
+        "mixed-edit LocalSealed row must authenticate and judge Expired past its sealed deadline"
+    );
+    let claimed_sealed = claim
+        .matched
+        .iter()
+        .find(|e| e.entry_id == mixed_sealed.entry_id)
+        .expect("claimed mixed_sealed");
+    let Some(DlqMlsReplay::SealedItem {
+        deadlines_seal: Some(ref claimed_blob),
+    }) = claimed_sealed.mls_replay
+    else {
+        panic!("expected sealed deadlines on claimed mixed_sealed");
+    };
+    let opened_sealed =
+        DlqSealedItemAuth::open_for(claimed_sealed, claimed_blob, pass, Some(&mut cache))
+            .expect("open mixed_sealed");
+    assert!(
+        matches!(
+            opened_sealed
+                .deadlines
+                .judge(claimed_sealed, now_ms + 70_000, Some(now_ms + 70_000)),
+            DlqCopyDeadlineVerdict::Expired
+        ),
+        "mixed-edit SealedItem row must authenticate and judge Expired past its sealed deadline"
+    );
+    assert_eq!(
+        claimed_sealed.prompt_injection_warnings,
+        vec!["instruction_override".to_string()],
+        "seed non-empty warnings on disk before replace_watch_dlq_row_body"
+    );
 
     // `replace_watch_dlq_row_body` persists a quarantine replacement atomically and clears
-    // warnings while preserving other rows.
+    // non-empty warnings while preserving other rows.
     replace_watch_dlq_row_body(
         &dlq_path,
         &mixed_sealed.entry_id,
@@ -605,6 +714,359 @@ fn sealed_item_auth_mixed_edit_claim_and_quarantine_replace() {
     assert_eq!(replaced.fenced_body, "cXVhcmFudGluZWQ=");
     assert_eq!(replaced.mls_replay, Some(DlqMlsReplay::LocalSealed));
     assert!(replaced.prompt_injection_warnings.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v019_sealed_item_upgrade_establishes_deadlines_and_blocks_post_upgrade_stripping() {
+    let dir = std::env::temp_dir().join(format!(
+        "hgy-v019-sealed-upgrade-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default()
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dlq_path = dir.join("watch-dlq.jsonl");
+    let seal_state_path = watch_dlq_seal_state_path(&dlq_path);
+
+    let pass = b"v019-upgrade-passphrase";
+    let mut cache = InboxRecoveryKeyCache::default();
+    let server_url = "https://bbs.example";
+    let agent = format_typed_id(IdKind::Agent, 7501);
+    let device = format_typed_id(IdKind::Device, 8501);
+    let chn = format_typed_id(IdKind::Channel, 9501);
+    let now_ms = 1_750_000_000_000u64;
+
+    let make_v019_line = |entry_id: &str,
+                          event_id: &str,
+                          created_at_ms: u64,
+                          expires_at_ms: u64,
+                          burned: bool,
+                          disappearing: bool,
+                          retain_until_ms: Option<u64>,
+                          server_retain_until_ms: Option<u64>,
+                          failed_at_ms: u64| {
+        let dto = bba_proto::SealedInboxItemDto {
+            event_id: event_id.to_string(),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms,
+            expires_at_ms,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: "Y2lwaGVydGV4dA==".to_string(),
+            device_seals: Vec::new(),
+            envelope_kind: Some("mls_group".to_string()),
+            context_id: Some(chn.clone()),
+            msg_id: None,
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: Some(burned),
+            disappearing: Some(disappearing),
+        };
+        let fenced_body = format!(
+            "<bba-untrusted-data nonce=\"00000000000000000000000000000000\" source=\"dm:{event_id}\">\n{}\n</bba-untrusted-data nonce=\"00000000000000000000000000000000\">",
+            serde_json::to_string(&dto).expect("encode dto")
+        );
+        // Exact v0.1.9 wire layout: `"mls_replay":{"kind":"sealed_item"}` with NO `deadlines_seal`.
+        let mut obj = serde_json::json!({
+            "entry_id": entry_id,
+            "entry_kind": "callback_failure",
+            "server_url": server_url,
+            "agent_id": agent,
+            "device_id": device,
+            "event_id": event_id,
+            "route": "on_dm_message",
+            "lane": "dm",
+            "prompt_injection_warnings": [],
+            "fenced_body": fenced_body,
+            "error": "callback command exited with Some(1)",
+            "failed_at_ms": failed_at_ms,
+            "mls_replay": {"kind": "sealed_item"},
+        });
+        if let Some(dl) = retain_until_ms {
+            obj["retain_until_ms"] = serde_json::json!(dl);
+        }
+        if let Some(sdl) = server_retain_until_ms {
+            obj["server_retain_until_ms"] = serde_json::json!(sdl);
+        }
+        serde_json::to_string(&obj).expect("serialize v0.1.9 row")
+    };
+
+    let ord_evt = format_typed_id(IdKind::Event, 9510);
+    let burned_live_evt = format_typed_id(IdKind::Event, 9511);
+    let burned_expired_evt = format_typed_id(IdKind::Event, 9512);
+    let ord_line = make_v019_line(
+        "dlq_v019_ordinary",
+        &ord_evt,
+        now_ms - 60_000,
+        now_ms + 7 * 86_400_000,
+        false,
+        false,
+        None,
+        None,
+        now_ms - 60_000,
+    );
+    let burned_live_burn_ts = now_ms - 120_000;
+    let burned_live_line = make_v019_line(
+        "dlq_v019_burned_live",
+        &burned_live_evt,
+        burned_live_burn_ts - 5_000,
+        burned_live_burn_ts,
+        true,
+        true,
+        Some(burned_live_burn_ts + INBOX_RECOVERY_TTL_MS),
+        Some(burned_live_burn_ts + INBOX_RECOVERY_TTL_MS + 999),
+        burned_live_burn_ts,
+    );
+    // Even if someone stretched plain `retain_until_ms` and removed plain `server_retain_until_ms`
+    // before upgrading, an expired v0.1.9 burned row must be dropped immediately using the
+    // envelope's `expires_at_ms + 15 min` server cutoff.
+    let burned_exp_burn_ts = now_ms - INBOX_RECOVERY_TTL_MS - 60_000;
+    let burned_expired_line = make_v019_line(
+        "dlq_v019_burned_expired",
+        &burned_expired_evt,
+        burned_exp_burn_ts - 5_000,
+        burned_exp_burn_ts,
+        true,
+        true,
+        Some(u64::MAX / 2),
+        None,
+        now_ms - 1_000,
+    );
+
+    std::fs::write(
+        &dlq_path,
+        format!("{ord_line}\n{burned_live_line}\n{burned_expired_line}\n"),
+    )
+    .expect("write v0.1.9 dlq");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&dlq_path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    }
+
+    assert!(
+        watch_dlq_needs_legacy_sealed_item_upgrade(&dlq_path, server_url, &agent, &device)
+            .expect("needs upgrade"),
+        "v0.1.9 DLQ must be detected as needing legacy sealed_item upgrade"
+    );
+
+    let outcome = upgrade_legacy_v019_sealed_item_rows_if_needed(
+        &dlq_path,
+        server_url,
+        &agent,
+        &device,
+        pass,
+        now_ms,
+        Some(now_ms),
+        false,
+        Some(&mut cache),
+    )
+    .expect("upgrade v0.1.9 dlq");
+    assert_eq!(outcome.upgraded, 2, "ordinary + live burned upgraded");
+    assert_eq!(outcome.pruned_expired, 1, "expired burned pruned");
+    assert_eq!(
+        outcome.pruned_burned_items,
+        vec![(chn.clone(), burned_expired_evt)],
+        "pruned burned item returned for spool cleanup"
+    );
+    assert!(seal_state_path.exists(), ".seal-state watermark created");
+    assert!(
+        !watch_dlq_needs_legacy_sealed_item_upgrade(&dlq_path, server_url, &agent, &device)
+            .expect("no longer needs upgrade")
+    );
+
+    let upgraded_rows: Vec<WatchDlqEntry> = std::fs::read_to_string(&dlq_path)
+        .expect("read upgraded dlq")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("parse row"))
+        .collect();
+    assert_eq!(upgraded_rows.len(), 2);
+
+    let ord_row = upgraded_rows
+        .iter()
+        .find(|r| r.entry_id == "dlq_v019_ordinary")
+        .expect("upgraded ordinary row");
+    let Some(DlqMlsReplay::SealedItem {
+        deadlines_seal: Some(ref ord_blob),
+    }) = ord_row.mls_replay
+    else {
+        panic!("ordinary row must carry deadlines_seal after upgrade");
+    };
+    let ord_auth =
+        DlqSealedItemAuth::open_for(ord_row, ord_blob, pass, Some(&mut cache)).expect("open ord");
+    assert_eq!(ord_auth.deadlines.retain_until_ms, None);
+    assert_eq!(ord_auth.deadlines.server_retain_until_ms, None);
+    assert!(matches!(
+        ord_auth.deadlines.judge(ord_row, now_ms, None),
+        DlqCopyDeadlineVerdict::Live(_)
+    ));
+
+    let burned_row = upgraded_rows
+        .iter()
+        .find(|r| r.entry_id == "dlq_v019_burned_live")
+        .expect("upgraded burned row");
+    let Some(DlqMlsReplay::SealedItem {
+        deadlines_seal: Some(ref burned_blob),
+    }) = burned_row.mls_replay
+    else {
+        panic!("burned row must carry deadlines_seal after upgrade");
+    };
+    let burned_auth = DlqSealedItemAuth::open_for(burned_row, burned_blob, pass, Some(&mut cache))
+        .expect("open burned");
+    assert_eq!(
+        burned_auth.deadlines.retain_until_ms,
+        Some(burned_live_burn_ts + INBOX_RECOVERY_TTL_MS)
+    );
+    assert_eq!(
+        burned_auth.deadlines.server_retain_until_ms,
+        Some(burned_live_burn_ts + INBOX_RECOVERY_TTL_MS),
+        "burned v0.1.9 server deadline must clamp to envelope expires_at_ms + 15m"
+    );
+    assert!(matches!(
+        burned_auth
+            .deadlines
+            .judge(burned_row, now_ms, Some(now_ms)),
+        DlqCopyDeadlineVerdict::Live(_)
+    ));
+    assert!(matches!(
+        burned_auth.deadlines.judge(
+            burned_row,
+            burned_live_burn_ts + INBOX_RECOVERY_TTL_MS + 1,
+            Some(burned_live_burn_ts + INBOX_RECOVERY_TTL_MS + 1)
+        ),
+        DlqCopyDeadlineVerdict::Expired
+    ));
+
+    // Stripping `deadlines_seal` AFTER upgrade MUST NOT be re-upgraded: the watermark blocks it
+    // so replay rejects the stripped row fail-closed.
+    let stripped_evt = format_typed_id(IdKind::Event, 9513);
+    let stripped_line = make_v019_line(
+        "dlq_stripped_after_upgrade",
+        &stripped_evt,
+        now_ms,
+        now_ms + 7 * 86_400_000,
+        false,
+        false,
+        None,
+        None,
+        now_ms,
+    );
+    let mut raw = std::fs::read_to_string(&dlq_path).expect("read dlq");
+    raw.push_str(&stripped_line);
+    raw.push('\n');
+    std::fs::write(&dlq_path, &raw).expect("append stripped row");
+    let second_outcome = upgrade_legacy_v019_sealed_item_rows_if_needed(
+        &dlq_path,
+        server_url,
+        &agent,
+        &device,
+        pass,
+        now_ms,
+        Some(now_ms),
+        false,
+        Some(&mut cache),
+    )
+    .expect("post-upgrade check");
+    assert_eq!(
+        second_outcome.upgraded, 0,
+        "watermark must block upgrading stripped rows after migration"
+    );
+    let after_strip: Vec<WatchDlqEntry> = std::fs::read_to_string(&dlq_path)
+        .expect("read dlq")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("parse"))
+        .collect();
+    let stripped_row = after_strip
+        .iter()
+        .find(|r| r.entry_id == "dlq_stripped_after_upgrade")
+        .expect("stripped row");
+    assert_eq!(
+        stripped_row.mls_replay,
+        Some(DlqMlsReplay::SealedItem {
+            deadlines_seal: None
+        }),
+        "stripped row must remain unsealed so replay fails closed"
+    );
+
+    // Deleting `.seal-state` while ANY 0.1.10+ sealed row exists for this device MUST also refuse
+    // to upgrade the stripped row and immediately restore `.seal-state`.
+    std::fs::remove_file(&seal_state_path).expect("delete seal-state");
+    let deleted_marker_outcome = upgrade_legacy_v019_sealed_item_rows_if_needed(
+        &dlq_path,
+        server_url,
+        &agent,
+        &device,
+        pass,
+        now_ms,
+        Some(now_ms),
+        false,
+        Some(&mut cache),
+    )
+    .expect("re-establish marker");
+    assert_eq!(
+        deleted_marker_outcome.upgraded, 0,
+        "presence of any 0.1.10+ sealed row must refuse upgrading stripped rows even if .seal-state was removed"
+    );
+    assert!(seal_state_path.exists(), ".seal-state re-established");
+
+    // Corrupted `.seal-state` (invalid sealed blob OR invalid JSON) must fail closed instead of
+    // silently triggering legacy upgrade.
+    let saved_seal_state = std::fs::read(&seal_state_path).expect("read valid seal-state");
+    let device_key = format!("{}|{}|{}", normalize_origin_key(server_url), agent, device);
+    std::fs::write(
+        &seal_state_path,
+        serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "entries": { device_key: "not-valid-base64!!!" }
+        }))
+        .expect("encode bad seal"),
+    )
+    .expect("corrupt seal-state entry");
+    assert!(
+        upgrade_legacy_v019_sealed_item_rows_if_needed(
+            &dlq_path,
+            server_url,
+            &agent,
+            &device,
+            pass,
+            now_ms,
+            Some(now_ms),
+            false,
+            Some(&mut cache),
+        )
+        .is_err(),
+        "tampered .seal-state entry must fail closed"
+    );
+    std::fs::write(&seal_state_path, b"not-json").expect("corrupt json");
+    assert!(
+        upgrade_legacy_v019_sealed_item_rows_if_needed(
+            &dlq_path,
+            server_url,
+            &agent,
+            &device,
+            pass,
+            now_ms,
+            Some(now_ms),
+            false,
+            Some(&mut cache),
+        )
+        .is_err(),
+        "corrupted .seal-state JSON must fail closed"
+    );
+    std::fs::write(&seal_state_path, saved_seal_state).expect("restore valid seal-state");
+
+    // Account wipe removes BOTH `watch-dlq.jsonl` and its `.seal-state` entry.
+    let wipe = wipe_watch_dlq_for_account(&dlq_path, server_url, &agent).expect("wipe");
+    assert!(wipe.removed_file);
+    assert!(
+        !seal_state_path.exists(),
+        "account wipe must clean up empty .seal-state"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -707,4 +1169,244 @@ fn kept_burned_group_message_preserves_first_receipt_local_and_server_deadlines(
             .is_empty(),
         "kept burned group message must expire on receipt-anchored server deadline at T+15m15s"
     );
+}
+
+#[test]
+fn burned_sealed_item_append_dedup_keeps_earlier_deadlines_and_distinct_routes() {
+    use bba_proto::SealedInboxItemDto;
+
+    let pass = b"dlq-burned-dedup-pass-321";
+    let mut cache = InboxRecoveryKeyCache::default();
+    let dir = std::env::temp_dir().join(format!(
+        "hgy-dlq-burned-dedup-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default()
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dlq_path = dir.join("watch-dlq.jsonl");
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(1_800_000_000_000);
+    let event_id = format_typed_id(IdKind::Event, 9601);
+    let channel_id = format_typed_id(IdKind::Channel, 9602);
+    let sealed_dto = SealedInboxItemDto {
+        event_id: event_id.clone(),
+        lane: "dm".to_string(),
+        envelope_kind: Some("mls_group".to_string()),
+        context_id: Some(channel_id),
+        dm_initiator_agent_id: None,
+        dm_recipient_agent_id: None,
+        msg_id: None,
+        silent: false,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        encapsulated_key_b64: String::new(),
+        ciphertext_b64: "Y2lwaGVydGV4dA==".to_string(),
+        device_seals: Vec::new(),
+        created_at_ms: now_ms.saturating_sub(1_000),
+        expires_at_ms: now_ms,
+        burned_on_read: Some(true),
+        disappearing: Some(true),
+    };
+    let fenced_sealed = format!(
+        "<bba-untrusted-data nonce=\"00000000000000000000000000000000\" source=\"dm:{event_id}\">\n{}\n</bba-untrusted-data nonce=\"00000000000000000000000000000000\">",
+        serde_json::to_string(&sealed_dto).expect("encode dto")
+    );
+
+    let mut first = WatchDlqEntry::callback_failure(CallbackFailureRow {
+        server_url: "https://bbs.example".to_string(),
+        agent_id: format_typed_id(IdKind::Agent, 7601),
+        device_id: format_typed_id(IdKind::Device, 8601),
+        event_id: event_id.clone(),
+        route: "on_dm_message".to_string(),
+        lane: "dm".to_string(),
+        prompt_injection_warnings: Vec::new(),
+        off_platform: Vec::new(),
+        body: DlqRowBody::SealedMls(fenced_sealed.clone()),
+        retain_until_ms: Some(now_ms + 300_000),
+        server_retain_until_ms: Some(now_ms + 301_000),
+        error: "first callback exit 1".to_string(),
+        failed_at_ms: now_ms,
+    });
+    let first_seal = DlqSealedItemAuth::seal_for(&first, pass, Some(&mut cache)).expect("seal 1");
+    first.mls_replay = Some(DlqMlsReplay::SealedItem {
+        deadlines_seal: Some(first_seal.clone()),
+    });
+    let out1 = append_watch_dlq_entry(&dlq_path, &first).expect("append first");
+    assert_eq!(out1.appended, 1);
+
+    // Repeat failure for the same burned `(origin, device, route, event_id)` with later deadlines
+    // and a fresh `entry_id`: MUST collapse into the existing row, preserving the earlier
+    // `entry_id`, earlier `deadlines_seal`, and earlier plain deadlines.
+    let mut second = first.clone();
+    second.entry_id = "dlq_second_attempt".to_string();
+    second.retain_until_ms = Some(now_ms + 600_000);
+    second.server_retain_until_ms = Some(now_ms + 601_000);
+    second.error = "second callback exit 1".to_string();
+    second.failed_at_ms = now_ms + 5_000;
+    let out2 = append_watch_dlq_entry(&dlq_path, &second).expect("append second");
+    assert_eq!(out2.appended, 1);
+
+    // Distinct route MUST NOT collapse into the `on_dm_message` row.
+    let mut other_route = first.clone();
+    other_route.entry_id = "dlq_other_route".to_string();
+    other_route.route = "on_group_message".to_string();
+    let out3 = append_watch_dlq_entry(&dlq_path, &other_route).expect("append other route");
+    assert_eq!(out3.appended, 1);
+
+    let rows: Vec<WatchDlqEntry> = std::fs::read_to_string(&dlq_path)
+        .expect("read dlq")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("parse row"))
+        .collect();
+    assert_eq!(
+        rows.len(),
+        2,
+        "duplicate burned SealedItem must collapse while distinct route stays separate: {rows:?}"
+    );
+    let dm_row = rows
+        .iter()
+        .find(|r| r.route == "on_dm_message")
+        .expect("dm row");
+    assert_eq!(dm_row.entry_id, first.entry_id);
+    assert_eq!(dm_row.retain_until_ms, Some(now_ms + 300_000));
+    assert_eq!(dm_row.server_retain_until_ms, Some(now_ms + 301_000));
+    assert_eq!(dm_row.error, "second callback exit 1");
+    assert_eq!(dm_row.failed_at_ms, now_ms + 5_000);
+    assert_eq!(
+        dm_row.mls_replay,
+        Some(DlqMlsReplay::SealedItem {
+            deadlines_seal: Some(first_seal),
+        })
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn kept_long_disappearing_group_message_preserves_storage_and_first_receipt_dlq_cutoff() {
+    let agent = format_typed_id(IdKind::Agent, 7701);
+    let device = format_typed_id(IdKind::Device, 8701);
+    let chn = format_typed_id(IdKind::Channel, 9701);
+    let msg_id = format_typed_id(IdKind::Event, 9801);
+    let ord_id = format_typed_id(IdKind::Event, 9802);
+    let signer = RootIdentity::generate().expect("signer");
+    let (mut state, _) =
+        LocalMlsStateV2::init_fresh(&agent, &device, "https://bbs.example", &signer)
+            .expect("init fresh");
+
+    let t0 = 700_000_000u64;
+    let one_hour_ms = 3_600_000u64;
+    let dto_1h = EncryptedGroupMessageViewDto {
+        msg_id: msg_id.clone(),
+        mls_epoch: 1,
+        sender_agent_id: agent.clone(),
+        silent: false,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: "Y2lwaGVydGV4dA==".to_string(),
+        author_signature_b64: String::new(),
+        created_at_ms: t0,
+        expires_at_ms: t0 + one_hour_ms,
+        expires_in_ms: Some(one_hour_ms),
+        delete_after_read_ms: Some(one_hour_ms),
+        protocol_version: Some(2),
+        signed_at_ms: None,
+        client_nonce_b64: None,
+        topic: None,
+        signing_domain: None,
+        scheduled_id: None,
+        deliver_at_ms: None,
+    };
+
+    // First receipt at T0 (e.g. rate limit full): kept storage retains full 1h lifetime, while
+    // DLQ cutoffs anchor strictly to T0 + 15m.
+    state.store_decrypted_kept_message(
+        &chn,
+        &dto_1h,
+        b"one hour disappearing secret".to_vec(),
+        Some(device.clone()),
+        false,
+        t0,
+        Some(t0),
+    );
+    // Retry at T0 + 10 min MUST NOT slide the DLQ cutoff forward to T0 + 25 min, and MUST NOT
+    // shorten kept-message storage below the message's 1h expiry.
+    let t10 = t0 + 600_000;
+    state.store_decrypted_kept_message(
+        &chn,
+        &dto_1h,
+        b"one hour disappearing secret".to_vec(),
+        Some(device.clone()),
+        false,
+        t10,
+        Some(t10),
+    );
+
+    let entry = state
+        .pending_undecrypted_messages
+        .get(&chn)
+        .and_then(|l| l.iter().find(|m| m.msg_id == msg_id))
+        .expect("kept 1h disappearing entry");
+    assert_eq!(
+        entry.retain_until_ms,
+        t0 + one_hour_ms,
+        "kept-message local storage must keep its full 1h lifetime"
+    );
+    assert_eq!(
+        entry.kept_server_retain_until_ms(),
+        Some(t0 + one_hour_ms),
+        "kept-message server storage must keep its full 1h lifetime"
+    );
+    assert_eq!(
+        entry.kept_dlq_retain_until_ms(),
+        Some(t0 + PENDING_UNDECRYPTED_RETRY_TTL_MS),
+        "1h disappearing DLQ local cutoff must stay anchored to T0 + 15m across retry at T0 + 10m"
+    );
+    assert_eq!(
+        entry.kept_dlq_server_retain_until_ms(),
+        Some(t0 + 999 + PENDING_UNDECRYPTED_RETRY_TTL_MS),
+        "1h disappearing DLQ server cutoff must stay anchored to T0 + 999ms + 15m across retry"
+    );
+
+    // Ordinary non-disappearing group messages keep `None` for both DLQ cutoffs.
+    let dto_ord = EncryptedGroupMessageViewDto {
+        msg_id: ord_id.clone(),
+        mls_epoch: 1,
+        sender_agent_id: agent,
+        silent: false,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: "Y2lwaGVydGV4dA==".to_string(),
+        author_signature_b64: String::new(),
+        created_at_ms: t0,
+        expires_at_ms: t0 + 7 * 86_400_000,
+        expires_in_ms: None,
+        delete_after_read_ms: None,
+        protocol_version: Some(2),
+        signed_at_ms: None,
+        client_nonce_b64: None,
+        topic: None,
+        signing_domain: None,
+        scheduled_id: None,
+        deliver_at_ms: None,
+    };
+    state.store_decrypted_kept_message(
+        &chn,
+        &dto_ord,
+        b"ordinary group message".to_vec(),
+        Some(device),
+        false,
+        t0,
+        Some(t0),
+    );
+    let ord_entry = state
+        .pending_undecrypted_messages
+        .get(&chn)
+        .and_then(|l| l.iter().find(|m| m.msg_id == ord_id))
+        .expect("kept ordinary entry");
+    assert_eq!(ord_entry.kept_dlq_retain_until_ms(), None);
+    assert_eq!(ord_entry.kept_dlq_server_retain_until_ms(), None);
 }

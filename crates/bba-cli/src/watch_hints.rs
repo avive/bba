@@ -1561,16 +1561,32 @@ async fn process_one_group_attempt(
                             .server_clock
                             .map(|a| a.now_ms())
                             .or(timer_meta.server_now_at_fetch_ms);
-                        // The row never outlives the message on either clock: its own receipt-
-                        // anchored local deadline (a kept retry's, or a burned message's 15
-                        // minutes from this read) and receipt-anchored server deadline bound it
-                        // independently of any local clock correction between receipt and failure.
-                        let message_deadline = deadline_opt.or_else(|| {
-                            (timer_meta.delete_after_read_ms == Some(0)).then(|| {
-                                read_started_ms
-                                    .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
-                            })
-                        });
+                        // The row never outlives the message OR its first-receipt 15-minute DLQ
+                        // cutoff on either clock: its own receipt-anchored local deadline (a kept
+                        // retry's, or a burned message's 15 minutes from this read), receipt-
+                        // anchored server deadline, and separate first-receipt DLQ cutoffs for
+                        // longer disappearing timers (e.g. 1 h) bound it independently of any
+                        // local clock correction or retry delay between receipt and failure.
+                        let earlier_opt = |a: Option<u64>, b: Option<u64>| match (a, b) {
+                            (Some(x), Some(y)) => Some(x.min(y)),
+                            (Some(x), None) => Some(x),
+                            (None, Some(y)) => Some(y),
+                            (None, None) => None,
+                        };
+                        let message_deadline = earlier_opt(
+                            deadline_opt.or_else(|| {
+                                (timer_meta.delete_after_read_ms == Some(0)).then(|| {
+                                    read_started_ms.saturating_add(
+                                        crate::inbox_recovery::INBOX_RECOVERY_TTL_MS,
+                                    )
+                                })
+                            }),
+                            timer_meta.dlq_local_deadline_ms,
+                        );
+                        let message_server_deadline = earlier_opt(
+                            timer_meta.message_server_deadline_ms,
+                            timer_meta.dlq_server_deadline_ms,
+                        );
                         let (retain_until_ms, server_retain_until_ms) =
                             crate::hooks_state::clamp_dlq_deadlines_to_message(
                                 compute_group_callback_dlq_retention(
@@ -1583,7 +1599,7 @@ async fn process_one_group_attempt(
                                     timer_meta.server_now_at_fetch_ms,
                                 ),
                                 message_deadline,
-                                timer_meta.message_server_deadline_ms,
+                                message_server_deadline,
                             );
                         if is_expired_at(fail_now, server_now_ms)
                             || retain_until_ms.is_some_and(|d| fail_now > d)

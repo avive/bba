@@ -645,6 +645,17 @@ pub(crate) fn format_bounded_event_ids(ids: &[String]) -> String {
     }
 }
 
+/// Outcome reported by [`WatchAckTracker::complete_job`] so `hgy watch` knows whether a failed
+/// callback was durably persisted to the DLQ (and therefore keeps any pre-dispatch burned-watch
+/// spool protection) or whether spool protection can be removed (callback succeeded, expired
+/// without a DLQ row, or DLQ persistence failed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompleteJobDlqState {
+    Succeeded,
+    PersistedToDlq,
+    NotPersisted,
+}
+
 impl WatchAckTracker {
     pub(crate) fn register_job(&mut self, cursor: &str, template: WatchDlqEntry) -> u64 {
         self.next_job_id = self.next_job_id.saturating_add(1);
@@ -684,13 +695,14 @@ impl WatchAckTracker {
         job_id: u64,
         outcome: Result<(), String>,
         dlq_path: &Path,
-    ) {
+    ) -> CompleteJobDlqState {
         let Some(mut entry) = self.in_flight.remove(&job_id) else {
-            return;
+            return CompleteJobDlqState::NotPersisted;
         };
         match outcome {
             Ok(()) => {
                 self.done_jobs.insert(job_id);
+                CompleteJobDlqState::Succeeded
             }
             Err(err) => {
                 let fail_now = now_unix_ms();
@@ -706,7 +718,7 @@ impl WatchAckTracker {
                         entry.event_id
                     );
                     self.done_jobs.insert(job_id);
-                    return;
+                    return CompleteJobDlqState::NotPersisted;
                 }
                 entry.error = err;
                 entry.failed_at_ms = fail_now;
@@ -719,22 +731,35 @@ impl WatchAckTracker {
                             );
                         }
                         self.done_jobs.insert(job_id);
+                        if append_out.appended > 0 {
+                            CompleteJobDlqState::PersistedToDlq
+                        } else {
+                            CompleteJobDlqState::NotPersisted
+                        }
                     }
                     Err(e) => {
                         crate::cli_eprintln!("hgy watch: failed writing DLQ: {e}");
                         // Preserve unacknowledged state so cursor never skips an unrecorded failure.
                         self.in_flight.insert(job_id, entry);
                         self.dlq_write_failed = true;
+                        CompleteJobDlqState::NotPersisted
                     }
                 }
             }
         }
     }
 
-    /// Durably dead-letter every unfinished in-flight job when shutdown aborts before completion.
-    pub(crate) fn dead_letter_remaining_in_flight(&mut self, dlq_path: &Path) {
+    /// Durably dead-letter every unfinished in-flight job when shutdown aborts before completion,
+    /// returning the set of `job_id`s that were durably persisted to the DLQ so callers retain
+    /// pre-dispatch burned-watch spool protection for those jobs and release it for expired or
+    /// unpersisted ones.
+    pub(crate) fn dead_letter_remaining_in_flight(
+        &mut self,
+        dlq_path: &Path,
+    ) -> std::collections::HashSet<u64> {
+        let mut persisted_ids = std::collections::HashSet::new();
         if self.in_flight.is_empty() {
-            return;
+            return persisted_ids;
         }
         let ts = now_unix_ms();
         let mut batch: Vec<(u64, WatchDlqEntry)> = self.in_flight.drain().collect();
@@ -758,7 +783,7 @@ impl WatchAckTracker {
             );
         }
         if live_batch.is_empty() {
-            return;
+            return persisted_ids;
         }
         let entries: Vec<WatchDlqEntry> = live_batch
             .iter()
@@ -778,8 +803,15 @@ impl WatchAckTracker {
                         append_out.skipped_expired
                     );
                 }
-                for (id, _) in live_batch {
+                let post_ts = now_unix_ms();
+                for (id, entry) in live_batch {
                     self.done_jobs.insert(id);
+                    if append_out.appended > 0
+                        && (append_out.skipped_expired == 0
+                            || entry.retain_until_ms.is_none_or(|d| post_ts <= d))
+                    {
+                        persisted_ids.insert(id);
+                    }
                 }
             }
             Err(e) => {
@@ -792,6 +824,7 @@ impl WatchAckTracker {
                 self.dlq_write_failed = true;
             }
         }
+        persisted_ids
     }
 
     /// Advance the contiguous acknowledged prefix and atomically persist `watch-cursor.json`

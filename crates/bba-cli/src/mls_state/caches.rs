@@ -111,6 +111,13 @@ const KEPT_SERVER_RETAIN_UNTIL_MS_KEY: &str = "hgy_server_retain_until_ms";
 /// Extra JSON key preserved by `burned_spool.rs` / `mls_chat.rs` for staged burned watch rows.
 const KEPT_GROUP_MSG_ID_KEY: &str = "group_msg_id";
 
+/// First-receipt 15-minute callback-failure DLQ cutoffs persisted inside `wire_dto_json` for
+/// disappearing kept messages so longer timers (e.g. 1 h, 48 h) retain their full kept-message
+/// lifetime while a later failed callback retry can never slide its 15-minute DLQ retention window
+/// past first receipt + 15 min.
+const KEPT_DLQ_RETAIN_UNTIL_MS_KEY: &str = "hgy_dlq_retain_until_ms";
+const KEPT_DLQ_SERVER_RETAIN_UNTIL_MS_KEY: &str = "hgy_dlq_server_retain_until_ms";
+
 impl PersistedPendingUndecryptedMessage {
     /// Receipt-time server retention cutoff persisted inside `wire_dto_json`, if any.
     #[must_use]
@@ -120,6 +127,71 @@ impl PersistedPendingUndecryptedMessage {
             .get(KEPT_SERVER_RETAIN_UNTIL_MS_KEY)
             .and_then(serde_json::Value::as_u64)
     }
+
+    /// Receipt-anchored 15-minute local callback-failure DLQ cutoff persisted inside
+    /// `wire_dto_json` for disappearing kept messages, independent of the message's own longer
+    /// kept-storage lifetime.
+    #[must_use]
+    pub fn kept_dlq_retain_until_ms(&self) -> Option<u64> {
+        serde_json::from_slice::<serde_json::Value>(&self.wire_dto_json)
+            .ok()?
+            .get(KEPT_DLQ_RETAIN_UNTIL_MS_KEY)
+            .and_then(serde_json::Value::as_u64)
+    }
+
+    /// Receipt-anchored 15-minute server-clock callback-failure DLQ cutoff persisted inside
+    /// `wire_dto_json` for disappearing kept messages, independent of the message's own longer
+    /// kept-storage lifetime.
+    #[must_use]
+    pub fn kept_dlq_server_retain_until_ms(&self) -> Option<u64> {
+        serde_json::from_slice::<serde_json::Value>(&self.wire_dto_json)
+            .ok()?
+            .get(KEPT_DLQ_SERVER_RETAIN_UNTIL_MS_KEY)
+            .and_then(serde_json::Value::as_u64)
+    }
+}
+
+fn compute_kept_dlq_deadlines(
+    dto: &EncryptedGroupMessageViewDto,
+    now_ms: u64,
+    server_now_ms: Option<u64>,
+) -> (Option<u64>, Option<u64>) {
+    let is_disappearing = dto.delete_after_read_ms.is_some()
+        || dto.expires_in_ms.is_some()
+        || (dto.expires_at_ms > 0
+            && dto.expires_at_ms.saturating_sub(dto.created_at_ms)
+                < bba_proto::InboxRetentionTier::Hours24.retention_ms());
+    if !is_disappearing {
+        return (None, None);
+    }
+    let dlq_local = Some(now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS));
+    let slack = crate::client::HTTP_DATE_TRUNCATION_SLACK_MS;
+    let dlq_server = server_now_ms
+        .map(|s| {
+            s.saturating_add(slack)
+                .saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS)
+        })
+        .or_else(|| {
+            if dto.delete_after_read_ms == Some(0) && dto.expires_at_ms > 0 {
+                Some(
+                    dto.expires_at_ms
+                        .saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS),
+                )
+            } else if dto.delete_after_read_ms != Some(0)
+                && dto.expires_at_ms > 0
+                && dto.created_at_ms > 0
+            {
+                Some(
+                    dto.expires_at_ms.min(
+                        dto.created_at_ms
+                            .saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS),
+                    ),
+                )
+            } else {
+                None
+            }
+        });
+    (dlq_local, dlq_server)
 }
 
 fn compute_kept_server_retain_until_ms(
@@ -174,6 +246,8 @@ fn merge_min_opt(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 fn encode_kept_wire_dto_json(
     dto: &EncryptedGroupMessageViewDto,
     server_retain_until_ms: Option<u64>,
+    dlq_retain_until_ms: Option<u64>,
+    dlq_server_retain_until_ms: Option<u64>,
     preserve_extra_from: Option<&[u8]>,
 ) -> Option<Vec<u8>> {
     let mut val = serde_json::to_value(dto).ok()?;
@@ -189,6 +263,18 @@ fn encode_kept_wire_dto_json(
         if let Some(dl) = server_retain_until_ms {
             map.insert(
                 KEPT_SERVER_RETAIN_UNTIL_MS_KEY.to_string(),
+                serde_json::json!(dl),
+            );
+        }
+        if let Some(dl) = dlq_retain_until_ms {
+            map.insert(
+                KEPT_DLQ_RETAIN_UNTIL_MS_KEY.to_string(),
+                serde_json::json!(dl),
+            );
+        }
+        if let Some(dl) = dlq_server_retain_until_ms {
+            map.insert(
+                KEPT_DLQ_SERVER_RETAIN_UNTIL_MS_KEY.to_string(),
                 serde_json::json!(dl),
             );
         }
@@ -2633,8 +2719,15 @@ impl LocalMlsStateV2 {
     ) {
         let new_server_retain_until_ms =
             compute_kept_server_retain_until_ms(dto, server_now_ms, forward_distance);
-        let Some(wire_dto_json) = encode_kept_wire_dto_json(dto, new_server_retain_until_ms, None)
-        else {
+        let (new_dlq_retain_until_ms, new_dlq_server_retain_until_ms) =
+            compute_kept_dlq_deadlines(dto, now_ms, server_now_ms);
+        let Some(wire_dto_json) = encode_kept_wire_dto_json(
+            dto,
+            new_server_retain_until_ms,
+            new_dlq_retain_until_ms,
+            new_dlq_server_retain_until_ms,
+            None,
+        ) else {
             return;
         };
         let cap_ch_slots = MAX_PENDING_UNDECRYPTED_PER_CHANNEL.saturating_add(extra_slots);
@@ -2734,9 +2827,19 @@ impl LocalMlsStateV2 {
                     existing.kept_server_retain_until_ms(),
                     new_server_retain_until_ms,
                 );
-                if let Some(updated) =
-                    encode_kept_wire_dto_json(dto, merged_srv, Some(&existing.wire_dto_json))
-                {
+                let merged_dlq_local =
+                    merge_min_opt(existing.kept_dlq_retain_until_ms(), new_dlq_retain_until_ms);
+                let merged_dlq_srv = merge_min_opt(
+                    existing.kept_dlq_server_retain_until_ms(),
+                    new_dlq_server_retain_until_ms,
+                );
+                if let Some(updated) = encode_kept_wire_dto_json(
+                    dto,
+                    merged_srv,
+                    merged_dlq_local,
+                    merged_dlq_srv,
+                    Some(&existing.wire_dto_json),
+                ) {
                     existing.wire_dto_json = updated;
                 } else {
                     existing.wire_dto_json = wire_dto_json;
@@ -2844,9 +2947,15 @@ impl LocalMlsStateV2 {
         }
         let new_server_retain_until_ms =
             compute_kept_server_retain_until_ms(&stored_dto, server_now_ms, false);
-        let Some(wire_dto_json) =
-            encode_kept_wire_dto_json(&stored_dto, new_server_retain_until_ms, None)
-        else {
+        let (new_dlq_retain_until_ms, new_dlq_server_retain_until_ms) =
+            compute_kept_dlq_deadlines(&stored_dto, now_ms, server_now_ms);
+        let Some(wire_dto_json) = encode_kept_wire_dto_json(
+            &stored_dto,
+            new_server_retain_until_ms,
+            new_dlq_retain_until_ms,
+            new_dlq_server_retain_until_ms,
+            None,
+        ) else {
             return;
         };
         let max_retain = now_ms.saturating_add(PENDING_SCHEDULED_DM_TTL_MS);
@@ -2909,9 +3018,19 @@ impl LocalMlsStateV2 {
                 existing.kept_server_retain_until_ms(),
                 new_server_retain_until_ms,
             );
-            if let Some(updated) =
-                encode_kept_wire_dto_json(&stored_dto, merged_srv, Some(&existing.wire_dto_json))
-            {
+            let merged_dlq_local =
+                merge_min_opt(existing.kept_dlq_retain_until_ms(), new_dlq_retain_until_ms);
+            let merged_dlq_srv = merge_min_opt(
+                existing.kept_dlq_server_retain_until_ms(),
+                new_dlq_server_retain_until_ms,
+            );
+            if let Some(updated) = encode_kept_wire_dto_json(
+                &stored_dto,
+                merged_srv,
+                merged_dlq_local,
+                merged_dlq_srv,
+                Some(&existing.wire_dto_json),
+            ) {
                 existing.wire_dto_json = updated;
             } else {
                 existing.wire_dto_json = wire_dto_json;

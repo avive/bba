@@ -1352,6 +1352,13 @@ pub(crate) struct MlsOutputTimerMeta {
     /// retries, or anchored at `server_now_at_fetch_ms` on first receipt), immune to local
     /// wall-clock adjustments between receipt and callback failure.
     pub(crate) message_server_deadline_ms: Option<u64>,
+    /// Receipt-anchored 15-minute local callback-failure DLQ cutoff for disappearing messages
+    /// (separate from `retain_until_ms` so longer timers like 1 h keep their full kept-message
+    /// storage lifetime while never sliding DLQ retention past first receipt + 15 min on retry).
+    pub(crate) dlq_local_deadline_ms: Option<u64>,
+    /// Receipt-anchored 15-minute server-clock callback-failure DLQ cutoff for disappearing
+    /// messages.
+    pub(crate) dlq_server_deadline_ms: Option<u64>,
 }
 
 /// Output of one page ingestion through the single shared group/DM decrypt step (doc 05 §4.3).
@@ -1990,11 +1997,19 @@ pub(crate) async fn ingest_mls_channel_page(
         .map(|g| g.epoch().as_u64())
         .unwrap_or(0);
 
-    // Snapshot every live kept entry's original first-receipt deadlines (`retain_until_ms` and
-    // receipt-anchored server cutoff) right after Step 1 / server-clock pruning so retried
-    // zero-delay burn-on-read and delete-after-read messages carry their original deadlines into
-    // dispatch and DLQ retention rather than getting a fresh 15-minute window on retry.
-    let kept_deadlines_by_id: HashMap<String, (u64, Option<u64>)> = session
+    // Snapshot every live kept entry's original first-receipt deadlines (`retain_until_ms`,
+    // receipt-anchored server cutoff, and separate first-receipt + 15m DLQ cutoffs for longer
+    // disappearing timers) right after Step 1 / server-clock pruning so retried burn-on-read and
+    // delete-after-read messages carry their original deadlines into dispatch and DLQ retention
+    // rather than getting a fresh 15-minute window on retry.
+    #[derive(Clone, Copy)]
+    struct KeptEntryDeadlines {
+        retain_until_ms: u64,
+        server_retain_until_ms: Option<u64>,
+        dlq_retain_until_ms: Option<u64>,
+        dlq_server_retain_until_ms: Option<u64>,
+    }
+    let kept_deadlines_by_id: HashMap<String, KeptEntryDeadlines> = session
         .state
         .pending_undecrypted_messages
         .get(channel_id)
@@ -2003,7 +2018,12 @@ pub(crate) async fn ingest_mls_channel_page(
                 .map(|m| {
                     (
                         m.msg_id.clone(),
-                        (m.retain_until_ms, m.kept_server_retain_until_ms()),
+                        KeptEntryDeadlines {
+                            retain_until_ms: m.retain_until_ms,
+                            server_retain_until_ms: m.kept_server_retain_until_ms(),
+                            dlq_retain_until_ms: m.kept_dlq_retain_until_ms(),
+                            dlq_server_retain_until_ms: m.kept_dlq_server_retain_until_ms(),
+                        },
                     )
                 })
                 .collect()
@@ -3534,7 +3554,7 @@ pub(crate) async fn ingest_mls_channel_page(
             )
         });
         let kept_dl = kept_deadlines_by_id.get(&entry.wire.msg_id).copied();
-        let kept_server_dl = kept_dl.and_then(|(_, s)| s);
+        let kept_server_dl = kept_dl.and_then(|k| k.server_retain_until_ms);
         let mut output_deadline = if rec_deadline.is_some() || entry.rendered.is_some() {
             compute_effective_output_deadline(
                 &entry.wire,
@@ -3549,9 +3569,10 @@ pub(crate) async fn ingest_mls_channel_page(
         };
         if rec_deadline.is_none()
             && is_timer_mls_message(&entry.wire)
-            && let Some((kept_local_dl, _)) = kept_dl
+            && let Some(kept) = kept_dl
         {
-            output_deadline = Some(output_deadline.map_or(kept_local_dl, |d| d.min(kept_local_dl)));
+            output_deadline =
+                Some(output_deadline.map_or(kept.retain_until_ms, |d| d.min(kept.retain_until_ms)));
         }
         let rec_check_srv = mls_server_clock.map(|a| a.now_ms()).or(server_now_at_fetch);
         if output_deadline.is_some_and(|d| rec_check_now > d)
@@ -3874,15 +3895,34 @@ pub(crate) async fn ingest_mls_channel_page(
                 (entry.wire.expires_at_ms > 0).then_some(entry.wire.expires_at_ms)
             }
         });
+        let disappearing = is_timer_mls_message(&entry.wire);
+        let dlq_local_deadline_ms = kept_dl.and_then(|k| k.dlq_retain_until_ms).or_else(|| {
+            disappearing.then(|| now.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS))
+        });
+        let dlq_server_deadline_ms =
+            kept_dl
+                .and_then(|k| k.dlq_server_retain_until_ms)
+                .or_else(|| {
+                    disappearing
+                        .then(|| {
+                            server_now_at_fetch.map(|s| {
+                                s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS)
+                                    .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
+                            })
+                        })
+                        .flatten()
+                });
         output_timer_meta.insert(
             entry.wire.msg_id.clone(),
             MlsOutputTimerMeta {
                 created_at_ms: entry.wire.created_at_ms,
                 expires_at_ms: entry.wire.expires_at_ms,
                 delete_after_read_ms: entry.wire.delete_after_read_ms,
-                disappearing: is_timer_mls_message(&entry.wire),
+                disappearing,
                 server_now_at_fetch_ms: server_now_at_fetch,
                 message_server_deadline_ms,
+                dlq_local_deadline_ms,
+                dlq_server_deadline_ms,
             },
         );
         output_items.push((output_deadline, Value::Object(obj)));
@@ -4548,23 +4588,41 @@ pub(crate) struct BurnedInboxIngestResult {
     pub save_error: Option<CliError>,
 }
 
+/// Locally retained burned-on-read inbox item loaded from `mls-state.enc`'s kept set, carrying
+/// both its local and receipt-anchored server-clock deadlines so retries enforce server cutoffs
+/// and never slide callback-failure DLQ retention forward.
+pub(crate) struct KeptBurnedInboxItem {
+    pub(crate) item: SealedInboxItemDto,
+    pub(crate) retain_until_ms: u64,
+    pub(crate) server_retain_until_ms: Option<u64>,
+}
+
 /// Load any non-expired burned-on-read inbox items previously retained in `mls-state.enc`'s
 /// `pending_undecrypted_messages` (e.g., after a failing `[post_decrypt]` hook or broken pipe on
 /// a prior `hgy inbox --json` call) without creating `mls-state.enc` if absent.
+///
+/// Enforces BOTH local `entry.retain_until_ms` AND any persisted `kept_server_retain_until_ms()`
+/// against `server_now_ms` so a backward local clock step can never revive an expired kept item.
 pub(crate) fn load_kept_burned_inbox_items(
     opts: &GlobalOpts,
     ks: &crate::keystore::LocalKeystoreState,
     pass: &[u8],
     now_ms: u64,
+    server_now_ms: Option<u64>,
     include_filtered_entries: bool,
-) -> Vec<(SealedInboxItemDto, u64)> {
+) -> Vec<KeptBurnedInboxItem> {
     let Ok(Some(session)) = MlsSession::open_if_exists(opts, ks, pass) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for (channel_id, entries) in &session.state.pending_undecrypted_messages {
         for entry in entries {
-            if entry.retain_until_ms <= now_ms {
+            let kept_server_dl = entry.kept_server_retain_until_ms();
+            if entry.retain_until_ms <= now_ms
+                || server_now_ms
+                    .zip(kept_server_dl)
+                    .is_some_and(|(s, dl)| s > dl)
+            {
                 continue;
             }
             let Ok(wire) =
@@ -4581,8 +4639,8 @@ pub(crate) fn load_kept_burned_inbox_items(
                 continue;
             }
             let group_msg_id = kept_group_msg_id(&entry.wire_dto_json);
-            out.push((
-                SealedInboxItemDto {
+            out.push(KeptBurnedInboxItem {
+                item: SealedInboxItemDto {
                     event_id: wire.msg_id,
                     lane: "dm".to_string(),
                     silent: wire.silent,
@@ -4600,8 +4658,9 @@ pub(crate) fn load_kept_burned_inbox_items(
                     disappearing: Some(true),
                     msg_id: group_msg_id,
                 },
-                entry.retain_until_ms,
-            ));
+                retain_until_ms: entry.retain_until_ms,
+                server_retain_until_ms: kept_server_dl,
+            });
         }
     }
     out

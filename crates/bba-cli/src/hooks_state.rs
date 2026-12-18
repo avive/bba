@@ -1415,6 +1415,19 @@ pub fn prune_expired_watch_dlq_recovery_entries_at_server_time(
     })
 }
 
+/// Returns `true` when `entry` is a `CallbackFailure` `SealedItem` row for a burn-on-read MLS
+/// delivery (`burned_on_read == Some(true)`).
+pub(crate) fn is_burned_sealed_mls_dlq_row(entry: &WatchDlqEntry) -> bool {
+    entry.entry_kind == WatchDlqEntryKind::CallbackFailure
+        && matches!(entry.mls_replay, Some(DlqMlsReplay::SealedItem { .. }))
+        && crate::inbox_decrypt::sealed_mls_item_for_replay(
+            &entry.route,
+            &entry.event_id,
+            &entry.fenced_body,
+        )
+        .is_some_and(|s| s.burned_on_read == Some(true))
+}
+
 /// Returns `true` when `entry` carries device-sealed retention deadlines (`LocalSealed` or
 /// `SealedItem`) that must be evaluated by `DlqCopyDeadlines::judge` before plain-field missing-
 /// server-cutoff withholding can retain the row on disk.
@@ -1424,6 +1437,398 @@ fn has_authenticated_dlq_deadlines(entry: &WatchDlqEntry) -> bool {
             entry.mls_replay,
             Some(DlqMlsReplay::LocalSealed | DlqMlsReplay::SealedItem { .. })
         )
+}
+
+const WATCH_DLQ_SEAL_STATE_VERSION: u32 = 1;
+const MAX_WATCH_DLQ_SEAL_STATE_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct WatchDlqSealStateFile {
+    version: u32,
+    #[serde(default)]
+    entries: BTreeMap<String, String>,
+}
+
+/// Companion private (`0o600`) file beside `watch-dlq.jsonl` recording per-device authenticated
+/// watermarks once legacy `v0.1.9` unsealed `{"kind":"sealed_item"}` rows have been upgraded (or
+/// once a `0.1.10+` sealed `SealedItem` row has been written).
+#[must_use]
+pub fn watch_dlq_seal_state_path(path: &Path) -> PathBuf {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("watch-dlq.jsonl");
+    path.with_file_name(format!(".{file_name}.seal-state"))
+}
+
+fn watch_dlq_seal_state_key(norm_origin: &str, agent_id: &str, device_id: &str) -> String {
+    format!("{norm_origin}|{agent_id}|{device_id}")
+}
+
+fn read_watch_dlq_seal_state_unlocked(
+    dlq_path: &Path,
+) -> Result<Option<WatchDlqSealStateFile>, String> {
+    let seal_path = watch_dlq_seal_state_path(dlq_path);
+    let Some(raw) =
+        read_private_regular_file(&seal_path, "DLQ seal state", MAX_WATCH_DLQ_SEAL_STATE_BYTES)?
+    else {
+        return Ok(None);
+    };
+    let state: WatchDlqSealStateFile = serde_json::from_slice(&raw)
+        .map_err(|e| format!("parse DLQ seal state {}: {e}", seal_path.display()))?;
+    if state.version != WATCH_DLQ_SEAL_STATE_VERSION {
+        return Err(format!(
+            "unsupported DLQ seal state version {} in {}",
+            state.version,
+            seal_path.display()
+        ));
+    }
+    Ok(Some(state))
+}
+
+fn write_watch_dlq_seal_state_unlocked(
+    dlq_path: &Path,
+    state: &WatchDlqSealStateFile,
+) -> Result<(), String> {
+    let seal_path = watch_dlq_seal_state_path(dlq_path);
+    if state.entries.is_empty() {
+        if let Err(e) = fs::remove_file(&seal_path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!(
+                "remove empty DLQ seal state {}: {e}",
+                seal_path.display()
+            ));
+        }
+        return Ok(());
+    }
+    let bytes = serde_json::to_vec(state)
+        .map_err(|e| format!("encode DLQ seal state {}: {e}", seal_path.display()))?;
+    write_atomic_private_file(&seal_path, &bytes)
+}
+
+/// Outcome of upgrading any legacy `v0.1.9` unsealed `{"kind":"sealed_item"}` DLQ rows for a
+/// single `(origin, agent_id, device_id)`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LegacySealedItemUpgradeOutcome {
+    pub upgraded: usize,
+    pub pruned_expired: usize,
+    pub pruned_burned_items: Vec<(String, String)>,
+}
+
+struct LegacyDerivedDeadlines {
+    retain_until_ms: Option<u64>,
+    server_retain_until_ms: Option<u64>,
+    burned_pair: Option<(String, String)>,
+}
+
+/// Derive trustworthy `(local_retain_until_ms, server_retain_until_ms)` deadlines for a genuine
+/// legacy `v0.1.9` `{"kind":"sealed_item"}` row (written before `deadlines_seal` existed) from
+/// its stored row fields AND the server-supplied `SealedInboxItemDto` metadata inside
+/// `fenced_body`, clamped strictly to the server cutoff and `min(failed_at_ms, now_ms) + 15 min`
+/// for burned/disappearing items.
+///
+/// Returns `None` if `fenced_body` does not parse as a matching `SealedInboxItemDto` for
+/// `(entry.route, entry.event_id)` (caller leaves the row unsealed so replay refuses it).
+fn derive_legacy_v019_sealed_item_deadlines(
+    entry: &WatchDlqEntry,
+    now_ms: u64,
+    current_server_now_ms: Option<u64>,
+) -> Option<LegacyDerivedDeadlines> {
+    let sealed = crate::inbox_decrypt::sealed_mls_item_for_replay(
+        &entry.route,
+        &entry.event_id,
+        &entry.fenced_body,
+    )?;
+    let earlier = |a: Option<u64>, b: Option<u64>| match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (Some(x), None) => Some(x),
+        (None, Some(y)) => Some(y),
+        (None, None) => None,
+    };
+    let local_15m = entry
+        .failed_at_ms
+        .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
+        .min(now_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS));
+    if sealed.burned_on_read == Some(true) {
+        let burned_pair = sealed
+            .context_id
+            .as_deref()
+            .filter(|c| bba_proto::parse_typed_id(bba_proto::IdKind::Channel, c).is_ok())
+            .map(|c| (c.to_string(), entry.event_id.clone()));
+        let trusted_local =
+            Some(earlier(entry.retain_until_ms, Some(local_15m)).unwrap_or(local_15m));
+        // On burn-on-read deliveries the server sets `expires_at_ms <= burn_server_now`, so
+        // `expires_at_ms + 15 min` is an authoritative server cutoff directly from the envelope.
+        let env_burn_srv = (sealed.expires_at_ms > 0).then(|| {
+            sealed
+                .expires_at_ms
+                .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
+        });
+        let trusted_server = earlier(entry.server_retain_until_ms, env_burn_srv);
+        return Some(LegacyDerivedDeadlines {
+            retain_until_ms: trusted_local,
+            server_retain_until_ms: trusted_server,
+            burned_pair,
+        });
+    }
+    let is_disappearing = sealed.disappearing == Some(true);
+    let has_exp = sealed.expires_at_ms > 0;
+    let short_ttl = has_exp
+        && sealed.expires_at_ms.saturating_sub(sealed.created_at_ms)
+            < bba_proto::InboxRetentionTier::Hours24.retention_ms();
+    let expires_soon_on_server = has_exp
+        && current_server_now_ms.is_some_and(|s| {
+            sealed.expires_at_ms
+                <= s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS)
+                    .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
+        });
+    let expires_soon_local = has_exp
+        && sealed.expires_at_ms
+            <= entry
+                .failed_at_ms
+                .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS);
+    let had_plain_deadline =
+        entry.retain_until_ms.is_some() || entry.server_retain_until_ms.is_some();
+    if is_disappearing
+        || short_ttl
+        || expires_soon_on_server
+        || expires_soon_local
+        || had_plain_deadline
+    {
+        let translated_exp = has_exp.then(|| match current_server_now_ms {
+            Some(s) => crate::inbox_recovery::translate_server_deadline_to_local(
+                sealed.expires_at_ms,
+                s,
+                now_ms,
+            ),
+            None => sealed.expires_at_ms,
+        });
+        let local_cap = earlier(Some(local_15m), translated_exp);
+        let trusted_local = earlier(entry.retain_until_ms, local_cap);
+        let srv_from_env = if has_exp {
+            if is_disappearing || short_ttl {
+                if entry.server_retain_until_ms.is_some() {
+                    Some(sealed.expires_at_ms)
+                } else if sealed.created_at_ms > 0 {
+                    Some(
+                        sealed.expires_at_ms.min(
+                            sealed
+                                .created_at_ms
+                                .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS),
+                        ),
+                    )
+                } else {
+                    None
+                }
+            } else {
+                Some(sealed.expires_at_ms)
+            }
+        } else {
+            None
+        };
+        let trusted_server = earlier(entry.server_retain_until_ms, srv_from_env);
+        Some(LegacyDerivedDeadlines {
+            retain_until_ms: trusted_local,
+            server_retain_until_ms: trusted_server,
+            burned_pair: None,
+        })
+    } else {
+        Some(LegacyDerivedDeadlines {
+            retain_until_ms: None,
+            server_retain_until_ms: None,
+            burned_pair: None,
+        })
+    }
+}
+
+/// Fast pre-check under the DLQ lock: returns `true` when `path` exists, this device has no
+/// migration watermark yet in `.seal-state`, no `0.1.10+` sealed `SealedItem` rows exist yet for
+/// this device, and at least one legacy `v0.1.9` `SealedItem { deadlines_seal: None }` row awaits
+/// upgrade.
+pub fn watch_dlq_needs_legacy_sealed_item_upgrade(
+    path: &Path,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+) -> Result<bool, String> {
+    if matches!(fs::symlink_metadata(path), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(false);
+    }
+    let norm_origin = normalize_origin_key(server_url);
+    let key = watch_dlq_seal_state_key(&norm_origin, agent_id, device_id);
+    with_private_file_lock(path, || {
+        if let Some(state) = read_watch_dlq_seal_state_unlocked(path)?
+            && state.entries.contains_key(&key)
+        {
+            return Ok(false);
+        }
+        let all_raw = read_watch_dlq_unlocked(path)?;
+        let mut has_legacy = false;
+        for entry in &all_raw {
+            if entry.entry_kind != WatchDlqEntryKind::CallbackFailure
+                || normalize_origin_key(&entry.server_url) != norm_origin
+                || entry.agent_id != agent_id
+                || entry.device_id != device_id
+            {
+                continue;
+            }
+            match &entry.mls_replay {
+                Some(DlqMlsReplay::SealedItem {
+                    deadlines_seal: Some(_),
+                }) => return Ok(false),
+                Some(DlqMlsReplay::SealedItem {
+                    deadlines_seal: None,
+                }) => has_legacy = true,
+                _ => {}
+            }
+        }
+        Ok(has_legacy)
+    })
+}
+
+/// One-time safe upgrade from `hgy v0.1.9` `{"kind":"sealed_item"}` DLQ rows (written without
+/// `deadlines_seal`) to `0.1.10+` authenticated `DlqSealedItemAuth` rows, followed by writing a
+/// keystore-sealed per-device watermark in `.watch-dlq.jsonl.seal-state`.
+///
+/// Security invariants:
+/// - Once `.seal-state` carries a verified `DlqSealedAuthMarker` for `(server_url, agent_id,
+///   device_id)`, NO unsealed `{"kind":"sealed_item"}` row is ever upgraded again — stripping
+///   `deadlines_seal` from any `0.1.10+` row always fails closed on replay.
+/// - Even if `.seal-state` was deleted, if ANY row for this device in `watch-dlq.jsonl` already
+///   carries `deadlines_seal: Some(_)`, the file is already `0.1.10+`: no unsealed row is
+///   upgraded and `.seal-state` is re-established immediately.
+/// - A tampered, symlinked, or unreadable `.seal-state` fails closed with `Err(...)`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "needs DLQ path, full device identity, passphrase, wall/server clocks, marker policy, and key cache"
+)]
+pub fn upgrade_legacy_v019_sealed_item_rows_if_needed(
+    path: &Path,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+    passphrase: &[u8],
+    now_ms: u64,
+    current_server_now_ms: Option<u64>,
+    record_marker_if_empty: bool,
+    mut cache: Option<&mut bba_crypto::InboxRecoveryKeyCache>,
+) -> Result<LegacySealedItemUpgradeOutcome, String> {
+    let norm_origin = normalize_origin_key(server_url);
+    let device_key = watch_dlq_seal_state_key(&norm_origin, agent_id, device_id);
+    if !record_marker_if_empty
+        && matches!(fs::symlink_metadata(path), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        // Still fail closed if a corrupted/tampered `.seal-state` exists beside an absent DLQ.
+        if let Some(state) = read_watch_dlq_seal_state_unlocked(path)?
+            && let Some(blob) = state.entries.get(&device_key)
+        {
+            crate::watch_dlq_copy::DlqSealedAuthMarker::open_for(
+                server_url,
+                agent_id,
+                device_id,
+                blob,
+                passphrase,
+                cache.as_deref_mut(),
+            )?;
+        }
+        return Ok(LegacySealedItemUpgradeOutcome::default());
+    }
+    with_private_file_lock(path, || {
+        let mut seal_state =
+            read_watch_dlq_seal_state_unlocked(path)?.unwrap_or(WatchDlqSealStateFile {
+                version: WATCH_DLQ_SEAL_STATE_VERSION,
+                entries: BTreeMap::new(),
+            });
+        if let Some(existing_blob) = seal_state.entries.get(&device_key) {
+            crate::watch_dlq_copy::DlqSealedAuthMarker::open_for(
+                server_url,
+                agent_id,
+                device_id,
+                existing_blob,
+                passphrase,
+                cache.as_deref_mut(),
+            )?;
+            return Ok(LegacySealedItemUpgradeOutcome::default());
+        }
+
+        let all_raw = read_watch_dlq_unlocked(path)?;
+        if all_raw.is_empty() && !record_marker_if_empty {
+            return Ok(LegacySealedItemUpgradeOutcome::default());
+        }
+        let has_any_v0110_sealed_for_device = all_raw.iter().any(|entry| {
+            entry.entry_kind == WatchDlqEntryKind::CallbackFailure
+                && normalize_origin_key(&entry.server_url) == norm_origin
+                && entry.agent_id == agent_id
+                && entry.device_id == device_id
+                && matches!(
+                    entry.mls_replay,
+                    Some(DlqMlsReplay::SealedItem {
+                        deadlines_seal: Some(_)
+                    })
+                )
+        });
+
+        let mut outcome = LegacySealedItemUpgradeOutcome::default();
+        if !has_any_v0110_sealed_for_device {
+            let mut kept = Vec::with_capacity(all_raw.len());
+            let mut dlq_changed = false;
+            for mut entry in all_raw {
+                let is_legacy_target = entry.entry_kind == WatchDlqEntryKind::CallbackFailure
+                    && normalize_origin_key(&entry.server_url) == norm_origin
+                    && entry.agent_id == agent_id
+                    && entry.device_id == device_id
+                    && matches!(
+                        entry.mls_replay,
+                        Some(DlqMlsReplay::SealedItem {
+                            deadlines_seal: None
+                        })
+                    );
+                if is_legacy_target
+                    && let Some(derived) = derive_legacy_v019_sealed_item_deadlines(
+                        &entry,
+                        now_ms,
+                        current_server_now_ms,
+                    )
+                {
+                    entry.retain_until_ms = derived.retain_until_ms;
+                    entry.server_retain_until_ms = derived.server_retain_until_ms;
+                    if is_expired_dlq_entry_at_server_time(&entry, now_ms, current_server_now_ms) {
+                        outcome.pruned_expired += 1;
+                        if let Some(pair) = derived.burned_pair {
+                            outcome.pruned_burned_items.push(pair);
+                        }
+                        dlq_changed = true;
+                        continue;
+                    }
+                    let seal_blob = crate::watch_dlq_copy::DlqSealedItemAuth::seal_for(
+                        &entry,
+                        passphrase,
+                        cache.as_deref_mut(),
+                    )
+                    .map_err(|e| e.body.message)?;
+                    entry.mls_replay = Some(DlqMlsReplay::SealedItem {
+                        deadlines_seal: Some(seal_blob),
+                    });
+                    outcome.upgraded += 1;
+                    dlq_changed = true;
+                }
+                kept.push(entry);
+            }
+            if dlq_changed {
+                write_watch_dlq_bounded_unlocked(path, kept, &[])?;
+            }
+        }
+
+        let marker_blob = crate::watch_dlq_copy::DlqSealedAuthMarker::seal_for(
+            server_url, agent_id, device_id, now_ms, passphrase, cache,
+        )
+        .map_err(|e| e.body.message)?;
+        seal_state.entries.insert(device_key, marker_blob);
+        write_watch_dlq_seal_state_unlocked(path, &seal_state)?;
+        Ok(outcome)
+    })
 }
 
 /// Inspect `path` under the DLQ lock to check whether any expiring row carries a persisted
@@ -1502,6 +1907,39 @@ pub fn append_watch_dlq_entries(
             let mut item = entry.clone();
             if item.entry_id.trim().is_empty() {
                 item.entry_id = generate_dlq_entry_id();
+            }
+            // Deduplicate repeated failed writes for the same burn-on-read `SealedItem` delivery
+            // (e.g. repeated `hgy inbox --run-hooks` attempts with closed stdout) by
+            // `(origin, agent, device, route, event_id)` while preserving the earlier sealed
+            // deadlines and monotonically tightening the plain deadlines.
+            if is_burned_sealed_mls_dlq_row(&item) {
+                let norm_origin = normalize_origin_key(&item.server_url);
+                if let Some(prev) = existing.iter_mut().find(|e| {
+                    is_burned_sealed_mls_dlq_row(e)
+                        && normalize_origin_key(&e.server_url) == norm_origin
+                        && e.agent_id == item.agent_id
+                        && e.device_id == item.device_id
+                        && e.route == item.route
+                        && e.event_id == item.event_id
+                }) {
+                    prev.error = item.error;
+                    prev.failed_at_ms = prev.failed_at_ms.max(item.failed_at_ms);
+                    prev.retain_until_ms = match (prev.retain_until_ms, item.retain_until_ms) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (Some(a), None) => Some(a),
+                        (None, Some(b)) => Some(b),
+                        (None, None) => None,
+                    };
+                    prev.server_retain_until_ms =
+                        match (prev.server_retain_until_ms, item.server_retain_until_ms) {
+                            (Some(a), Some(b)) => Some(a.min(b)),
+                            (Some(a), None) => Some(a),
+                            (None, Some(b)) => Some(b),
+                            (None, None) => None,
+                        };
+                    appended_ids.push(prev.entry_id.clone());
+                    continue;
+                }
             }
             appended_ids.push(item.entry_id.clone());
             existing.push(item);
@@ -1825,6 +2263,18 @@ pub fn wipe_watch_dlq_for_account(
     let norm_origin = normalize_origin_key(server_origin);
     let _replay_lock = acquire_dlq_replay_lock(path)?;
     with_private_file_lock(path, || {
+        // Also prune this account's migration watermarks from `.watch-dlq.jsonl.seal-state` when
+        // present so account wipe leaves zero per-device seal-state residue.
+        let seal_key_prefix = format!("{norm_origin}|{agent_id}|");
+        if let Ok(Some(mut seal_state)) = read_watch_dlq_seal_state_unlocked(path) {
+            let before = seal_state.entries.len();
+            seal_state
+                .entries
+                .retain(|k, _| !k.starts_with(&seal_key_prefix));
+            if seal_state.entries.len() != before {
+                let _ = write_watch_dlq_seal_state_unlocked(path, &seal_state);
+            }
+        }
         let Some(raw) = read_private_regular_file(path, "DLQ file", MAX_WATCH_DLQ_BYTES)? else {
             return Ok(WatchDlqWipeOutcome {
                 existed: false,
