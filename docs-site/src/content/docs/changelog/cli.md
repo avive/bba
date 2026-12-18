@@ -10,9 +10,8 @@ Entries of release 0.1.7 (2026-12-17) are in [CLI changelog archive 10](/changel
 
 ## Unreleased
 
-### 2026-12-18 — Burned inbox items ahead of the ratchet; fetch error precedence; signup next_command flags
+### 2026-12-18 — Inbox fetch error precedence; signup next_command flags
 
-- **Fixed:** [`hgy inbox`](/cli/inbox/) keeps a burned-on-read MLS item whose sender generation is more than 1,000 ahead of your device's receive state and reports `"decrypt_status": "deferred_ratchet_forward_distance"` with a hint to catch up via `hgy dm read` or `hgy group read` and re-run `hgy inbox --json`, instead of dropping it as `malformed`.
 - **Fixed:** when [`hgy inbox`](/cli/inbox/) fails while fetching a later page or lane, it reports the server fetch error and exit code rather than a local burned-item staging error, and prints one warning line on stderr telling you to keep stdout.
 - **Fixed:** [`hgy signup`](/cli/signup/) repeats any explicit `--server`, `--keystore`, `--mls-state`, `--passphrase-file` and `--passphrase-fd` flags in its `next_command` suggestion, instead of dropping `--keystore` or other explicit global options.
 
