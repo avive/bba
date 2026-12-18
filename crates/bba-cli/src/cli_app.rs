@@ -6372,7 +6372,6 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 .await,
                             None,
                             false,
-                            None,
                         ))
                     } else if item.envelope_kind.as_deref() == Some("dm_request") {
                         let text = InboxDecryptContext::format_dm_request_inbox_text(
