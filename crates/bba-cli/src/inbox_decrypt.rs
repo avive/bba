@@ -2179,8 +2179,12 @@ pub enum ClaimedMlsRead {
 pub enum MlsReplayRead {
     /// Decrypted again, or read back from this device's cache or kept set, and readable.
     Readable(MlsInboxDecrypted),
-    /// This device already read it, can no longer decrypt it, or it holds no text: the replay
-    /// sends hg's pointer to the read command instead.
+    /// Decrypted cleanly (or read back) on this device, but holds no callback text (e.g. a
+    /// reaction or empty body).
+    NoText,
+    /// This device already read it or can no longer decrypt it (prior epoch / ratchet passed):
+    /// non-burned messages send hg's pointer to the read command; burned messages whose server
+    /// copy is gone are kept as failed instead of acknowledging a pointer.
     Passed,
     /// Gone from this device's cache and kept set (expired, or shown by a read).
     Gone,
@@ -2278,7 +2282,10 @@ impl MlsReadOnlyBatch {
         }
         Ok(match self.replay_sealed(opts, ks, pass, item)? {
             MlsReplayRead::Readable(decrypted) => Some(decrypted),
-            MlsReplayRead::Passed | MlsReplayRead::Gone | MlsReplayRead::Unavailable => None,
+            MlsReplayRead::NoText
+            | MlsReplayRead::Passed
+            | MlsReplayRead::Gone
+            | MlsReplayRead::Unavailable => None,
         })
     }
 
@@ -2347,7 +2354,7 @@ impl MlsReadOnlyBatch {
                     rendered,
                 }
                 .readable()
-                .map_or(MlsReplayRead::Passed, MlsReplayRead::Readable),
+                .map_or(MlsReplayRead::NoText, MlsReplayRead::Readable),
                 ReadOnlyMlsDecryptOutcome::PriorEpoch(_)
                 | ReadOnlyMlsDecryptOutcome::AlreadyDecryptedLocally
                 | ReadOnlyMlsDecryptOutcome::ScheduledDmExporter => MlsReplayRead::Passed,
@@ -2398,7 +2405,7 @@ impl MlsReadOnlyBatch {
                     rendered: Box::new(rendered),
                 }
                 .readable()
-                .map_or(MlsReplayRead::Passed, MlsReplayRead::Readable),
+                .map_or(MlsReplayRead::NoText, MlsReplayRead::Readable),
                 Err(_) => MlsReplayRead::Passed,
             },
         )

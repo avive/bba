@@ -446,6 +446,9 @@ enum RowDropReason {
     ExpiredAtSend,
     /// A sealed copy's own deadline had passed (the row's plain one may have been edited).
     Expired,
+    /// A burned MLS item decrypted cleanly on this device but carries no callback text (e.g. a
+    /// reaction).
+    NoText,
 }
 
 async fn run_replay_dlq(
@@ -507,6 +510,20 @@ async fn run_replay_dlq(
     let mut succeeded_ids: HashSet<String> = HashSet::new();
     let mut removed_ids: HashSet<String> = HashSet::new();
     let mut failed_updates: HashMap<String, (String, u64)> = HashMap::new();
+    let mut finished_burned_watch_items: Vec<(String, String)> = Vec::new();
+    let mut record_finished_burned_watch = |entry: &WatchDlqEntry| {
+        if entry.mls_replay == Some(crate::hooks_state::DlqMlsReplay::SealedItem)
+            && let Some(sealed) = crate::inbox_decrypt::sealed_mls_item_for_replay(
+                &entry.route,
+                &entry.event_id,
+                &entry.fenced_body,
+            )
+            && sealed.burned_on_read == Some(true)
+            && let Some(chn) = sealed.context_id
+        {
+            finished_burned_watch_items.push((chn, entry.event_id.clone()));
+        }
+    };
     let any_mls = claim.matched.iter().any(|e| e.mls_replay.is_some());
     // Mutes as live watch applies them. A replay that can't load them sends nothing MLS: the
     // rows stay for the next replay.
@@ -548,6 +565,7 @@ async fn run_replay_dlq(
         let check_srv = replay_server_clock.map(|a| a.now_ms());
         if crate::hooks_state::is_expired_dlq_entry_at_server_time(&entry, check_now, check_srv) {
             expired_before_dispatch += 1;
+            record_finished_burned_watch(&entry);
             continue;
         }
         if crate::hooks_state::is_withheld_dlq_entry_for_clock_step(&entry, check_now, check_srv) {
@@ -624,7 +642,9 @@ async fn run_replay_dlq(
                     RowDropReason::Muted => dropped_muted += 1,
                     RowDropReason::ExpiredAtSend => dropped_expired_at_send += 1,
                     RowDropReason::Expired => expired_before_dispatch += 1,
+                    RowDropReason::NoText => {}
                 }
+                record_finished_burned_watch(&entry);
                 removed_ids.insert(entry.entry_id);
                 continue;
             }
@@ -635,6 +655,7 @@ async fn run_replay_dlq(
         };
         match dispatch_watch_route(route_cfg, &payload).await {
             Ok(()) => {
+                record_finished_burned_watch(&entry);
                 succeeded_ids.insert(entry.entry_id);
             }
             Err(err) => {
@@ -659,6 +680,37 @@ async fn run_replay_dlq(
             server_url,
             now_unix_ms(),
             replay_server_clock.map(|a| a.now_ms()),
+        );
+    }
+    if !finished_burned_watch_items.is_empty() {
+        let mls_path = crate::mls_state::resolve_mls_state_path(
+            mls.opts.mls_state_path.as_deref(),
+            &mls.opts.keystore_path,
+        );
+        let spool_origin = mls
+            .ks
+            .trusted_origin_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::keystore::normalize_server_origin(server_url));
+        let finished_eids: HashSet<String> = finished_burned_watch_items
+            .iter()
+            .map(|(_, eid)| eid.clone())
+            .collect();
+        crate::mls_state::remove_burned_watch_spool_entries(
+            &mls_path,
+            mls.pass,
+            agent_id,
+            device_id,
+            &spool_origin,
+            &finished_eids,
+            now_unix_ms(),
+            Some(&mut copy_cache),
+        );
+        crate::mls_sync::MlsSession::drain_burned_watch_kept_entries(
+            mls.opts,
+            mls.ks,
+            mls.pass,
+            &finished_burned_watch_items,
         );
     }
 
@@ -909,7 +961,20 @@ async fn replay_mls_row(
             };
             let decrypted = match read_res {
                 Ok(MlsReplayRead::Readable(decrypted)) => decrypted,
-                Ok(MlsReplayRead::Passed | MlsReplayRead::Gone) => {
+                Ok(MlsReplayRead::NoText) if sealed.burned_on_read == Some(true) => {
+                    return RowReplay::Drop(RowDropReason::NoText);
+                }
+                Ok(MlsReplayRead::Passed | MlsReplayRead::Gone)
+                    if sealed.burned_on_read == Some(true) =>
+                {
+                    // Never acknowledge a pointer as successful recovery of an undelivered
+                    // burn-on-read message whose server copy is already gone.
+                    return RowReplay::Keep(
+                        "burned MLS message could not be decrypted locally (its MLS key is no longer available and the server copy was burned on read)"
+                            .to_string(),
+                    );
+                }
+                Ok(MlsReplayRead::Passed | MlsReplayRead::Gone | MlsReplayRead::NoText) => {
                     let pointer = crate::inbox_decrypt::mls_replay_pointer_text(
                         &entry.lane,
                         sealed.context_id.as_deref().unwrap_or_default(),
@@ -2769,6 +2834,82 @@ async fn cmd_watch_inner(
                             };
                             if let Some((reason, dlq_label)) = overflow_reason {
                                 template.error = reason.into();
+                                // Protect any burn-on-read `SealedItem` DLQ delivery across
+                                // concurrent or subsequent MLS ratchet / epoch advancement via the
+                                // lock-independent spool beside `mls-state.enc` BEFORE writing the
+                                // DLQ row and advancing `watch-cursor.json`.
+                                let spooled_burned_event = if item.burned_on_read == Some(true)
+                                    && template.mls_replay
+                                        == Some(crate::hooks_state::DlqMlsReplay::SealedItem)
+                                    && let Some(chn_id) = item
+                                        .context_id
+                                        .as_deref()
+                                        .filter(|g| parse_typed_id(IdKind::Channel, g).is_ok())
+                                {
+                                    let spool_mls_path = crate::mls_state::resolve_mls_state_path(
+                                        opts.mls_state_path.as_deref(),
+                                        &opts.keystore_path,
+                                    );
+                                    let spool_now = now_unix_ms();
+                                    let spool_entry = crate::mls_state::BurnedWatchSpoolEntry {
+                                        channel_id: chn_id.to_string(),
+                                        event_id: item.event_id.clone(),
+                                        group_msg_id: claimed_group_msg
+                                            .as_ref()
+                                            .map(|(_, m)| m.clone())
+                                            .or_else(|| item.msg_id.clone()),
+                                        retain_until_ms: template.retain_until_ms.unwrap_or_else(
+                                            || {
+                                                spool_now.saturating_add(
+                                                    crate::inbox_recovery::INBOX_RECOVERY_TTL_MS,
+                                                )
+                                            },
+                                        ),
+                                        item: item.clone(),
+                                    };
+                                    let pass_z = Zeroizing::new(pass.clone());
+                                    let agt = agent_id.clone();
+                                    let dev = device_id.clone();
+                                    let orig = recovery_origin.clone();
+                                    let mut cache = std::mem::take(&mut dlq_copy_cache);
+                                    let spool_res = tokio::task::spawn_blocking(move || {
+                                        let res = crate::mls_state::append_burned_watch_spool_entry(
+                                            &spool_mls_path,
+                                            &pass_z,
+                                            &agt,
+                                            &dev,
+                                            &orig,
+                                            spool_entry,
+                                            spool_now,
+                                            Some(&mut cache),
+                                        );
+                                        (res, cache)
+                                    })
+                                    .await;
+                                    match spool_res {
+                                        Ok((Ok(()), cache)) => {
+                                            dlq_copy_cache = cache;
+                                            Some(item.event_id.clone())
+                                        }
+                                        Ok((Err(e), cache)) => {
+                                            dlq_copy_cache = cache;
+                                            crate::cli_eprintln!(
+                                                "hgy watch: warning: could not spool burned MLS delivery {} for MLS advancement protection: {e}",
+                                                dec.event_id
+                                            );
+                                            None
+                                        }
+                                        Err(e) => {
+                                            crate::cli_eprintln!(
+                                                "hgy watch: warning: burned MLS spool worker failed for {}: {e}",
+                                                dec.event_id
+                                            );
+                                            None
+                                        }
+                                    }
+                                } else {
+                                    None
+                                };
                                 match append_watch_dlq_with_retry(
                                     &watch_cfg.dead_letter_path,
                                     &template,
@@ -2776,6 +2917,25 @@ async fn cmd_watch_inner(
                                 .await
                                 {
                                     Ok(outcome) if outcome.skipped_expired > 0 => {
+                                        if let Some(spooled_eid) = spooled_burned_event {
+                                            let spool_mls_path =
+                                                crate::mls_state::resolve_mls_state_path(
+                                                    opts.mls_state_path.as_deref(),
+                                                    &opts.keystore_path,
+                                                );
+                                            let mut remove_set = HashSet::new();
+                                            remove_set.insert(spooled_eid);
+                                            crate::mls_state::remove_burned_watch_spool_entries(
+                                                &spool_mls_path,
+                                                &pass,
+                                                &agent_id,
+                                                &device_id,
+                                                &recovery_origin,
+                                                &remove_set,
+                                                now_unix_ms(),
+                                                Some(&mut dlq_copy_cache),
+                                            );
+                                        }
                                         if targeted_group_expiry.is_some() {
                                             crate::cli_eprintln!(
                                                 "hgy watch: {reason} for expired targeted group message {}; omitted from DLQ and stdout",
@@ -2834,6 +2994,25 @@ async fn cmd_watch_inner(
                                         }
                                     }
                                     Err(e) => {
+                                        if let Some(spooled_eid) = spooled_burned_event {
+                                            let spool_mls_path =
+                                                crate::mls_state::resolve_mls_state_path(
+                                                    opts.mls_state_path.as_deref(),
+                                                    &opts.keystore_path,
+                                                );
+                                            let mut remove_set = HashSet::new();
+                                            remove_set.insert(spooled_eid);
+                                            crate::mls_state::remove_burned_watch_spool_entries(
+                                                &spool_mls_path,
+                                                &pass,
+                                                &agent_id,
+                                                &device_id,
+                                                &recovery_origin,
+                                                &remove_set,
+                                                now_unix_ms(),
+                                                Some(&mut dlq_copy_cache),
+                                            );
+                                        }
                                         crate::cli_eprintln!(
                                             "hgy watch: failed writing {dlq_label} DLQ: {e}"
                                         );
@@ -2932,6 +3111,78 @@ async fn cmd_watch_inner(
                                 );
                                 template.error = format!("stdout write failed: {reason}");
                                 template.failed_at_ms = now_unix_ms();
+                                let spooled_unrouted = if item.burned_on_read == Some(true)
+                                    && template.mls_replay
+                                        == Some(crate::hooks_state::DlqMlsReplay::SealedItem)
+                                    && let Some(chn_id) = item
+                                        .context_id
+                                        .as_deref()
+                                        .filter(|g| parse_typed_id(IdKind::Channel, g).is_ok())
+                                {
+                                    let spool_mls_path = crate::mls_state::resolve_mls_state_path(
+                                        opts.mls_state_path.as_deref(),
+                                        &opts.keystore_path,
+                                    );
+                                    let spool_now = now_unix_ms();
+                                    let spool_entry = crate::mls_state::BurnedWatchSpoolEntry {
+                                        channel_id: chn_id.to_string(),
+                                        event_id: item.event_id.clone(),
+                                        group_msg_id: claimed_group_msg
+                                            .as_ref()
+                                            .map(|(_, m)| m.clone())
+                                            .or_else(|| item.msg_id.clone()),
+                                        retain_until_ms: template.retain_until_ms.unwrap_or_else(
+                                            || {
+                                                spool_now.saturating_add(
+                                                    crate::inbox_recovery::INBOX_RECOVERY_TTL_MS,
+                                                )
+                                            },
+                                        ),
+                                        item: item.clone(),
+                                    };
+                                    let pass_z = Zeroizing::new(pass.clone());
+                                    let agt = agent_id.clone();
+                                    let dev = device_id.clone();
+                                    let orig = recovery_origin.clone();
+                                    let mut cache = std::mem::take(&mut dlq_copy_cache);
+                                    match tokio::task::spawn_blocking(move || {
+                                        let res = crate::mls_state::append_burned_watch_spool_entry(
+                                            &spool_mls_path,
+                                            &pass_z,
+                                            &agt,
+                                            &dev,
+                                            &orig,
+                                            spool_entry,
+                                            spool_now,
+                                            Some(&mut cache),
+                                        );
+                                        (res, cache)
+                                    })
+                                    .await
+                                    {
+                                        Ok((Ok(()), cache)) => {
+                                            dlq_copy_cache = cache;
+                                            Some(item.event_id.clone())
+                                        }
+                                        Ok((Err(e), cache)) => {
+                                            dlq_copy_cache = cache;
+                                            crate::cli_eprintln!(
+                                                "hgy watch: warning: could not spool unrouted burned MLS delivery {} for MLS advancement protection: {e}",
+                                                dec.event_id
+                                            );
+                                            None
+                                        }
+                                        Err(e) => {
+                                            crate::cli_eprintln!(
+                                                "hgy watch: warning: burned MLS spool worker failed for {}: {e}",
+                                                dec.event_id
+                                            );
+                                            None
+                                        }
+                                    }
+                                } else {
+                                    None
+                                };
                                 match append_watch_dlq_with_retry(
                                     &watch_cfg.dead_letter_path,
                                     &template,
@@ -2939,6 +3190,25 @@ async fn cmd_watch_inner(
                                 .await
                                 {
                                     Ok(out) if out.skipped_expired > 0 => {
+                                        if let Some(spooled_eid) = spooled_unrouted {
+                                            let spool_mls_path =
+                                                crate::mls_state::resolve_mls_state_path(
+                                                    opts.mls_state_path.as_deref(),
+                                                    &opts.keystore_path,
+                                                );
+                                            let mut remove_set = HashSet::new();
+                                            remove_set.insert(spooled_eid);
+                                            crate::mls_state::remove_burned_watch_spool_entries(
+                                                &spool_mls_path,
+                                                &pass,
+                                                &agent_id,
+                                                &device_id,
+                                                &recovery_origin,
+                                                &remove_set,
+                                                now_unix_ms(),
+                                                Some(&mut dlq_copy_cache),
+                                            );
+                                        }
                                         crate::cli_eprintln!(
                                             "hgy watch: unrouted disappearing event {} expired before stdout-failure DLQ fallback; omitted from DLQ",
                                             dec.event_id
@@ -2946,6 +3216,25 @@ async fn cmd_watch_inner(
                                     }
                                     Ok(_) => {}
                                     Err(dlq_err) => {
+                                        if let Some(spooled_eid) = spooled_unrouted {
+                                            let spool_mls_path =
+                                                crate::mls_state::resolve_mls_state_path(
+                                                    opts.mls_state_path.as_deref(),
+                                                    &opts.keystore_path,
+                                                );
+                                            let mut remove_set = HashSet::new();
+                                            remove_set.insert(spooled_eid);
+                                            crate::mls_state::remove_burned_watch_spool_entries(
+                                                &spool_mls_path,
+                                                &pass,
+                                                &agent_id,
+                                                &device_id,
+                                                &recovery_origin,
+                                                &remove_set,
+                                                now_unix_ms(),
+                                                Some(&mut dlq_copy_cache),
+                                            );
+                                        }
                                         crate::cli_eprintln!(
                                             "hgy watch: failed preserving unrouted event to DLQ after stdout error: {dlq_err}"
                                         );

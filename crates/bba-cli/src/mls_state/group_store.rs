@@ -2543,6 +2543,61 @@ impl MlsGroupStore {
             }
         }
 
+        // Absorb any lock-independent burned-watch spool entries into `state` AND materialize
+        // every live ciphertext-only staged burned row (`hgy-inbox-burned*` and
+        // `hgy-watch-burned`) for groups about to advance on disk, reading the pre-advance
+        // `<grp>.enc` + `<grp>.secrets.enc` files strictly BEFORE `core-tx.enc` staging and
+        // Phase 2 key retirement so neither ratchet advancement (>5 generations) nor epoch
+        // transitions can ever strand an undelivered burned message.
+        let known_channels: BTreeSet<String> = index
+            .groups
+            .iter()
+            .filter(|(_, e)| !e.forgetting)
+            .map(|(chn, _)| chn.clone())
+            .collect();
+        let absorbed_watch_spool_ids = super::burned_spool::absorb_burned_watch_spool_into_state(
+            &self.mls_state_path,
+            passphrase,
+            &self.agent_id,
+            &self.device_id,
+            &self.trusted_origin,
+            state,
+            &known_channels,
+            now_ms,
+        );
+        for pw in &planned_writes {
+            let canon = match pw {
+                PlannedGroupWrite::SecretsOverlay { canon, .. }
+                | PlannedGroupWrite::FullGroup { canon, .. } => canon.as_str(),
+            };
+            if !super::burned_spool::has_ciphertext_only_staged_burned_for_channel(
+                state, canon, now_ms,
+            ) {
+                continue;
+            }
+            let Ok(Some(ContainerOpenOutcome::Ok(group_file))) =
+                self.read_group_state_file_raw(canon)
+            else {
+                continue;
+            };
+            let Ok((_, overlay, _)) = self.resolve_secrets_overlay(canon, &group_file) else {
+                continue;
+            };
+            let snap = PersistedMlsGroupSnapshot {
+                group_id: group_file.group.group_id.clone(),
+                entries: group_file.group.entries.clone(),
+            };
+            let overlay_ref = overlay.as_ref().map(|(k, v)| (k.as_slice(), v.as_slice()));
+            let _ = super::burned_spool::materialize_staged_burned_rows_from_snapshot(
+                state,
+                canon,
+                group_file.mls_epoch,
+                &snap,
+                overlay_ref,
+                now_ms,
+            );
+        }
+
         state.sync_core_from_client(mls)?;
         let index_will_advance = *index_dirty || !planned_writes.is_empty();
         let target_idx_gen = if index_will_advance {
@@ -2698,6 +2753,20 @@ impl MlsGroupStore {
         if index_will_advance {
             let _ = self.unlink_core_tx_file()?;
             self.core_tx_poisoned.store(false, Ordering::Release);
+        }
+        if !absorbed_watch_spool_ids.is_empty() {
+            let absorbed_set: std::collections::HashSet<String> =
+                absorbed_watch_spool_ids.into_iter().collect();
+            super::burned_spool::remove_burned_watch_spool_entries(
+                &self.mls_state_path,
+                passphrase,
+                &self.agent_id,
+                &self.device_id,
+                &self.trusted_origin,
+                &absorbed_set,
+                now_ms,
+                None,
+            );
         }
         Ok(())
     }

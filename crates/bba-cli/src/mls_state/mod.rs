@@ -23,14 +23,25 @@
 //!   chat epoch keys are ever retained. Living-doc rollback snapshots are strictly bounded
 //!   (`<= 64` docs/group, `<= 10` versions/doc, `<= 12 MiB` aggregate UTF-8).
 
+mod burned_spool;
 mod caches;
 mod group_store;
 mod io;
 mod types;
 
+pub use burned_spool::{
+    BurnedWatchSpoolEntry, append_burned_watch_spool_entry, burned_watch_spool_lock_path,
+    burned_watch_spool_path, remove_burned_watch_spool_entries,
+};
+pub(crate) use burned_spool::{
+    absorb_burned_watch_spool_into_state, has_ciphertext_only_staged_burned_for_channel,
+    materialize_staged_burned_rows_from_snapshot, remove_burned_watch_pending_entries,
+};
 pub use caches::{
-    BURNED_INBOX_FILTERED_SIGNING_DOMAIN, BURNED_INBOX_SIGNING_DOMAIN, is_burned_inbox_kept_wire,
-    is_burned_inbox_pending_entry, is_burned_inbox_signing_domain,
+    BURNED_INBOX_FILTERED_SIGNING_DOMAIN, BURNED_INBOX_SIGNING_DOMAIN, BURNED_WATCH_SIGNING_DOMAIN,
+    is_burned_inbox_kept_wire, is_burned_inbox_pending_entry, is_burned_inbox_signing_domain,
+    is_burned_watch_pending_entry, is_burned_watch_signing_domain, is_staged_burned_kept_wire,
+    is_staged_burned_pending_entry, is_staged_burned_signing_domain,
 };
 pub use group_store::{
     MlsGroupStore, canonical_device_id, canonical_group_id, device_groups_dir, groups_root_dir,

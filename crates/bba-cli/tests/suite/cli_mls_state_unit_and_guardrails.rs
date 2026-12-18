@@ -7,7 +7,8 @@
 //! - bounded cached MLS message pruning (expiry + count/size limits)
 
 use bba_cli::mls_state::{
-    CachedMlsMessage, DocCacheOverflowReason, LocalMlsStateV2, MAX_CACHED_MLS_MESSAGES,
+    BURNED_INBOX_SIGNING_DOMAIN, BURNED_WATCH_SIGNING_DOMAIN, CachedMlsMessage,
+    DocCacheOverflowReason, LocalMlsStateV2, MAX_CACHED_MLS_MESSAGES,
     MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL, MAX_LOCAL_DOC_DOCS, MAX_LOCAL_DOC_TOTAL_BYTES,
     MAX_LOCAL_SNAPSHOTS_PER_DOC, MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES,
     MAX_TRACKED_WELCOME_FAILURES, PENDING_UNDECRYPTED_RETRY_TTL_MS, PendingLocalMlsCommit,
@@ -1512,5 +1513,147 @@ fn per_channel_doc_cap_stale_current_epoch_pins_and_forward_distance_bounds() {
             .irreplaceable_pending_usage(&chn_fd, base_now + PENDING_UNDECRYPTED_RETRY_TTL_MS)
             .used_channel_slots,
         0
+    );
+}
+
+#[test]
+#[allow(clippy::expect_used, reason = "unit regression assertions")]
+fn burned_dar0_hook_deferred_never_slides_and_expired_staged_burned_skips_notices() {
+    let signer = RootIdentity::generate().expect("generate signer");
+    let agent = format_typed_id(IdKind::Agent, 8_801);
+    let device = format_typed_id(IdKind::Device, 8_802);
+    let (mut state, _) =
+        LocalMlsStateV2::init_fresh(&agent, &device, "https://hg.example", &signer)
+            .expect("init fresh state");
+
+    let chn = format_typed_id(IdKind::Channel, 8_803);
+    let t0 = 1_780_000_000_000u64;
+    let burned_id = format_typed_id(IdKind::Event, 8_810);
+    let burned_dto = EncryptedGroupMessageViewDto {
+        msg_id: burned_id.clone(),
+        mls_epoch: 1,
+        sender_agent_id: format_typed_id(IdKind::Agent, 8_899),
+        silent: false,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: b64_encode(b"burned-ct"),
+        author_signature_b64: String::new(),
+        created_at_ms: t0,
+        expires_at_ms: t0,
+        expires_in_ms: None,
+        delete_after_read_ms: Some(0),
+        protocol_version: Some(2),
+        signed_at_ms: None,
+        client_nonce_b64: None,
+        topic: None,
+        signing_domain: Some(BURNED_INBOX_SIGNING_DOMAIN.to_string()),
+        scheduled_id: None,
+        deliver_at_ms: None,
+    };
+
+    // Initial hook failure at t0 sets a 15-minute retention deadline.
+    state.store_decrypted_kept_message_preserving_ciphertext(
+        &chn,
+        &burned_dto,
+        b"burned-plaintext".to_vec(),
+        None,
+        true,
+        t0,
+        Some(t0),
+    );
+    let initial_deadline = state
+        .pending_undecrypted_messages
+        .get(&chn)
+        .expect("channel entries")
+        .iter()
+        .find(|m| m.msg_id == burned_id)
+        .expect("burned entry")
+        .retain_until_ms;
+    assert_eq!(
+        initial_deadline,
+        t0 + PENDING_UNDECRYPTED_RETRY_TTL_MS,
+        "initial burned hook_deferred deadline must be t0 + 15m"
+    );
+
+    // Retrying 14 minutes later with the hook still failing MUST NOT slide the deadline forward.
+    let t_retry = t0 + 14 * 60 * 1_000;
+    state.store_decrypted_kept_message_preserving_ciphertext(
+        &chn,
+        &burned_dto,
+        b"burned-plaintext".to_vec(),
+        None,
+        true,
+        t_retry,
+        Some(t_retry),
+    );
+    let retry_deadline = state
+        .pending_undecrypted_messages
+        .get(&chn)
+        .expect("channel entries after retry")
+        .iter()
+        .find(|m| m.msg_id == burned_id)
+        .expect("burned entry after retry")
+        .retain_until_ms;
+    assert_eq!(
+        retry_deadline, initial_deadline,
+        "retrying a hook-deferred dar=0 burned row must preserve its original 15m deadline"
+    );
+
+    // Expired ciphertext-only staged burned inbox and watch rows pruned via
+    // `prune_expired_pending_undecrypted_messages` (state-load path) MUST NOT emit
+    // `expired_undecrypted` notices using inbox event IDs.
+    let expired_inbox_id = format_typed_id(IdKind::Event, 8_811);
+    let expired_watch_id = format_typed_id(IdKind::Event, 8_812);
+    let expired_channel_id = format_typed_id(IdKind::Event, 8_813);
+    for (eid, domain) in [
+        (&expired_inbox_id, Some(BURNED_INBOX_SIGNING_DOMAIN)),
+        (&expired_watch_id, Some(BURNED_WATCH_SIGNING_DOMAIN)),
+        (&expired_channel_id, None),
+    ] {
+        let dto = EncryptedGroupMessageViewDto {
+            msg_id: eid.clone(),
+            mls_epoch: 1,
+            sender_agent_id: String::new(),
+            silent: false,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            ciphertext_b64: b64_encode(b"ct"),
+            author_signature_b64: String::new(),
+            created_at_ms: t0,
+            expires_at_ms: t0,
+            expires_in_ms: None,
+            delete_after_read_ms: Some(0),
+            protocol_version: Some(2),
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            topic: None,
+            signing_domain: domain.map(str::to_string),
+            scheduled_id: None,
+            deliver_at_ms: None,
+        };
+        state.record_pending_undecrypted_message_with_headroom_at_server_time(
+            &chn,
+            &dto,
+            t0,
+            Some(t0),
+            0,
+            0,
+        );
+    }
+    state.prune_expired_pending_undecrypted_messages(t0 + PENDING_UNDECRYPTED_RETRY_TTL_MS);
+    let notices = state
+        .expired_undecrypted_notices
+        .get(&chn)
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !notices.contains(&expired_inbox_id),
+        "expired hgy-inbox-burned row must not emit expired_undecrypted notice: {notices:?}"
+    );
+    assert!(
+        !notices.contains(&expired_watch_id),
+        "expired hgy-watch-burned row must not emit expired_undecrypted notice: {notices:?}"
+    );
+    assert!(
+        notices.contains(&expired_channel_id),
+        "ordinary expired channel pending row must still emit expired_undecrypted notice: {notices:?}"
     );
 }

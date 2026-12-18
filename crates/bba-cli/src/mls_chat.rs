@@ -1598,12 +1598,12 @@ pub(crate) async fn ingest_mls_channel_page(
         .unwrap_or(0);
     let has_drainable_local_pending = local_kept_decrypted_pre
         .iter()
-        .any(|(dto, _, _, _)| !is_burned_inbox_kept_wire(dto))
+        .any(|(dto, _, _, _)| !is_staged_burned_kept_wire(dto))
         || match unfiltered_wm_pre {
             Some(wm) => {
                 let max_ep = wm.max_epoch.max(local_epoch_pre);
                 local_pending_pre.iter().any(|m| {
-                    if is_burned_inbox_kept_wire(m) {
+                    if is_staged_burned_kept_wire(m) {
                         return false;
                     }
                     let is_sched = m.signing_domain.as_deref() == Some("bba-dm-schedule-v2")
@@ -1999,7 +1999,7 @@ pub(crate) async fn ingest_mls_channel_page(
     if !kept_decrypted_rows.is_empty() {
         let mut merged_kept_dec = false;
         for (dto, plain, dev, hook_def) in kept_decrypted_rows {
-            if is_burned_inbox_kept_wire(&dto) {
+            if is_staged_burned_kept_wire(&dto) {
                 continue;
             }
             if let Some(ref topic_filter) = args.topic
@@ -2043,7 +2043,7 @@ pub(crate) async fn ingest_mls_channel_page(
     if !retained_pending.is_empty() {
         let mut merged_any = false;
         for pending_dto in retained_pending {
-            if is_burned_inbox_kept_wire(&pending_dto) {
+            if is_staged_burned_kept_wire(&pending_dto) {
                 continue;
             }
             if kept_decrypted_by_id.contains_key(&pending_dto.msg_id) {
@@ -4413,7 +4413,7 @@ pub(crate) async fn run_mls_read(
 }
 
 pub(crate) use crate::mls_state::{
-    BURNED_INBOX_FILTERED_SIGNING_DOMAIN, BURNED_INBOX_SIGNING_DOMAIN, is_burned_inbox_kept_wire,
+    BURNED_INBOX_FILTERED_SIGNING_DOMAIN, BURNED_INBOX_SIGNING_DOMAIN, is_staged_burned_kept_wire,
 };
 
 /// Render an optional `reply_to.excerpt` or `quote.quoted_text` field in text-mode `dm read` /

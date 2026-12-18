@@ -30,6 +30,11 @@ pub const BURNED_INBOX_SIGNING_DOMAIN: &str = "hgy-inbox-burned";
 /// on subsequent default (unfiltered) `hgy inbox --json` runs.
 pub const BURNED_INBOX_FILTERED_SIGNING_DOMAIN: &str = "hgy-inbox-burned-filtered";
 
+/// Marker for burned-on-read `hgy watch` deliveries absorbed from `<mls-state>.burned-watch.enc`
+/// and materialized before an MLS ratchet or epoch advancement retires their keys. Invisible to
+/// channel readers and `hgy inbox`; read back and drained by `hgy watch --replay-dlq`.
+pub const BURNED_WATCH_SIGNING_DOMAIN: &str = "hgy-watch-burned";
+
 /// Returns `true` when `signing_domain` identifies a burned-on-read inbox delivery staged into
 /// `pending_undecrypted_messages` by `hgy inbox`.
 #[must_use]
@@ -40,14 +45,35 @@ pub fn is_burned_inbox_signing_domain(signing_domain: Option<&str>) -> bool {
     )
 }
 
+/// Returns `true` when `signing_domain` identifies a burned-on-read `hgy watch` delivery absorbed
+/// into `pending_undecrypted_messages` to survive MLS key advancement until `--replay-dlq`.
+#[must_use]
+pub fn is_burned_watch_signing_domain(signing_domain: Option<&str>) -> bool {
+    matches!(signing_domain, Some(BURNED_WATCH_SIGNING_DOMAIN))
+}
+
+/// Returns `true` when `signing_domain` identifies ANY staged burned delivery (`hgy inbox` or
+/// `hgy watch`) stored in `pending_undecrypted_messages` keyed by inbox `event_id`.
+#[must_use]
+pub fn is_staged_burned_signing_domain(signing_domain: Option<&str>) -> bool {
+    is_burned_inbox_signing_domain(signing_domain) || is_burned_watch_signing_domain(signing_domain)
+}
+
 /// Returns `true` when `wire` was staged into `pending_undecrypted_messages` by `hgy inbox`
 /// (whose `msg_id` holds the inbox `event_id` rather than a group message ID and whose
-/// `sender_agent_id` is empty until decrypted). `hgy dm read`, `hgy group read`, `hgy feed read`,
-/// and `hgy watch` skip these rows so catching up on earlier messages never mangles or deletes
-/// retained burned inbox deliveries.
+/// `sender_agent_id` is empty until decrypted).
 #[must_use]
 pub fn is_burned_inbox_kept_wire(wire: &EncryptedGroupMessageViewDto) -> bool {
     is_burned_inbox_signing_domain(wire.signing_domain.as_deref())
+}
+
+/// Returns `true` when `wire` is ANY staged burned delivery (`hgy inbox` or `hgy watch`), whose
+/// `msg_id` holds an inbox `event_id` rather than a channel message ID. `hgy dm read`,
+/// `hgy group read`, `hgy feed read`, and `hgy watch` skip these rows so catching up on earlier
+/// messages never mangles or deletes retained burned deliveries.
+#[must_use]
+pub fn is_staged_burned_kept_wire(wire: &EncryptedGroupMessageViewDto) -> bool {
+    is_staged_burned_signing_domain(wire.signing_domain.as_deref())
 }
 
 /// Returns `true` when `entry` is a burned-on-read inbox delivery staged into
@@ -57,6 +83,24 @@ pub fn is_burned_inbox_pending_entry(entry: &PersistedPendingUndecryptedMessage)
     serde_json::from_slice::<EncryptedGroupMessageViewDto>(&entry.wire_dto_json)
         .ok()
         .is_some_and(|dto| is_burned_inbox_kept_wire(&dto))
+}
+
+/// Returns `true` when `entry` is a burned-on-read `hgy watch` delivery staged into
+/// `pending_undecrypted_messages` (`hgy-watch-burned`).
+#[must_use]
+pub fn is_burned_watch_pending_entry(entry: &PersistedPendingUndecryptedMessage) -> bool {
+    serde_json::from_slice::<EncryptedGroupMessageViewDto>(&entry.wire_dto_json)
+        .ok()
+        .is_some_and(|dto| is_burned_watch_signing_domain(dto.signing_domain.as_deref()))
+}
+
+/// Returns `true` when `entry` is ANY staged burned delivery (`hgy inbox` or `hgy watch`) stored
+/// in `pending_undecrypted_messages`.
+#[must_use]
+pub fn is_staged_burned_pending_entry(entry: &PersistedPendingUndecryptedMessage) -> bool {
+    serde_json::from_slice::<EncryptedGroupMessageViewDto>(&entry.wire_dto_json)
+        .ok()
+        .is_some_and(|dto| is_staged_burned_kept_wire(&dto))
 }
 
 fn doc_cache_key(channel_id: &str, doc_name: &str) -> String {
@@ -2231,7 +2275,10 @@ impl LocalMlsStateV2 {
                 if m.retain_until_ms > now_ms {
                     true
                 } else {
-                    if m.decrypted_plaintext.is_none() && !fd_ids.contains(&m.msg_id) {
+                    if m.decrypted_plaintext.is_none()
+                        && !fd_ids.contains(&m.msg_id)
+                        && !is_staged_burned_pending_entry(m)
+                    {
                         let entry = notices.entry(chn.clone()).or_default();
                         if !entry.iter().any(|id| id == &m.msg_id) {
                             if entry.len() >= MAX_PENDING_UNDECRYPTED_PER_CHANNEL {
@@ -2730,8 +2777,11 @@ impl LocalMlsStateV2 {
         if let Some(existing) = list.iter_mut().find(|m| m.msg_id == dto.msg_id) {
             existing.mls_epoch = dto.mls_epoch;
             // Turning into (or staying) `hook_deferred` takes the message's own deadline,
-            // whatever shorter window the row had before (a timer row waiting for its flush).
-            existing.retain_until_ms = if hook_deferred {
+            // whatever shorter window the row had before (a timer row waiting for its flush) —
+            // EXCEPT for zero-delay burn-on-read (`delete_after_read_ms == Some(0)`), whose
+            // 15-minute local retention window from first receipt MUST remain strictly monotonic
+            // and never slide forward on repeated hook failures.
+            existing.retain_until_ms = if hook_deferred && dto.delete_after_read_ms != Some(0) {
                 retain_until_ms
             } else {
                 existing.retain_until_ms.min(retain_until_ms)
@@ -2833,7 +2883,7 @@ impl LocalMlsStateV2 {
             if expired {
                 if m.decrypted_plaintext.is_none()
                     && !fd_ids.contains(&m.msg_id)
-                    && !is_burned_inbox_pending_entry(m)
+                    && !is_staged_burned_pending_entry(m)
                     && !expired_undecrypted
                         .iter()
                         .any(|existing| existing == &m.msg_id)
@@ -2865,8 +2915,8 @@ impl LocalMlsStateV2 {
     /// with `true` when it is set aside because its `[post_decrypt]` hook failed or could not run
     /// (`hook_deferred`), not because it cannot be decrypted yet.
     ///
-    /// Excludes burned-on-read inbox rows staged by `hgy inbox` (`hgy-inbox-burned*`), whose
-    /// `msg_id` holds an inbox `event_id` rather than a channel message ID and which channel
+    /// Excludes staged burned inbox and watch rows (`hgy-inbox-burned*`, `hgy-watch-burned`),
+    /// whose `msg_id` holds an inbox `event_id` rather than a channel message ID and which channel
     /// readers never drain.
     #[must_use]
     pub fn oldest_set_aside(&self, channel_id: &str, now_ms: u64) -> Option<(String, bool)> {
@@ -2875,7 +2925,7 @@ impl LocalMlsStateV2 {
             .filter(|m| {
                 m.retain_until_ms > now_ms
                     && (m.decrypted_plaintext.is_none() || m.hook_deferred)
-                    && !is_burned_inbox_pending_entry(m)
+                    && !is_staged_burned_pending_entry(m)
             })
             .min_by_key(|m| {
                 bba_proto::parse_typed_id(bba_proto::IdKind::Event, &m.msg_id).unwrap_or(u64::MAX)
@@ -2911,14 +2961,14 @@ impl LocalMlsStateV2 {
     /// Drop any retained undecrypted ciphertext envelopes for `channel_id` from past epochs
     /// (`< current_epoch`) that can never be decrypted under `max_past_epochs(0)`, preserving any
     /// entry that already holds decrypted plaintext waiting for flush or hook retry, as well as
-    /// burned-on-read inbox rows staged by `hgy inbox` (which `hgy inbox` itself reports as
-    /// `unavailable_past_epoch_forward_secrecy` and removes on its next run).
+    /// staged burned inbox and watch rows (which are materialized before epoch advance and drained
+    /// by `hgy inbox` / `hgy watch --replay-dlq`).
     pub fn prune_pending_undecrypted_below_epoch(&mut self, channel_id: &str, current_epoch: u64) {
         if let Some(list) = self.pending_undecrypted_messages.get_mut(channel_id) {
             list.retain(|m| {
                 m.mls_epoch >= current_epoch
                     || m.decrypted_plaintext.is_some()
-                    || is_burned_inbox_pending_entry(m)
+                    || is_staged_burned_pending_entry(m)
             });
             if list.is_empty() {
                 let _ = self.pending_undecrypted_messages.remove(channel_id);

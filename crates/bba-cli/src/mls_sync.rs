@@ -791,6 +791,72 @@ impl MlsSession {
         Ok(())
     }
 
+    /// Absorb any spooled `hgy watch` burned deliveries for `channel_id` and materialize every
+    /// live ciphertext-only staged burned row (`hgy-inbox-burned*` and `hgy-watch-burned`) at
+    /// `group`'s current epoch before an in-memory commit merge advances `group` past that epoch.
+    /// Protects intermediate-epoch rows during multi-epoch catch-up loops before `save()`.
+    pub(crate) fn materialize_staged_burned_for_group(
+        &mut self,
+        channel_id: &str,
+        group: &MlsGroup,
+        passphrase: &[u8],
+    ) {
+        let Ok(canon) = canonical_group_id(channel_id) else {
+            return;
+        };
+        let now = now_unix_ms();
+        let mut only_channel = std::collections::BTreeSet::new();
+        only_channel.insert(canon.clone());
+        let _ = crate::mls_state::absorb_burned_watch_spool_into_state(
+            &self.path,
+            passphrase,
+            &self.state.agent_id.clone(),
+            &self.state.device_id.clone(),
+            &self.state.trusted_origin.clone(),
+            &mut self.state,
+            &only_channel,
+            now,
+        );
+        if !crate::mls_state::has_ciphertext_only_staged_burned_for_channel(
+            &self.state,
+            &canon,
+            now,
+        ) {
+            return;
+        }
+        let gid = group.group_id().as_slice().to_vec();
+        let Ok(Some(snap)) = self.mls.export_group_snapshot(&gid) else {
+            return;
+        };
+        let _ = crate::mls_state::materialize_staged_burned_rows_from_snapshot(
+            &mut self.state,
+            &canon,
+            group.epoch().as_u64(),
+            &snap,
+            None,
+            now,
+        );
+    }
+
+    /// Best-effort remove completed `hgy-watch-burned` entries from `mls-state.enc` after
+    /// `hgy watch --replay-dlq` has delivered or dropped their DLQ rows.
+    pub(crate) fn drain_burned_watch_kept_entries(
+        opts: &GlobalOpts,
+        ks: &LocalKeystoreState,
+        passphrase: &[u8],
+        finished: &[(String, String)],
+    ) {
+        if finished.is_empty() {
+            return;
+        }
+        let Ok(Some(mut session)) = Self::open_if_exists(opts, ks, passphrase) else {
+            return;
+        };
+        if crate::mls_state::remove_burned_watch_pending_entries(&mut session.state, finished) {
+            let _ = session.save_core_only(passphrase);
+        }
+    }
+
     /// Persist this device's feed pins (`feed-pins.enc`) under the lock this session holds: the
     /// cached messages `hgy feed read` selected and hasn't shown yet, which no ingestion evicts.
     pub fn save_feed_pins(&self) -> Result<(), CliError> {
@@ -4857,6 +4923,7 @@ impl MlsSession {
                     allowed_remove_agents: rem_ids,
                     allowed_remove_device,
                 };
+                self.materialize_staged_burned_for_group(channel_id, &group, passphrase);
                 let keys_snapshot = self.device_keys.clone();
                 let merge_res = if accept_secs > 0 {
                     self.mls.merge_verified_commit_bytes_at(

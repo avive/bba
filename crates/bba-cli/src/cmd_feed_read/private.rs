@@ -562,7 +562,7 @@ fn count_ready_kept_timers(
                     r.decrypted_plaintext.is_some()
                         && !r.hook_deferred
                         && r.retain_until_ms >= now_ms
-                        && !crate::mls_state::is_burned_inbox_pending_entry(r)
+                        && !crate::mls_state::is_staged_burned_pending_entry(r)
                 })
                 .count()
         })
