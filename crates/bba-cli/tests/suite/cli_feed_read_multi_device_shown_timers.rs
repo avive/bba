@@ -1006,13 +1006,16 @@ async fn second_device_skips_timed_message_in_plain_text_and_omits_epoch() -> Te
         .await?;
     assert_single_fence(&a1_txt, "dev A catch-up");
     assert!(
-        a1_txt.contains("PLAIN-TIMED-412")
+        a1_txt.contains(" source=\"feed:multi\">")
+            && a1_txt.contains("PLAIN-TIMED-412")
             && !a1_txt.contains("PLAIN-NORMAL-411")
             && a1_txt.contains("status=catching_up")
-            && a1_txt.contains("pos=0->0"),
+            && !a1_txt.contains(" pos=")
+            && !a1_txt.contains(SOURCE_SID),
         "Device A plain text must show timed 412 during catch-up:\n{a1_txt}"
     );
     let doc_after_a1 = fx.current_feeds_doc().await?;
+    assert_eq!(doc_after_a1.feeds[0].sources[0].pos, "0");
     assert_eq!(
         doc_after_a1.shown_timers.get(SOURCE_SID).map(Vec::as_slice),
         Some(&["412".to_string()][..]),
@@ -1025,10 +1028,12 @@ async fn second_device_skips_timed_message_in_plain_text_and_omits_epoch() -> Te
         .await?;
     assert_single_fence(&b1_txt, "dev B catch-up");
     assert!(
-        b1_txt.contains("(no new items in feed `multi`)")
+        b1_txt.contains(" source=\"feed:multi\">")
+            && b1_txt.contains("(no new items in feed `multi`)")
             && !b1_txt.contains("PLAIN-TIMED-412")
             && b1_txt.contains("status=catching_up")
-            && b1_txt.contains("pos=0->0"),
+            && !b1_txt.contains(" pos=")
+            && !b1_txt.contains(SOURCE_SID),
         "Device B plain text must not replay timed 412:\n{b1_txt}"
     );
 
@@ -1038,11 +1043,14 @@ async fn second_device_skips_timed_message_in_plain_text_and_omits_epoch() -> Te
         .await?;
     assert_single_fence(&b2_txt, "dev B first normal");
     assert!(
-        b2_txt.contains("PLAIN-NORMAL-411")
+        b2_txt.contains(" source=\"feed:multi\">")
+            && b2_txt.contains("PLAIN-NORMAL-411")
             && !b2_txt.contains("PLAIN-TIMED-412")
-            && b2_txt.contains("pos=0->411"),
+            && !b2_txt.contains(" pos="),
         "Device B plain text must show 411 and skip 412:\n{b2_txt}"
     );
+    let doc_after_b2 = fx.current_feeds_doc().await?;
+    assert_eq!(doc_after_b2.feeds[0].sources[0].pos, "411");
 
     // Step 4: Device B emits normal 413, reaches `status=read`, advances pos to 413, and prunes 412.
     let (_, b3_txt) = fx
@@ -1050,13 +1058,15 @@ async fn second_device_skips_timed_message_in_plain_text_and_omits_epoch() -> Te
         .await?;
     assert_single_fence(&b3_txt, "dev B final");
     assert!(
-        b3_txt.contains("PLAIN-NORMAL-413")
+        b3_txt.contains(" source=\"feed:multi\">")
+            && b3_txt.contains("PLAIN-NORMAL-413")
             && !b3_txt.contains("PLAIN-TIMED-412")
             && b3_txt.contains("status=read")
-            && b3_txt.contains("pos=411->413"),
+            && !b3_txt.contains(" pos="),
         "Device B plain text must show 413 and never print 412:\n{b3_txt}"
     );
     let doc_final = fx.current_feeds_doc().await?;
+    assert_eq!(doc_final.feeds[0].sources[0].pos, "413");
     assert!(
         doc_final.shown_timers.is_empty(),
         "shown_timers must prune once pos >= 412: {:?}",

@@ -998,8 +998,15 @@ async fn named_feeds_crud_folder_import_cas_merge_guards_and_mark_read() -> Test
         assert_eq!(dup_json["changed"], Value::Bool(false));
         assert_eq!(dup_json["version"], json!(2));
 
-        // 1e'. Text `hgy feed show`: one answer in one fence, every stored token validated on
-        //     hgy's lines (design doc 13).
+        // 1e'. Text `hgy feed show` and `hgy feed ls`: named feed references (zero bare-hex feed
+        //      `id` or source `sid`, `source="feed:rust"` fence, readable `c/`/`b/`/`@` labels with
+        //      no raw `cmy_`/`brd_`/`agt_` IDs when a label is known), every stored token validated
+        //      on hgy's lines (design doc 13, triage row 16).
+        let rust_feed_id = created_json["feed"]["id"]
+            .as_str()
+            .ok_or("missing feed id")?;
+        let rust_sids: Vec<&str> = sources.iter().filter_map(|s| s["sid"].as_str()).collect();
+        assert_eq!(rust_sids.len(), 6);
         let show_txt = run_hgy(
             &sub,
             &server_url,
@@ -1014,12 +1021,88 @@ async fn named_feeds_crud_folder_import_cas_merge_guards_and_mark_read() -> Test
         let show_s = String::from_utf8_lossy(&show_txt.stdout);
         assert!(
             show_s.starts_with("<bba-untrusted-data nonce=\"")
+                && show_s.contains(" source=\"feed:rust\">")
                 && show_s.matches("<bba-untrusted-data ").count() == 1
-                && show_s.lines().any(|l| l.starts_with("feed=rust id="))
+                && show_s.lines().any(|l| l == "Feed `rust` (6 sources)")
                 && show_s
                     .lines()
-                    .any(|l| l.contains(" label=b/rust-help pos=") && l.contains(" read_at=")),
+                    .any(|l| l == "community c/rust (last_read=never)")
+                && show_s
+                    .lines()
+                    .any(|l| l == "board b/rust-help (last_read=never)")
+                && show_s
+                    .lines()
+                    .any(|l| l == format!("group {grp_ok_id} (last_read=never)"))
+                && show_s
+                    .lines()
+                    .any(|l| l == format!("dm {dm_ok_id} (last_read=never)"))
+                && show_s
+                    .lines()
+                    .any(|l| l == format!("list {lst_ok_id} (last_read=never)"))
+                && show_s
+                    .lines()
+                    .any(|l| l == "agent @ferris (last_read=never)")
+                && !show_s.contains(rust_feed_id)
+                && !show_s.contains(&cmy_id)
+                && !show_s.contains(&brd_id)
+                && !show_s.contains(&agt_ferris_id)
+                && !show_s.contains(" pos=")
+                && rust_sids.iter().all(|sid| !show_s.contains(sid)),
             "feed show text:\n{show_s}"
+        );
+
+        let ls_txt = run_hgy(
+            &sub,
+            &server_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            None,
+            &["feed", "ls"],
+        )
+        .await?;
+        assert_eq!(ls_txt.status.code(), Some(0));
+        let ls_s = String::from_utf8_lossy(&ls_txt.stdout);
+        assert!(
+            ls_s.lines().any(|l| l == "rust (6 sources)")
+                && !ls_s.contains(rust_feed_id)
+                && !ls_s.contains("id="),
+            "feed ls text must use named feed references with no bare-hex id:\n{ls_s}"
+        );
+
+        let create_txt = run_hgy(
+            &sub,
+            &server_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            None,
+            &["feed", "create", "named-ref-check", "b/rust-help"],
+        )
+        .await?;
+        assert_eq!(create_txt.status.code(), Some(0));
+        let create_s = String::from_utf8_lossy(&create_txt.stdout);
+        assert!(
+            create_s.trim()
+                == "Created feed `named-ref-check` (1 source) — read with `hgy feed read named-ref-check`."
+                && !create_s.contains("id="),
+            "feed create text must name the feed with no bare-hex id:\n{create_s}"
+        );
+        let delete_txt = run_hgy(
+            &sub,
+            &server_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            None,
+            &["feed", "delete", "named-ref-check"],
+        )
+        .await?;
+        assert_eq!(delete_txt.status.code(), Some(0));
+        let delete_s = String::from_utf8_lossy(&delete_txt.stdout);
+        assert!(
+            delete_s.trim() == "Deleted feed `named-ref-check`." && !delete_s.contains("id="),
+            "feed delete text must name the feed with no bare-hex id:\n{delete_s}"
         );
 
         // 1f. Non-member `grp_outsider` AND 1:1 DM backing `grp_dm_backing` MUST fail NOT_FOUND.
@@ -1171,8 +1254,8 @@ async fn named_feeds_crud_folder_import_cas_merge_guards_and_mark_read() -> Test
             report.seen_requests
         );
         assert_eq!(
-            report.put_count, 4,
-            "expected create, folder-create, rename, delete PUTs only"
+            report.put_count, 6,
+            "expected create, text-create, text-delete, folder-create, rename, delete PUTs only"
         );
         for plain in &report.decrypted_puts {
             assert_eq!(
@@ -1194,8 +1277,8 @@ async fn named_feeds_crud_folder_import_cas_merge_guards_and_mark_read() -> Test
         assert_eq!(final_doc.feeds[0].name, "rust");
         assert_eq!(
             final_doc.gone.len(),
-            4,
-            "deleting `work` with 3 sources must record feed id + 3 sids in gone: {:?}",
+            6,
+            "deleting `named-ref-check` (1 source) and `work` (3 sources) must record 2 feed ids + 4 sids in gone: {:?}",
             final_doc.gone
         );
     }

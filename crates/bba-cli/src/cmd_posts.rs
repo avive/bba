@@ -232,15 +232,9 @@ pub(crate) fn frame_post_page_item(
 
 /// Extra trusted marks appended inside the `[...]` prefix of one [`PostPageItemDto`] header line.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum PostItemMarks<'a> {
+pub(crate) enum PostItemMarks {
     /// A constant `hgy` mark such as `muted=true`.
     Const(&'static str),
-    /// `source=<kind>:<typed id>` for `hgy feed read`, validating the ID against `id_kind`.
-    FeedSource {
-        kind: &'static str,
-        id_kind: IdKind,
-        source_ref: &'a str,
-    },
 }
 
 /// Append the trusted platform-metadata prefix of one [`PostPageItemDto`] (strictly closed-set
@@ -250,7 +244,7 @@ fn push_public_ref_prefix(
     h: &mut HeaderLine<'_>,
     item: &PostPageItemDto,
     show_via: bool,
-    extra_marks: Option<PostItemMarks<'_>>,
+    extra_marks: Option<PostItemMarks>,
     allow_author_username: bool,
 ) {
     let r = &item.public_ref;
@@ -328,21 +322,8 @@ fn push_public_ref_prefix(
         }
         h.lit("]");
     }
-    match extra_marks {
-        Some(PostItemMarks::Const(mark)) => {
-            h.lit(" ").lit(mark);
-        }
-        Some(PostItemMarks::FeedSource {
-            kind,
-            id_kind,
-            source_ref,
-        }) => {
-            h.lit(" source=")
-                .lit(kind)
-                .lit(":")
-                .id(id_kind, PeerFieldLabel::Target, source_ref);
-        }
-        None => {}
+    if let Some(PostItemMarks::Const(mark)) = extra_marks {
+        h.lit(" ").lit(mark);
     }
     h.lit("]");
 }
@@ -355,7 +336,7 @@ pub(crate) fn push_post_page_item_plain(
     out: &mut TextOutputBuilder,
     item: &PostPageItemDto,
     show_via: bool,
-    extra_marks: Option<PostItemMarks<'_>>,
+    extra_marks: Option<PostItemMarks>,
 ) {
     let same_id = item.post.id == item.public_ref.post_id;
     let facts_only = item.post.facts.is_some();

@@ -57,6 +57,17 @@ fn warn_if_future_version(doc: &NamedFeedsDocV1) {
     }
 }
 
+/// Fence `source="…"` tag for a named feed's text output: `feed:<name>` when the name matches
+/// the canonical feed-name grammar (`^[a-z0-9][a-z0-9-]{0,31}$`), never exposing the internal
+/// bare-hex `feed.id`.
+pub(crate) fn feed_fence_source(feed_name: &str) -> String {
+    if bba_proto::is_valid_feed_name(feed_name) {
+        format!("feed:{feed_name}")
+    } else {
+        "feed".to_string()
+    }
+}
+
 /// Append a feed source's label to hgy's line: `c/<slug>`, `b/<slug>` or `@<username>`, each
 /// validated. The label was copied from a server's answer when the source was added, so any other
 /// form goes on its own `Label: value` line instead (design doc 13 §1.2).
@@ -66,47 +77,58 @@ pub(crate) fn push_feed_source_label(h: &mut HeaderLine<'_>, label: &str) {
     } else if let Some(slug) = label.strip_prefix("b/") {
         h.slug("b/", PeerFieldLabel::Label, slug);
     } else if let Some(username) = label.strip_prefix('@') {
-        h.opt_username("@", PeerFieldLabel::Label, username);
+        h.username("@", PeerFieldLabel::Label, username);
     } else {
         h.lit("[unsafe_label]")
             .queue_invalid(PeerFieldLabel::Label, label);
     }
 }
 
-/// `hgy feed show` in text mode: one answer in one fence, every stored token validated.
-fn print_feed_details_plain(opts: &GlobalOpts, feed: &NamedFeedV1) -> Result<(), CliError> {
+/// `hgy feed show` in text mode: one answer in one fence using the feed's name (never its
+/// internal bare-hex `id` or `sid`), every stored token validated, and cached private group
+/// names printed on their own fenced `Name:` lines.
+fn print_feed_details_plain(
+    opts: &GlobalOpts,
+    feed: &NamedFeedV1,
+    mls_session: Option<&MlsSession>,
+) -> Result<(), CliError> {
     let mut out = TextOutputBuilder::new(opts.unsafe_raw);
     out.header()
-        .lit("feed=")
+        .lit("Feed `")
         .ident(PeerFieldLabel::FeedName, &feed.name)
-        .lit(" id=")
-        .ident(PeerFieldLabel::Id, &feed.id)
-        .lit(" sources=")
+        .lit("` (")
         .usize(feed.sources.len())
+        .lit(if feed.sources.len() == 1 {
+            " source)"
+        } else {
+            " sources)"
+        })
         .finish();
     if feed.sources.is_empty() {
         out.push_label("(no sources)");
     }
     for src in &feed.sources {
-        let mut h = out.header();
-        h.ident(PeerFieldLabel::Source, &src.sid)
-            .lit(" ")
-            .lit(src.kind.as_str())
-            .lit(" ")
-            .any_id(PeerFieldLabel::Target, &src.target_ref)
-            .lit(" label=");
-        match src.label.as_deref() {
-            Some(label) => push_feed_source_label(&mut h, label),
-            None => {
-                h.lit("-");
+        {
+            let mut h = out.header();
+            h.lit(src.kind.as_str()).lit(" ");
+            match src.label.as_deref() {
+                Some(label) => push_feed_source_label(&mut h, label),
+                None => {
+                    h.any_id(PeerFieldLabel::Target, &src.target_ref);
+                }
             }
+            h.lit(" (last_read=")
+                .ts_or_never(src.read_at)
+                .lit(")")
+                .finish();
         }
-        h.cursor(" pos=", &src.pos)
-            .lit(" read_at=")
-            .ts_or_never(src.read_at)
-            .finish();
+        if src.kind == FeedSourceKind::Group
+            && let Some(session) = mls_session
+        {
+            crate::group_name::cached_status(session, &src.target_ref).push_text(&mut out);
+        }
     }
-    out.print_always_wrapped(&format!("feed:{}", feed.id))
+    out.print_always_wrapped(&feed_fence_source(&feed.name))
 }
 
 /// Top-level dispatcher for `hgy feed <ls|show|create|add|remove|rename|delete|mark-read> ...`.
@@ -174,15 +196,12 @@ async fn cmd_feed_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else if doc.feeds.is_empty() {
-        println!("No named feeds configured (slot version={version}).");
+        println!("No named feeds configured.");
     } else {
         for feed in &doc.feeds {
-            println!(
-                "{} (id={}, sources={})",
-                feed.name,
-                feed.id,
-                feed.sources.len()
-            );
+            let n = feed.sources.len();
+            let noun = if n == 1 { "source" } else { "sources" };
+            println!("{} ({n} {noun})", feed.name);
         }
     }
     Ok(())
@@ -224,7 +243,12 @@ async fn cmd_feed_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        print_feed_details_plain(opts, feed)?;
+        let mls_session = if feed.sources.iter().any(|s| s.kind == FeedSourceKind::Group) {
+            MlsSession::open_if_exists(opts, &ks, pass).ok().flatten()
+        } else {
+            None
+        };
+        print_feed_details_plain(opts, feed, mls_session.as_ref())?;
     }
     Ok(())
 }
@@ -341,12 +365,11 @@ async fn cmd_feed_create(
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else if let Some(feed) = created_feed {
+        let n = feed.sources.len();
+        let noun = if n == 1 { "source" } else { "sources" };
         println!(
-            "Created feed `{}` (id={}, sources={}, version={})",
-            feed.name,
-            feed.id,
-            feed.sources.len(),
-            final_version
+            "Created feed `{}` ({n} {noun}) — read with `hgy feed read {}`.",
+            feed.name, feed.name
         );
         if skipped_folder_tags > 0 {
             crate::cli_eprintln!(
@@ -354,7 +377,7 @@ async fn cmd_feed_create(
             );
         }
     } else {
-        println!("Feed `{name}` create completed with no change (version={final_version}).");
+        println!("Feed `{name}` create completed with no change.");
     }
     Ok(())
 }
@@ -410,6 +433,7 @@ async fn cmd_feed_add(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
     let mut new_sources: Vec<FeedSourceV1> = Vec::with_capacity(raw_sources.len());
     let mut seen_batch: BTreeSet<(FeedSourceKind, String)> = BTreeSet::new();
     let mut already_present: Vec<String> = Vec::new();
+    let mut already_present_display: Vec<String> = Vec::new();
     for raw in &raw_sources {
         let item = resolve_source_arg(&client, &mut ks, &opts.keystore_path, pass, raw).await?;
         if feed
@@ -417,6 +441,11 @@ async fn cmd_feed_add(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
             .iter()
             .any(|s| s.kind == item.kind && s.target_ref == item.target_ref)
         {
+            already_present_display.push(
+                item.label
+                    .clone()
+                    .unwrap_or_else(|| item.target_ref.clone()),
+            );
             already_present.push(item.target_ref);
             continue;
         }
@@ -481,10 +510,10 @@ async fn cmd_feed_add(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
             "Added {} source(s) to feed `{name}` (version={final_version}).",
             added_refs.len()
         );
-        if !already_present.is_empty() {
+        if !already_present_display.is_empty() {
             println!(
                 "Already present (unchanged): {}",
-                already_present.join(", ")
+                already_present_display.join(", ")
             );
         }
     } else {
@@ -748,9 +777,9 @@ async fn cmd_feed_delete(
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else if changed {
-        println!("Deleted feed `{name}` (id={feed_id}, version={final_version}).");
+        println!("Deleted feed `{name}`.");
     } else {
-        println!("Feed `{name}` (id={feed_id}) was already deleted (version={final_version}).");
+        println!("Feed `{name}` was already deleted.");
     }
     Ok(())
 }

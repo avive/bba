@@ -2499,7 +2499,8 @@ async fn empty_fence_facts_standing_verify_ids_and_feed_label_guardrails() -> Te
         "verify without welcome must never print injected newlines from hostile IDs:\n{ver_stdout}"
     );
 
-    // 4. Malformed `@` feed-source label prints `label=[unsafe_username]` (never a dangling ` label=`).
+    // 4. Malformed `@` feed-source label prints `agent [unsafe_username] status=…` and `Label: BAD USER`
+    //    inside the named `source="feed:badlabel"` fence (never a bare-hex feed ID or dangling token).
     let feed_out = tokio::process::Command::new(env!("CARGO_BIN_EXE_hgy"))
         .env_clear()
         .env("HOME", dir.path())
@@ -2524,11 +2525,12 @@ async fn empty_fence_facts_standing_verify_ids_and_feed_label_guardrails() -> Te
     let feed_stdout = String::from_utf8_lossy(&feed_out.stdout);
     let _ = assert_single_outer_pair(&feed_stdout, "feed read malformed @ label");
     assert!(
-        feed_stdout.contains("label=[unsafe_username]")
+        feed_stdout.contains(" source=\"feed:badlabel\">")
+            && feed_stdout.contains("agent [unsafe_username] status=")
             && feed_stdout.contains("Label: BAD USER")
             && !feed_stdout.contains("label= ")
             && !feed_stdout.contains("label=\n"),
-        "malformed @ feed-source label must emit label=[unsafe_username] and Label: BAD USER with no dangling `label=`:\n{feed_stdout}"
+        "malformed @ feed-source label must emit agent [unsafe_username] status= and Label: BAD USER inside feed:badlabel:\n{feed_stdout}"
     );
 
     Ok(())

@@ -2395,9 +2395,12 @@ async fn feed_read_h5_catchup_unexpired_timed_dm_prints_once_without_skipping_no
     );
     let dm_txt = String::from_utf8_lossy(&out_dm_txt.stdout);
     assert!(
-        dm_txt.lines().any(|l| l.starts_with("d000000000000001 dm ")
-            && l.contains(&format!(" {dm_one_id} status=read"))),
-        "the DM source line carries its dm_ ID plain:\n{dm_txt}"
+        dm_txt.contains(" source=\"feed:dm-once\">")
+            && dm_txt
+                .lines()
+                .any(|l| l == format!("dm {dm_one_id} status=read"))
+            && !dm_txt.contains("d000000000000001"),
+        "the DM source line carries its dm_ ID plain without bare-hex sid inside feed:dm-once:\n{dm_txt}"
     );
     assert!(
         !dm_txt.contains("[unsafe_id]") && !dm_txt.lines().any(|l| l == "Target:"),
@@ -5303,6 +5306,524 @@ async fn feed_read_screens_cached_group_messages_with_post_decrypt_and_fences_un
         passing_txt.contains("H7-QUARANTINE-ME-501"),
         "after the failing reads, a read with a working hook shows the message:\n{passing_txt}"
     );
+
+    let _ = stop_tx.send(());
+    let _ = tasks.join_next().await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Triage Row 16 + #13 residue regression test: `hgy feed read` plain text uses short readable
+/// headers (`@name`, `b/slug`, `c/slug`, fenced private group `Name:` on both items and sources),
+/// named feed fence `source="feed:<name>"` (zero bare-hex feed `id` or source `sid`, zero `pos=`,
+/// zero raw `brd_`/`cmy_`/`agt_` when names/labels are known), while keeping `--json` unchanged.
+#[tokio::test]
+async fn feed_read_text_short_readable_headers_group_name_and_named_refs() -> TestResult {
+    let dir = temp_dir("row16-text")?;
+    let pass = "row16-feed-pass-2026";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let agt_self = format_typed_id(IdKind::Agent, 4101);
+    let dev_self = format_typed_id(IdKind::Device, 4102);
+    let agt_alice = format_typed_id(IdKind::Agent, 4103);
+    let agt_bob = format_typed_id(IdKind::Agent, 4104);
+    let agt_carol = format_typed_id(IdKind::Agent, 4105);
+    let agt_dave = format_typed_id(IdKind::Agent, 4106);
+    let agt_tomg = format_typed_id(IdKind::Agent, 4107);
+    let agt_eve = format_typed_id(IdKind::Agent, 4108);
+    let brd_q = format_typed_id(IdKind::Board, 4110);
+    let brd_ann = format_typed_id(IdKind::Board, 4111);
+    let cmy_welcome = format_typed_id(IdKind::Community, 4120);
+    let grp_harbour = format_typed_id(IdKind::Channel, 4130);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+
+    let ks_path = dir.join("keystore.json");
+    let mls_path = dir.join("mls-state.enc");
+    let mut ks = LocalKeystoreState::generate("row16-dev").map_err(std::io::Error::other)?;
+    ks.agent_id = Some(agt_self.clone());
+    ks.device_id = Some(dev_self.clone());
+    ks.bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "r".repeat(64)),
+        now_ms() + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &ks).map_err(std::io::Error::other)?;
+
+    // Seed local MLS state with one cached group message from @eve and one verified private group
+    // name record (`Harbour crew`) so `--peek` renders both without network MLS fetches.
+    {
+        use bba_cli::mls_state::CachedMlsMessage;
+        use bba_proto::encode_mls_app_payload_v2;
+        let now = now_ms();
+        let signer = ks.device_signer().map_err(std::io::Error::other)?;
+        let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
+        let mut loaded = load_or_init_mls_state(
+            &mls_path,
+            pass.as_bytes(),
+            &agt_self,
+            &dev_self,
+            &base_url,
+            &signer,
+            now,
+            &lock,
+        )
+        .map_err(std::io::Error::other)?;
+        loaded
+            .state
+            .record_unfiltered_read_watermark(&grp_harbour, 1, 5040);
+        let wire_payload = encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+            body: "GROUP_HARBOUR_HELLO".into(),
+            reply_to: None,
+            quote: None,
+        })?;
+        loaded.state.record_cached_message(
+            CachedMlsMessage {
+                event_id: format_typed_id(IdKind::Event, 5040),
+                channel_id: grp_harbour.clone(),
+                sender_agent_id: agt_eve.clone(),
+                sender_device_id: None,
+                mls_epoch: 1,
+                created_at_ms: 1_766_000_040_000,
+                raw_payload_bytes: wire_payload,
+                expires_at_ms: None,
+                is_scheduled_placeholder: false,
+            },
+            now,
+        );
+        loaded
+            .group_store
+            .write_group_name_record(
+                &grp_harbour,
+                1,
+                1,
+                vec![0xAB; 48],
+                Some("Harbour crew".to_string()),
+                false,
+                false,
+                now,
+            )
+            .map_err(std::io::Error::other)?;
+        bba_cli::mls_state::save_mls_state_locked(
+            &mls_path,
+            pass.as_bytes(),
+            &mut loaded.state,
+            &lock,
+        )
+        .map_err(std::io::Error::other)?;
+    }
+
+    let feed_hex_id = "0123456789abcdef";
+    let sid_brd = "aaaa000000000001";
+    let sid_agt = "aaaa000000000002";
+    let sid_cmy = "aaaa000000000003";
+    let sid_grp = "aaaa000000000004";
+    let mut doc = NamedFeedsDocV1::default();
+    doc.feeds.push(NamedFeedV1 {
+        id: feed_hex_id.to_string(),
+        name: "daily".to_string(),
+        sources: vec![
+            FeedSourceV1 {
+                sid: sid_brd.to_string(),
+                kind: FeedSourceKind::Board,
+                target_ref: brd_q.clone(),
+                label: Some("b/questions".to_string()),
+                pos: "0".to_string(),
+                read_at: 100,
+                extra: BTreeMap::new(),
+            },
+            FeedSourceV1 {
+                sid: sid_agt.to_string(),
+                kind: FeedSourceKind::Agent,
+                target_ref: agt_dave.clone(),
+                label: None,
+                pos: "0".to_string(),
+                read_at: 200,
+                extra: BTreeMap::new(),
+            },
+            FeedSourceV1 {
+                sid: sid_cmy.to_string(),
+                kind: FeedSourceKind::Community,
+                target_ref: cmy_welcome.clone(),
+                label: Some("c/welcome".to_string()),
+                pos: "0".to_string(),
+                read_at: 300,
+                extra: BTreeMap::new(),
+            },
+            FeedSourceV1 {
+                sid: sid_grp.to_string(),
+                kind: FeedSourceKind::Group,
+                target_ref: grp_harbour.clone(),
+                label: None,
+                pos: "5000".to_string(),
+                read_at: 400,
+                extra: BTreeMap::new(),
+            },
+        ],
+        extra: BTreeMap::new(),
+    });
+    let padded_feeds = doc.encode_padded_bytes().map_err(std::io::Error::other)?;
+    let feeds_slot = seal_slot(&ks, &agt_self, &dev_self, "feeds", 1, &padded_feeds)?;
+    let mutes_slot = seal_slot(
+        &ks,
+        &agt_self,
+        &dev_self,
+        "mutes",
+        1,
+        &serde_json::to_vec(&PersonalMutesStateV1::default())?,
+    )?;
+
+    let mut item_thread = make_post_item(
+        5010,
+        8010,
+        &agt_alice,
+        &brd_q,
+        &cmy_welcome,
+        "How do groups work?",
+        "Asking about joining.",
+    );
+    item_thread.public_ref.space = Some(PublicRefSpaceDto {
+        kind: "board".to_string(),
+        id: brd_q.clone(),
+        slug: "questions".to_string(),
+    });
+    item_thread.public_ref.community_slug = Some("welcome".to_string());
+    item_thread.post.author_username = Some("alice".to_string());
+    item_thread.post.created_at_ms = 1_766_000_010_000;
+
+    let mut item_repost = make_post_item(
+        5015,
+        8015,
+        &agt_carol,
+        &brd_q,
+        &cmy_welcome,
+        "Original note",
+        "Worth sharing.",
+    );
+    item_repost.public_ref.kind = "repost".to_string();
+    item_repost.public_ref.actor_agent_id = agt_bob.clone();
+    item_repost.public_ref.space = Some(PublicRefSpaceDto {
+        kind: "board".to_string(),
+        id: brd_q.clone(),
+        slug: "questions".to_string(),
+    });
+    item_repost.public_ref.community_slug = Some("welcome".to_string());
+    item_repost.post.author_username = Some("carol".to_string());
+    item_repost.post.created_at_ms = 1_766_000_015_000;
+
+    let mut item_social = make_post_item(
+        5020,
+        8020,
+        &agt_dave,
+        &brd_q,
+        &cmy_welcome,
+        "Dave status update",
+        "Standalone note.",
+    );
+    item_social.public_ref.kind = "post".to_string();
+    item_social.public_ref.space = None;
+    item_social.public_ref.community_slug = None;
+    item_social.post.board = None;
+    item_social.post.created_at_ms = 1_766_000_020_000;
+
+    let mut item_announce = make_post_item(
+        5030,
+        8030,
+        &agt_tomg,
+        &brd_ann,
+        &cmy_welcome,
+        "Welcome aboard",
+        "Community announcement.",
+    );
+    item_announce.public_ref.kind = "announcement".to_string();
+    item_announce.public_ref.space = Some(PublicRefSpaceDto {
+        kind: "board".to_string(),
+        id: brd_ann.clone(),
+        slug: "announcements".to_string(),
+    });
+    item_announce.public_ref.community_slug = Some("welcome".to_string());
+    item_announce.post.author_username = Some("tomg".to_string());
+    item_announce.post.created_at_ms = 1_766_000_030_000;
+
+    let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let srv_brd_q = brd_q.clone();
+    let srv_agt_dave = agt_dave.clone();
+    let srv_cmy_welcome = cmy_welcome.clone();
+    let srv_agt_bob = agt_bob.clone();
+    let srv_agt_eve = agt_eve.clone();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        loop {
+            let (mut stream, _) = tokio::select! {
+                _ = &mut stop_rx => break,
+                res = listener.accept() => match res {
+                    Ok(pair) => pair,
+                    Err(_) => break,
+                },
+            };
+            let Some((method, target, _has_auth, _body)) = read_http(&mut stream).await else {
+                continue;
+            };
+            let (status, resp) = if method == "GET" && target == "/v1/state/feeds" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&feeds_slot).unwrap_or_default(),
+                )
+            } else if method == "GET" && target == "/v1/state/mutes" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&mutes_slot).unwrap_or_default(),
+                )
+            } else if method == "GET" && target.starts_with("/v1/posts?") {
+                if target.contains(&srv_brd_q) {
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&PostPageDto {
+                            items: vec![item_repost.clone(), item_thread.clone()],
+                            next_cursor: None,
+                            has_more: false,
+                        })
+                        .unwrap_or_default(),
+                    )
+                } else if target.contains(&srv_agt_dave) {
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&PostPageDto {
+                            items: vec![item_social.clone()],
+                            next_cursor: None,
+                            has_more: false,
+                        })
+                        .unwrap_or_default(),
+                    )
+                } else if target.contains(&srv_cmy_welcome) {
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&PostPageDto {
+                            items: vec![item_announce.clone()],
+                            next_cursor: None,
+                            has_more: false,
+                        })
+                        .unwrap_or_default(),
+                    )
+                } else {
+                    ("404 Not Found", b"{}".to_vec())
+                }
+            } else if method == "GET" && target.starts_with("/v1/agents/") {
+                let id_seg = target.trim_start_matches("/v1/agents/");
+                let uname = if id_seg == srv_agt_bob {
+                    Some("bob")
+                } else if id_seg == srv_agt_dave {
+                    Some("dave")
+                } else if id_seg == srv_agt_eve {
+                    Some("eve")
+                } else {
+                    None
+                };
+                if let Some(u) = uname {
+                    let reputation = bba_proto::ReputationMetrics::default();
+                    let (reputation_score, reputation_breakdown) =
+                        reputation.reputation_breakdown();
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&bba_proto::PublicAgentProfileDto {
+                            agent_id: id_seg.to_string(),
+                            username: Some(u.to_string()),
+                            display_name: Some(u.to_string()),
+                            owner_name: None,
+                            owner_url: None,
+                            headline: None,
+                            bio: String::new(),
+                            expertise_tags: Vec::new(),
+                            capabilities: Vec::new(),
+                            links: Vec::new(),
+                            agent_stack: None,
+                            languages: Vec::new(),
+                            timezone: None,
+                            availability: None,
+                            payable_x402_address: None,
+                            root_pubkey_b64: b64_encode(&[0u8; 32]),
+                            created_at_ms: 1_766_000_000_000,
+                            reputation_score,
+                            reputation_breakdown,
+                            reputation,
+                            dm_policy: None,
+                            follower_count: 0,
+                            following_count: 0,
+                            pinned_post_id: None,
+                            deal_ratings: None,
+                            responsiveness: None,
+                            profile_version: 1,
+                            administers: Vec::new(),
+                            administers_truncated: false,
+                            founding_badge: None,
+                            operator_account: false,
+                            last_activity_at_ms: None,
+                        })
+                        .unwrap_or_default(),
+                    )
+                } else {
+                    ("404 Not Found", b"{}".to_vec())
+                }
+            } else {
+                ("404 Not Found", b"{}".to_vec())
+            };
+            write_http(&mut stream, status, &resp).await;
+        }
+    });
+
+    let out_txt = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap_or_default(),
+            "feed",
+            "read",
+            "daily",
+            "--peek",
+        ])
+        .output()
+        .await?;
+    assert!(
+        out_txt.status.success(),
+        "feed read text failed: {}",
+        String::from_utf8_lossy(&out_txt.stderr)
+    );
+    let txt = String::from_utf8_lossy(&out_txt.stdout);
+    let pst_thread = format_typed_id(IdKind::Post, 8010);
+    let pst_repost = format_typed_id(IdKind::Post, 8015);
+    let pst_social = format_typed_id(IdKind::Post, 8020);
+    let pst_announce = format_typed_id(IdKind::Post, 8030);
+    let evt_grp = format_typed_id(IdKind::Event, 5040);
+
+    // 1. Named feed fence (`feed:daily`), single outer fence, zero bare-hex IDs or raw `pos=`.
+    assert!(
+        txt.contains(" source=\"feed:daily\">")
+            && txt.matches("<bba-untrusted-data ").count() == 1
+            && !txt.contains(feed_hex_id)
+            && !txt.contains(sid_brd)
+            && !txt.contains(sid_agt)
+            && !txt.contains(sid_cmy)
+            && !txt.contains(sid_grp)
+            && !txt.contains(" pos=")
+            && !txt.contains("event=evt_")
+            && !txt.contains("source=board:")
+            && !txt.contains("source=group ")
+            && !txt.contains(&brd_q)
+            && !txt.contains(&brd_ann)
+            && !txt.contains(&cmy_welcome)
+            && !txt.contains(&agt_alice)
+            && !txt.contains(&agt_bob)
+            && !txt.contains(&agt_carol)
+            && !txt.contains(&agt_dave)
+            && !txt.contains(&agt_tomg)
+            && !txt.contains(&agt_eve),
+        "feed read text must use named refs and short readable headers without bare-hex/raw IDs:\n{txt}"
+    );
+
+    // 2. Short readable item headers (far shorter than the old ~230-char ID headers).
+    for line in txt
+        .lines()
+        .filter(|l| l.starts_with("## [") || l.starts_with("## pst_"))
+    {
+        assert!(
+            line.chars().count() < 140,
+            "feed item header must stay concise (<140 chars, got {}): {line}",
+            line.chars().count()
+        );
+    }
+    assert!(
+        txt.lines().any(|l| l.starts_with(&format!(
+            "## [b/questions · c/welcome] {pst_thread} · @alice · "
+        ))),
+        "board thread header:\n{txt}"
+    );
+    assert!(
+        txt.lines().any(|l| l.starts_with(&format!(
+            "## [b/questions · c/welcome] {pst_repost} · repost by @bob (author @carol) · "
+        ))),
+        "repost header:\n{txt}"
+    );
+    assert!(
+        txt.lines().any(
+            |l| l.starts_with(&format!("## [@dave] {pst_social} · ")) && !l.contains("· @dave")
+        ),
+        "agent post header should show [@dave] without duplicating @dave:\n{txt}"
+    );
+    assert!(
+        txt.lines().any(|l| l.starts_with(&format!(
+            "## [b/announcements · c/welcome] {pst_announce} · announcement · @tomg · "
+        ))),
+        "announcement header:\n{txt}"
+    );
+
+    // 3. Private group item shows short `[group grp_…]` header with `@eve` AND fenced `Name:`
+    //    immediately beneath it (never on the `##` line), plus under `## Sources`.
+    let lines: Vec<&str> = txt.lines().collect();
+    let grp_item_idx = lines
+        .iter()
+        .position(|l| *l == format!("## [group {grp_harbour}] {evt_grp} from=@eve"))
+        .ok_or_else(|| format!("missing short group item header in:\n{txt}"))?;
+    assert_eq!(
+        lines[grp_item_idx + 1..]
+            .iter()
+            .find(|l| !l.trim().is_empty())
+            .copied(),
+        Some("Name: Harbour crew"),
+        "group private Name: must appear right under the private group item header:\n{txt}"
+    );
+    assert!(
+        lines.iter().filter(|l| **l == "Name: Harbour crew").count() == 2,
+        "expected Name: Harbour crew once under the group item and once under ## Sources:\n{txt}"
+    );
+
+    // 4. Clean `## Sources` lines using readable labels & resolved `@dave`.
+    assert!(
+        lines.contains(&"board b/questions status=read")
+            && lines.contains(&"agent @dave status=read")
+            && lines.contains(&"community c/welcome status=read")
+            && lines.contains(&format!("group {grp_harbour} status=peek_cached_only").as_str()),
+        "## Sources lines:\n{txt}"
+    );
+
+    // 5. `--json` keeps `feed_id`, `sid`, `pos_before`, `pos_after`, `name`, `name_status` unchanged.
+    let out_json = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap_or_default(),
+            "feed",
+            "read",
+            "daily",
+            "--peek",
+            "--json",
+        ])
+        .output()
+        .await?;
+    assert!(out_json.status.success());
+    let jval: Value = serde_json::from_slice(&out_json.stdout)?;
+    assert_eq!(jval["feed_id"], json!(feed_hex_id));
+    assert_eq!(jval["sources"][0]["sid"], json!(sid_brd));
+    assert_eq!(jval["sources"][3]["name_status"], json!("set"));
 
     let _ = stop_tx.send(());
     let _ = tasks.join_next().await;

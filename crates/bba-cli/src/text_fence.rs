@@ -318,7 +318,6 @@ pub(crate) enum PeerFieldLabel {
     GroupName,
     TopicSlug,
     FeedName,
-    Source,
     // Typed fallback labels emitted automatically when a server/peer header token fails validation.
     Id,
     GroupId,
@@ -436,7 +435,6 @@ impl PeerFieldLabel {
             Self::GroupName => Cow::Borrowed("Name:"),
             Self::TopicSlug => Cow::Borrowed("Topic slug:"),
             Self::FeedName => Cow::Borrowed("Feed:"),
-            Self::Source => Cow::Borrowed("Source:"),
             Self::Id => Cow::Borrowed("ID:"),
             Self::GroupId => Cow::Borrowed("Group ID:"),
             Self::CommunityId => Cow::Borrowed("Community ID:"),

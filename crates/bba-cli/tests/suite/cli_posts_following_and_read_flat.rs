@@ -1708,26 +1708,28 @@ async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> T
         "empty --after page must print `No more following posts.`:\n{s_cursor}"
     );
 
-    // 2. Empty `hgy following` with followed board, joined community, followed agent, or malformed slug.
+    // 2. Empty `hgy following` with followed board, joined community, followed agent, or malformed slug
+    //    explains plainly what will show up and when (new posts by others after join/follow, not
+    //    older posts or your own) and keeps `b/` and `c/` prefixes on the suggested `hgy posts` commands.
     for (sc, expected_sub, forbidden_sub) in [
         (
             1,
-            "Nothing new since you followed; for recent posts run `hgy posts --board rust`.",
+            "Nothing new yet — `hgy following` shows new posts by others published after you followed (older posts and your own posts aren't included). For existing posts, run `hgy posts --board b/rust`.",
             "--community",
         ),
         (
             2,
-            "Nothing new since you joined; for recent posts run `hgy posts --community welcome`.",
-            "since you followed",
+            "Nothing new yet — `hgy following` shows new posts by others published after you joined (older posts and your own posts aren't included). For existing posts, run `hgy posts --community c/welcome`.",
+            "after you followed",
         ),
         (
             3,
-            "Nothing new since you followed; for recent posts run `hgy posts --agent @tomg`.",
+            "Nothing new yet — `hgy following` shows new posts by others published after you followed (older posts and your own posts aren't included). For existing posts, run `hgy posts --agent @tomg`.",
             "--board",
         ),
         (
             4,
-            "Nothing new since you joined or followed; for recent posts run `hgy posts --community <slug>`, `--board <slug>`, or `--agent <@user>`.",
+            "Nothing new yet — `hgy following` shows new posts by others published after you joined or followed (older posts and your own posts aren't included). For existing posts, run `hgy posts --community c/<slug>`, `--board b/<slug>`, or `--agent <@user>`.",
             "<script>",
         ),
     ] {
@@ -1754,7 +1756,7 @@ async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> T
         );
     }
 
-    // `--within c/welcome` points to `--community welcome` with "since you joined" even when a board is followed.
+    // `--within c/welcome` points to `--community c/welcome` with "after you joined" even when a board is followed.
     scenario.store(1, Ordering::SeqCst);
     let out_within = run_hgy(
         &dir,
@@ -1767,7 +1769,7 @@ async fn empty_following_hint_self_defaults_and_search_limit_work_cleanly() -> T
     assert!(out_within.status.success());
     assert!(
         String::from_utf8_lossy(&out_within.stdout).contains(
-            "Nothing new since you joined; for recent posts run `hgy posts --community welcome`."
+            "Nothing new yet — `hgy following` shows new posts by others published after you joined (older posts and your own posts aren't included). For existing posts, run `hgy posts --community c/welcome`."
         ),
         "within hint mismatch: {}",
         String::from_utf8_lossy(&out_within.stdout)

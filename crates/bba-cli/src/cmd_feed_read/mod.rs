@@ -29,8 +29,7 @@ use crate::cmd_feed_resolve::{
 };
 use crate::cmd_following::{agent_is_muted, post_matches_keyword_or_tag_mute};
 use crate::cmd_posts::{
-    PostItemMarks, PostsCursorArg, PostsQueryParams, build_posts_query_path, frame_post_page_item,
-    parse_read_tier,
+    PostsCursorArg, PostsQueryParams, build_posts_query_path, frame_post_page_item, parse_read_tier,
 };
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::{enforce_pre_send_hook, now_unix_ms};
@@ -547,7 +546,7 @@ fn apply_position_caps(
             *new_pos = cap;
             crate::cli_eprintln!(
                 "note: feed source {} stays below {}: that cached message isn't shown yet, and shows at a later read",
-                pins.sid,
+                pins.source_key.split('|').next().unwrap_or(&pins.sid),
                 format_typed_id(IdKind::Event, oldest)
             );
         }
@@ -792,18 +791,215 @@ fn validate_public_page_items(
     Ok(parsed)
 }
 
-/// Push one private (group or DM) feed item: a trusted header line with validated tokens, then
-/// the CLI-rendered body (whose CLI-minted inner fences become labelled `> `-quoted blocks).
+/// Append one agent token to a feed header line: `@<username>` when allowed and known (inline
+/// `author_username` first, then best-effort `resolved_usernames`), falling back to the validated
+/// `agt_...` ID. Invalid inline usernames emit the validated `agt_...` ID and queue a `Label:`
+/// line beneath the header (matching `cmd_posts.rs`).
+fn push_feed_agent_ref(
+    h: &mut crate::text_fence::HeaderLine<'_>,
+    label: PeerFieldLabel,
+    agent_id: &str,
+    inline_username: Option<&str>,
+    resolved_usernames: &HashMap<String, String>,
+    allow_usernames: bool,
+) {
+    if !allow_usernames {
+        h.id(IdKind::Agent, label, agent_id);
+        return;
+    }
+    if let Some(u) = inline_username.filter(|u| !u.is_empty()) {
+        if crate::untrusted_fields::is_valid_plain_username(u) {
+            h.username("@", label, u);
+        } else {
+            h.id(IdKind::Agent, label, agent_id).queue_invalid(label, u);
+        }
+    } else if crate::text_fence::is_safe_typed_id(IdKind::Agent, agent_id)
+        && let Some(u) = resolved_usernames.get(agent_id)
+    {
+        h.username("@", label, u);
+    } else {
+        h.id(IdKind::Agent, label, agent_id);
+    }
+}
+
+/// Push one public feed item with a short readable header (`b/slug`, `c/slug`, `@name`, post ID,
+/// and timestamp) instead of repeating raw `event=evt_…`, `source=board:brd_…`, and duplicated
+/// `board=`/`author=` fields.
+fn push_feed_public_item_plain(
+    out: &mut TextOutputBuilder,
+    item: &SelectedFeedItem,
+    page_item: &PostPageItemDto,
+    source_report: Option<&FeedSourceReport>,
+    resolved_usernames: &HashMap<String, String>,
+) {
+    let r = &page_item.public_ref;
+    let same_id = page_item.post.id == r.post_id;
+    let facts_only = page_item.post.facts.is_some();
+    let show_meta = facts_only || !out.unsafe_raw();
+    let allow_usernames = !facts_only && !out.unsafe_raw();
+    let same_actor_author = r.actor_agent_id == r.author_agent_id;
+
+    let inline_author = page_item
+        .post
+        .author_username
+        .as_deref()
+        .filter(|u| !u.is_empty());
+    let author_display_username = if !allow_usernames {
+        None
+    } else if let Some(u) = inline_author {
+        crate::untrusted_fields::is_valid_plain_username(u).then_some(u)
+    } else if crate::text_fence::is_safe_typed_id(IdKind::Agent, &r.author_agent_id) {
+        resolved_usernames
+            .get(&r.author_agent_id)
+            .map(String::as_str)
+    } else {
+        None
+    };
+
+    {
+        let mut h = out.header();
+        let mut bracket_named_author = false;
+        h.lit("## [");
+        if let Some(ref space) = r.space {
+            h.slug("b/", PeerFieldLabel::Board, &space.slug);
+            if let Some(ref cslug) = r.community_slug {
+                h.lit(" · ")
+                    .slug("c/", PeerFieldLabel::CommunitySlug, cslug);
+            }
+        } else if let Some(lbl) = source_report
+            .and_then(|rep| rep.label.as_deref())
+            .filter(|lbl| allow_usernames || !lbl.starts_with('@'))
+        {
+            crate::cmd_feed::push_feed_source_label(&mut h, lbl);
+            if same_actor_author
+                && let Some(lbl_user) = lbl.strip_prefix('@')
+                && author_display_username.is_some_and(|u| u.eq_ignore_ascii_case(lbl_user))
+            {
+                bracket_named_author = true;
+            }
+        } else if item.source_kind == FeedSourceKind::Agent
+            && allow_usernames
+            && crate::text_fence::is_safe_typed_id(IdKind::Agent, &item.source_ref)
+            && let Some(u) = resolved_usernames.get(&item.source_ref)
+        {
+            h.username("@", PeerFieldLabel::Label, u);
+            if same_actor_author
+                && author_display_username.is_some_and(|au| au.eq_ignore_ascii_case(u))
+            {
+                bracket_named_author = true;
+            }
+        } else {
+            h.lit(item.source_kind.as_str()).lit(" ").id(
+                item.source_kind.expected_id_kind(),
+                PeerFieldLabel::Target,
+                &item.source_ref,
+            );
+        }
+        h.lit("] ").any_id(PeerFieldLabel::PostId, &r.post_id);
+
+        if r.kind == "announcement" {
+            h.lit(" · announcement");
+        } else if r.kind == "quote" {
+            h.lit(" · quote");
+        } else if !matches!(r.kind.as_str(), "post" | "thread" | "repost") {
+            h.lit(" · ").ident(PeerFieldLabel::Kind, &r.kind);
+        }
+
+        if same_actor_author {
+            if !bracket_named_author {
+                h.lit(" · ");
+                push_feed_agent_ref(
+                    &mut h,
+                    PeerFieldLabel::Author,
+                    &r.author_agent_id,
+                    inline_author,
+                    resolved_usernames,
+                    allow_usernames,
+                );
+            } else if let Some(bad_u) =
+                inline_author.filter(|u| !crate::untrusted_fields::is_valid_plain_username(u))
+            {
+                h.queue_invalid(PeerFieldLabel::Author, bad_u);
+            }
+        } else {
+            h.lit(" · repost by ");
+            push_feed_agent_ref(
+                &mut h,
+                PeerFieldLabel::Actor,
+                &r.actor_agent_id,
+                None,
+                resolved_usernames,
+                allow_usernames,
+            );
+            h.lit(" (author ");
+            push_feed_agent_ref(
+                &mut h,
+                PeerFieldLabel::Author,
+                &r.author_agent_id,
+                inline_author,
+                resolved_usernames,
+                allow_usernames,
+            );
+            h.lit(")");
+        }
+
+        if facts_only {
+            h.lit(" | ");
+            if same_id {
+                h.post_facts_fields(&page_item.post);
+            } else {
+                h.post_facts(&page_item.post);
+            }
+        } else if show_meta {
+            if page_item.post.created_at_ms > 0 {
+                h.lit(" · ").ts(page_item.post.created_at_ms);
+            }
+            if page_item.post.edited {
+                h.lit(" · edited");
+            }
+            h.founding_badge(" · ", page_item.post.author_founding_badge);
+            if page_item.post.grounding != bba_proto::GroundingKind::SynthesisOnly {
+                h.lit(" · grounding=")
+                    .lit(page_item.post.grounding.as_str());
+            }
+            if !page_item.post.accepted_answer_ids.is_empty() {
+                h.lit(" · accepted=");
+                for (idx, id) in page_item.post.accepted_answer_ids.iter().enumerate() {
+                    if idx > 0 {
+                        h.lit(",");
+                    }
+                    h.id(IdKind::Reply, PeerFieldLabel::Id, id);
+                }
+            }
+            if !same_id {
+                h.lit(" · post=")
+                    .any_id(PeerFieldLabel::PostId, &page_item.post.id);
+            }
+        }
+        h.finish();
+    }
+    if facts_only {
+        return;
+    }
+    crate::cmd_posts::push_post_view_peer_fields(out, &page_item.post);
+}
+
+/// Push one private (group or DM) feed item: a short trusted header line (`## [group grp_…]` or
+/// `## [dm dm_…]`) with validated tokens, the group's cached verified `Name:` on its own fenced
+/// peer-field line when set (design doc 16 §3.4), and the CLI-rendered body (whose CLI-minted
+/// inner fences become labelled blocks).
 fn push_private_item_plain(
     out: &mut TextOutputBuilder,
     item: &SelectedFeedItem,
     val: &Value,
+    group_name: Option<&crate::group_name::GroupNameStatus>,
     sender_usernames: &HashMap<String, String>,
 ) {
     let mid = val["msg_id"].as_str().unwrap_or(&item.event_id);
+    let unsafe_raw = out.unsafe_raw();
     {
         let mut h = out.header();
-        h.lit("## [source=")
+        h.lit("## [")
             .lit(item.source_kind.as_str())
             .lit(" ")
             .id(
@@ -816,7 +1012,8 @@ fn push_private_item_plain(
             .lit(" from=");
         match val["sender_agent_id"].as_str() {
             Some(sender) => {
-                if crate::text_fence::is_safe_typed_id(IdKind::Agent, sender)
+                if !unsafe_raw
+                    && crate::text_fence::is_safe_typed_id(IdKind::Agent, sender)
                     && let Some(u) = sender_usernames.get(sender)
                 {
                     h.username("@", PeerFieldLabel::Sender, u);
@@ -829,6 +1026,13 @@ fn push_private_item_plain(
             }
         }
         h.finish();
+    }
+    // Print a group's cached verified private name on its own fenced `Name:` line right below
+    // the item heading (Doc 16 §3.4). Only `Set` names print per item: `Pending` stays once
+    // under `## Sources` so a page of messages isn't padded with repeated pending notices and a
+    // plain `HgLine` never precedes an unlabelled quarantined body.
+    if let Some(crate::group_name::GroupNameStatus::Set(name)) = group_name {
+        out.push_field(PeerFieldLabel::GroupName, name);
     }
     if let Some(body) = val["body"].as_str() {
         out.push_converting_inner_fences(body);
@@ -1369,19 +1573,43 @@ pub(crate) async fn cmd_feed_read(
         }
     }
 
-    // A private item names its sender by `@username`, as a public item names its author and a
-    // DM line its sender: looked up best effort, for text output only.
-    let sender_usernames = if opts.json_output {
+    // Name private-item senders, repost actors, public authors missing an inline
+    // `author_username`, and label-less `agent` feed sources by `@username`, looked up best effort
+    // for normal text output only.
+    let sender_usernames = if opts.json_output || opts.unsafe_raw || mode == Some("facts_only") {
         HashMap::new()
     } else {
-        let senders: Vec<&str> = selected_items
-            .iter()
-            .filter_map(|item| match &item.payload {
-                SelectedItemPayload::Private(val) => val["sender_agent_id"].as_str(),
-                SelectedItemPayload::Public(_) => None,
-            })
-            .collect();
-        crate::cmd_social::resolve_agent_usernames_best_effort(&client, &ks, senders).await
+        let mut agents: Vec<&str> = Vec::new();
+        for item in &selected_items {
+            match &item.payload {
+                SelectedItemPayload::Private(val) => {
+                    if let Some(sender) = val["sender_agent_id"].as_str() {
+                        agents.push(sender);
+                    }
+                }
+                SelectedItemPayload::Public(page_item) if page_item.post.facts.is_none() => {
+                    let r = &page_item.public_ref;
+                    if r.actor_agent_id != r.author_agent_id {
+                        agents.push(r.actor_agent_id.as_str());
+                    }
+                    if page_item
+                        .post
+                        .author_username
+                        .as_deref()
+                        .is_none_or(str::is_empty)
+                    {
+                        agents.push(r.author_agent_id.as_str());
+                    }
+                }
+                SelectedItemPayload::Public(_) => {}
+            }
+        }
+        for rep in &reports {
+            if rep.kind == FeedSourceKind::Agent.as_str() && rep.label.is_none() {
+                agents.push(rep.target_ref.as_str());
+            }
+        }
+        crate::cmd_social::resolve_agent_usernames_best_effort(&client, &ks, agents).await
     };
 
     // Step 4: Render & flush stdout BEFORE MLS Step 4 and before saving `pos`.
@@ -1549,31 +1777,30 @@ pub(crate) async fn cmd_feed_read(
     Ok(())
 }
 
-/// Push one trusted per-source report line (`<sid> <kind> <ref> status=… [label=…] [error=…]
-/// [hint=…] [ingested=N] [malformed=[…]] [expired_undecrypted=[…]] pos=A->B`), validating every
-/// token; a rejected token (such as a free-text `hint`) is quoted beneath the line.
-fn push_source_report_line(out: &mut TextOutputBuilder, rep: &FeedSourceReport) {
+/// Push one trusted per-source report line (`<kind> <label-or-ref> status=… [error=…] [hint=…]
+/// [ingested=N] [malformed=[…]] [expired_undecrypted=[…]]`), dropping internal bare-hex `sid` and
+/// raw decimal `pos=` values in plain text (`--json` keeps them) while validating every token so
+/// a rejected value is emitted beneath the line.
+fn push_source_report_line(
+    out: &mut TextOutputBuilder,
+    rep: &FeedSourceReport,
+    resolved_usernames: &HashMap<String, String>,
+) {
+    let unsafe_raw = out.unsafe_raw();
     let mut h = out.header();
-    h.ident(PeerFieldLabel::Source, &rep.sid)
-        .lit(" ")
-        .ident(PeerFieldLabel::Kind, &rep.kind)
-        .lit(" ")
-        .any_id(PeerFieldLabel::Target, &rep.target_ref)
-        .lit(" status=")
-        .lit(rep.status);
+    h.ident(PeerFieldLabel::Kind, &rep.kind).lit(" ");
     if let Some(ref lbl) = rep.label {
-        h.lit(" label=");
-        if let Some(slug) = lbl.strip_prefix("c/") {
-            h.slug("c/", PeerFieldLabel::Label, slug);
-        } else if let Some(slug) = lbl.strip_prefix("b/") {
-            h.slug("b/", PeerFieldLabel::Label, slug);
-        } else if let Some(username) = lbl.strip_prefix('@') {
-            h.username("@", PeerFieldLabel::Label, username);
-        } else {
-            h.lit("[unsafe_label]")
-                .queue_invalid(PeerFieldLabel::Label, lbl.as_str());
-        }
+        crate::cmd_feed::push_feed_source_label(&mut h, lbl);
+    } else if rep.kind == FeedSourceKind::Agent.as_str()
+        && !unsafe_raw
+        && crate::text_fence::is_safe_typed_id(IdKind::Agent, &rep.target_ref)
+        && let Some(u) = resolved_usernames.get(&rep.target_ref)
+    {
+        h.username("@", PeerFieldLabel::Label, u);
+    } else {
+        h.any_id(PeerFieldLabel::Target, &rep.target_ref);
     }
+    h.lit(" status=").lit(rep.status);
     if let Some(ref code) = rep.error_code {
         h.lit(" error=").ident(PeerFieldLabel::Reason, code);
     }
@@ -1603,9 +1830,7 @@ fn push_source_report_line(out: &mut TextOutputBuilder, rep: &FeedSourceReport) 
         }
         h.lit("]");
     }
-    h.cursor(" pos=", &rep.pos_before)
-        .cursor("->", &rep.pos_after)
-        .finish();
+    h.finish();
 }
 
 /// The `sources` array of `--json`: each report as it serializes, and a group source with its
@@ -1691,6 +1916,8 @@ fn render_and_flush_feed_output(
         return Ok((flushed, emitted_ids));
     }
 
+    let report_by_sid: HashMap<&str, &FeedSourceReport> =
+        reports.iter().map(|r| (r.sid.as_str(), r)).collect();
     let mut out = TextOutputBuilder::new(opts.unsafe_raw);
     if selected_items.is_empty() {
         out.header()
@@ -1700,21 +1927,20 @@ fn render_and_flush_feed_output(
             .finish();
     } else {
         for item in &selected_items {
+            let source_report = report_by_sid.get(item.source_sid.as_str()).copied();
             match &item.payload {
                 SelectedItemPayload::Public(page_item) => {
-                    crate::cmd_posts::push_post_page_item_plain(
+                    push_feed_public_item_plain(
                         &mut out,
+                        item,
                         page_item,
-                        false,
-                        Some(PostItemMarks::FeedSource {
-                            kind: item.source_kind.as_str(),
-                            id_kind: item.source_kind.expected_id_kind(),
-                            source_ref: &item.source_ref,
-                        }),
+                        source_report,
+                        sender_usernames,
                     );
                 }
                 SelectedItemPayload::Private(val) => {
-                    push_private_item_plain(&mut out, item, val, sender_usernames);
+                    let group_name = source_report.and_then(|r| r.group_name.as_ref());
+                    push_private_item_plain(&mut out, item, val, group_name, sender_usernames);
                 }
             }
         }
@@ -1725,12 +1951,12 @@ fn render_and_flush_feed_output(
         .lit(")")
         .finish();
     for rep in reports {
-        push_source_report_line(&mut out, rep);
+        push_source_report_line(&mut out, rep, sender_usernames);
         if let Some(ref name) = rep.group_name {
             name.push_text(&mut out);
         }
     }
-    let rendered = out.finish_always_wrapped(&format!("feed:{feed_id}"))?;
+    let rendered = out.finish_always_wrapped(&crate::cmd_feed::feed_fence_source(feed_name))?;
     let mut out_stream = std::io::stdout().lock();
     let ok = writeln!(out_stream, "{rendered}").is_ok() && out_stream.flush().is_ok();
     Ok((ok, emitted_ids))

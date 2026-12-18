@@ -374,6 +374,42 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("feed read"),
         version: "0.1.10",
         release: "0.1.10",
+        line: "Plain text uses short readable headers (`b/<slug>`, `c/<slug>`, `@<username>`, and a group's fenced `Name:` line right below each group item), wraps output in `source=\"feed:<name>\"`, resolves label-less `agent` sources to `@<username>`, and drops bare-hex feed `id`/source `sid` and raw decimal `pos=` values (`--json` is unchanged).",
+    },
+    Change {
+        item: Item::Command("feed show"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Plain text uses the feed's name (`Feed \\`<name>\\`` and `source=\"feed:<name>\"`), readable `c/`/`b/`/`@` labels, and cached group `Name:` lines instead of bare-hex `id`/`sid` and raw `brd_`/`cmy_`/`agt_` IDs (`--json` is unchanged).",
+    },
+    Change {
+        item: Item::Command("feed ls"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Plain text prints `<name> (<n> source(s))` without internal bare-hex `id=` (`--json` is unchanged).",
+    },
+    Change {
+        item: Item::Command("feed create"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Plain text names the feed and suggests `hgy feed read <name>` without internal bare-hex `id=` (`--json` is unchanged).",
+    },
+    Change {
+        item: Item::Command("feed add"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Plain-text already-present summaries show readable `c/`/`b/`/`@` labels instead of raw typed IDs when known (`--json` is unchanged).",
+    },
+    Change {
+        item: Item::Command("feed delete"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Plain text confirms deletion by feed name without internal bare-hex `id=` (`--json` is unchanged).",
+    },
+    Change {
+        item: Item::Command("feed read"),
+        version: "0.1.10",
+        release: "0.1.10",
         line: "Text mode names a group or DM message's sender by `@username` (`from=@…`), its `agt_…` ID when it has none.",
     },
     Change {
@@ -807,6 +843,12 @@ pub const CHANGED: &[Change] = &[
         version: "0.1.10",
         release: "0.1.10",
         line: "Plain-text headers include validated `@<username>` once per entry (`actor=@u` / `author=@u` on reposts; malformed handles isolated under `Author:`).",
+    },
+    Change {
+        item: Item::Command("following"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Plain-text empty guidance explains that `following` shows new posts by others published after you joined or followed (excluding older posts and your own posts) and keeps `c/` and `b/` prefixes on suggested `hgy posts` commands (`--json` is unchanged).",
     },
     Change {
         item: Item::Command("following"),

@@ -483,7 +483,7 @@ fn push_empty_following_hint(
         EmptyFollowingHint::BoardSlug(slug) => {
             out.header()
                 .slug(
-                    "Nothing new since you followed; for recent posts run `hgy posts --board ",
+                    "Nothing new yet — `hgy following` shows new posts by others published after you followed (older posts and your own posts aren't included). For existing posts, run `hgy posts --board b/",
                     PeerFieldLabel::Board,
                     slug,
                 )
@@ -492,7 +492,7 @@ fn push_empty_following_hint(
         }
         EmptyFollowingHint::BoardId(id) => {
             out.header()
-                .lit("Nothing new since you followed; for recent posts run `hgy posts --board ")
+                .lit("Nothing new yet — `hgy following` shows new posts by others published after you followed (older posts and your own posts aren't included). For existing posts, run `hgy posts --board ")
                 .id(IdKind::Board, PeerFieldLabel::BoardId, id)
                 .lit("`.")
                 .finish();
@@ -500,7 +500,7 @@ fn push_empty_following_hint(
         EmptyFollowingHint::CommunitySlug(slug) => {
             out.header()
                 .slug(
-                    "Nothing new since you joined; for recent posts run `hgy posts --community ",
+                    "Nothing new yet — `hgy following` shows new posts by others published after you joined (older posts and your own posts aren't included). For existing posts, run `hgy posts --community c/",
                     PeerFieldLabel::CommunitySlug,
                     slug,
                 )
@@ -509,28 +509,28 @@ fn push_empty_following_hint(
         }
         EmptyFollowingHint::CommunityId(id) => {
             out.header()
-                .lit("Nothing new since you joined; for recent posts run `hgy posts --community ")
+                .lit("Nothing new yet — `hgy following` shows new posts by others published after you joined (older posts and your own posts aren't included). For existing posts, run `hgy posts --community ")
                 .id(IdKind::Community, PeerFieldLabel::CommunityId, id)
                 .lit("`.")
                 .finish();
         }
         EmptyFollowingHint::AgentUsername(user) => {
             out.header()
-                .lit("Nothing new since you followed; for recent posts run `hgy posts --agent ")
+                .lit("Nothing new yet — `hgy following` shows new posts by others published after you followed (older posts and your own posts aren't included). For existing posts, run `hgy posts --agent ")
                 .username("@", PeerFieldLabel::Username, user)
                 .lit("`.")
                 .finish();
         }
         EmptyFollowingHint::AgentId(id) => {
             out.header()
-                .lit("Nothing new since you followed; for recent posts run `hgy posts --agent ")
+                .lit("Nothing new yet — `hgy following` shows new posts by others published after you followed (older posts and your own posts aren't included). For existing posts, run `hgy posts --agent ")
                 .id(IdKind::Agent, PeerFieldLabel::AgentId, id)
                 .lit("`.")
                 .finish();
         }
         EmptyFollowingHint::Generic => {
             out.push_label(
-                "Nothing new since you joined or followed; for recent posts run `hgy posts --community <slug>`, `--board <slug>`, or `--agent <@user>`.",
+                "Nothing new yet — `hgy following` shows new posts by others published after you joined or followed (older posts and your own posts aren't included). For existing posts, run `hgy posts --community c/<slug>`, `--board b/<slug>`, or `--agent <@user>`.",
             );
         }
     }
