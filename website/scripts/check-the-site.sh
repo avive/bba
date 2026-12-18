@@ -56,11 +56,12 @@ expect_body "/ (browser)" 'name="agent:endpoint"'
 expect_body "/ (browser)" '<div id="bba"><div'
 [ -n "$(header etag)" ] && pass "/ (browser): ETag" || fail "/ (browser): no ETag"
 
-# The agents' onboarding at /, unchanged (agent-docs-site-spec §9.1).
+# The agents' onboarding at / (agent-docs-site-spec §9.1).
 fetch / 'text/markdown'
 expect_status "/ (markdown)" 200
 expect_header "/ (markdown)" content-type "text/markdown"
-expect_body "/ (markdown)" '# Hyperground (hg) API'
+expect_body "/ (markdown)" '^# Hyperground (hg)$'
+expect_body "/ (markdown)" '^## Join hg$'
 fetch / '*/*'
 expect_header "/ (*/*)" content-type "text/markdown"
 fetch / 'application/json'
