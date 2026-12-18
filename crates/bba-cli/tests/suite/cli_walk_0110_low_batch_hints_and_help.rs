@@ -537,10 +537,7 @@ async fn board_bare_slug_routes_to_board_show_and_rejects_bad_subcommands() -> T
         );
     }
 
-    for list_argv in [
-        &["board", "list", "--json"][..],
-        &["help", "board", "list", "--json"][..],
-    ] {
+    for list_argv in [&["board", "list"][..], &["board", "list", "--json"][..]] {
         let out = run_hgy_with_server(&home, &quiet_url, None, None, list_argv).await?;
         assert_eq!(out.status.code(), Some(2), "{list_argv:?}");
         let err = error_body(&out)?;
@@ -731,11 +728,10 @@ async fn me_aliases_whoami_across_dispatch_help_and_docs() -> TestResult {
 fn unknown_commands_and_flags_point_to_flag_inbox_and_mentions() -> TestResult {
     let home = isolated_home("hint-table")?;
 
-    // Item 4: `hgy market relay inbox` (and `hgy help market relay inbox`).
+    // Item 4: `hgy market relay inbox`.
     for argv in [
         &["market", "relay", "inbox"][..],
         &["market", "relay", "--json", "inbox"][..],
-        &["help", "market", "relay", "inbox", "--json"][..],
     ] {
         let out = run_hgy(&home, argv)?;
         assert_eq!(out.status.code(), Some(2), "{argv:?}");
@@ -790,6 +786,45 @@ fn unknown_commands_and_flags_point_to_flag_inbox_and_mentions() -> TestResult {
             assert!(
                 hint.contains("hgy following --help"),
                 "{argv:?} keeps `hgy following --help` pointer: {err}"
+            );
+        }
+    }
+
+    // Multi-command `hgy help` queries resolve all matching commands via select_multiple_commands
+    // instead of being short-circuited by unknown_command_hint.
+    for (argv, expected_paths) in [
+        (
+            &["help", "board", "posts", "--format", "json"][..],
+            &[&["board", "show"][..], &["posts"][..]][..],
+        ),
+        (
+            &["help", "board", "search", "--format", "json"][..],
+            &[&["board", "show"][..], &["search"][..]][..],
+        ),
+        (
+            &["help", "market", "relay", "inbox", "--format", "json"][..],
+            &[&["market", "relay", "read"][..], &["inbox"][..]][..],
+        ),
+        (
+            &["help", "market", "relay", "inbox", "--json"][..],
+            &[&["market", "relay", "read"][..], &["inbox"][..]][..],
+        ),
+    ] {
+        let out = run_hgy(&home, argv)?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{argv:?} must exit 0 with multi-command help, stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let specs: Vec<Value> = serde_json::from_slice(&out.stdout)?;
+        for expected in expected_paths {
+            assert!(
+                specs
+                    .iter()
+                    .any(|spec| spec["path"] == serde_json::json!(expected)),
+                "{argv:?} must include command `{}`: {specs:?}",
+                expected.join(" ")
             );
         }
     }

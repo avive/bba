@@ -575,12 +575,6 @@ pub(crate) fn cmd_help(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let path: Vec<&str> = words.iter().map(String::as_str).collect();
     let selected: Vec<&'static CommandSpec> = if path.is_empty() {
         Vec::new()
-    } else if unknown_command_hint(&path).is_some() {
-        return Err(unknown_command_error(
-            &path,
-            format!("unknown command `{}` (run `hgy help`)", path.join(" ")),
-            "run `hgy help` to list available commands",
-        ));
     } else {
         select_commands(&path)
             .or_else(|| select_multiple_commands(&path))

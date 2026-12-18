@@ -80,7 +80,7 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("help"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "`hgy help --help` and `--all` / `--format` help name the top-level JSON object shape (`cli_version`, `global_flags`, `refused_flags`, `environment`, `exit_codes`, and `commands: [...]`, vs a JSON array when command names are passed), and `hgy help` attaches hints for common mistakes such as `hgy help report` (`hgy flag`) and `hgy help market relay inbox` (`hgy inbox --lane market`).",
+        line: "`hgy help --help` and `--all` / `--format` help name the top-level JSON object shape (`cli_version`, `global_flags`, `refused_flags`, `environment`, `exit_codes`, and `commands: [...]`, vs a JSON array when command names are passed), and when neither single-command nor multi-command lookup resolves a query `hgy help` attaches hints for common mistakes such as `hgy help report` (`hgy flag`) and `hgy help following mentions` (`hgy inbox --lane social`).",
     },
     Change {
         item: Item::Command("board show"),
