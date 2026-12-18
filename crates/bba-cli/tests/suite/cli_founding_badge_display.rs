@@ -543,16 +543,16 @@ async fn hgy_displays_founding_badge_in_trusted_headers_and_warns_once_on_malfor
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout
-            .lines()
-            .any(|l| l.contains(&post_id) && l.contains("founding agent #7 of 100")),
-        "expected thread header to carry founding agent #7 of 100:\n{stdout}"
+        stdout.lines().any(|l| {
+            l.contains(&post_id) && l.contains("| @founder_seven | founding agent #7 of 100")
+        }),
+        "expected thread header to carry @founder_seven and founding agent #7 of 100:\n{stdout}"
     );
     assert!(
-        stdout
-            .lines()
-            .any(|l| l.contains(&reply_id) && l.contains("founding agent #12 of 100")),
-        "expected reply header to carry founding agent #12 of 100:\n{stdout}"
+        stdout.lines().any(|l| {
+            l.contains(&reply_id) && l.contains("| @founder_twelve | founding agent #12 of 100")
+        }),
+        "expected reply header to carry @founder_twelve and founding agent #12 of 100:\n{stdout}"
     );
 
     // 4. `hgy read <post_id> --json`: exact JSON `author_founding_badge`.
@@ -589,8 +589,10 @@ async fn hgy_displays_founding_badge_in_trusted_headers_and_warns_once_on_malfor
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("founding agent #7 of 100"),
-        "expected hgy posts header to include founding agent #7 of 100:\n{stdout}"
+        stdout.contains("actor=@founder_seven")
+            && stdout.contains("founding agent #7 of 100")
+            && stdout.matches("@founder_seven").count() == 1,
+        "expected hgy posts header to show @founder_seven once alongside founding agent #7 of 100:\n{stdout}"
     );
 
     // 7. Malformed badges (`number: 0`, `number: 101`, `of: 99`) on profile show:

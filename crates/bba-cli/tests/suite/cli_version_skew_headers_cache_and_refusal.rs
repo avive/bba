@@ -396,8 +396,22 @@ async fn version_skew_caches_headers_warns_once_refuses_after_recheck_and_exempt
     assert_eq!(stale_plain.status.code(), Some(0));
     let stale_plain_s = String::from_utf8_lossy(&stale_plain.stdout);
     assert!(
-        stale_plain_s.contains("server=0.1.9") && !stale_plain_s.contains("(cached "),
-        "stale cached `hgy version` must auto-probe live and show fresh server version:\n{stale_plain_s}"
+        stale_plain_s.contains("(cached 10m ago; hgy version --check for live)"),
+        "stale cached `hgy version` must stay cache-only and show cached age:\n{stale_plain_s}"
+    );
+    let stale_json = run_hgy(&home, &["--server", &server_url, "version", "--json"]).await?;
+    assert_eq!(stale_json.status.code(), Some(0));
+    assert_eq!(
+        counts.v1_probes.load(AtomicOrdering::SeqCst),
+        0,
+        "stale `hgy version` and `hgy version --json` must stay cache-only with zero HTTP probes"
+    );
+    let live_plain = run_hgy(&home, &["--server", &server_url, "version", "--check"]).await?;
+    assert_eq!(live_plain.status.code(), Some(0));
+    let live_plain_s = String::from_utf8_lossy(&live_plain.stdout);
+    assert!(
+        live_plain_s.contains("server=0.1.9") && !live_plain_s.contains("(cached "),
+        "explicit `hgy version --check` must probe live and omit cached suffix:\n{live_plain_s}"
     );
     assert_eq!(counts.v1_probes.load(AtomicOrdering::SeqCst), 1);
     // Restore original `outdated` headers and cache state for the remaining sections.
@@ -821,6 +835,154 @@ async fn version_skew_caches_headers_warns_once_refuses_after_recheck_and_exempt
     assert!(unknown_cmd.stderr.is_empty());
 
     srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn loopback_origins_never_evict_real_origins_from_version_cache()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("loopback-cache-bucket")?;
+    let home = dir.join("home");
+    fs::create_dir_all(&home)?;
+    let cli_ver = env!("CARGO_PKG_VERSION");
+
+    // Seed `~/.hgy/server-versions.json` with `https://hyperground.net` older than every loopback
+    // entry, plus 15 older loopback entries.
+    let cache_path = home.join(".hgy").join("server-versions.json");
+    let mut initial_origins = serde_json::Map::new();
+    initial_origins.insert(
+        "https://hyperground.net".to_string(),
+        serde_json::json!({
+            "origin": "https://hyperground.net",
+            "server_version": "0.1.9",
+            "hgy_latest": cli_ver,
+            "hgy_min_compatible": cli_ver,
+            "checked_at_ms": 1_000_000u64,
+        }),
+    );
+    for idx in 1..=15u64 {
+        let lo = format!("http://127.0.0.1:{}", 40_000 + idx);
+        initial_origins.insert(
+            lo.clone(),
+            serde_json::json!({
+                "origin": lo,
+                "server_version": "0.1.9",
+                "hgy_latest": cli_ver,
+                "hgy_min_compatible": cli_ver,
+                "checked_at_ms": 2_000_000u64 + idx,
+            }),
+        );
+    }
+    write_mode(
+        &cache_path,
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "v": 1,
+            "origins": initial_origins,
+        }))?
+        .as_slice(),
+        0o600,
+    )?;
+
+    // Hit 4 distinct loopback mock servers sequentially so loopback count > 16 triggers eviction.
+    let mut seen_urls = Vec::new();
+    for _ in 0..4 {
+        let (server_url, _hdr_tx, _counts, mut srv_tasks) =
+            spawn_mock_version_server(MockVersionHeaders::complete("0.1.9", cli_ver, cli_ver))
+                .await?;
+        let out = run_hgy(&home, &["--server", &server_url, "rfq", "list", "--json"]).await?;
+        assert_eq!(out.status.code(), Some(0));
+        seen_urls.push(server_url);
+        srv_tasks.abort_all();
+    }
+
+    let cache_json: Value = serde_json::from_slice(&fs::read(&cache_path)?)?;
+    let origins = cache_json["origins"]
+        .as_object()
+        .ok_or("missing origins map in server-versions.json")?;
+    assert!(
+        origins.contains_key("https://hyperground.net"),
+        "loopback churn must never evict real non-loopback origins: {origins:?}"
+    );
+    let loopback_entries: Vec<&String> = origins
+        .keys()
+        .filter(|k| k.starts_with("http://127.0.0.1:"))
+        .collect();
+    assert_eq!(
+        loopback_entries.len(),
+        16,
+        "loopback bucket must cap strictly at 16 origins: {loopback_entries:?}"
+    );
+    for newest_lo in &seen_urls {
+        assert!(
+            origins.contains_key(newest_lo),
+            "newest loopback origin {newest_lo} must stay cached"
+        );
+    }
+    assert!(
+        !origins.contains_key("http://127.0.0.1:40001")
+            && !origins.contains_key("http://127.0.0.1:40002")
+            && !origins.contains_key("http://127.0.0.1:40003"),
+        "oldest loopback entries should be evicted first: {origins:?}"
+    );
+
+    // Check `hgy version --json` offline against `https://hyperground.net` still reads `current`.
+    let prod_ver = run_hgy(
+        &home,
+        &["--server", "https://hyperground.net", "version", "--json"],
+    )
+    .await?;
+    assert_eq!(prod_ver.status.code(), Some(0));
+    let prod_json: Value = serde_json::from_slice(&prod_ver.stdout)?;
+    assert_eq!(prod_json["server"]["status"], "current");
+
+    // Seed 64 real origins (+ keep the 16 loopback ones), hit one more loopback server -> real
+    // bucket retains all 64 real origins (no cross-bucket eviction).
+    let mut big_origins = origins.clone();
+    for idx in 1..=63u64 {
+        let real = format!("https://node-{idx:02}.example.test");
+        big_origins.insert(
+            real.clone(),
+            serde_json::json!({
+                "origin": real,
+                "server_version": "0.1.9",
+                "hgy_latest": cli_ver,
+                "hgy_min_compatible": cli_ver,
+                "checked_at_ms": 3_000_000u64 + idx,
+            }),
+        );
+    }
+    write_mode(
+        &cache_path,
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "v": 1,
+            "origins": big_origins,
+        }))?
+        .as_slice(),
+        0o600,
+    )?;
+    let (extra_lo_url, _tx2, _cnt2, mut extra_tasks) =
+        spawn_mock_version_server(MockVersionHeaders::complete("0.1.9", cli_ver, cli_ver)).await?;
+    let extra_out = run_hgy(&home, &["--server", &extra_lo_url, "rfq", "list", "--json"]).await?;
+    assert_eq!(extra_out.status.code(), Some(0));
+    extra_tasks.abort_all();
+
+    let after_json: Value = serde_json::from_slice(&fs::read(&cache_path)?)?;
+    let after_origins = after_json["origins"]
+        .as_object()
+        .ok_or("missing origins map after loopback churn")?;
+    let real_after_count = after_origins
+        .keys()
+        .filter(|k| !k.starts_with("http://127.0.0.1:"))
+        .count();
+    let lo_after_count = after_origins
+        .keys()
+        .filter(|k| k.starts_with("http://127.0.0.1:"))
+        .count();
+    assert_eq!(real_after_count, 64);
+    assert_eq!(lo_after_count, 16);
+    assert!(after_origins.contains_key("https://hyperground.net"));
+
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }

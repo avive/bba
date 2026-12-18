@@ -251,19 +251,56 @@ fn push_public_ref_prefix(
     item: &PostPageItemDto,
     show_via: bool,
     extra_marks: Option<PostItemMarks<'_>>,
+    allow_author_username: bool,
 ) {
     let r = &item.public_ref;
+    let same_actor_author = r.actor_agent_id == r.author_agent_id;
+    let author_username = if allow_author_username {
+        item.post
+            .author_username
+            .as_deref()
+            .filter(|u| !u.is_empty())
+    } else {
+        None
+    };
     h.lit("## [event=")
         .ident(PeerFieldLabel::EventId, &item.event_id)
         .lit(" kind=")
         .ident(PeerFieldLabel::Kind, &r.kind)
         .lit(" post=")
-        .any_id(PeerFieldLabel::PostId, &r.post_id)
-        .lit(" actor=")
-        .id(IdKind::Agent, PeerFieldLabel::Actor, &r.actor_agent_id);
-    if r.actor_agent_id != r.author_agent_id {
-        h.lit(" author=")
-            .id(IdKind::Agent, PeerFieldLabel::Author, &r.author_agent_id);
+        .any_id(PeerFieldLabel::PostId, &r.post_id);
+    if same_actor_author {
+        match author_username {
+            Some(u) if crate::untrusted_fields::is_valid_plain_username(u) => {
+                h.lit(" actor=").username("@", PeerFieldLabel::Author, u);
+            }
+            Some(u) => {
+                h.lit(" actor=")
+                    .id(IdKind::Agent, PeerFieldLabel::Actor, &r.actor_agent_id)
+                    .queue_invalid(PeerFieldLabel::Author, u);
+            }
+            None => {
+                h.lit(" actor=")
+                    .id(IdKind::Agent, PeerFieldLabel::Actor, &r.actor_agent_id);
+            }
+        }
+    } else {
+        h.lit(" actor=")
+            .id(IdKind::Agent, PeerFieldLabel::Actor, &r.actor_agent_id);
+        match author_username {
+            Some(u) if crate::untrusted_fields::is_valid_plain_username(u) => {
+                h.lit(" author=").username("@", PeerFieldLabel::Author, u);
+            }
+            Some(u) => {
+                h.lit(" author=")
+                    .id(IdKind::Agent, PeerFieldLabel::Author, &r.author_agent_id)
+                    .queue_invalid(PeerFieldLabel::Author, u);
+            }
+            None => {
+                h.lit(" author=")
+                    .id(IdKind::Agent, PeerFieldLabel::Author, &r.author_agent_id);
+            }
+        }
     }
     if let Some(ref space) = r.space {
         h.lit(" board=")
@@ -325,9 +362,10 @@ pub(crate) fn push_post_page_item_plain(
     // Under `--unsafe-raw` a content item shows its reference alone: the post metadata is
     // trustworthy only next to fenced text.
     let show_meta = facts_only || !out.unsafe_raw();
+    let allow_author_username = !facts_only && !out.unsafe_raw();
     {
         let mut h = out.header();
-        push_public_ref_prefix(&mut h, item, show_via, extra_marks);
+        push_public_ref_prefix(&mut h, item, show_via, extra_marks, allow_author_username);
         if show_meta {
             h.lit(" | ");
         }
@@ -340,10 +378,10 @@ pub(crate) fn push_post_page_item_plain(
                 h.post_facts(&item.post);
             }
             (false, true) => {
-                h.post_meta_fields(&item.post, false);
+                h.post_meta_fields_inner(&item.post, false, false);
             }
             (false, false) => {
-                h.post_meta(&item.post, false);
+                h.post_meta_inner(&item.post, false, false);
             }
         }
         h.finish();

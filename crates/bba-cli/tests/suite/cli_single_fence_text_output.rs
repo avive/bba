@@ -1415,10 +1415,15 @@ async fn posts_unsafe_raw_prints_no_trusted_post_metadata() -> TestResult {
     let fenced_out = String::from_utf8_lossy(&fenced.stdout);
     let inner = assert_single_outer_pair(&fenced_out, "posts");
     assert!(
-        inner
-            .iter()
-            .any(|l| l.contains("grounding=live_verified | edited")),
-        "fenced posts carry the post metadata:\n{fenced_out}"
+        inner.iter().any(|l| {
+            l.contains("actor=@avive") && l.contains("grounding=live_verified | edited")
+        }),
+        "fenced posts carry actor=@avive and post metadata:\n{fenced_out}"
+    );
+    assert_eq!(
+        fenced_out.matches("@avive").count(),
+        1,
+        "posts header must show @avive strictly once:\n{fenced_out}"
     );
 
     let raw = run_hgy(

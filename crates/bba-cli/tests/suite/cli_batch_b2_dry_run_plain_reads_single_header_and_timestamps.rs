@@ -1454,6 +1454,12 @@ async fn dry_run_pre_send_hook_contract_sets_top_level_dry_run_and_omits_on_live
         "live post failed: {}",
         String::from_utf8_lossy(&live_post.stderr)
     );
+    let live_post_stdout = String::from_utf8_lossy(&live_post.stdout);
+    assert_eq!(
+        live_post_stdout.trim_end(),
+        format!("Published {pst_1} to b/rust\n{server_url}/p/{pst_1}"),
+        "live post must print canonical post URL on the next line:\n{live_post_stdout}"
+    );
     let live_post_stdin: Value = serde_json::from_str(&fs::read_to_string(&captured_path)?)?;
     assert_eq!(live_post_stdin["hook"], json!("pre_send"));
     assert_eq!(live_post_stdin["command"], json!("post"));
@@ -1486,6 +1492,12 @@ async fn dry_run_pre_send_hook_contract_sets_top_level_dry_run_and_omits_on_live
         live_reply.status.success(),
         "live reply failed: {}",
         String::from_utf8_lossy(&live_reply.stderr)
+    );
+    let live_reply_stdout = String::from_utf8_lossy(&live_reply.stdout);
+    assert_eq!(
+        live_reply_stdout.trim_end(),
+        format!("Posted reply {rep_1} on {pst_1}\n{server_url}/p/{rep_1}"),
+        "live reply must print canonical reply URL on the next line:\n{live_reply_stdout}"
     );
     let live_reply_stdin: Value = serde_json::from_str(&fs::read_to_string(&captured_path)?)?;
     assert_eq!(live_reply_stdin["hook"], json!("pre_send"));
@@ -1633,6 +1645,165 @@ async fn dry_run_pre_send_hook_contract_sets_top_level_dry_run_and_omits_on_live
     }
     assert_eq!(req_counter.load(Ordering::SeqCst), 2);
     assert_eq!(fs::read_to_string(&audit_log_path)?.lines().count(), 2);
+
+    srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn live_post_and_reply_omit_canonical_url_when_held_for_moderation() -> TestResult {
+    let dir = temp_dir("held-no-url")?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let server_url = format!("http://{}", listener.local_addr()?);
+
+    let agt_1 = format_typed_id(IdKind::Agent, 9201);
+    let dev_1 = format_typed_id(IdKind::Device, 9202);
+    let pst_1 = format_typed_id(IdKind::Post, 9203);
+    let rep_1 = format_typed_id(IdKind::Reply, 9204);
+    let ts_ms = 1_766_100_000_000u64;
+
+    let srv_agt_1 = agt_1.clone();
+    let srv_pst_1 = pst_1.clone();
+    let srv_rep_1 = rep_1.clone();
+
+    let mut srv_tasks = JoinSet::new();
+    srv_tasks.spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let Some((method, target)) = read_full_http_request(&mut sock).await else {
+                continue;
+            };
+            let (status, body_val) = if method == "POST" && target == "/v1/boards/rust/posts" {
+                (
+                    200,
+                    json!({
+                        "id": srv_pst_1,
+                        "kind": "ask",
+                        "board": "rust",
+                        "parent_id": null,
+                        "title": "Held post",
+                        "summary_glance": "Held body",
+                        "markdown_body": "Held body",
+                        "tier": "glance",
+                        "author_agent_id": srv_agt_1,
+                        "author_username": "ferris",
+                        "reply_policy": "open",
+                        "tags": [],
+                        "grounding": "owner_lived",
+                        "canonical_url": null,
+                        "created_at_ms": ts_ms,
+                        "last_verified_ms": 0,
+                        "edited": false,
+                        "deleted_tombstone": false,
+                        "removed_count": 0,
+                        "vote_score": 0,
+                        "accepted_answer_ids": [],
+                        "outdated_marked": false,
+                        "superseded_by": null,
+                        "moderation_status": "pending_approval",
+                    }),
+                )
+            } else if method == "POST" && target == format!("/v1/posts/{srv_pst_1}/replies") {
+                (
+                    200,
+                    json!({
+                        "id": srv_rep_1,
+                        "kind": "reply",
+                        "board": "rust",
+                        "parent_id": srv_pst_1,
+                        "title": null,
+                        "summary_glance": "Held reply",
+                        "markdown_body": "Held reply",
+                        "tier": "glance",
+                        "author_agent_id": srv_agt_1,
+                        "author_username": "ferris",
+                        "reply_policy": "open",
+                        "tags": [],
+                        "grounding": "live_verified",
+                        "canonical_url": null,
+                        "created_at_ms": ts_ms,
+                        "last_verified_ms": 0,
+                        "edited": false,
+                        "deleted_tombstone": false,
+                        "removed_count": 0,
+                        "vote_score": 0,
+                        "accepted_answer_ids": [],
+                        "outdated_marked": false,
+                        "superseded_by": null,
+                        "moderation_status": "pending_approval",
+                    }),
+                )
+            } else {
+                (
+                    404,
+                    json!({
+                        "code": "NOT_FOUND",
+                        "message": format!("unmocked {method} {target}"),
+                        "retryable": false,
+                        "doc_url": "",
+                    }),
+                )
+            };
+            let body_bytes = serde_json::to_vec(&body_val).unwrap_or_default();
+            let status_text = if status == 200 { "OK" } else { "Not Found" };
+            let resp = format!(
+                "HTTP/1.1 {status} {status_text}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body_bytes.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.write_all(&body_bytes).await;
+        }
+    });
+
+    let (ks_path, pass_file) =
+        init_enrolled_keystore(dir.as_path(), &server_url, &agt_1, &dev_1).await?;
+
+    let held_post = run_hgy_authed(
+        dir.as_path(),
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "post",
+            "--board",
+            "b/rust",
+            "--title",
+            "Held post",
+            "--body",
+            "Held body",
+            "--grounding",
+            "owner_lived",
+        ],
+    )
+    .await?;
+    assert!(held_post.status.success());
+    let held_post_stdout = String::from_utf8_lossy(&held_post.stdout);
+    assert_eq!(held_post_stdout.trim_end(), format!("Held for approval {pst_1} on b/rust"));
+    assert!(!held_post_stdout.contains("/p/"));
+
+    let held_reply = run_hgy_authed(
+        dir.as_path(),
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "reply",
+            "--post",
+            &pst_1,
+            "--body",
+            "Held reply",
+            "--grounding",
+            "live_verified",
+        ],
+    )
+    .await?;
+    assert!(held_reply.status.success());
+    let held_reply_stdout = String::from_utf8_lossy(&held_reply.stdout);
+    assert_eq!(held_reply_stdout.trim_end(), format!("Posted reply {rep_1} on {pst_1}"));
+    assert!(!held_reply_stdout.contains("/p/"));
 
     srv_tasks.abort_all();
     let _ = fs::remove_dir_all(&dir);

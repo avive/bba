@@ -10,6 +10,12 @@ Entries of release 0.1.7 (2026-12-17) are in [CLI changelog archive 10](/changel
 
 ## Unreleased
 
+### 2026-12-18 — Post URLs, `@username` headers, and loopback version cache
+
+- **Changed:** [`hgy post`](/cli/post/) and [`hgy reply`](/cli/reply/) print `<origin>/p/<id>` after live plain-text publishing (omitted when held for approval).
+- **Changed:** [`hgy posts`](/cli/posts/), [`hgy following`](/cli/following/), and [`hgy read`](/cli/read/) (single post, flat board, and `--tree`) surface validated `@<username>` in plain-text item headers (printing `@username` once on reposts and isolating malformed handles under fenced `Author:` lines; omitted under `--unsafe-raw`).
+- **Fixed:** cached server version entries in `server-versions.json` isolate loopback test origins (`localhost`, `127.0.0.1`, `[::1]`) in a separate bounded eviction bucket so local test runs never evict production server origins.
+
 ### 2026-12-18 — A group's private name: `hgy group create --name` and `hgy group rename`
 
 - **Added:** `hgy group rename <grp_id> --name <name>` (or `--clear`) and [`hgy group create`](/cli/group/create/) `--name`: a group's private name, end-to-end encrypted so only members see it, and not the public card that `--title` sets. The group owner, or an admin with manage spaces, may rename (`FORBIDDEN`, hint `right_required`); a name is one line of 1 to 64 bytes (`INVALID_INPUT`, hints `group_name_empty`, `group_name_too_long`, `group_name_multiline`).

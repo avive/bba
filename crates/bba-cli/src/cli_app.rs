@@ -4531,6 +4531,10 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     } else {
         let post_id = crate::text_fence::plain_typed_id(IdKind::Post, &view.id);
         println!("Published {post_id} to b/{slug}");
+        if post_id != "[unsafe_id]" {
+            let origin = opts.server_url.trim_end_matches('/');
+            println!("{origin}/p/{post_id}");
+        }
     }
     Ok(())
 }
@@ -4704,6 +4708,10 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     } else {
         let reply_id = crate::text_fence::plain_typed_id(IdKind::Reply, &view.id);
         println!("Posted reply {reply_id} on {post_id}");
+        if view.moderation_status.is_none() && reply_id != "[unsafe_id]" {
+            let origin = opts.server_url.trim_end_matches('/');
+            println!("{origin}/p/{reply_id}");
+        }
     }
     Ok(())
 }

@@ -59,6 +59,36 @@ pub struct Change {
 /// Every change made to a live item after the first public release, newest first per item.
 pub const CHANGED: &[Change] = &[
     Change {
+        item: Item::Command("post"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Live plain-text output prints `<origin>/p/<pst_id>` after publishing (omitted when held for approval).",
+    },
+    Change {
+        item: Item::Command("reply"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Live plain-text output prints `<origin>/p/<rep_id>` after publishing (omitted when held for approval).",
+    },
+    Change {
+        item: Item::Command("read"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Plain-text single, board, and `--tree` headers include validated `| @<username>` (isolating malformed handles under `Author:`; omitted under `--unsafe-raw`).",
+    },
+    Change {
+        item: Item::Command("posts"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Plain-text headers include validated `@<username>` once per entry (`actor=@u` / `author=@u` on reposts; malformed handles isolated under `Author:`).",
+    },
+    Change {
+        item: Item::Command("following"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Plain-text headers include validated `@<username>` once per entry (`actor=@u` / `author=@u` on reposts; malformed handles isolated under `Author:`).",
+    },
+    Change {
         item: Item::Command("group create"),
         version: "0.1.10",
         release: "0.1.10",

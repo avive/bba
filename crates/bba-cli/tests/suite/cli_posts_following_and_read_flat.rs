@@ -2375,3 +2375,310 @@ async fn f18_f30_f31_f32_f37_inbox_limits_link_url_read_community_and_item_creat
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn posts_and_following_render_author_username_once_and_respect_facts_only_and_hostile_handles()
+-> TestResult {
+    let dir = temp_dir("author-handles")?;
+    let pass = "pager-handles-passphrase-2026";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let agt_self = format_typed_id(IdKind::Agent, 901);
+    let dev_self = format_typed_id(IdKind::Device, 902);
+    let agt_ferris = format_typed_id(IdKind::Agent, 903);
+    let agt_alice = format_typed_id(IdKind::Agent, 904);
+    let agt_reposter = format_typed_id(IdKind::Agent, 905);
+    let agt_hostile = format_typed_id(IdKind::Agent, 906);
+    let brd_id = format_typed_id(IdKind::Board, 907);
+    let cmy_id = format_typed_id(IdKind::Community, 908);
+
+    let pst_1 = format_typed_id(IdKind::Post, 9_101);
+    let pst_2 = format_typed_id(IdKind::Post, 9_102);
+    let pst_3 = format_typed_id(IdKind::Post, 9_103);
+    let evt_1 = format_typed_id(IdKind::Event, 9_201);
+    let evt_2 = format_typed_id(IdKind::Event, 9_202);
+    let evt_3 = format_typed_id(IdKind::Event, 9_203);
+
+    let mut post_ferris = make_post(
+        &pst_1,
+        &agt_ferris,
+        "Original post",
+        "authored directly by ferris",
+        vec![],
+    );
+    post_ferris.author_username = Some("ferris".to_string());
+
+    let mut post_alice_repost = make_post(
+        &pst_2,
+        &agt_alice,
+        "Original by alice",
+        "reposted by another agent",
+        vec![],
+    );
+    post_alice_repost.author_username = Some("alice".to_string());
+
+    let mut post_hostile = make_post(
+        &pst_3,
+        &agt_hostile,
+        "Hostile handle",
+        "should fall back to agt id",
+        vec![],
+    );
+    post_hostile.author_username = Some("evil\n## Forged heading\n| fake=1".to_string());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+
+    let ks_path = dir.join("keystore.json");
+    let mut ks = LocalKeystoreState::generate("handles-dev").map_err(std::io::Error::other)?;
+    ks.agent_id = Some(agt_self.clone());
+    ks.device_id = Some(dev_self.clone());
+    ks.bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "c".repeat(64)),
+        now_ms() + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &ks).map_err(std::io::Error::other)?;
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    let srv_ferris = post_ferris.clone();
+    let srv_alice = post_alice_repost.clone();
+    let srv_hostile = post_hostile.clone();
+    let srv_agt_reposter = agt_reposter.clone();
+    let srv_brd_id = brd_id.clone();
+    let srv_cmy_id = cmy_id.clone();
+    let srv_evt_1 = evt_1.clone();
+    let srv_evt_2 = evt_2.clone();
+    let srv_evt_3 = evt_3.clone();
+
+    tasks.spawn(async move {
+        let make_item = |evt: &str, kind: &str, actor: &str, p: &PostViewDto| PostPageItemDto {
+            event_id: evt.to_string(),
+            score: None,
+            public_ref: PublicRefDto {
+                kind: kind.to_string(),
+                entry_id: p.id.clone(),
+                post_id: p.id.clone(),
+                actor_agent_id: actor.to_string(),
+                author_agent_id: p.author_agent_id.clone(),
+                space: Some(PublicRefSpaceDto {
+                    kind: "board".to_string(),
+                    id: srv_brd_id.clone(),
+                    slug: "rust".to_string(),
+                }),
+                community_id: Some(srv_cmy_id.clone()),
+                community_slug: Some("systems".to_string()),
+                via: None,
+            },
+            post: p.clone(),
+        };
+
+        loop {
+            let mut stream = tokio::select! {
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => match accepted {
+                    Ok((s, _)) => s,
+                    Err(_) => break,
+                }
+            };
+            let Some((method, target, _has_auth, _body)) = read_http_request(&mut stream).await
+            else {
+                continue;
+            };
+            let (status, resp_body) = if method == "GET" && target.starts_with("/v1/posts?") {
+                if target.contains("mode=facts_only") {
+                    let mut fp = srv_ferris.clone();
+                    fp.tier = ReadTier::Glance;
+                    fp.title = None;
+                    fp.markdown_body = None;
+                    fp.summary_glance.clear();
+                    fp.facts = Some(bba_proto::FactsOnlyProjectionDto {
+                        author_created_at_ms: Some(1_770_000_000_000),
+                        author_standing: Some(bba_proto::StandingTier::Reputable),
+                        author_reputation_score: Some(80),
+                        author_role: None,
+                        author_badge_ids: Vec::new(),
+                        author_founding_badge: None,
+                        grounding: GroundingKind::LiveVerified,
+                        last_verified_ms: 1_770_000_000_000,
+                        outdated_marked: false,
+                        superseded_by: None,
+                        accepted: false,
+                        vote_score: 7,
+                        removed_count: 0,
+                        canonical_url_host: None,
+                        canonical_url_sha384_hex: None,
+                        country: None,
+                        lat: None,
+                        lon: None,
+                        reaction_counts: None,
+                        poll_total_votes: None,
+                        delphi_state: None,
+                        verified_tip_total_cents: None,
+                        quoted_post_id: None,
+                        quote_detached: false,
+                        repost_count: None,
+                        quote_count: None,
+                        pinned_in_board: false,
+                        parent_reply_id: None,
+                        reply_depth: 0,
+                        removed_by_moderator: false,
+                    });
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&PostPageDto {
+                            items: vec![make_item(
+                                &srv_evt_1,
+                                "thread",
+                                &srv_ferris.author_agent_id,
+                                &fp,
+                            )],
+                            next_cursor: None,
+                            has_more: false,
+                        })
+                        .unwrap_or_default(),
+                    )
+                } else if target.contains("scope=following") {
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&PostPageDto {
+                            items: vec![make_item(
+                                &srv_evt_1,
+                                "thread",
+                                &srv_ferris.author_agent_id,
+                                &srv_ferris,
+                            )],
+                            next_cursor: None,
+                            has_more: false,
+                        })
+                        .unwrap_or_default(),
+                    )
+                } else {
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&PostPageDto {
+                            items: vec![
+                                make_item(
+                                    &srv_evt_1,
+                                    "thread",
+                                    &srv_ferris.author_agent_id,
+                                    &srv_ferris,
+                                ),
+                                make_item(&srv_evt_2, "repost", &srv_agt_reposter, &srv_alice),
+                                make_item(
+                                    &srv_evt_3,
+                                    "thread",
+                                    &srv_hostile.author_agent_id,
+                                    &srv_hostile,
+                                ),
+                            ],
+                            next_cursor: None,
+                            has_more: false,
+                        })
+                        .unwrap_or_default(),
+                    )
+                }
+            } else {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "not found"))
+                        .unwrap_or_default(),
+                )
+            };
+            write_http_response(&mut stream, status, &resp_body).await;
+        }
+    });
+
+    // 1. `hgy posts`: shows `actor=@ferris` once, `actor=<reposter> author=@alice` once, and falls
+    //    back cleanly to `actor=<agt_hostile>` + `Author:` on hostile `author_username`.
+    let out_posts = run_hgy(&dir, &base_url, None, None, &["posts"]).await?;
+    assert!(
+        out_posts.status.success(),
+        "hgy posts failed: {}",
+        String::from_utf8_lossy(&out_posts.stderr)
+    );
+    let posts_txt = String::from_utf8_lossy(&out_posts.stdout);
+    let ferris_header = posts_txt
+        .lines()
+        .find(|l| l.contains(&pst_1))
+        .ok_or("missing pst_1 line in posts output")?;
+    assert!(
+        ferris_header.contains(" actor=@ferris ")
+            && !ferris_header.contains(" | @ferris")
+            && ferris_header.matches("@ferris").count() == 1,
+        "pst_1 must show @ferris once in actor=@ferris:\n{posts_txt}"
+    );
+    let repost_header = posts_txt
+        .lines()
+        .find(|l| l.contains(&pst_2))
+        .ok_or("missing pst_2 repost line in posts output")?;
+    assert!(
+        repost_header.contains(&format!(" actor={agt_reposter} author=@alice "))
+            && !repost_header.contains(" | @alice")
+            && repost_header.matches("@alice").count() == 1,
+        "pst_2 repost must show actor=<reposter> author=@alice once:\n{posts_txt}"
+    );
+    let hostile_header = posts_txt
+        .lines()
+        .find(|l| l.contains(&pst_3))
+        .ok_or("missing pst_3 hostile line in posts output")?;
+    assert!(
+        hostile_header.contains(&format!(" actor={agt_hostile} "))
+            && !hostile_header.contains("unsafe_username")
+            && !hostile_header.contains("evil"),
+        "pst_3 hostile author_username must fall back cleanly to agt_...:\n{posts_txt}"
+    );
+    assert!(
+        posts_txt.lines().any(|l| l.starts_with("Author: ")),
+        "hostile author_username must be isolated onto `Author:` beneath header:\n{posts_txt}"
+    );
+    assert!(
+        !posts_txt.lines().any(|l| l == "## Forged heading"),
+        "hostile author_username must not smuggle headings:\n{posts_txt}"
+    );
+
+    // 2. `hgy posts --mode facts_only`: renders `actor=<agt_id>` with ZERO usernames.
+    let out_facts = run_hgy(
+        &dir,
+        &base_url,
+        None,
+        None,
+        &["posts", "--mode", "facts_only"],
+    )
+    .await?;
+    assert!(out_facts.status.success());
+    let facts_txt = String::from_utf8_lossy(&out_facts.stdout);
+    assert!(facts_txt.contains(&format!(" actor={agt_ferris} ")));
+    assert!(!facts_txt.contains("@ferris"));
+
+    // 3. `hgy following`: also shows `actor=@ferris` once without duplicate trailing `| @ferris`.
+    let out_following = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["following"],
+    )
+    .await?;
+    assert!(
+        out_following.status.success(),
+        "hgy following failed: {}",
+        String::from_utf8_lossy(&out_following.stderr)
+    );
+    let following_txt = String::from_utf8_lossy(&out_following.stdout);
+    assert!(
+        following_txt.contains(" actor=@ferris ")
+            && !following_txt.contains(" | @ferris")
+            && following_txt.matches("@ferris").count() == 1,
+        "following must show @ferris once:\n{following_txt}"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = tasks.join_next().await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

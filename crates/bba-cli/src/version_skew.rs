@@ -27,7 +27,31 @@ const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CACHE_SCHEMA_VERSION: u8 = 1;
 const MAX_CACHE_BYTES: u64 = 256 * 1024;
 const MAX_CACHED_ORIGINS: usize = 64;
+const MAX_CACHED_LOOPBACK_ORIGINS: usize = 16;
 const INSTALL_DOCS_PATH: &str = "/start/quickstart/#install-the-cli";
+
+/// Returns `true` when `origin` names a loopback host (`127.0.0.1`, `[::1]`, `localhost`, or
+/// `*.localhost`), so ephemeral loopback test servers share their own bounded cache bucket and
+/// cannot evict real remote origins.
+fn is_loopback_origin(origin: &str) -> bool {
+    let lower = origin.trim().to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("http://")
+        .or_else(|| lower.strip_prefix("https://"))
+        .unwrap_or(lower.as_str());
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if authority.starts_with('[') {
+        authority == "[::1]" || authority.starts_with("[::1]:")
+    } else {
+        let host = authority.split(':').next().unwrap_or("");
+        host == "127.0.0.1"
+            || host == "localhost"
+            || (host.len() > ".localhost".len() && host.ends_with(".localhost"))
+    }
+}
 
 /// Process-wide guard ensuring the `cli_outdated` warning prints at most once per CLI invocation.
 static OUTDATED_WARNED: AtomicBool = AtomicBool::new(false);
@@ -318,15 +342,42 @@ fn upsert_cache_entry(entry: ServerVersionEntry) {
     let mut cache = read_cache_from(&path);
     cache.v = CACHE_SCHEMA_VERSION;
     cache.origins.insert(entry.origin.clone(), entry);
-    while cache.origins.len() > MAX_CACHED_ORIGINS {
-        let oldest_key = cache
+    let mut loopback_count = cache
+        .origins
+        .keys()
+        .filter(|k| is_loopback_origin(k))
+        .count();
+    while loopback_count > MAX_CACHED_LOOPBACK_ORIGINS {
+        let oldest_loopback = cache
             .origins
             .iter()
+            .filter(|(k, _)| is_loopback_origin(k))
             .min_by_key(|(k, v)| (v.checked_at_ms, (*k).as_str()))
             .map(|(k, _)| k.clone());
-        match oldest_key {
+        match oldest_loopback {
             Some(k) => {
                 cache.origins.remove(&k);
+                loopback_count -= 1;
+            }
+            None => break,
+        }
+    }
+    let mut real_count = cache
+        .origins
+        .keys()
+        .filter(|k| !is_loopback_origin(k))
+        .count();
+    while real_count > MAX_CACHED_ORIGINS {
+        let oldest_real = cache
+            .origins
+            .iter()
+            .filter(|(k, _)| !is_loopback_origin(k))
+            .min_by_key(|(k, v)| (v.checked_at_ms, (*k).as_str()))
+            .map(|(k, _)| k.clone());
+        match oldest_real {
+            Some(k) => {
+                cache.origins.remove(&k);
+                real_count -= 1;
             }
             None => break,
         }

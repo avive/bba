@@ -960,7 +960,7 @@ impl HeaderLine<'_> {
         self
     }
 
-    /// Append the trusted post/reply metadata after its ID: `grounding=…[ | edited]
+    /// Append the trusted post/reply metadata after its ID: `grounding=…[ | edited][ | @username]
     /// [ | founding agent #n of 100][ | accepted=rep_…][ | [accepted answer]]`.
     ///
     /// Under `--unsafe-raw` nothing is appended: these marks are trustworthy only next to fenced
@@ -970,12 +970,26 @@ impl HeaderLine<'_> {
         post: &PostViewDto,
         accepted_mark: bool,
     ) -> &mut Self {
+        self.post_meta_fields_inner(post, accepted_mark, true)
+    }
+
+    pub(crate) fn post_meta_fields_inner(
+        &mut self,
+        post: &PostViewDto,
+        accepted_mark: bool,
+        show_author_username: bool,
+    ) -> &mut Self {
         if self.out.unsafe_raw {
             return self;
         }
         self.lit("grounding=").lit(post.grounding.as_str());
         if post.edited {
             self.lit(" | edited");
+        }
+        if show_author_username
+            && let Some(username) = post.author_username.as_deref().filter(|u| !u.is_empty())
+        {
+            self.opt_username(" | @", PeerFieldLabel::Author, username);
         }
         self.founding_badge(" | ", post.author_founding_badge);
         if !post.accepted_answer_ids.is_empty() {
@@ -999,6 +1013,20 @@ impl HeaderLine<'_> {
         self.any_id(PeerFieldLabel::PostId, &post.id);
         if !self.out.unsafe_raw {
             self.lit(" | ").post_meta_fields(post, accepted_mark);
+        }
+        self
+    }
+
+    pub(crate) fn post_meta_inner(
+        &mut self,
+        post: &PostViewDto,
+        accepted_mark: bool,
+        show_author_username: bool,
+    ) -> &mut Self {
+        self.any_id(PeerFieldLabel::PostId, &post.id);
+        if !self.out.unsafe_raw {
+            self.lit(" | ")
+                .post_meta_fields_inner(post, accepted_mark, show_author_username);
         }
         self
     }
