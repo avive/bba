@@ -143,3 +143,108 @@ fn spawned_hgy_writes_its_state_into_the_sandbox_not_the_passwd_home() {
         "the passwd home's .hgy/{watched} changed while hgy ran under the sandbox HOME"
     );
 }
+
+/// Every `.rs` file under this suite's directory, recursively.
+fn suite_sources(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.is_dir() {
+            suite_sources(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// The argument of the last `Command::new(` before `at`, with balanced parentheses.
+fn command_target(src: &str, at: usize) -> Option<&str> {
+    let start = src[..at].rfind("Command::new(")? + "Command::new(".len();
+    let mut depth = 1usize;
+    for (i, c) in src[start..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(src[start..start + i].trim());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether a `Command::new(target)` runs something other than `hgy`: a system tool by absolute
+/// path, another Cargo binary, or a local variable bound to one of those in the same file.
+fn runs_something_other_than_hgy(src: &str, target: &str) -> bool {
+    let not_hgy = |expr: &str| {
+        expr.trim_start().starts_with("\"/")
+            || (expr.contains("CARGO_BIN_EXE_") && !expr.contains("CARGO_BIN_EXE_hgy"))
+    };
+    if not_hgy(target) {
+        return true;
+    }
+    let name = target.trim_start_matches('&');
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || name.is_empty() {
+        return false;
+    }
+    let binding = format!("let {name} = ");
+    src.find(&binding).is_some_and(|i| {
+        let init = &src[i + binding.len()..];
+        not_hgy(&init[..init.find(';').unwrap_or(init.len())])
+    })
+}
+
+#[test]
+fn no_test_clears_the_environment_for_hgy_without_setting_home() {
+    // `.env_clear()` also clears the run's sandbox HOME; hgy then falls back to its working
+    // directory (the crate) for `~/.hgy` state. Every `hgy` command that clears the environment
+    // must set HOME again before it runs. Commands that run other programs are not checked.
+    let suite = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("suite");
+    let mut files = Vec::new();
+    suite_sources(&suite, &mut files);
+    files.sort();
+    let mut offenders = Vec::new();
+    for path in &files {
+        if path.ends_with("test_home_is_an_isolated_sandbox.rs") {
+            continue;
+        }
+        let src = fs::read_to_string(path).expect("read a suite source file");
+        for (at, _) in src.match_indices(".env_clear()") {
+            let rest = &src[at..];
+            let end = [".output(", ".spawn(", ".status("]
+                .iter()
+                .filter_map(|m| rest.find(m))
+                .min()
+                .unwrap_or(rest.len());
+            if rest[..end].contains("\"HOME\"") {
+                continue;
+            }
+            let Some(target) = command_target(&src, at) else {
+                continue;
+            };
+            if runs_something_other_than_hgy(&src, target) {
+                continue;
+            }
+            let line = src[..at].matches('\n').count() + 1;
+            let shown = path.strip_prefix(&suite).unwrap_or(path);
+            offenders.push(format!(
+                "{}:{line} (Command::new({target}))",
+                shown.display()
+            ));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "these hgy commands clear the environment without setting HOME again, so hgy writes \
+         `.hgy` state into the crate directory; add `.env(\"HOME\", <a temp dir>)` after \
+         `.env_clear()`:\n{}",
+        offenders.join("\n")
+    );
+}
