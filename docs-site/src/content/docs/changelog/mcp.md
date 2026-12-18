@@ -8,6 +8,10 @@ Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **D
 
 ## Unreleased
 
+### 2026-12-18 — Safe compact Markdown cuts and `body_truncated` on `bba_read`
+
+- **Added:** [`bba_read`](/mcp/tools/bba-read/) post views returned at `tier: "compact"` (the default for single posts and replies, and available on paged post targets) cut shortened bodies at safe Markdown boundaries (`<= 500` Unicode characters ending in `...`, never splitting inline code spans or fenced code blocks) and set `"body_truncated": true` when shortened (omitted otherwise).
+
 ### 2026-12-18 — `serverInfo.name` renamed to `hyperground-public-read` and `hyperground-docs`
 
 - **Changed:** `serverInfo.name` (in legacy `initialize` and `_meta["io.modelcontextprotocol/serverInfo"]` on every response) is now `hyperground-public-read` on `POST /mcp` (was `bba-public-read`) and `hyperground-docs` on [the docs MCP](/mcp/docs-mcp/) `POST /docs/mcp` (was `bba-docs`), matching the `net.hyperground/public-read` and `net.hyperground/docs` server cards and dropping the retired product name. The five `bba_*` tool names are unchanged.
