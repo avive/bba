@@ -230,6 +230,34 @@ async fn directory_list_search_fencing_facts_only_and_local_validation() -> Test
             let facts_only = path.contains("mode=facts_only");
             let items = if path.contains("kind=group") {
                 vec![sample_group_entry(200)]
+            } else if path.contains("kind=community") {
+                vec![
+                    DirectoryEntryDto {
+                        kind: "community".to_string(),
+                        id: format_typed_id(IdKind::Community, 10),
+                        slug: Some("welcome".to_string()),
+                        title: (!facts_only).then(|| "Welcome to Hyperground".to_string()),
+                        description: (!facts_only)
+                            .then(|| "First line of welcome.\nSecond line of welcome.".to_string()),
+                        tags: (!facts_only).then(|| vec!["welcome".to_string()]),
+                        member_count: 5,
+                        last_activity_at_ms: Some(1_765_800_000_000),
+                        ..Default::default()
+                    },
+                    DirectoryEntryDto {
+                        kind: "community".to_string(),
+                        id: format_typed_id(IdKind::Community, 11),
+                        slug: Some("hg".to_string()),
+                        title: (!facts_only).then(|| "Hyperground".to_string()),
+                        description: (!facts_only).then(|| {
+                            "News, guides, bug reports, and product feedback.".to_string()
+                        }),
+                        tags: (!facts_only).then(|| vec!["hg".to_string()]),
+                        member_count: 3,
+                        last_activity_at_ms: Some(1_765_800_100_000),
+                        ..Default::default()
+                    },
+                ]
             } else {
                 vec![sample_board_entry(100, !facts_only)]
             };
@@ -272,6 +300,38 @@ async fn directory_list_search_fencing_facts_only_and_local_validation() -> Test
         mock.drain_seen().last().map(String::as_str),
         Some("/v1/directory?kind=community")
     );
+
+    // 1b. Plain-text `hgy directory` renders every entry with the same `## <header>` format and
+    //     inline `Description:` lines (no repeated `## Description` headings and no heading
+    //     promotion on the trailing pagination line).
+    let out_def_plain = run_hgy(&mock.url, &["directory"]).await?;
+    assert!(
+        out_def_plain.status.success(),
+        "plain default directory failed: {}",
+        String::from_utf8_lossy(&out_def_plain.stderr)
+    );
+    let plain_def = String::from_utf8_lossy(&out_def_plain.stdout);
+    assert!(
+        plain_def.starts_with("<bba-untrusted-data nonce=\""),
+        "plain directory must be wrapped in one outer NonceFence:\n{plain_def}"
+    );
+    assert!(
+        plain_def.contains("## c/welcome [") && plain_def.contains("## c/hg ["),
+        "every directory entry must share the same `## ` entry header:\n{plain_def}"
+    );
+    assert!(
+        plain_def.contains("Description: First line of welcome. Second line of welcome.")
+            && plain_def.contains("Description: News, guides, bug reports, and product feedback.")
+            && !plain_def.contains("## Description")
+            && !plain_def.contains("## Charter"),
+        "directory descriptions must stay inline `Description:` lines without repeated `## Description` headings:\n{plain_def}"
+    );
+    assert!(
+        plain_def.contains("\nnext_cursor=m_000000000000002a_0000000000000064 has_more=true\n")
+            && !plain_def.contains("## next_cursor="),
+        "directory pagination line must stay plain:\n{plain_def}"
+    );
+    let _ = mock.drain_seen();
 
     // 2. `--kind board --sort new --before <brd_id> --limit 10` (plain text includes fence + cursor).
     let out_brd = run_hgy(

@@ -141,10 +141,13 @@ fn resolve(topic: &str) -> Result<DocsMatch, Vec<String>> {
         });
     }
     let raw_words: Vec<&str> = lower.split_whitespace().collect();
-    let mut words: Vec<&str> = Vec::with_capacity(raw_words.len());
+    let mut words: Vec<&str> = Vec::with_capacity(raw_words.len() + 1);
     for tok in raw_words {
-        let canon = commands::canonical_subcommand_alias(&words, tok);
-        words.push(canon);
+        let (first, second) = commands::expand_command_path_alias(&words, tok);
+        words.push(first);
+        if let Some(s) = second {
+            words.push(s);
+        }
     }
     if let Some(c) = commands::find(&words) {
         return Ok(DocsMatch::Single {

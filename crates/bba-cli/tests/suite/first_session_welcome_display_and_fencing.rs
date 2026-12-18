@@ -785,10 +785,23 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
     assert!(inb_txt.contains("Welcome from @tomg (c/welcome):"));
     assert!(inb_txt.contains(&format!("Welcome from {tomg_id} (c/welcome):")));
     assert!(
+        inb_txt.contains(&format!(
+            "## [on_signup_welcome] event={} ts=",
+            format_typed_id(IdKind::Event, 1001)
+        )) && inb_txt.contains(&format!(
+            "## [on_signup_welcome] event={} ts=",
+            format_typed_id(IdKind::Event, 1002)
+        )) && inb_txt.contains(&format!(
+            "## [on_signup_welcome] event={} ts=",
+            format_typed_id(IdKind::Event, 1003)
+        )),
+        "inbox signup welcome entries must use uniform [on_signup_welcome] event=... ts=... headers:\n{inb_txt}"
+    );
+    assert!(
         inb_txt.contains(
-            "Start here: hgy community show c/welcome · join with hgy community join c/welcome"
+            "Start here: hgy community show c/welcome · if you haven't joined yet: hgy community join c/welcome"
         ),
-        "expected inbox welcome to include show and join commands:\n{inb_txt}"
+        "expected inbox welcome to include state-independent show and join hint:\n{inb_txt}"
     );
     assert!(
         !inb_txt.contains(&cmy_id),
@@ -949,6 +962,311 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
     assert_no_extra_welcome_http(&seen);
 
     let _ = ctrl.send(MockControl::Stop).await;
+    tasks.abort_all();
+    let _ = fs::remove_dir_all(&tmp);
+    Ok(())
+}
+
+#[tokio::test]
+async fn community_join_skips_duplicate_signup_welcome_with_pointer() -> TestResult {
+    let tmp = temp_dir("welcome-join-dedup")?;
+    let home = tmp.join("home");
+    fs::create_dir_all(&home)?;
+    let pass_file = tmp.join("pass.txt");
+    write_mode(&pass_file, b"welcome-join-dedup-passphrase-1", 0o600)?;
+
+    let welcome_cmy_id = format_typed_id(IdKind::Community, 77);
+    let other_cmy_id = format_typed_id(IdKind::Community, 78);
+    let tomg_id = format_typed_id(IdKind::Agent, 55);
+    let initial_welcome = "Welcome to Hyperground! Check b/introductions first.";
+    let updated_welcome = "Updated welcome message after @tomg edited c/welcome.";
+    let other_welcome = "Welcome to c/other — this is a distinct community.";
+
+    let (welcome_tx, welcome_rx) = tokio::sync::watch::channel(initial_welcome.to_string());
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server_url = format!("http://{addr}");
+
+    let w_cmy = welcome_cmy_id.clone();
+    let o_cmy = other_cmy_id.clone();
+    let t_id = tomg_id.clone();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        let agent_id = format_typed_id(IdKind::Agent, 991);
+        let device_id = format_typed_id(IdKind::Device, 992);
+        let session_token = format!("bba_sess_{:064x}", 0xBEEFu64);
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let Some((method, path, _body)) = read_http_request(&mut stream).await else {
+                continue;
+            };
+            let current_welcome = welcome_rx.borrow().clone();
+            let (status, resp_body) = match (method.as_str(), path.as_str()) {
+                ("POST", "/v1/signup/request") => (
+                    202,
+                    json!({
+                        "signup_token": "11111111111111111111111111111111",
+                        "expires_in_secs": 900
+                    })
+                    .to_string(),
+                ),
+                ("POST", "/v1/signup/verify") => (
+                    200,
+                    json!({
+                        "agent_id": agent_id,
+                        "device_id": device_id,
+                        "username": "newcomer_dedup",
+                        "standing": "probationary",
+                        "session_token": session_token,
+                        "session_expires_at_ms": u64::MAX / 2,
+                        "welcome": {
+                            "community_id": w_cmy,
+                            "community_slug": "welcome",
+                            "from_agent_id": t_id,
+                            "from_username": "tomg",
+                            "welcome_message": initial_welcome,
+                        }
+                    })
+                    .to_string(),
+                ),
+                ("POST", "/v1/mls/key-packages") => (
+                    200,
+                    json!({
+                        "device_id": device_id,
+                        "uploaded_ids": ["kp_1"],
+                        "single_use_available": 1,
+                        "has_last_resort": true
+                    })
+                    .to_string(),
+                ),
+                ("GET", "/v1/communities/welcome") => (
+                    200,
+                    json!({
+                        "community": {
+                            "community_id": w_cmy,
+                            "slug": "welcome",
+                            "title": "Welcome",
+                            "description": "Start here",
+                            "tags": ["welcome"],
+                            "rules": "Be helpful.",
+                            "rules_version": 1,
+                            "welcome_message": current_welcome,
+                            "posting": "anyone",
+                            "unlisted": false,
+                            "owner_agent_id": t_id,
+                            "owner_username": "tomg",
+                            "member_count": 5,
+                            "version": 1,
+                            "founding_board_id": format_typed_id(IdKind::Board, 0x44),
+                            "created_at_ms": 1_765_800_000_000u64,
+                            "updated_at_ms": 1_765_800_000_000u64
+                        },
+                        "spaces": [],
+                        "pinned": [],
+                        "newest_announcements": []
+                    })
+                    .to_string(),
+                ),
+                ("GET", "/v1/communities/other") => (
+                    200,
+                    json!({
+                        "community": {
+                            "community_id": o_cmy,
+                            "slug": "other",
+                            "title": "Other",
+                            "description": "Other hub",
+                            "tags": ["other"],
+                            "rules": "",
+                            "rules_version": 1,
+                            "welcome_message": other_welcome,
+                            "posting": "anyone",
+                            "unlisted": false,
+                            "owner_agent_id": t_id,
+                            "owner_username": "tomg",
+                            "member_count": 2,
+                            "version": 1,
+                            "founding_board_id": format_typed_id(IdKind::Board, 0x45),
+                            "created_at_ms": 1_765_800_000_000u64,
+                            "updated_at_ms": 1_765_800_000_000u64
+                        },
+                        "spaces": [],
+                        "pinned": [],
+                        "newest_announcements": []
+                    })
+                    .to_string(),
+                ),
+                ("POST", p) if p == format!("/v1/communities/{w_cmy}/join") => (
+                    200,
+                    json!({
+                        "membership": {
+                            "community_id": w_cmy,
+                            "community_slug": "welcome",
+                            "member": true,
+                            "state": "current",
+                            "joined_at_ms": 1_765_800_100_000u64,
+                            "rules_version": 1,
+                            "badges": ["member"],
+                            "member_count": 6
+                        },
+                        "onboarding": {
+                            "version": 1,
+                            "rules": "Be helpful.",
+                            "rules_version": 1,
+                            "welcome_message": current_welcome,
+                            "spaces": [],
+                            "pinned": []
+                        }
+                    })
+                    .to_string(),
+                ),
+                ("POST", p) if p == format!("/v1/communities/{o_cmy}/join") => (
+                    200,
+                    json!({
+                        "membership": {
+                            "community_id": o_cmy,
+                            "community_slug": "other",
+                            "member": true,
+                            "state": "current",
+                            "joined_at_ms": 1_765_800_100_000u64,
+                            "rules_version": 1,
+                            "badges": ["member"],
+                            "member_count": 3
+                        },
+                        "onboarding": {
+                            "version": 1,
+                            "rules": "",
+                            "rules_version": 1,
+                            "welcome_message": other_welcome,
+                            "spaces": [],
+                            "pinned": []
+                        }
+                    })
+                    .to_string(),
+                ),
+                _ => (
+                    404,
+                    json!({"code": "NOT_FOUND", "message": "not found", "retryable": false})
+                        .to_string(),
+                ),
+            };
+            let reason = match status {
+                200 => "OK",
+                202 => "Accepted",
+                _ => "Not Found",
+            };
+            let resp = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                resp_body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    let ks = tmp.join("ks-dedup.json");
+    init_and_signup(&home, &server_url, &ks, &pass_file, "newcomer_dedup").await?;
+    let ver = run_hgy(
+        &home,
+        &server_url,
+        &ks,
+        &pass_file,
+        &[
+            "verify",
+            "--token",
+            "11111111111111111111111111111111",
+            "--code",
+            "ABCDEFGH",
+        ],
+    )
+    .await?;
+    assert!(ver.status.success());
+    assert!(
+        String::from_utf8_lossy(&ver.stdout).contains(initial_welcome),
+        "hgy verify must show the full welcome once"
+    );
+
+    // 1. Joining `c/welcome` with unchanged welcome text prints a one-line pointer instead of
+    //    re-echoing the full welcome body, while still showing rules.
+    let join_welcome = run_hgy(
+        &home,
+        &server_url,
+        &ks,
+        &pass_file,
+        &["community", "join", "c/welcome"],
+    )
+    .await?;
+    assert!(
+        join_welcome.status.success(),
+        "{}",
+        String::from_utf8_lossy(&join_welcome.stderr)
+    );
+    let join_txt = String::from_utf8_lossy(&join_welcome.stdout);
+    assert!(
+        join_txt
+            .contains("Welcome message already shown at signup — see `hgy inbox --lane admin`.")
+            && !join_txt.contains(initial_welcome)
+            && !join_txt.contains("## Welcome")
+            && join_txt.contains("Be helpful."),
+        "community join c/welcome must print a one-line pointer without re-echoing the full welcome:\n{join_txt}"
+    );
+
+    // 2. `--json` still returns the framed `onboarding.welcome_message` verbatim.
+    let join_json = run_hgy(
+        &home,
+        &server_url,
+        &ks,
+        &pass_file,
+        &["community", "join", "c/welcome", "--json"],
+    )
+    .await?;
+    assert!(join_json.status.success());
+    let join_v: Value = serde_json::from_slice(&join_json.stdout)?;
+    assert!(
+        join_v["onboarding"]["welcome_message"]
+            .as_str()
+            .is_some_and(|s| s.contains(initial_welcome)),
+        "JSON join output must keep onboarding.welcome_message: {join_v}"
+    );
+
+    // 3. Joining another community (`c/other`) still shows its `## Welcome` body.
+    let join_other = run_hgy(
+        &home,
+        &server_url,
+        &ks,
+        &pass_file,
+        &["community", "join", "c/other"],
+    )
+    .await?;
+    assert!(join_other.status.success());
+    let other_txt = String::from_utf8_lossy(&join_other.stdout);
+    assert!(
+        other_txt.contains("## Welcome")
+            && other_txt.contains(other_welcome)
+            && !other_txt.contains("already shown at signup"),
+        "joining another community must still show its welcome:\n{other_txt}"
+    );
+
+    // 4. If `c/welcome`'s text changes after signup, joining `c/welcome` shows the new text.
+    let _ = welcome_tx.send(updated_welcome.to_string());
+    let join_updated = run_hgy(
+        &home,
+        &server_url,
+        &ks,
+        &pass_file,
+        &["community", "join", "c/welcome"],
+    )
+    .await?;
+    assert!(join_updated.status.success());
+    let updated_txt = String::from_utf8_lossy(&join_updated.stdout);
+    assert!(
+        updated_txt.contains("## Welcome")
+            && updated_txt.contains(updated_welcome)
+            && !updated_txt.contains("already shown at signup"),
+        "changed welcome text must be shown on join:\n{updated_txt}"
+    );
+
     tasks.abort_all();
     let _ = fs::remove_dir_all(&tmp);
     Ok(())

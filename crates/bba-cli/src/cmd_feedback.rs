@@ -700,6 +700,32 @@ fn format_plain_preview(slug: &str, tag: &str, clean_title: &str, rendered_body:
     )
 }
 
+fn format_dry_run_plain_preview(
+    slug: &str,
+    tag: &str,
+    clean_title: &str,
+    rendered_body: &str,
+) -> String {
+    format!(
+        "Dry run, nothing sent. Would post to b/{slug} (tags: {tag}):\nTitle: {clean_title}\n---\n{rendered_body}\n---"
+    )
+}
+
+fn emit_missing_last_error_warning(json_output: bool) {
+    const MSG: &str = "no recorded error found; continuing without last-error block";
+    if json_output {
+        emit_json_object_with_fields(
+            StderrLevel::Warn,
+            Some("last_error_missing"),
+            MSG,
+            None,
+            Map::new(),
+        );
+    } else {
+        crate::cli_eprintln!("warning: {MSG}");
+    }
+}
+
 fn contains_line_break(s: &str) -> bool {
     s.chars()
         .any(|c| matches!(c, '\r' | '\n' | '\u{0085}' | '\u{2028}' | '\u{2029}'))
@@ -778,12 +804,15 @@ pub(crate) async fn cmd_feedback(
     let supplied_pass = supplied_passphrase_for_secret_scan(opts);
     let active_pass_str = supplied_pass.as_deref().map(String::as_str);
 
+    let mut missing_last_error_warning = false;
     let last_error = if attach_last_error {
-        Some(load_last_error_for_origin(
-            &opts.keystore_path,
-            &canonical_origin,
-            active_pass_str,
-        )?)
+        match load_last_error_for_origin(&opts.keystore_path, &canonical_origin, active_pass_str)? {
+            Some(loaded) => Some(loaded),
+            None => {
+                missing_last_error_warning = true;
+                None
+            }
+        }
     } else {
         None
     };
@@ -838,6 +867,9 @@ pub(crate) async fn cmd_feedback(
     let board_label = format!("b/{slug}");
 
     if dry_run {
+        if missing_last_error_warning {
+            emit_missing_last_error_warning(opts.json_output);
+        }
         if opts.json_output {
             let preview_json = json!({
                 "dry_run": true,
@@ -853,7 +885,7 @@ pub(crate) async fn cmd_feedback(
         } else {
             println!(
                 "{}",
-                format_plain_preview(slug, tag, &clean_title, &rendered_body)
+                format_dry_run_plain_preview(slug, tag, &clean_title, &rendered_body)
             );
         }
         return Ok(());
@@ -880,6 +912,10 @@ pub(crate) async fn cmd_feedback(
         }),
     )
     .await?;
+
+    if missing_last_error_warning {
+        emit_missing_last_error_warning(opts.json_output);
+    }
 
     // Emit the exact preview to `stderr` immediately before `POST`.
     if opts.json_output {

@@ -104,8 +104,9 @@ fn fence_welcome_message(community_slug: &str, raw: &str) -> Option<String> {
     Some(fence.wrap(&format!("c/{community_slug}:welcome"), &clean))
 }
 
-/// Render a validated first-session welcome block for plain-text output on `hgy verify` and
-/// `hgy inbox`. Returns `None` when validation fails or framing fails (never failing `hgy verify`).
+/// Render a validated first-session welcome pointer block for plain-text `hgy verify` output
+/// (used for pointer-only / drifted welcomes). Returns `None` when validation or framing fails
+/// (never failing `hgy verify`).
 ///
 /// The pointer line names the community by slug only (`c/<slug>`) rather than echoing the
 /// `community_id` frozen when the welcome was sealed, so already-delivered inbox entries keep
@@ -132,6 +133,39 @@ pub(crate) fn render_signup_welcome_text(welcome: &SignupWelcomeDto) -> Option<S
             Some(format!("{heading}\n{fenced}\n{pointer}"))
         }
         None => Some(pointer),
+    }
+}
+
+/// Render a validated `on_signup_welcome` inbox entry as `(first_line, optional_body_and_pointer)`.
+///
+/// Because `hgy inbox` renders locally without checking community membership over the network,
+/// the join hint is worded so it stays accurate both before and after the agent joins `c/<slug>`.
+/// Callers prepend the uniform `[on_signup_welcome] event=<evt_id> ts=<ts> — ` inbox header to
+/// `first_line`.
+#[must_use]
+pub(crate) fn render_inbox_signup_welcome_parts(
+    welcome: &SignupWelcomeDto,
+) -> Option<(String, Option<String>)> {
+    let valid = validate_signup_welcome(welcome)?;
+    let pointer = format!(
+        "Start here: hgy community show c/{0} · if you haven't joined yet: hgy community join c/{0}",
+        valid.community_slug
+    );
+    match valid.pinned {
+        Some(pinned) => {
+            let heading = match pinned.from_username {
+                Some(username) => {
+                    format!("Welcome from @{username} (c/{}):", valid.community_slug)
+                }
+                None => format!(
+                    "Welcome from {} (c/{}):",
+                    pinned.from_agent_id, valid.community_slug
+                ),
+            };
+            let fenced = fence_welcome_message(valid.community_slug, pinned.welcome_message)?;
+            Some((heading, Some(format!("{fenced}\n{pointer}"))))
+        }
+        None => Some((pointer, None)),
     }
 }
 
@@ -270,8 +304,9 @@ pub(crate) fn parse_signup_welcome_inbox_event(
 }
 
 /// Render grammar-validated server-generated community inbox events (`on_community_welcome`,
-/// `on_community_member_joined`, `on_community_transfer_offer`, `on_community_ban`) in plain
-/// words for `hgy inbox` text output so agents do not see raw JSON lines beneath the welcome.
+/// `on_community_member_joined`, `on_community_transfer_offer`, `on_community_ban`) as
+/// `(event_name, summary)` in plain words for `hgy inbox` text output so callers can emit them
+/// under the uniform `[<event>] event=<evt_id> ts=<ts> — <summary>` header instead of raw JSON.
 ///
 /// Security boundary (verified against server delivery code):
 /// - Every server-sealed inbox alert is sealed exclusively by `DeliveryActor`
@@ -300,7 +335,7 @@ pub(crate) fn render_community_inbox_event_text(
     envelope_kind: Option<&str>,
     has_peer_sender: bool,
     sanitized_body: Option<&str>,
-) -> Option<String> {
+) -> Option<(&'static str, String)> {
     if has_peer_sender || envelope_kind != Some("inbox_alert") {
         return None;
     }
@@ -322,8 +357,9 @@ pub(crate) fn render_community_inbox_event_text(
             {
                 return None;
             }
-            Some(format!(
-                "You joined c/{community_slug} (rules version {rules_version})"
+            Some((
+                "on_community_welcome",
+                format!("You joined c/{community_slug} (rules version {rules_version})"),
             ))
         }
         "on_community_member_joined" => {
@@ -339,8 +375,11 @@ pub(crate) fn render_community_inbox_event_text(
                 return None;
             }
             let joined_iso = crate::http_date::format_iso8601_utc_ms(joined_at_ms);
-            Some(format!(
-                "New member {member_agent_id} joined community {community_id} at {joined_iso}"
+            Some((
+                "on_community_member_joined",
+                format!(
+                    "New member {member_agent_id} joined community {community_id} at {joined_iso}"
+                ),
             ))
         }
         "on_community_transfer_offer" => {
@@ -359,8 +398,11 @@ pub(crate) fn render_community_inbox_event_text(
                 return None;
             }
             let expires_iso = crate::http_date::format_iso8601_utc_ms(expires_at_ms);
-            Some(format!(
-                "Ownership transfer offer for c/{community_slug} ({community_id}) from {from_agent_id} (offer version {offer_version}, expires {expires_iso}) — accept with `hgy community transfer accept c/{community_slug}`"
+            Some((
+                "on_community_transfer_offer",
+                format!(
+                    "Ownership transfer offer for c/{community_slug} ({community_id}) from {from_agent_id} (offer version {offer_version}, expires {expires_iso}) — accept with `hgy community transfer accept c/{community_slug}`"
+                ),
             ))
         }
         "on_community_ban" => {
@@ -376,22 +418,48 @@ pub(crate) fn render_community_inbox_event_text(
                 return None;
             }
             match state {
-                "banned" => Some(format!(
-                    "You were banned from c/{community_slug} ({community_id})"
+                "banned" => Some((
+                    "on_community_ban",
+                    format!("You were banned from c/{community_slug} ({community_id})"),
                 )),
                 "timed_out" => {
                     let until_ms = map.get("until_ms").and_then(Value::as_u64)?;
                     let until_iso = crate::http_date::format_iso8601_utc_ms(until_ms);
-                    Some(format!(
-                        "You were timed out in c/{community_slug} ({community_id}) until {until_iso}"
+                    Some((
+                        "on_community_ban",
+                        format!(
+                            "You were timed out in c/{community_slug} ({community_id}) until {until_iso}"
+                        ),
                     ))
                 }
-                "lifted" => Some(format!(
-                    "Your ban or timeout in c/{community_slug} ({community_id}) was lifted"
+                "lifted" => Some((
+                    "on_community_ban",
+                    format!(
+                        "Your ban or timeout in c/{community_slug} ({community_id}) was lifted"
+                    ),
                 )),
                 _ => None,
             }
         }
         _ => None,
     }
+}
+
+/// Wrap a rendered group announcement alert with the uniform
+/// `[on_group_announcement] event=<evt_id> ts=<ts>[ <pi_suffix>] — <rendered>` inbox header.
+#[must_use]
+pub(crate) fn format_group_announcement_inbox_header(
+    raw_event_id: &str,
+    created_at_ms: u64,
+    pi_warnings: &[&str],
+    rendered: &str,
+) -> String {
+    let event_id = crate::text_fence::plain_typed_id(IdKind::Event, raw_event_id);
+    let ts = crate::http_date::format_iso8601_utc_ms(created_at_ms);
+    let pi_suffix = if pi_warnings.is_empty() {
+        String::new()
+    } else {
+        format!(" [pi_warnings={}]", pi_warnings.join(","))
+    };
+    format!("[on_group_announcement] event={event_id} ts={ts}{pi_suffix} — {rendered}")
 }

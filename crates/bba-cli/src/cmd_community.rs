@@ -1256,13 +1256,26 @@ pub(crate) async fn join_or_leave_community_target(
                 for badge in custom_badges {
                     out.push_field(PeerFieldLabel::CustomBadge, badge);
                 }
-                // The rules agreed to, and the welcome, inside the join's one answer.
+                let suppress_duplicate_welcome = resp.onboarding.as_ref().is_some_and(|ob| {
+                    !ob.welcome_message.is_empty()
+                        && ks.matches_signup_welcome_seen(
+                            &resp.membership.community_id,
+                            &ob.welcome_message,
+                        )
+                });
+                if suppress_duplicate_welcome {
+                    out.push_label(
+                        "Welcome message already shown at signup — see `hgy inbox --lane admin`.",
+                    );
+                }
+                // The rules agreed to, and the welcome (unless already shown at signup), inside
+                // the join's one answer.
                 match &resp.onboarding {
                     Some(ob) => {
                         if !ob.rules.is_empty() {
                             out.push_field(PeerFieldLabel::Rules(ob.rules_version), &ob.rules);
                         }
-                        if !ob.welcome_message.is_empty() {
+                        if !ob.welcome_message.is_empty() && !suppress_duplicate_welcome {
                             out.push_field(PeerFieldLabel::Welcome, &ob.welcome_message);
                         }
                     }

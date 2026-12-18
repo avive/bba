@@ -191,6 +191,10 @@ pub struct CliErrorExtra {
     /// Optional loud warning attached when a hooks-loading command ran with no owner hooks floor
     /// installed (`/etc/hgy/hooks.toml` or OS passwd-home `~/.config/hgy/hooks.toml`).
     pub hooks_floor_warning: Option<String>,
+    /// `true` when this error's own message already explains the owner `hooks.toml` floor (for
+    /// example `enforce_device_lifecycle_floor` refusing `hgy device add`), so `cli_app` must not
+    /// append a second duplicate `hooks_floor_warning` paragraph.
+    pub suppress_hooks_floor_warning: bool,
     /// Machine-readable settlement receipt preserved when `POST /v1/groups/{id}/access/pay`
     /// succeeded before a subsequent MLS join/sync step failed.
     pub settled_access_pass: Option<SettledAccessPassContext>,
@@ -310,6 +314,19 @@ impl CliError {
         self.extra
             .as_deref()
             .and_then(|e| e.hooks_floor_warning.as_deref())
+    }
+
+    pub fn without_hooks_floor_warning(mut self) -> Self {
+        self.extra
+            .get_or_insert_with(|| Box::new(CliErrorExtra::default()))
+            .suppress_hooks_floor_warning = true;
+        self
+    }
+
+    pub fn suppresses_hooks_floor_warning(&self) -> bool {
+        self.extra
+            .as_deref()
+            .is_some_and(|e| e.suppress_hooks_floor_warning)
     }
 
     pub fn settled_access_pass(&self) -> Option<&SettledAccessPassContext> {

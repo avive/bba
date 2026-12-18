@@ -9,9 +9,9 @@
 
 use bba_crypto::{
     CryptoError, DeviceKeyMaterial, ML_DSA_87_SEED_BYTES, PqHpkeBox, RootIdentity, SealedKeystore,
-    open_keystore, random_bytes, seal_keystore, serde_b64_or_bytes,
+    open_keystore, random_bytes, seal_keystore, serde_b64_or_bytes, sha384,
 };
-use bba_proto::{CipherSuiteId, IdKind, format_typed_id, parse_typed_id};
+use bba_proto::{CipherSuiteId, IdKind, b64_encode, format_typed_id, parse_typed_id};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -107,6 +107,15 @@ impl std::fmt::Debug for EphemeralRfqKey {
     }
 }
 
+/// Records the pinned first-session welcome shown during `hgy verify` so a subsequent
+/// `hgy community join` of that same community with unchanged welcome text prints a one-line
+/// pointer instead of repeating the full welcome message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignupWelcomeSeen {
+    pub community_id: String,
+    pub text_sha384_b64: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LocalKeystoreState {
     /// Optional local copy of the 32-byte ML-DSA-87 Root seed. High-security hosts may strip
@@ -138,6 +147,9 @@ pub struct LocalKeystoreState {
     /// (or temporary `pending:<pubkey-fp>` key before `POST /v1/rfqs` returns its assigned ID).
     #[serde(default)]
     rfq_ephemeral_keys: BTreeMap<String, EphemeralRfqKey>,
+    /// Pinned first-session welcome already displayed by `hgy verify` on this keystore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signup_welcome_seen: Option<SignupWelcomeSeen>,
 }
 
 impl Drop for LocalKeystoreState {
@@ -202,7 +214,27 @@ impl LocalKeystoreState {
             session_origin: None,
             trusted_origin: None,
             rfq_ephemeral_keys: BTreeMap::new(),
+            signup_welcome_seen: None,
         }
+    }
+
+    /// Record the pinned signup welcome displayed by `hgy verify` so joining the same community
+    /// with unchanged welcome text prints a one-line pointer instead of repeating the message.
+    pub fn record_signup_welcome_seen(&mut self, community_id: &str, welcome_message: &str) {
+        self.signup_welcome_seen = Some(SignupWelcomeSeen {
+            community_id: community_id.to_string(),
+            text_sha384_b64: b64_encode(&sha384(welcome_message.as_bytes())),
+        });
+    }
+
+    /// Returns `true` when `(community_id, welcome_message)` matches the pinned signup welcome
+    /// already shown during `hgy verify` on this keystore.
+    #[must_use]
+    pub fn matches_signup_welcome_seen(&self, community_id: &str, welcome_message: &str) -> bool {
+        self.signup_welcome_seen.as_ref().is_some_and(|seen| {
+            seen.community_id == community_id
+                && seen.text_sha384_b64 == b64_encode(&sha384(welcome_message.as_bytes()))
+        })
     }
 
     /// Persist a newly generated ephemeral RFQ seed BEFORE submitting `POST /v1/rfqs`

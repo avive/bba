@@ -832,8 +832,12 @@ async fn single_outer_pair_always_wrapped_non_touching_blocks_and_untagged_comma
         if label == "non-empty directory search" {
             let _ = pos("Title: Devtools Title");
             let _ = pos("Tag: BAD TAG");
-            assert!(pos("## Description") < pos("Devtools Description"), "{s}");
-            assert!(pos("## Charter") < pos("Devtools Charter"), "{s}");
+            let _ = pos("Description: Devtools Description");
+            let _ = pos("Charter: Devtools Charter");
+            assert!(
+                !lines.contains(&"## Description") && !lines.contains(&"## Charter"),
+                "directory search entries must use inline Description:/Charter: without repeated ## headings:\n{s}"
+            );
             assert!(
                 !lines.iter().any(|l| (l.contains("Devtools Title")
                     || l.contains("Devtools Description"))

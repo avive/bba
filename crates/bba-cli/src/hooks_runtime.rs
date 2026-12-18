@@ -149,7 +149,8 @@ pub fn enforce_device_lifecycle_floor(
         format!(
             "`hgy device {name}` is refused by default until explicitly enabled in the owner's hooks.toml floor (`/etc/hgy/hooks.toml` (root-owned, mode 0644) or real OS passwd-home `{resolved_user_floor}`, mode 0600). Add:\n\n[devices]\nallow = [\"{name}\"]\n\n(Any subset of `[\"add\", \"revoke\", \"recover\"]` is supported; `--hooks-config`, `HGY_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, and spoofed `HOME` cannot grant `[devices]` permissions.){fresh_host_note}"
         ),
-    ))
+    )
+    .without_hooks_floor_warning())
 }
 
 /// Fail-closed owner floor check gating destructive account deletion actions

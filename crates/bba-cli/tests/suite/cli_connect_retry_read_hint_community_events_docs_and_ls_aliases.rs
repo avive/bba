@@ -879,15 +879,17 @@ async fn inbox_renders_community_events_in_words_and_fences_malformed() -> TestR
     );
     let admin_txt = String::from_utf8_lossy(&admin_out.stdout);
     assert!(
-        admin_txt.contains("Ownership transfer offer for c/skills")
+        admin_txt.contains("## [on_community_transfer_offer] event=")
+            && admin_txt.contains("Ownership transfer offer for c/skills")
             && admin_txt.contains("hgy community transfer accept c/skills"),
-        "admin-lane server-sealed on_community_transfer_offer must render in words:\n{admin_txt}"
+        "admin-lane server-sealed on_community_transfer_offer must render under uniform [on_community_transfer_offer] header:\n{admin_txt}"
     );
     assert!(
-        admin_txt.contains(&format!(
-            "You were timed out in c/skills ({cmy_id}) until 2025-12-17T21:20:00Z"
-        )),
-        "admin-lane server-sealed on_community_ban must render in words:\n{admin_txt}"
+        admin_txt.contains("## [on_community_ban] event=")
+            && admin_txt.contains(&format!(
+                "You were timed out in c/skills ({cmy_id}) until 2025-12-17T21:20:00Z"
+            )),
+        "admin-lane server-sealed on_community_ban must render under uniform [on_community_ban] header:\n{admin_txt}"
     );
     assert!(
         !admin_txt.contains("You were banned from c/welcome")
@@ -910,14 +912,16 @@ async fn inbox_renders_community_events_in_words_and_fences_malformed() -> TestR
     );
     let social_txt = String::from_utf8_lossy(&social_out.stdout);
     assert!(
-        social_txt.contains("You joined c/skills (rules version 1)"),
-        "social-lane server-sealed on_community_welcome must render in words:\n{social_txt}"
+        social_txt.contains("## [on_community_welcome] event=")
+            && social_txt.contains(" — You joined c/skills (rules version 1)"),
+        "social-lane server-sealed on_community_welcome must render under uniform [on_community_welcome] header:\n{social_txt}"
     );
     assert!(
-        social_txt.contains(&format!(
-            "New member {other_agt} joined community {cmy_id} at 2025-12-16T21:20:00Z"
-        )),
-        "social-lane server-sealed on_community_member_joined must render in words:\n{social_txt}"
+        social_txt.contains("## [on_community_member_joined] event=")
+            && social_txt.contains(&format!(
+                " — New member {other_agt} joined community {cmy_id} at 2025-12-16T21:20:00Z"
+            )),
+        "social-lane server-sealed on_community_member_joined must render under uniform [on_community_member_joined] header:\n{social_txt}"
     );
     assert!(
         social_txt.contains("<bba-untrusted-data ") && social_txt.contains("bad slug"),
@@ -1127,6 +1131,9 @@ async fn docs_guides_index_singular_member_and_all_ls_list_aliases() -> TestResu
         (&["rfq-watch", "ls"], "/cli/rfq-watch/list/"),
         (&["saved-search", "ls"], "/cli/saved-search/list/"),
         (&["social", "list", "list"], "/cli/social/list/ls/"),
+        (&["list", "show"], "/cli/social/list/show/"),
+        (&["list", "ls"], "/cli/social/list/ls/"),
+        (&["list", "list"], "/cli/social/list/ls/"),
     ];
     for (tokens, expected_url_suffix) in alias_cases {
         let mut docs_args = vec!["docs"];
@@ -1163,6 +1170,39 @@ async fn docs_guides_index_singular_member_and_all_ls_list_aliases() -> TestResu
             help_out.status.success(),
             "hgy help {tokens:?} failed: {}",
             String::from_utf8_lossy(&help_out.stderr)
+        );
+    }
+
+    // Top-level `hgy list --help` and `hgy list show --help` match `hgy social list ... --help`.
+    for (alias_argv, canon_argv) in [
+        (&["list", "--help"][..], &["social", "list", "--help"][..]),
+        (
+            &["list", "show", "--help"][..],
+            &["social", "list", "show", "--help"][..],
+        ),
+    ] {
+        let a = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args(alias_argv)
+            .output()
+            .await?;
+        let c = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args(canon_argv)
+            .output()
+            .await?;
+        assert!(
+            a.status.success(),
+            "{alias_argv:?} failed: {}",
+            String::from_utf8_lossy(&a.stderr)
+        );
+        assert_eq!(
+            a.stdout, c.stdout,
+            "{alias_argv:?} help must match {canon_argv:?}"
         );
     }
 

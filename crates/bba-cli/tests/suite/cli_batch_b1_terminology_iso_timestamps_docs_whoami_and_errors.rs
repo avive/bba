@@ -623,16 +623,77 @@ async fn online_batch_b1_timestamps_not_found_guidance_slugs_and_whoami_root_key
     assert!(vk_out.status.success());
     let vk_txt = String::from_utf8_lossy(&vk_out.stdout);
     assert!(
-        vk_txt.contains("created=2025-12-16T21:20:00Z")
+        vk_txt.contains("suite=MlDsa87")
+            && vk_txt.contains("created=2025-12-16T21:20:00Z")
             && vk_txt.contains("expires=2025-12-17T21:20:00Z")
+            && vk_txt.contains("fingerprint=sha384:")
+            && vk_txt.contains("hgy webhook verify-key --json")
+            && !vk_txt.contains("pubkey_b64=")
+            && !vk_txt.contains("AAAA")
             && !vk_txt.contains("_ms="),
-        "unexpected webhook verify-key text:\n{vk_txt}"
+        "unexpected webhook verify-key text (must show fingerprint + --json pointer, not raw key):\n{vk_txt}"
     );
+    let vk_json_out = run_hgy(
+        &dir,
+        Some(&server_url),
+        &["webhook", "verify-key", "--json"],
+    )
+    .await?;
+    assert!(vk_json_out.status.success());
+    let vk_json: Value = serde_json::from_slice(&vk_json_out.stdout)?;
+    assert_eq!(vk_json["current"]["pubkey_b64"], "AAAA");
+    assert_eq!(vk_json["previous"]["pubkey_b64"], "BBBB");
 
-    // 4. Items 12 & 16: NOT_FOUND exit 5 plain-text guidance (strictly 1 JSON error on stderr)
-    //    and untouched `--json` mode (empty stdout, strictly 1 JSON error on stderr).
-    let not_found_cases: [(&[&str], &str); 4] = [
-        (&["webhook", "get"], "hgy webhook set"),
+    // 4a. `hgy webhook get` with no webhook configured prints the friendly guidance and exits 0
+    //     in text mode with empty stderr, while `--json` stays exit 5 `NOT_FOUND` on stderr.
+    let wh_txt = run_hgy_authed(
+        &dir,
+        &server_url,
+        &ks_root_path,
+        &pass_file,
+        &["webhook", "get"],
+    )
+    .await?;
+    assert_eq!(
+        wh_txt.status.code(),
+        Some(0),
+        "webhook get text mode with no webhook must exit 0: {}",
+        String::from_utf8_lossy(&wh_txt.stderr)
+    );
+    assert!(
+        wh_txt.stderr.is_empty(),
+        "webhook get text mode with no webhook must leave stderr empty: {}",
+        String::from_utf8_lossy(&wh_txt.stderr)
+    );
+    let wh_stdout = String::from_utf8_lossy(&wh_txt.stdout);
+    assert!(
+        wh_stdout.contains("No webhook configured.") && wh_stdout.contains("hgy webhook set"),
+        "unexpected webhook get empty-state text:\n{wh_stdout}"
+    );
+    let wh_json = run_hgy_authed(
+        &dir,
+        &server_url,
+        &ks_root_path,
+        &pass_file,
+        &["webhook", "get", "--json"],
+    )
+    .await?;
+    assert_eq!(
+        wh_json.status.code(),
+        Some(5),
+        "webhook get --json must exit 5"
+    );
+    assert!(
+        wh_json.stdout.is_empty(),
+        "webhook get --json must keep stdout empty on NOT_FOUND: {}",
+        String::from_utf8_lossy(&wh_json.stdout)
+    );
+    let wh_err = parse_single_stderr_error(&wh_json.stderr)?;
+    assert_eq!(wh_err["code"], "NOT_FOUND");
+
+    // 4b. Items 12 & 16: other NOT_FOUND exit 5 plain-text guidance (strictly 1 JSON error on
+    //     stderr) and untouched `--json` mode (empty stdout, strictly 1 JSON error on stderr).
+    let not_found_cases: [(&[&str], &str); 3] = [
         (
             &["social", "stream", "show", "@tomg"],
             "hgy social stream enable",

@@ -704,7 +704,8 @@ async fn feedback_flags_help_dry_run_and_secret_refusal() -> TestResult {
     );
     let dry_plain_stdout = String::from_utf8_lossy(&dry_plain.stdout);
     assert!(
-        dry_plain_stdout.contains("Posting public thread to b/bugs (tags: bug):")
+        dry_plain_stdout.contains("Dry run, nothing sent. Would post to b/bugs (tags: bug):")
+            && !dry_plain_stdout.contains("Posting public thread")
             && dry_plain_stdout.contains("Title: Reconnect returns 429")
             && dry_plain_stdout.contains("\n---\n\nEnvironment:\n")
             && dry_plain_stdout.contains(&format!("- hgy: {}", env!("CARGO_PKG_VERSION")))
@@ -1104,8 +1105,9 @@ async fn last_error_lifecycle_hooks_live_send_and_404_hints() -> TestResult {
         "sidecar must use dedicated <keystore-filename>.hgy-last-error.json path"
     );
 
-    // 5a. Missing sidecar fails `--last-error` with exit 2 and actionable hint.
-    let missing = run_hgy(
+    // 5a. Missing sidecar with `--last-error` warns on stderr and continues without the
+    //     `last_error.*` block, both under `--dry-run` (zero HTTP) and on live send (plain & JSON).
+    let missing_dry = run_hgy(
         dir.path(),
         &mock.base_url,
         Some(&pass_file),
@@ -1114,23 +1116,124 @@ async fn last_error_lifecycle_hooks_live_send_and_404_hints() -> TestResult {
             "feedback",
             "--bug",
             "--title",
-            "No last error",
+            "No last error dry",
             "--body",
-            "Body",
+            "Body without recorded error.",
             "--last-error",
             "--dry-run",
         ],
     )
     .await?;
-    assert_eq!(missing.status.code(), Some(2));
-    let missing_err = parse_last_json_line(&missing.stderr)?;
-    assert_eq!(missing_err["code"], "INVALID_INPUT");
     assert!(
-        missing_err["hint"]
+        missing_dry.status.success(),
+        "missing sidecar --last-error --dry-run must exit 0: {}",
+        String::from_utf8_lossy(&missing_dry.stderr)
+    );
+    let missing_dry_stderr = String::from_utf8_lossy(&missing_dry.stderr);
+    assert!(
+        missing_dry_stderr
+            .contains("warning: no recorded error found; continuing without last-error block"),
+        "missing sidecar must warn on stderr: {missing_dry_stderr}"
+    );
+    let missing_dry_stdout = String::from_utf8_lossy(&missing_dry.stdout);
+    assert!(
+        missing_dry_stdout.contains("Dry run, nothing sent. Would post to b/bugs (tags: bug):")
+            && !missing_dry_stdout.contains("last_error."),
+        "missing sidecar dry-run preview must omit last_error block:\n{missing_dry_stdout}"
+    );
+    assert_eq!(mock.hits.load(Ordering::SeqCst), 0);
+
+    // Live plain send with missing sidecar warns on stderr and posts without `last_error.*`.
+    mode.store(4, Ordering::SeqCst);
+    let missing_live = run_hgy(
+        dir.path(),
+        &mock.base_url,
+        Some(&pass_file),
+        &[],
+        &[
+            "feedback",
+            "--bug",
+            "--title",
+            "No last error live",
+            "--body",
+            "Body posted without recorded error.",
+            "--last-error",
+        ],
+    )
+    .await?;
+    assert!(
+        missing_live.status.success(),
+        "missing sidecar live --last-error must succeed: {}",
+        String::from_utf8_lossy(&missing_live.stderr)
+    );
+    let missing_live_stderr = String::from_utf8_lossy(&missing_live.stderr);
+    assert!(
+        missing_live_stderr
+            .contains("warning: no recorded error found; continuing without last-error block")
+            && missing_live_stderr.contains("Posting public thread to b/bugs (tags: bug):")
+            && !missing_live_stderr.contains("last_error."),
+        "unexpected missing-sidecar live stderr:\n{missing_live_stderr}"
+    );
+    let posted_missing_body: Value = {
+        let reqs = mock.drain_requests();
+        let last = reqs
+            .iter()
+            .rev()
+            .find(|r| r.method == "POST" && r.path == "/v1/boards/bugs/posts")
+            .ok_or("missing POST /v1/boards/bugs/posts")?;
+        serde_json::from_str(&last.body)?
+    };
+    assert!(
+        !posted_missing_body["markdown_body"]
             .as_str()
             .unwrap_or("")
-            .contains("omit --last-error")
+            .contains("last_error."),
+        "live POST with missing sidecar must omit last_error lines: {posted_missing_body}"
     );
+
+    // Live `--json` send with missing sidecar emits a structured JSON warning on stderr followed
+    // by the `feedback_preview` JSON line, omitting any `last_error.*` lines.
+    let missing_live_json = run_hgy(
+        dir.path(),
+        &mock.base_url,
+        Some(&pass_file),
+        &[],
+        &[
+            "--json",
+            "feedback",
+            "--bug",
+            "--title",
+            "No last error json",
+            "--body",
+            "JSON body without recorded error.",
+            "--last-error",
+        ],
+    )
+    .await?;
+    assert!(
+        missing_live_json.status.success(),
+        "missing sidecar live --json --last-error must succeed: {}",
+        String::from_utf8_lossy(&missing_live_json.stderr)
+    );
+    let missing_json_lines: Vec<Value> = String::from_utf8_lossy(&missing_live_json.stderr)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    assert!(
+        missing_json_lines
+            .iter()
+            .any(|v| v["level"] == "warn" && v["code"] == "last_error_missing"),
+        "expected last_error_missing JSON warn on stderr: {missing_json_lines:?}"
+    );
+    assert!(
+        missing_json_lines
+            .iter()
+            .any(|v| v["code"] == "feedback_preview"
+                && !v["body"].as_str().unwrap_or("").contains("last_error.")),
+        "expected feedback_preview without last_error lines: {missing_json_lines:?}"
+    );
+    let _ = mock.drain_requests();
 
     // 5a2. Existing unrelated `last-error.json` AND unrelated file at the dedicated sidecar path
     //      MUST NEVER be overwritten by failing commands!

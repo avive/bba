@@ -291,10 +291,13 @@ fn table() -> CliCommandTable {
 }
 
 fn select_commands(path: &[&str]) -> Option<Vec<&'static CommandSpec>> {
-    let mut normalized: Vec<&str> = Vec::with_capacity(path.len());
+    let mut normalized: Vec<&str> = Vec::with_capacity(path.len() + 1);
     for &tok in path {
-        let canon = commands::canonical_subcommand_alias(&normalized, tok);
-        normalized.push(canon);
+        let (first, second) = commands::expand_command_path_alias(&normalized, tok);
+        normalized.push(first);
+        if let Some(s) = second {
+            normalized.push(s);
+        }
     }
     if let Some(exact) = commands::find(&normalized) {
         return Some(vec![exact]);
@@ -416,13 +419,17 @@ pub(crate) fn try_print_command_help(raw_args: &[std::ffi::OsString]) -> bool {
             continue;
         }
         if !path_closed {
-            let canon = commands::canonical_subcommand_alias(&path, tok);
-            if commands::COMMANDS.iter().any(|c| {
-                c.path.len() > path.len()
-                    && c.path.starts_with(&path)
-                    && c.path[path.len()] == canon
-            }) {
-                path.push(canon);
+            let (first, second) = commands::expand_command_path_alias(&path, tok);
+            let mut candidate = path.clone();
+            candidate.push(first);
+            if let Some(s) = second {
+                candidate.push(s);
+            }
+            if commands::COMMANDS
+                .iter()
+                .any(|c| c.path.starts_with(&candidate))
+            {
+                path = candidate;
                 i += 1;
                 continue;
             }

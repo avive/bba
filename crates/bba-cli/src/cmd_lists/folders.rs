@@ -28,13 +28,13 @@ use bba_crypto::{
 };
 use bba_proto::{
     CipherSuiteId, CreateShareableFolderRequestDto, DeleteShareableFolderRequestDto,
-    DeleteShareableFolderResponseDto, ErrorCode, IdKind, ShareableFolderDirectoryResponseDto,
-    ShareableFolderViewDto, UpdateShareableFolderRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
-    parse_typed_id,
+    DeleteShareableFolderResponseDto, ErrorCode, IdKind, ListVisibility, MAX_FOLDER_LISTS,
+    NamedListViewDto, ShareableFolderDirectoryResponseDto, ShareableFolderViewDto,
+    UpdateShareableFolderRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
 };
 use lexopt::prelude::*;
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 fn frame_folder_view(
     mut view: ShareableFolderViewDto,
@@ -262,7 +262,44 @@ async fn cmd_folder_create(
     Ok(())
 }
 
-fn push_folder_plain(out: &mut TextOutputBuilder, view: &ShareableFolderViewDto, facts_only: bool) {
+/// Best-effort lookup of public titles for lists referenced by a shareable folder.
+///
+/// Only called for `hgy folder show` in plain-text raw mode (never under `--mode facts_only`
+/// or `--json`). Validated `lst_...` IDs are fetched up to `MAX_FOLDER_LISTS`; deleted/404 lists
+/// are skipped, and rate-limit or transport errors stop further lookups without failing the show.
+async fn resolve_public_folder_list_titles(
+    client: &BbaHttpClient,
+    list_ids: &[String],
+) -> HashMap<String, String> {
+    let mut titles = HashMap::new();
+    for lst_id in list_ids.iter().take(MAX_FOLDER_LISTS) {
+        if parse_typed_id(IdKind::List, lst_id).is_err() {
+            continue;
+        }
+        let path = format!("/v1/lists/{}", percent_encode(lst_id));
+        match client.get_json::<NamedListViewDto>(&path, None).await {
+            Ok(list) => {
+                if list.visibility == ListVisibility::Public
+                    && list.list_id == *lst_id
+                    && let Some(title) = list.title
+                    && !title.is_empty()
+                {
+                    titles.insert(lst_id.clone(), title);
+                }
+            }
+            Err(err) if err.body.code == ErrorCode::NotFound => continue,
+            Err(_) => break,
+        }
+    }
+    titles
+}
+
+fn push_folder_plain(
+    out: &mut TextOutputBuilder,
+    view: &ShareableFolderViewDto,
+    facts_only: bool,
+    list_titles: &HashMap<String, String>,
+) {
     {
         let mut h = out.header();
         h.id(IdKind::Folder, PeerFieldLabel::FolderId, &view.folder_id)
@@ -284,10 +321,11 @@ fn push_folder_plain(out: &mut TextOutputBuilder, view: &ShareableFolderViewDto,
         }
         h.finish();
     }
+    let show_titled_lists = !facts_only && !view.list_ids.is_empty() && !list_titles.is_empty();
     if !view.board_slugs.is_empty() {
         out.push_slug_list("boards: ", "b/", PeerFieldLabel::Board, &view.board_slugs);
     }
-    if !view.list_ids.is_empty() {
+    if !view.list_ids.is_empty() && !show_titled_lists {
         out.push_id_list(
             "lists: ",
             IdKind::List,
@@ -313,6 +351,23 @@ fn push_folder_plain(out: &mut TextOutputBuilder, view: &ShareableFolderViewDto,
             && !desc.is_empty()
         {
             out.push_field(PeerFieldLabel::Description, desc);
+        }
+    }
+    if show_titled_lists {
+        out.header()
+            .lit("## Lists (")
+            .usize(view.list_ids.len())
+            .lit("):")
+            .finish();
+        for lst_id in &view.list_ids {
+            out.header()
+                .id(IdKind::List, PeerFieldLabel::ListId, lst_id)
+                .finish();
+            if let Some(title) = list_titles.get(lst_id)
+                && !title.is_empty()
+            {
+                out.push_field(PeerFieldLabel::Title, title);
+            }
         }
     }
 }
@@ -359,8 +414,9 @@ async fn cmd_folder_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         if resp.items.is_empty() {
             out.push_label("No folders found.");
         } else {
+            let empty_titles = HashMap::new();
             for item in &resp.items {
-                push_folder_plain(&mut out, item, false);
+                push_folder_plain(&mut out, item, false, &empty_titles);
             }
         }
         out.print_always_wrapped("folder:ls")?;
@@ -433,7 +489,7 @@ async fn cmd_folder_show(
             );
         } else {
             let mut out = TextOutputBuilder::new(opts.unsafe_raw);
-            push_folder_plain(&mut out, &resp, true);
+            push_folder_plain(&mut out, &resp, true, &HashMap::new());
             out.print_always_wrapped(&format!("folder:show:{}", resp.folder_id))?;
         }
         return Ok(());
@@ -452,8 +508,13 @@ async fn cmd_folder_show(
         }
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
+        let list_titles = if resp.list_ids.is_empty() {
+            HashMap::new()
+        } else {
+            resolve_public_folder_list_titles(&client, &resp.list_ids).await
+        };
         let mut out = TextOutputBuilder::new(opts.unsafe_raw);
-        push_folder_plain(&mut out, &resp, false);
+        push_folder_plain(&mut out, &resp, false, &list_titles);
         out.print_always_wrapped(&format!("folder:show:{}", resp.folder_id))?;
     }
     Ok(())

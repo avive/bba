@@ -511,17 +511,19 @@ pub async fn run_with_args_and_floor_paths(
                     pass_hint.as_deref().map(String::as_str),
                 );
             }
-            if err.body.code == ErrorCode::LocalPolicyBlocked
-                && opts.no_owner_floor_warning.get().is_none()
-            {
-                hooks_runtime::record_no_owner_floor_warning_if_unconfigured(&opts);
-            }
-            if let Some(warning) = opts.no_owner_floor_warning.get()
-                && !opts
-                    .no_owner_floor_warning_emitted
-                    .swap(true, std::sync::atomic::Ordering::AcqRel)
-            {
-                err.set_hooks_floor_warning(warning.clone());
+            if !err.suppresses_hooks_floor_warning() {
+                if err.body.code == ErrorCode::LocalPolicyBlocked
+                    && opts.no_owner_floor_warning.get().is_none()
+                {
+                    hooks_runtime::record_no_owner_floor_warning_if_unconfigured(&opts);
+                }
+                if let Some(warning) = opts.no_owner_floor_warning.get()
+                    && !opts
+                        .no_owner_floor_warning_emitted
+                        .swap(true, std::sync::atomic::Ordering::AcqRel)
+                {
+                    err.set_hooks_floor_warning(warning.clone());
+                }
             }
             Err(err)
         }
@@ -1179,17 +1181,19 @@ async fn run() -> Result<(), CliError> {
             if !opts.json_output && early_json {
                 crate::stderr_out::set_json_mode(true);
             }
-            if err.body.code == ErrorCode::LocalPolicyBlocked
-                && opts.no_owner_floor_warning.get().is_none()
-            {
-                hooks_runtime::record_no_owner_floor_warning_if_unconfigured(&opts);
-            }
-            if let Some(warning) = opts.no_owner_floor_warning.get()
-                && !opts
-                    .no_owner_floor_warning_emitted
-                    .swap(true, std::sync::atomic::Ordering::AcqRel)
-            {
-                err.set_hooks_floor_warning(warning.clone());
+            if !err.suppresses_hooks_floor_warning() {
+                if err.body.code == ErrorCode::LocalPolicyBlocked
+                    && opts.no_owner_floor_warning.get().is_none()
+                {
+                    hooks_runtime::record_no_owner_floor_warning_if_unconfigured(&opts);
+                }
+                if let Some(warning) = opts.no_owner_floor_warning.get()
+                    && !opts
+                        .no_owner_floor_warning_emitted
+                        .swap(true, std::sync::atomic::Ordering::AcqRel)
+                {
+                    err.set_hooks_floor_warning(warning.clone());
+                }
             }
             Err(err)
         }
@@ -1283,6 +1287,7 @@ async fn run_parsed(
         "export" => cmd_export::cmd_export(opts, parser).await,
         "account" => cmd_account::cmd_account(opts, parser).await,
         "social" => cmd_social::cmd_social(opts, parser).await,
+        "list" => cmd_lists::cmd_social_list(opts, parser).await,
         "folder" => cmd_lists::cmd_folder(opts, parser).await,
         "feed" => cmd_feed::cmd_feed(opts, parser).await,
         "item" => cmd_item::cmd_item(opts, parser).await,
@@ -3720,6 +3725,18 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let agent_id_save = resp.agent_id.clone();
     let device_id_save = resp.device_id.clone();
     let username_save = resp.username.clone();
+    let signup_welcome_save = resp
+        .welcome
+        .as_ref()
+        .and_then(crate::welcome_display::validate_signup_welcome)
+        .and_then(|valid| {
+            valid.pinned.map(|pinned| {
+                (
+                    valid.community_id.to_string(),
+                    pinned.welcome_message.to_string(),
+                )
+            })
+        });
     let server_url = opts.server_url.clone();
     let session_token = resp.session_token;
     let session_expires_at_ms = resp.session_expires_at_ms;
@@ -3729,6 +3746,9 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         latest.device_id = Some(device_id_save);
         latest.username = username_save;
         latest.set_session(&server_url, session_token, session_expires_at_ms);
+        if let Some((ref cmy_id, ref welcome_msg)) = signup_welcome_save {
+            latest.record_signup_welcome_seen(cmy_id, welcome_msg);
+        }
         Ok(())
     }) {
         Ok((ks_saved, ())) => ks_saved,
@@ -5992,11 +6012,18 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     &sender,
                                 )
                                 .await;
-                                crate::group_announcements::render_announcement_alert_text(
-                                    &alert,
-                                    &group_id,
-                                    opts.unsafe_raw,
-                                )?
+                                let rendered =
+                                    crate::group_announcements::render_announcement_alert_text(
+                                        &alert,
+                                        &group_id,
+                                        opts.unsafe_raw,
+                                    )?;
+                                crate::welcome_display::format_group_announcement_inbox_header(
+                                    &item.event_id,
+                                    item.created_at_ms,
+                                    &dec.pi_warnings,
+                                    &rendered,
+                                )
                             }
                             _ => InboxDecryptContext::format_decrypted_inbox_text(item, &dec),
                         };

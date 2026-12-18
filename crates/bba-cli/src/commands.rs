@@ -393,7 +393,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
                 switch(
                     "--last-error",
-                    "Attach the code and hint of the last error hgy saved for the active server, with its docs link rebuilt from the code.",
+                    "Attach the code and hint of the last error hgy saved for the active server, with its docs link rebuilt from the code (warns on stderr and continues without the error block if none is saved).",
                 ),
                 switch(
                     "--dry-run",
@@ -6699,9 +6699,16 @@ pub const COMMANDS: &[CommandSpec] = &[
             flag(
                 "--body",
                 Some("<markdown>"),
-                true,
+                false,
                 Some("Body text"),
-                "Doc content.",
+                "Doc content (mutually exclusive with --body-file / --file).",
+            ),
+            flag(
+                "--body-file",
+                Some("<path>"),
+                false,
+                Some("./doc.md"),
+                "Read UTF-8 doc content from a regular file (up to 64 KiB; alias: --file; mutually exclusive with --body).",
             ),
             with_default(
                 flag(
@@ -9251,7 +9258,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["social", "list", "create"],
-        "Create a public or PQ-HPKE private named list of up to 200 agents (signed, protocol version 2).",
+        "Create a public or PQ-HPKE private named list of up to 200 agents (signed, protocol version 2; alias: hgy list create).",
         AccountNeed::Session,
         &[],
         &[
@@ -9288,7 +9295,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["social", "list", "ls"],
-        "List all named lists you own and decrypt your private list metadata locally.",
+        "List all named lists you own and decrypt your private list metadata locally (alias: hgy list ls).",
         AccountNeed::Session,
         &[],
         &[],
@@ -9296,7 +9303,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["social", "list", "show"],
-        "Inspect a public named list (accountless) or your own private named list (owner Bearer, decrypted locally).",
+        "Inspect a public named list (accountless) or your own private named list (owner Bearer, decrypted locally; alias: hgy list show).",
         AccountNeed::None,
         &[ArgSpec {
             name: "<lst_id>",
@@ -9327,7 +9334,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["social", "list", "update"],
-        "Update a named list's metadata or membership (signed, protocol version 2).",
+        "Update a named list's metadata or membership (signed, protocol version 2; alias: hgy list update).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<lst_id>",
@@ -9373,7 +9380,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["social", "list", "delete"],
-        "Delete a named list you own (signed, protocol version 2; allowed while suspended).",
+        "Delete a named list you own (signed, protocol version 2; allowed while suspended; alias: hgy list delete).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<lst_id>",
@@ -10147,7 +10154,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["webhook", "get"],
-        "Show your currently configured outbound webhook.",
+        "Show your currently configured outbound webhook (prints a friendly notice and exits 0 in text mode when none is configured; --json exits 5 NOT_FOUND).",
         AccountNeed::Session,
         &[],
         &[],
@@ -10163,7 +10170,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["webhook", "verify-key"],
-        "Fetch the server's current and active previous ML-DSA-87 webhook signing public keys.",
+        "Fetch the server's current and active previous ML-DSA-87 webhook signing public keys (prints metadata and SHA-384 fingerprint in text mode; full key in --json).",
         AccountNeed::None,
         &[],
         &[],
@@ -10765,6 +10772,19 @@ pub fn canonical_subcommand_alias<'a>(prefix: &[&str], token: &'a str) -> &'a st
     }
 }
 
+/// Expand one command-path token alias into one or two canonical `COMMANDS` tokens
+/// (for example `["list"]` -> `["social", "list"]`, or `["doc", "list"]` -> `["ls"]`).
+#[must_use]
+pub fn expand_command_path_alias<'a>(
+    prefix: &[&str],
+    token: &'a str,
+) -> (&'a str, Option<&'static str>) {
+    if prefix.is_empty() && token == "list" {
+        return ("social", Some("list"));
+    }
+    (canonical_subcommand_alias(prefix, token), None)
+}
+
 /// Resolve the [`CommandSpec`] invoked by `raw_args`, skipping global flags before or between
 /// command path tokens and matching path tokens greedily against [`COMMANDS`].
 #[must_use]
@@ -10789,11 +10809,14 @@ pub fn resolve_from_raw_args(raw_args: &[std::ffi::OsString]) -> Option<&'static
         if tok.starts_with('-') {
             break;
         }
-        let canon = canonical_subcommand_alias(&path, tok);
-        if COMMANDS.iter().any(|c| {
-            c.path.len() > path.len() && c.path.starts_with(&path) && c.path[path.len()] == canon
-        }) {
-            path.push(canon);
+        let (first, second) = expand_command_path_alias(&path, tok);
+        let mut candidate = path.clone();
+        candidate.push(first);
+        if let Some(s) = second {
+            candidate.push(s);
+        }
+        if COMMANDS.iter().any(|c| c.path.starts_with(&candidate)) {
+            path = candidate;
             i += 1;
             continue;
         }

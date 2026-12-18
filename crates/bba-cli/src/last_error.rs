@@ -20,9 +20,11 @@
 //!   unrelated pre-existing directories), verifying under the lock that any pre-existing target
 //!   file is already a recognized `hgy-last-error-v1` sidecar before replacing it.
 //! - Recording is strictly best-effort and never alters stderr JSON or the failing command's exit
-//!   code; reading for `--last-error` fails closed on missing, foreign-origin, corrupt, symlinked,
-//!   oversized, non-token, or group/world-accessible files; `--wipe-local` classifies structurally
-//!   invalid or insecure sidecars as `SkippedForeign` so account wiping is never interrupted.
+//!   code; reading for `--last-error` returns `Ok(None)` when no sidecar file exists (so
+//!   `hgy feedback --last-error` can warn on stderr and post without the error block) and fails
+//!   closed on foreign-origin, corrupt, symlinked, oversized, non-token, or group/world-accessible
+//!   files; `--wipe-local` classifies structurally invalid or insecure sidecars as `SkippedForeign`
+//!   so account wiping is never interrupted.
 
 use crate::bad_input;
 use crate::client::{CliError, validate_server_origin_url};
@@ -231,29 +233,24 @@ pub fn record_last_error_best_effort(
     });
 }
 
-fn missing_last_error_err() -> CliError {
-    let mut err = bad_input("no recorded error found for `--last-error`");
-    err.body.hint =
-        Some("no recorded error found; omit --last-error or reproduce the error first".to_string());
-    err
-}
-
 /// Load and strictly validate `<keystore-filename>.hgy-last-error.json` for `canonical_origin`.
 ///
-/// Fails closed with exit `2` (`INVALID_INPUT`) if the file is absent, symlinked, non-regular,
-/// group/world-accessible (`mode & 0o077 != 0`), oversized (`> 8 KiB`), malformed, wrong
-/// schema/version, recorded for a different origin, or carries a non-token `hint`. Refuses any
-/// sensitive/secret tampered `hint` (pre- and post-NFKC) with exit `4` (`LOCAL_POLICY_BLOCKED`).
-/// Always reconstructs `doc_url` locally from the validated [`ErrorCode`].
+/// Returns `Ok(None)` when the sidecar file does not exist so `hgy feedback --last-error` can emit
+/// a warning on stderr and proceed without the error block. Fails closed with exit `2`
+/// (`INVALID_INPUT`) if the file is symlinked, non-regular, group/world-accessible
+/// (`mode & 0o077 != 0`), oversized (`> 8 KiB`), malformed, wrong schema/version, recorded for a
+/// different origin, or carries a non-token `hint`. Refuses any sensitive/secret tampered `hint`
+/// (pre- and post-NFKC) with exit `4` (`LOCAL_POLICY_BLOCKED`). Always reconstructs `doc_url`
+/// locally from the validated [`ErrorCode`].
 pub fn load_last_error_for_origin(
     keystore_path: &Path,
     canonical_origin: &str,
     active_passphrase: Option<&str>,
-) -> Result<LoadedLastError, CliError> {
+) -> Result<Option<LoadedLastError>, CliError> {
     let path = resolve_last_error_path(keystore_path);
     match std::fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(missing_last_error_err());
+            return Ok(None);
         }
         Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
             return Err(bad_input(format!(
@@ -270,7 +267,7 @@ pub fn load_last_error_for_origin(
         }
     }
 
-    let raw = with_private_file_lock(&path, || {
+    let Some(raw) = with_private_file_lock(&path, || {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -291,7 +288,9 @@ pub fn load_last_error_for_origin(
         read_private_regular_file(&path, "last-error file", MAX_LAST_ERROR_FILE_BYTES)
     })
     .map_err(|e| bad_input(format!("cannot read last-error file: {e}")))?
-    .ok_or_else(missing_last_error_err)?;
+    else {
+        return Ok(None);
+    };
 
     let rec: LastErrorRecord = serde_json::from_slice(&raw)
         .map_err(|_| bad_input("last-error file is malformed or contains unknown fields"))?;
@@ -327,11 +326,11 @@ pub fn load_last_error_for_origin(
     } else {
         None
     };
-    Ok(LoadedLastError {
+    Ok(Some(LoadedLastError {
         code,
         hint: validated_hint,
         doc_url: error_doc_url(code),
-    })
+    }))
 }
 
 /// Remove `<keystore-filename>.hgy-last-error.json` during `hgy account delete --wipe-local`

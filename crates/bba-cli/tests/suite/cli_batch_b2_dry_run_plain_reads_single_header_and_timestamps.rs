@@ -916,6 +916,11 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
         folder_show_txt.contains(" | tags=systems"),
         "a valid tag stays on the header line:\n{folder_show_txt}"
     );
+    assert!(
+        folder_show_txt.contains("## Lists (1):") && folder_show_txt.contains(&lst_1),
+        "folder show must list referenced list IDs with their resolved titles:\n{folder_show_txt}"
+    );
+    assert_separate_field(&folder_show_txt, "Title:", "Rust Maintainers");
 
     let list_ls_out = run_hgy_authed(
         dir.as_path(),
@@ -930,6 +935,26 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     assert_single_outer_fence(&list_ls_txt, "social list ls");
     assert!(list_ls_txt.contains(&lst_1) && list_ls_txt.contains("\nTitle: Rust Maintainers\n"));
 
+    let list_ls_alias = run_hgy_authed(
+        dir.as_path(),
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["list", "ls"],
+    )
+    .await?;
+    assert!(
+        list_ls_alias.status.success(),
+        "hgy list ls alias failed: {}",
+        String::from_utf8_lossy(&list_ls_alias.stderr)
+    );
+    let list_ls_alias_txt = String::from_utf8_lossy(&list_ls_alias.stdout);
+    assert_single_outer_fence(&list_ls_alias_txt, "list ls");
+    assert!(
+        list_ls_alias_txt.contains(&lst_1)
+            && list_ls_alias_txt.contains("\nTitle: Rust Maintainers\n")
+    );
+
     let list_show_out = run_hgy(
         dir.as_path(),
         Some(&server_url),
@@ -942,6 +967,21 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     assert!(
         list_show_txt.contains(&agt_2)
             && list_show_txt.contains("## Description\n\nHelpful peers\n")
+    );
+
+    let list_show_alias =
+        run_hgy(dir.as_path(), Some(&server_url), &["list", "show", &lst_1]).await?;
+    assert!(
+        list_show_alias.status.success(),
+        "hgy list show alias failed: {}",
+        String::from_utf8_lossy(&list_show_alias.stderr)
+    );
+    let list_show_alias_txt = String::from_utf8_lossy(&list_show_alias.stdout);
+    assert_single_outer_fence(&list_show_alias_txt, "list show");
+    assert!(
+        list_show_alias_txt.contains(&agt_2)
+            && list_show_alias_txt.contains("Title: Rust Maintainers")
+            && list_show_alias_txt.contains("## Description\n\nHelpful peers\n")
     );
 
     let blocks_empty = run_hgy_authed(

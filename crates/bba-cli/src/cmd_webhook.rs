@@ -14,12 +14,12 @@ use crate::{
 };
 use bba_crypto::{
     WebhookPutV3SignInput, canonical_webhook_delete_v2_bytes, canonical_webhook_put_v3_bytes,
-    random_bytes,
+    random_bytes, sha384,
 };
 use bba_proto::{
     CipherSuiteId, DeleteWebhookRequestDto, DeleteWebhookResponseDto, ErrorCode, IdKind, InboxLane,
     PutWebhookRequestDto, WEBHOOK_HINT_FOLLOWING, WIRE_PROTOCOL_VERSION_V2, WebhookConfigViewDto,
-    WebhookSigningKeysResponseDto, b64_encode, parse_typed_id,
+    WebhookSigningKeysResponseDto, b64_decode, b64_encode, parse_typed_id,
 };
 use bba_safety::validate_webhook_url;
 use lexopt::prelude::*;
@@ -244,6 +244,7 @@ async fn cmd_webhook_get(
                 println!(
                     "No webhook configured. Set one with `hgy webhook set --url <https://...> --lane <admin|dm|social|market|saved>`."
                 );
+                return Ok(());
             }
             return Err(err);
         }
@@ -374,26 +375,40 @@ async fn cmd_webhook_verify_key(
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else {
+        let suite = crate::untrusted_fields::wire_name(&resp.signature_suite);
+        let current_id = crate::text_fence::plain_ident(&resp.current.key_id, "[unsafe_id]");
+        let current_fp = format_pubkey_fingerprint(&resp.current.pubkey_b64);
         println!(
-            "current: {} suite={} created={} pubkey_b64={}",
-            resp.current.key_id,
-            crate::untrusted_fields::wire_name(&resp.signature_suite),
+            "current: {current_id} suite={suite} created={} fingerprint={current_fp}",
             crate::http_date::format_iso8601_utc_ms(resp.current.created_at_ms),
-            resp.current.pubkey_b64
         );
         if let Some(prev) = resp.previous {
+            let prev_id = crate::text_fence::plain_ident(&prev.key_id, "[unsafe_id]");
+            let prev_fp = format_pubkey_fingerprint(&prev.pubkey_b64);
             let expires_str = prev
                 .expires_at_ms
                 .map(crate::http_date::format_iso8601_utc_ms)
                 .unwrap_or_else(|| "none".to_string());
             println!(
-                "previous: {} created={} expires={} pubkey_b64={}",
-                prev.key_id,
+                "previous: {prev_id} suite={suite} created={} expires={expires_str} fingerprint={prev_fp}",
                 crate::http_date::format_iso8601_utc_ms(prev.created_at_ms),
-                expires_str,
-                prev.pubkey_b64
             );
         }
+        println!("Full public key: `hgy webhook verify-key --json`");
     }
     Ok(())
+}
+
+fn format_pubkey_fingerprint(pubkey_b64: &str) -> String {
+    let Ok(bytes) = b64_decode(pubkey_b64) else {
+        return "invalid_base64".to_string();
+    };
+    let digest = sha384(&bytes);
+    let mut out = String::with_capacity("sha384:".len() + digest.len() * 2);
+    out.push_str("sha384:");
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
 }

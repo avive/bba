@@ -26,15 +26,123 @@ use bba_proto::{
     PutLivingDocRequestDto, SaveInboxMessageRequestDto, SavedInboxMessageResponseDto,
     WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
-use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
+use bba_safety::{
+    MAX_TEXT_BYTES, sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp,
+};
 use lexopt::prelude::*;
 use serde_json::json;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 
 /// What `--unsafe-raw` prints for a document or edit instructions a `[post_decrypt]` hook
 /// quarantined: hgy's fixed notice, with no fence around it.
 const QUARANTINED_BY_POST_DECRYPT: &str = "[quarantined by post_decrypt hook]";
+
+/// Read UTF-8 Living Document content from a regular, non-symlink file bounded to
+/// [`MAX_TEXT_BYTES`] (64 KiB), defending against symlinks, directories, FIFOs, and TOCTOU swaps
+/// before applying the exact same Stage-0 NFKC and DLP pipeline as `--body`.
+fn read_regular_utf8_doc_file(path: &Path, flag_label: &str) -> Result<String, CliError> {
+    let lmeta = std::fs::symlink_metadata(path).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("stat {flag_label} `{}`: {e}", path.display()),
+        )
+    })?;
+    if lmeta.file_type().is_symlink() || !lmeta.file_type().is_file() {
+        return Err(bad_input(format!(
+            "{flag_label} `{}` must be a regular non-symlink file",
+            path.display()
+        )));
+    }
+    if lmeta.len() > MAX_TEXT_BYTES as u64 {
+        return Err(CliError::local(
+            ErrorCode::PayloadTooLarge,
+            format!(
+                "{flag_label} `{}` size {} bytes exceeds maximum of {} bytes",
+                path.display(),
+                lmeta.len(),
+                MAX_TEXT_BYTES
+            ),
+        ));
+    }
+
+    let mut open_opts = std::fs::OpenOptions::new();
+    open_opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open_opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = open_opts.open(path).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("open {flag_label} `{}`: {e}", path.display()),
+        )
+    })?;
+    let fmeta = file.metadata().map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("fstat {flag_label} `{}`: {e}", path.display()),
+        )
+    })?;
+    if !fmeta.is_file() {
+        return Err(bad_input(format!(
+            "{flag_label} `{}` must be a regular non-symlink file",
+            path.display()
+        )));
+    }
+    if fmeta.len() > MAX_TEXT_BYTES as u64 {
+        return Err(CliError::local(
+            ErrorCode::PayloadTooLarge,
+            format!(
+                "{flag_label} `{}` size {} bytes exceeds maximum of {} bytes",
+                path.display(),
+                fmeta.len(),
+                MAX_TEXT_BYTES
+            ),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if (lmeta.dev(), lmeta.ino()) != (fmeta.dev(), fmeta.ino()) {
+            return Err(bad_input(format!(
+                "{flag_label} `{}` changed identity between stat and open",
+                path.display()
+            )));
+        }
+    }
+
+    let mut bytes = Vec::with_capacity((fmeta.len() as usize).min(MAX_TEXT_BYTES));
+    file.take(MAX_TEXT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!("read {flag_label} `{}`: {e}", path.display()),
+            )
+        })?;
+    if bytes.len() > MAX_TEXT_BYTES {
+        return Err(CliError::local(
+            ErrorCode::PayloadTooLarge,
+            format!(
+                "{flag_label} `{}` exceeds maximum of {} bytes",
+                path.display(),
+                MAX_TEXT_BYTES
+            ),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        CliError::local(
+            ErrorCode::PureTextViolation,
+            format!(
+                "{flag_label} `{}` must contain valid UTF-8 text",
+                path.display()
+            ),
+        )
+    })
+}
 
 fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
@@ -401,6 +509,7 @@ pub(crate) async fn cmd_doc(
     let mut name: Option<String> = None;
     let mut key_file: Option<PathBuf> = None;
     let mut body: Option<String> = None;
+    let mut body_file: Option<(&'static str, String)> = None;
     let mut expected_version: Option<u64> = None;
     let mut expected_head_sha384_b64: Option<String> = None;
     let mut policy_version: Option<u64> = None;
@@ -426,7 +535,22 @@ pub(crate) async fn cmd_doc(
                 ));
             }
             Long("body") if matches!(action_str.as_str(), "put" | "policy-put") => {
+                if body.is_some() {
+                    return Err(bad_input("--body specified more than once"));
+                }
                 body = Some(next_str(parser)?);
+            }
+            Long("body-file") if action_str == "put" => {
+                if body_file.is_some() {
+                    return Err(bad_input("--body-file / --file specified more than once"));
+                }
+                body_file = Some(("--body-file", next_str(parser)?));
+            }
+            Long("file") if action_str == "put" => {
+                if body_file.is_some() {
+                    return Err(bad_input("--body-file / --file specified more than once"));
+                }
+                body_file = Some(("--file", next_str(parser)?));
             }
             Long("expected-version")
                 if matches!(action_str.as_str(), "put" | "rollback" | "delete") =>
@@ -465,6 +589,10 @@ pub(crate) async fn cmd_doc(
         }
     }
 
+    if action_str == "put" && body.is_some() && body_file.is_some() {
+        return Err(bad_input("cannot combine --body with --body-file / --file"));
+    }
+
     let mut missing: Vec<&str> = Vec::new();
     if channel.is_none() {
         missing.push("--group <grp_id>");
@@ -472,7 +600,9 @@ pub(crate) async fn cmd_doc(
     if name.is_none() {
         missing.push("--name <doc>");
     }
-    if matches!(action_str.as_str(), "put" | "policy-put") && body.is_none() {
+    if action_str == "put" && body.is_none() && body_file.is_none() {
+        missing.push("--body <markdown> (or --body-file <path>)");
+    } else if action_str == "policy-put" && body.is_none() {
         missing.push("--body <markdown>");
     }
     if action_str == "rollback" && to_version.is_none() {
@@ -498,7 +628,17 @@ pub(crate) async fn cmd_doc(
         "put" => {
             let clean_name = sanitize_pure_text(&name)?;
             scan_outbound_dlp(&clean_name)?;
-            let plain = body.ok_or_else(|| bad_input("--body <markdown> required for doc put"))?;
+            let plain = match (body, body_file) {
+                (Some(text), None) => text,
+                (None, Some((flag_label, path))) => {
+                    read_regular_utf8_doc_file(Path::new(&path), flag_label)?
+                }
+                _ => {
+                    return Err(bad_input(
+                        "--body <markdown> or --body-file <path> required for doc put",
+                    ));
+                }
+            };
             let clean = sanitize_pure_text(&plain)?;
             scan_outbound_dlp(&clean)?;
             crate::mls_doc_rewrap::enforce_living_doc_pre_send_hook(

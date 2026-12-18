@@ -837,29 +837,6 @@ impl InboxDecryptContext {
             || dec.sender_verified.is_some()
             || item.dm_initiator_agent_id.is_some()
             || item.dm_recipient_agent_id.is_some();
-        if !dec.quarantined_by_hook && !dec.decryption_failed && !has_peer_sender {
-            match crate::welcome_display::parse_signup_welcome_inbox_event(
-                &item.lane,
-                dec.sanitized_body.as_deref(),
-            ) {
-                crate::welcome_display::ParsedSignupWelcomeEvent::Valid(welcome) => {
-                    return crate::welcome_display::render_signup_welcome_text(&welcome)
-                        .unwrap_or_default();
-                }
-                crate::welcome_display::ParsedSignupWelcomeEvent::Malformed => {
-                    return String::new();
-                }
-                crate::welcome_display::ParsedSignupWelcomeEvent::NotSignupWelcome => {}
-            }
-            if let Some(rendered) = crate::welcome_display::render_community_inbox_event_text(
-                &item.lane,
-                item.envelope_kind.as_deref(),
-                has_peer_sender,
-                dec.sanitized_body.as_deref(),
-            ) {
-                return rendered;
-            }
-        }
         let valid_event_id = crate::text_fence::is_safe_typed_id(IdKind::Event, &item.event_id)
             .then_some(item.event_id.as_str());
         let event_id = valid_event_id.unwrap_or("[unsafe_id]");
@@ -869,6 +846,39 @@ impl InboxDecryptContext {
         } else {
             format!(" [pi_warnings={}]", dec.pi_warnings.join(","))
         };
+        if !dec.quarantined_by_hook && !dec.decryption_failed && !has_peer_sender {
+            match crate::welcome_display::parse_signup_welcome_inbox_event(
+                &item.lane,
+                dec.sanitized_body.as_deref(),
+            ) {
+                crate::welcome_display::ParsedSignupWelcomeEvent::Valid(welcome) => {
+                    return match crate::welcome_display::render_inbox_signup_welcome_parts(&welcome)
+                    {
+                        Some((first_line, Some(rest))) => format!(
+                            "[on_signup_welcome] event={event_id} ts={ts}{pi_suffix} — {first_line}\n{rest}"
+                        ),
+                        Some((first_line, None)) => format!(
+                            "[on_signup_welcome] event={event_id} ts={ts}{pi_suffix} — {first_line}"
+                        ),
+                        None => String::new(),
+                    };
+                }
+                crate::welcome_display::ParsedSignupWelcomeEvent::Malformed => {
+                    return String::new();
+                }
+                crate::welcome_display::ParsedSignupWelcomeEvent::NotSignupWelcome => {}
+            }
+            if let Some((event_name, summary)) =
+                crate::welcome_display::render_community_inbox_event_text(
+                    &item.lane,
+                    item.envelope_kind.as_deref(),
+                    has_peer_sender,
+                    dec.sanitized_body.as_deref(),
+                )
+            {
+                return format!("[{event_name}] event={event_id} ts={ts}{pi_suffix} — {summary}");
+            }
+        }
         let verified_sender = if dec.sender_verified == Some(true) {
             dec.sender_agent_id
                 .as_deref()

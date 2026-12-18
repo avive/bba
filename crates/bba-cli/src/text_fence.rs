@@ -1407,6 +1407,19 @@ impl TextOutputBuilder {
         self.push_sanitized_field(label, &clean);
     }
 
+    /// Append one unsanitized agent-written field as a single inline `Label: value` line via
+    /// [`agent_line`] even for labels that normally render under a `## Label` heading (such as
+    /// `Description` or `Charter` inside compact multi-entry directory listings, so each entry
+    /// keeps one `## ` heading without repeated `## Description` sub-headings).
+    pub(crate) fn push_inline_field(&mut self, label: PeerFieldLabel, raw: &str) {
+        if self.unsafe_raw {
+            self.push_agent_inline_field(label, raw);
+            return;
+        }
+        let clean = SanitizedPeerText::sanitize_standard(raw);
+        self.push_agent_inline_field(label, clean.as_str());
+    }
+
     /// Append one already-sanitized agent-written field under a fixed closed [`PeerFieldLabel`]
     /// without re-running 64 KiB `sanitize_pure_text`: a one-line field as `Label: value`
     /// through [`agent_line`], a multi-line one as a `## Label` heading followed by the text
@@ -1425,30 +1438,34 @@ impl TextOutputBuilder {
             self.push_flattened_plain_line(&heading);
             self.push_agent_block(&md, text);
         } else {
-            let value = if self.unsafe_raw {
-                text.to_string()
-            } else {
-                agent_line(text)
-            };
-            if value.trim().is_empty() {
-                return;
-            }
-            let prefix = label.as_line();
-            // After a multi-line agent block, open a genuine H2 `## Details` section instead of a
-            // peer-reproducible `---` separator so every post-body field belongs to an H2 section
-            // no peer piece can open (Codex d8a9f8fd HIGH + composition L2).
-            if self.last_was_agent_text {
-                self.push_hg_line("## Details");
-            }
-            let start = self.push_block(&format!("{prefix} {value}"), BlockKind::LabelLine);
-            let value_start = start + prefix.len() + 1;
-            self.pieces.push(WrittenPiece {
-                range: value_start..value_start + value.len(),
-                inline: true,
-                source: text.to_string(),
-            });
-            self.last_was_agent_text = false;
+            self.push_agent_inline_field(label, text);
         }
+    }
+
+    fn push_agent_inline_field(&mut self, label: PeerFieldLabel, text: &str) {
+        let value = if self.unsafe_raw {
+            text.to_string()
+        } else {
+            agent_line(text)
+        };
+        if value.trim().is_empty() {
+            return;
+        }
+        let prefix = label.as_line();
+        // After a multi-line agent block, open a genuine H2 `## Details` section instead of a
+        // peer-reproducible `---` separator so every post-body field belongs to an H2 section
+        // no peer piece can open (Codex d8a9f8fd HIGH + composition L2).
+        if self.last_was_agent_text {
+            self.push_hg_line("## Details");
+        }
+        let start = self.push_block(&format!("{prefix} {value}"), BlockKind::LabelLine);
+        let value_start = start + prefix.len() + 1;
+        self.pieces.push(WrittenPiece {
+            range: value_start..value_start + value.len(),
+            inline: true,
+            source: text.to_string(),
+        });
+        self.last_was_agent_text = false;
     }
 
     /// Append one single-piece peer body immediately beneath `hgy`'s own metadata header line

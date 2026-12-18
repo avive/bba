@@ -273,17 +273,22 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
             "hgy init without an owner floor must print the one-time notice: {init_stderr}"
         );
 
-        // 4b-2. Explicit `LOCAL_POLICY_BLOCKED` failures (exit 4) with no owner floor attach
-        //       `"hooks_floor_warning"` in JSON stderr.
-        for blocked_args in [
-            &[
-                "account",
-                "delete",
-                "--confirm-username",
-                "alice",
-                "--email-stdin",
-            ][..],
-            &["device", "add", "--label", "phone"][..],
+        // 4b-2. Explicit `LOCAL_POLICY_BLOCKED` failures (exit 4) with no owner floor:
+        //       `account delete` attaches `"hooks_floor_warning"`, while `device add` already
+        //       explains `/etc/hgy/hooks.toml` and `~/.config/hgy/hooks.toml` in `message` and
+        //       omits the duplicate `"hooks_floor_warning"` field.
+        for (blocked_args, expect_floor_warning) in [
+            (
+                &[
+                    "account",
+                    "delete",
+                    "--confirm-username",
+                    "alice",
+                    "--email-stdin",
+                ][..],
+                true,
+            ),
+            (&["device", "add", "--label", "phone"][..], false),
         ] {
             let blocked_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
                 .args(blocked_args)
@@ -305,12 +310,25 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
             );
             let blocked_json: Value = serde_json::from_slice(&blocked_out.stderr)?;
             assert_eq!(blocked_json["code"], "LOCAL_POLICY_BLOCKED");
-            assert!(
-                blocked_json["hooks_floor_warning"]
-                    .as_str()
-                    .is_some_and(|w| w.contains("no owner hooks floor")),
-                "LOCAL_POLICY_BLOCKED on {blocked_args:?} must carry hooks_floor_warning: {blocked_json}"
-            );
+            if expect_floor_warning {
+                assert!(
+                    blocked_json["hooks_floor_warning"]
+                        .as_str()
+                        .is_some_and(|w| w.contains("no owner hooks floor")),
+                    "LOCAL_POLICY_BLOCKED on {blocked_args:?} must carry hooks_floor_warning: {blocked_json}"
+                );
+            } else {
+                assert!(
+                    blocked_json.get("hooks_floor_warning").is_none(),
+                    "device lifecycle LOCAL_POLICY_BLOCKED must omit duplicate hooks_floor_warning: {blocked_json}"
+                );
+                assert!(
+                    blocked_json["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("/etc/hgy/hooks.toml")),
+                    "device lifecycle refusal message must explain hooks.toml directly: {blocked_json}"
+                );
+            }
         }
 
         // 4c. `LOCAL_POLICY_BLOCKED` failures (exit 4) with no owner floor attach
@@ -371,10 +389,21 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
                     .as_deref()
                     == Some("LOCAL_POLICY_BLOCKED");
             if is_local_policy_blocked {
-                assert!(
-                    warned,
-                    "LOCAL_POLICY_BLOCKED error on `hgy {label}` (args={argv:?}) must attach hooks_floor_warning; stderr: {stderr}"
+                let is_device_lifecycle = matches!(
+                    label.as_str(),
+                    "device add" | "device revoke" | "device recover"
                 );
+                if is_device_lifecycle {
+                    assert!(
+                        !warned,
+                        "device lifecycle LOCAL_POLICY_BLOCKED on `hgy {label}` must omit duplicate hooks_floor_warning; stderr: {stderr}"
+                    );
+                } else {
+                    assert!(
+                        warned,
+                        "LOCAL_POLICY_BLOCKED error on `hgy {label}` (args={argv:?}) must attach hooks_floor_warning; stderr: {stderr}"
+                    );
+                }
             } else {
                 assert!(
                     !warned,

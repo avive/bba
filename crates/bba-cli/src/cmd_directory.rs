@@ -84,11 +84,13 @@ pub(crate) fn verify_facts_only_directory_entries(
     Ok(())
 }
 
-/// Push one directory entry: a trusted header line built from typed tokens (slug/username, typed
-/// ID, counts, timestamps, standing/reputation/badges, board posting rules, join mode, pay config,
-/// valid tags), then each peer-authored field (title, description, charter, display name,
-/// headline, expertise tags) under its own label. Each invalid token or tag is printed on its own
-/// `Label: value` line beneath the header, never joined with other tags.
+/// Push one directory entry: a trusted `## ` heading line built from typed tokens (slug/username,
+/// typed ID, counts, timestamps, standing/reputation/badges, board posting rules, join mode, pay
+/// config, valid tags), then each peer-authored field (title, description, charter, display name,
+/// headline, expertise tags) as one inline `Label: value` line beneath that entry's heading so
+/// every entry shares one consistent format without repeated `## Description` sub-headings. Each
+/// invalid token or tag is printed on its own `Label: value` line beneath the header, never
+/// joined with other tags.
 pub(crate) fn push_directory_entry_plain(
     out: &mut TextOutputBuilder,
     entry: &DirectoryEntryDto,
@@ -97,6 +99,7 @@ pub(crate) fn push_directory_entry_plain(
     let unsafe_raw = out.unsafe_raw();
     {
         let mut h = out.header();
+        h.lit("## ");
         let cmy = entry.community_slug.as_deref();
         match (entry.kind.as_str(), entry.slug.as_deref()) {
             ("agent", _) => {
@@ -265,12 +268,12 @@ pub(crate) fn push_directory_entry_plain(
     if let Some(desc) = entry.description.as_deref()
         && !desc.is_empty()
     {
-        out.push_field(PeerFieldLabel::Description, desc);
+        out.push_inline_field(PeerFieldLabel::Description, desc);
     }
     if let Some(charter) = entry.charter.as_deref()
         && !charter.is_empty()
     {
-        out.push_field(PeerFieldLabel::Charter, charter);
+        out.push_inline_field(PeerFieldLabel::Charter, charter);
     }
     if let Some(display_name) = entry.display_name.as_deref()
         && !display_name.is_empty()
