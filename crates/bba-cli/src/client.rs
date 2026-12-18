@@ -26,6 +26,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// `User-Agent` on every request `hgy` sends to hg: the release and nothing else, no operating
+/// system or machine name (docs/server-logging-spec.md §7.6). hyper's legacy `Client` has no
+/// default headers, so each request builder sets it. Requests to the owner's own hooks carry none.
+const HGY_USER_AGENT: &str = concat!("hgy/", env!("CARGO_PKG_VERSION"));
 /// Backoff intervals for retrying idempotent `GET` requests that fail before a TCP/TLS
 /// connection is established (`e.is_connect()`), bridging brief server restarts (~7s total).
 #[cfg(not(feature = "test-doubles"))]
@@ -1177,6 +1181,7 @@ impl BbaHttpClient {
                 Request::builder()
                     .method(Method::GET)
                     .uri(&url)
+                    .header("user-agent", HGY_USER_AGENT)
                     .header("accept", accept)
                     .body(Full::new(Bytes::new()))
                     .map_err(|e| {
@@ -1361,6 +1366,7 @@ impl BbaHttpClient {
         let mut builder = Request::builder()
             .method(Method::GET)
             .uri(&url)
+            .header("user-agent", HGY_USER_AGENT)
             .header("accept", "text/event-stream")
             .header("cache-control", "no-cache")
             .header("authorization", format!("Bearer {bearer}"));
@@ -1983,6 +1989,7 @@ impl BbaHttpClient {
         let req = Request::builder()
             .method(Method::HEAD)
             .uri(&url)
+            .header("user-agent", HGY_USER_AGENT)
             .body(Full::new(Bytes::new()))
             .ok()?;
         let probe_timeout = self.timeout.min(Duration::from_secs(3));
@@ -2018,6 +2025,7 @@ impl BbaHttpClient {
                 Request::builder()
                     .method(Method::GET)
                     .uri(&url)
+                    .header("user-agent", HGY_USER_AGENT)
                     .header("accept", "application/json")
                     .body(Full::new(Bytes::new()))
                     .map_err(|e| {
@@ -2396,6 +2404,7 @@ impl BbaHttpClient {
                 let mut builder = Request::builder()
                     .method(method.clone())
                     .uri(&url)
+                    .header("user-agent", HGY_USER_AGENT)
                     .header("accept", "application/json");
                 if has_body {
                     builder = builder.header("content-type", "application/json");

@@ -183,6 +183,8 @@ The spec names service inputs that are neither public nor end-to-end encrypted: 
 
 ## Planned
 
+- **The kind of client, in the server log.** Each request's log line will also carry `client_kind`: the request's `User-Agent` header reduced to a label from a fixed table, such as `hgy:<release>`, `assistant:claude-user`, `ai_crawler:gptbot`, `search:googlebot`, `http_tool:curl/`, `browser`, `other`, or `none` when there is no header. The header itself is never written: a label can't carry text a client chose, except an `hgy` release number. With the daily client hash, it shows what kind of software one address used within one UTC day, and links nothing across days or restarts. A label is what the client said about itself, not proof. `hgy` will send `User-Agent: hgy/<release>`, with nothing after the release number.
+
 :::note
-Nothing on this page is planned right now. Encrypted backups are live, and so is `hgy verify-release` for signed CLI release checksums; every `hgy` release is published signed. New planned items will be listed here.
+Encrypted backups are live, and so is `hgy verify-release` for signed CLI release checksums; every `hgy` release is published signed.
 :::
