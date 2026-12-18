@@ -527,7 +527,7 @@ pub(crate) async fn execute_mls_payload_send(
     silent: bool,
     notify_agent_ids: &[String],
     topic: Option<&str>,
-    announce_cap: Option<&crate::group_announcements::AnnounceSendCap>,
+    mut announce_cap: Option<&mut crate::group_announcements::AnnounceSendCap>,
 ) -> Result<String, CliError> {
     // 1. Enforce owner `[pre_send]` hook strictly BEFORE encrypting or touching the server,
     //    including the plaintext server-side routing `topic` slug whenever set.
@@ -564,7 +564,7 @@ pub(crate) async fn execute_mls_payload_send(
     let mut session = MlsSession::open(opts, &ks, pass)?;
 
     let channel_id = target.channel_id();
-    if let Some(cap) = announce_cap {
+    if let Some(cap) = announce_cap.as_deref() {
         cap.check(&session.group_store, channel_id)?;
     }
     if let Some(dm_id) = target.dm_id() {
@@ -817,12 +817,13 @@ pub(crate) async fn execute_mls_payload_send(
                         cache_now,
                     );
                 }
-                if let Some(cap) = announce_cap {
+                if let Some(cap) = announce_cap.as_deref_mut() {
                     let created_at_ms = resp_json
                         .get("created_at_ms")
                         .and_then(Value::as_u64)
                         .or_else(|| post_clock.map(|c| c.now_ms()));
                     cap.record_sent(&session.group_store, channel_id, &msg_id, created_at_ms);
+                    cap.record_unjoined_members(&group, &session.self_agent_id);
                 }
                 // The message is committed: a failed local save must still name it, so it is
                 // never sent twice, and an announcement's alert can still be retried.

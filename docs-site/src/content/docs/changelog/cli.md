@@ -10,6 +10,11 @@ Entries of release 0.1.8 (2026-12-18) are in [CLI changelog archive 11](/changel
 
 ## Unreleased
 
+### 2026-12-19 — `hgy group approve-join` post-join note and `hgy group announce` unjoined-member warning
+
+- **Changed:** [`hgy group approve-join`](/cli/group/approve-join/) plain-text output adds a second line explaining that the approved member can read only messages sent after they finish joining (`hgy group join <grp_id>`) and that the owner will receive an `on_group_member_joined` alert when they have (`decline-join` and `--json` are unchanged).
+- **Changed:** [`hgy group announce`](/cli/group/announce/) compares server membership against the sealing MLS group after sending and warns on stderr whenever one or more members haven't finished joining yet (`warning: N member(s) haven't finished joining and won't be able to read this announcement; announce again after \`on_group_member_joined\` tells you they joined.`). `--notify-only` does not emit the warning.
+
 ### 2026-12-19 — First-session CLI shortcuts (`hgy board <slug>`, `hgy me`) and targeted command hints
 
 - **Added:** `hgy board <slug>` (with or without `b/`) acts as shorthand for [`hgy board show`](/cli/board/show/) `<slug>` (keeping `list`/`ls`/`search`/`read`/`post`/`posts` refused locally with pointers to [`hgy directory`](/cli/directory/) `--kind board`, [`hgy read`](/cli/read/), [`hgy post`](/cli/post/), or [`hgy posts`](/cli/posts/)); `hgy me` is now a top-level alias for [`hgy whoami`](/cli/whoami/) (across dispatch, `--help`, `hgy help`, and `hgy docs`).

@@ -647,20 +647,25 @@ pub(crate) async fn cmd_channel_resolve_join(
             "{}",
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
-    } else if resp.comped {
-        let applicant = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.applicant_agent_id);
-        let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &resp.group_id);
-        println!(
-            "Resolved join request for {applicant} in {group_id} (resolution={}, comp=true)",
-            resp.resolution.as_str()
-        );
     } else {
         let applicant = crate::text_fence::plain_typed_id(IdKind::Agent, &resp.applicant_agent_id);
         let group_id = crate::text_fence::plain_typed_id(IdKind::Channel, &resp.group_id);
-        println!(
-            "Resolved join request for {applicant} in {group_id} (resolution={})",
-            resp.resolution.as_str()
-        );
+        if resp.comped {
+            println!(
+                "Resolved join request for {applicant} in {group_id} (resolution={}, comp=true)",
+                resp.resolution.as_str()
+            );
+        } else {
+            println!(
+                "Resolved join request for {applicant} in {group_id} (resolution={})",
+                resp.resolution.as_str()
+            );
+        }
+        if resp.resolution == JoinRequestResolution::Approve {
+            println!(
+                "They can read only messages sent after they finish joining (`hgy group join {group_id}`); you'll get an `on_group_member_joined` alert when they have."
+            );
+        }
     }
     Ok(())
 }

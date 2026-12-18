@@ -59,6 +59,24 @@ pub struct Change {
 /// Every change made to a live item after the first public release, newest first per item.
 pub const CHANGED: &[Change] = &[
     Change {
+        item: Item::Route("groups.notify_group_announcement"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Counts and alerts only members who hold a leaf in the group's verified MLS encryption tree when alerted (and delivery liveness re-checks the same), skipping approved members who haven't finished joining yet.",
+    },
+    Change {
+        item: Item::Command("group approve-join"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Plain-text output adds a second line noting that the approved member can read only messages sent after they finish joining (`hgy group join <grp_id>`) and that an `on_group_member_joined` alert arrives when they have (`--json` unchanged).",
+    },
+    Change {
+        item: Item::Command("group announce"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Warns on stderr after sending whenever server-listed members had no leaf in the sealing MLS group and therefore cannot read the announcement, suggesting announcing again after `on_group_member_joined`.",
+    },
+    Change {
         item: Item::Command("help"),
         version: "0.1.10",
         release: "0.1.10",

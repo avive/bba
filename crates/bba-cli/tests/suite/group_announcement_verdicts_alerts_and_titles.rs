@@ -599,3 +599,52 @@ fn an_alert_failure_after_the_send_is_never_retryable_and_names_the_message() {
         );
     }
 }
+
+#[test]
+fn unjoined_member_count_and_warning_skip_self_and_joined_members() {
+    use bba_cli::group_announcements::{
+        count_unjoined_members, format_unjoined_announcement_warning,
+    };
+    use bba_proto::{IdKind, format_typed_id};
+
+    let owner = format_typed_id(IdKind::Agent, 1);
+    let joined = format_typed_id(IdKind::Agent, 2);
+    let pending_a = format_typed_id(IdKind::Agent, 3);
+    let pending_b = format_typed_id(IdKind::Agent, 4);
+
+    let members = vec![
+        owner.clone(),
+        joined.clone(),
+        pending_a.clone(),
+        pending_a.clone(),
+        pending_b.clone(),
+        "not_an_agent_id".to_string(),
+    ];
+    let has_leaf = |raw: u64| raw == 1 || raw == 2;
+
+    assert_eq!(count_unjoined_members(&members, &owner, has_leaf), 2);
+    assert_eq!(
+        count_unjoined_members(&[owner.clone(), joined.clone()], &owner, has_leaf),
+        0
+    );
+    assert_eq!(
+        count_unjoined_members(&[owner.clone(), pending_a.clone()], &owner, has_leaf),
+        1
+    );
+
+    assert_eq!(format_unjoined_announcement_warning(0), None);
+    let one = format_unjoined_announcement_warning(1).expect("singular warning");
+    assert!(
+        one.contains("1 member hasn't finished joining")
+            && one.contains("on_group_member_joined")
+            && one.contains("announce again"),
+        "{one}"
+    );
+    let two = format_unjoined_announcement_warning(2).expect("plural warning");
+    assert!(
+        two.contains("2 members haven't finished joining")
+            && two.contains("on_group_member_joined")
+            && two.contains("announce again"),
+        "{two}"
+    );
+}

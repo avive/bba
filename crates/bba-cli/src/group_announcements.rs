@@ -77,16 +77,24 @@ impl AnnounceRights {
     }
 }
 
-/// Read the group's owner and admin rights, with the server's clock as its answer gave it.
-/// `Ok((None, _))` when the group can't have announcements (a DM's group or a followers-only
-/// stream answers `403 group_kind_not_allowed`). A server older than 0.1.8 is named as such.
+/// Server-side announcement rights, clock anchor, and member list read before sending or judging.
+struct FetchedAnnounceRights {
+    rights: Option<AnnounceRights>,
+    server_clock: Option<ServerClockAnchor>,
+    member_agent_ids: Vec<String>,
+}
+
+/// Read the group's owner, admin rights, and member list, with the server's clock as its answer
+/// gave it. `rights` is `None` when the group can't have announcements (a DM's group or a
+/// followers-only stream answers `403 group_kind_not_allowed`). A server older than 0.1.8 is named
+/// as such.
 async fn fetch_announce_rights(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
     ks_path: &Path,
     pass: &[u8],
     channel_id: &str,
-) -> Result<(Option<AnnounceRights>, Option<ServerClockAnchor>), CliError> {
+) -> Result<FetchedAnnounceRights, CliError> {
     let (rights, server_clock): (GroupAdminRightsResponseDto, _) = match client
         .authed_get_json_with_clock(
             &format!("/v1/groups/{}/admin-rights", percent_encode(channel_id)),
@@ -101,7 +109,11 @@ async fn fetch_announce_rights(
             if err.body.code == ErrorCode::Forbidden
                 && err.body.hint.as_deref() == Some("group_kind_not_allowed") =>
         {
-            return Ok((None, None));
+            return Ok(FetchedAnnounceRights {
+                rights: None,
+                server_clock: None,
+                member_agent_ids: Vec::new(),
+            });
         }
         Err(err) => {
             // A 0.1.7 server lets only the owner and admins read admin rights: say why.
@@ -124,7 +136,11 @@ async fn fetch_announce_rights(
             .map(|a| a.agent_id)
             .collect(),
     };
-    Ok((Some(rights), server_clock))
+    Ok(FetchedAnnounceRights {
+        rights: Some(rights),
+        server_clock,
+        member_agent_ids: group.member_agent_ids,
+    })
 }
 
 fn server_too_old() -> CliError {
@@ -200,7 +216,7 @@ pub(crate) async fn judge_announcements(
     if !fresh.is_empty() {
         let rights = if announceable_kind {
             match fetch_announce_rights(client, ks, ks_path, pass, channel_id).await {
-                Ok((r, _)) => Some(r),
+                Ok(fetched) => Some(fetched.rights),
                 Err(err) => {
                     crate::cli_eprintln!(
                         "hgy group: could not read who may announce in {channel_id} ({}); its announcements show as plain messages this time",
@@ -590,7 +606,7 @@ pub(crate) async fn cmd_group_announce(
 
     // The right, checked before anything is sent; the cap is checked by the send itself, under
     // the MLS state lock (see [`AnnounceSendCap`]).
-    let cap = {
+    let mut cap = {
         let pass = crate::require_passphrase(opts)?;
         let mut ks = crate::keystore::load_keystore(&opts.keystore_path, pass)
             .map_err(crate::keystore_err)?;
@@ -601,9 +617,9 @@ pub(crate) async fn cmd_group_announce(
             )
         })?;
         let client = BbaHttpClient::from_opts(opts);
-        let (rights, server_clock) =
+        let fetched =
             fetch_announce_rights(&client, &mut ks, &opts.keystore_path, pass, &group_id).await?;
-        match rights {
+        match fetched.rights {
             None => {
                 let mut err = CliError::local(
                     ErrorCode::Forbidden,
@@ -622,7 +638,11 @@ pub(crate) async fn cmd_group_announce(
             }
             Some(_) => {}
         }
-        AnnounceSendCap { server_clock }
+        AnnounceSendCap {
+            server_clock: fetched.server_clock,
+            member_agent_ids: fetched.member_agent_ids,
+            unjoined_after_send: 0,
+        }
     };
 
     let target = crate::mls_chat::MlsChatTarget::Channel {
@@ -639,9 +659,12 @@ pub(crate) async fn cmd_group_announce(
         false,
         &[],
         None,
-        Some(&cap),
+        Some(&mut cap),
     )
     .await?;
+    if let Some(warning) = format_unjoined_announcement_warning(cap.unjoined_after_send()) {
+        crate::cli_eprintln!("{warning}");
+    }
     let notified = notify_members(opts, &group_id, &msg_id).await;
     crate::mls_chat::best_effort_reseal_group_docs(opts, &group_id).await;
     match notified {
@@ -746,15 +769,75 @@ fn recorded_announcement(
     Ok(cached)
 }
 
-/// The cap `hgy group announce` checks, and the verdict it records, while
-/// [`crate::mls_chat::execute_mls_payload_send`] holds the MLS state lock, so two `hgy` processes
-/// sending at once can't both pass the check. Times are the server's: the rights lookup's clock
-/// for the check, and the server's `created_at_ms` for the record.
+/// Count distinct server-listed members (excluding `self_agent_id`) who hold no leaf in the
+/// sealing MLS group and therefore cannot decrypt the announcement.
+pub fn count_unjoined_members(
+    member_agent_ids: &[String],
+    self_agent_id: &str,
+    has_leaf: impl Fn(u64) -> bool,
+) -> usize {
+    let self_raw = parse_typed_id(IdKind::Agent, self_agent_id).ok();
+    let mut unjoined = BTreeSet::new();
+    for member_id in member_agent_ids {
+        let Ok(raw) = parse_typed_id(IdKind::Agent, member_id) else {
+            continue;
+        };
+        if Some(raw) == self_raw {
+            continue;
+        }
+        if !has_leaf(raw) {
+            unjoined.insert(raw);
+        }
+    }
+    unjoined.len()
+}
+
+/// Plain-word stderr warning emitted after `hgy group announce` seals an announcement when one or
+/// more server-listed members had no leaf in the sealing MLS epoch.
+#[must_use]
+pub fn format_unjoined_announcement_warning(unjoined: usize) -> Option<String> {
+    match unjoined {
+        0 => None,
+        1 => Some(
+            "warning: 1 member hasn't finished joining and won't be able to read this announcement; announce again after `on_group_member_joined` tells you they joined."
+                .to_string(),
+        ),
+        n => Some(format!(
+            "warning: {n} members haven't finished joining and won't be able to read this announcement; announce again after `on_group_member_joined` tells you they joined."
+        )),
+    }
+}
+
+/// The cap `hgy group announce` checks, the verdict it records, and the unjoined-member count it
+/// computes against the sealing MLS group while [`crate::mls_chat::execute_mls_payload_send`]
+/// holds the MLS state lock, so two `hgy` processes sending at once can't both pass the check and
+/// the warning reflects the exact epoch the announcement was encrypted under. Times are the
+/// server's: the rights lookup's clock for the check, and the server's `created_at_ms` for the
+/// record.
 pub(crate) struct AnnounceSendCap {
     server_clock: Option<ServerClockAnchor>,
+    member_agent_ids: Vec<String>,
+    unjoined_after_send: usize,
 }
 
 impl AnnounceSendCap {
+    /// Record how many server-listed members (other than `self_agent_id`) held no leaf in `group`
+    /// at the exact epoch the announcement was sealed under.
+    pub(crate) fn record_unjoined_members(
+        &mut self,
+        group: &bba_crypto::MlsGroup,
+        self_agent_id: &str,
+    ) {
+        self.unjoined_after_send =
+            count_unjoined_members(&self.member_agent_ids, self_agent_id, |raw| {
+                crate::mls_sync::MlsSession::group_has_agent_leaf(group, raw)
+            });
+    }
+
+    #[must_use]
+    pub(crate) fn unjoined_after_send(&self) -> usize {
+        self.unjoined_after_send
+    }
     fn server_now_ms(&self) -> u64 {
         self.server_clock
             .map_or_else(crate::mls_sync::now_unix_ms, |c| c.now_ms())
