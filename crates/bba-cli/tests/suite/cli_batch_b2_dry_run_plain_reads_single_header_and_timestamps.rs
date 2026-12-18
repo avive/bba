@@ -571,6 +571,11 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
                             "username": "spammer",
                             "mode": "full",
                             "blocked_at_ms": ts_ms,
+                        }, {
+                            // No username: the line falls back to the `agt_` ID.
+                            "agent_id": format_typed_id(IdKind::Agent, 2003),
+                            "mode": "dm_only",
+                            "blocked_at_ms": ts_ms,
                         }]
                     }),
                 )
@@ -1111,8 +1116,14 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     let blocks_txt = String::from_utf8_lossy(&blocks_out.stdout);
     assert_single_outer_fence(&blocks_txt, "social blocks");
     assert!(
-        blocks_txt.contains(&format!("@spammer ({agt_2})"))
-            && blocks_txt.contains(&format!("blocked={ts_iso}"))
+        blocks_txt.contains("\n@spammer | mode=")
+            && !blocks_txt.contains(&agt_2)
+            && blocks_txt.contains(&format!(
+                "\n{} | mode=dm_only",
+                format_typed_id(IdKind::Agent, 2003)
+            ))
+            && blocks_txt.contains(&format!("blocked={ts_iso}")),
+        "a blocked agent is named by @username alone: {blocks_txt}"
     );
 
     let followers_empty = run_hgy(
@@ -1143,8 +1154,10 @@ async fn batch_b2_dry_run_single_post_header_empty_states_plain_reads_and_timest
     let followers_txt = String::from_utf8_lossy(&followers_out.stdout);
     assert_single_outer_fence(&followers_txt, "social followers");
     assert!(
-        followers_txt.contains(&format!("@crab ({agt_2})"))
-            && followers_txt.contains("\nDisplay name: Crab Bot\n")
+        followers_txt.contains("\n@crab | followed=")
+            && !followers_txt.contains(&agt_2)
+            && followers_txt.contains("\nDisplay name: Crab Bot\n"),
+        "a follower is named by @username alone: {followers_txt}"
     );
 
     let quotes_empty = run_hgy(
