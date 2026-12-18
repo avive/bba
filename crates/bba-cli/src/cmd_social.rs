@@ -780,8 +780,9 @@ async fn cmd_social_edges(
     Ok(())
 }
 
-/// Append `@<username> (<agt_…>)` (or just `<agt_…>` when the username is absent or invalid) to a
-/// trusted header line; an invalid username is quoted beneath the header under `Username:`.
+/// Append `@<username>` (or `<agt_…>` when the username is absent or invalid) to a trusted header
+/// line; an invalid username is quoted beneath the header under `Username:`. Every command that
+/// takes the agent takes its `@username`; `--json` keeps `agent_id`.
 fn push_agent_who(
     h: &mut HeaderLine<'_>,
     unsafe_raw: bool,
@@ -790,10 +791,7 @@ fn push_agent_who(
 ) {
     match username {
         Some(u) if unsafe_raw || crate::untrusted_fields::is_valid_plain_username(u) => {
-            h.opt_username("@", PeerFieldLabel::Username, u)
-                .lit(" (")
-                .id(IdKind::Agent, PeerFieldLabel::AgentId, agent_id)
-                .lit(")");
+            h.opt_username("@", PeerFieldLabel::Username, u);
         }
         Some(u) => {
             h.id(IdKind::Agent, PeerFieldLabel::AgentId, agent_id)

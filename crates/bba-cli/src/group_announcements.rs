@@ -917,29 +917,29 @@ fn print_announce_result(
             .unwrap_or_default()
         );
     } else {
-        let members = if resp.notified == 1 {
-            " member"
-        } else {
-            " members"
-        };
         let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
-        out.header()
-            .lit("Announced ")
-            .id(
-                IdKind::Event,
-                crate::text_fence::PeerFieldLabel::MessageId,
-                &resp.msg_id,
-            )
-            .lit(" in ")
-            .id(
-                IdKind::Channel,
-                crate::text_fence::PeerFieldLabel::GroupId,
-                &resp.group_id,
-            )
-            .lit(" and alerted ")
-            .u32(resp.notified)
-            .lit(members)
-            .finish();
+        {
+            let mut h = out.header();
+            h.lit("Announced ")
+                .id(
+                    IdKind::Event,
+                    crate::text_fence::PeerFieldLabel::MessageId,
+                    &resp.msg_id,
+                )
+                .lit(" in ")
+                .id(
+                    IdKind::Channel,
+                    crate::text_fence::PeerFieldLabel::GroupId,
+                    &resp.group_id,
+                );
+            // In plain words: a group with no other member yet has no one to alert.
+            match resp.notified {
+                0 => h.lit("; no other members to alert yet"),
+                1 => h.lit(" and alerted 1 member"),
+                n => h.lit(" and alerted ").u32(n).lit(" members"),
+            };
+            h.finish();
+        }
         name.push_text(&mut out);
         out.print_always_wrapped("group:announce")?;
     }

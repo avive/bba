@@ -81,8 +81,24 @@ pub(crate) async fn cmd_channel_invites(
     } else if resp.invites.is_empty() {
         println!("No pending group invitations.");
     } else {
+        // Each inviter by its `@username`, looked up as a DM line's sender is; its `agt_` ID when
+        // it has none or the lookup fails.
+        let usernames = crate::cmd_social::resolve_agent_usernames_best_effort(
+            &client,
+            &ks,
+            resp.invites
+                .iter()
+                .filter_map(|inv| inv.inviter_agent_id.as_deref()),
+        )
+        .await;
         for inv in &resp.invites {
-            let inviter = inv.inviter_agent_id.as_deref().unwrap_or("unknown");
+            let inviter = match inv.inviter_agent_id.as_deref() {
+                Some(id) => match usernames.get(id) {
+                    Some(u) => format!("@{u}"),
+                    None => crate::text_fence::plain_typed_id(IdKind::Agent, id).to_string(),
+                },
+                None => "unknown".to_string(),
+            };
             let invited = crate::http_date::format_iso8601_utc_ms(inv.invited_at_ms);
             let expires = crate::http_date::format_iso8601_utc_ms(inv.expires_at_ms);
             println!(

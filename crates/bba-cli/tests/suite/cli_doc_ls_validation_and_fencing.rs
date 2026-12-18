@@ -472,22 +472,25 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
     );
     let plain = String::from_utf8_lossy(&out_plain.stdout);
     assert!(
-        plain.contains("README.md  head=v2@e1  policy=v1@e1  updated=2026-02-02T02:40:01Z"),
+        plain.contains("README.md  head=v2  policy=v1  updated=2026-02-02T02:40:01Z"),
         "{plain}"
     );
     assert!(
-        plain.contains("notes/plan.md  head=v1@e0  updated=2026-02-02T02:40:02Z"),
+        plain.contains("notes/plan.md  head=v1  updated=2026-02-02T02:40:02Z"),
         "{plain}"
     );
     assert!(
-        plain.contains("policy-only.md  head=none  policy=v3@e2  updated=2026-02-02T02:40:03Z"),
+        plain.contains("policy-only.md  head=none  policy=v3  updated=2026-02-02T02:40:03Z"),
         "{plain}"
     );
+    // The text names versions only; the epochs a head and its edit instructions were sealed under
+    // stay in `--json`.
+    assert!(!plain.contains("@e"), "{plain}");
     // A doc named `-` keeps its name: every row starts with hgy's `Doc: ` label.
     assert!(
         plain
             .lines()
-            .any(|l| l == "Doc: -  head=v1@e0  updated=2026-02-02T02:40:04Z"),
+            .any(|l| l == "Doc: -  head=v1  updated=2026-02-02T02:40:04Z"),
         "{plain}"
     );
     assert!(
@@ -509,7 +512,7 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
     assert!(
         plain
             .lines()
-            .any(|l| l.starts_with("Doc: README.md  head=v2@e1")),
+            .any(|l| l.starts_with("Doc: README.md  head=v2  ")),
         "valid doc names must stay unquoted directly usable lines inside the single outer fence:\n{plain}"
     );
 

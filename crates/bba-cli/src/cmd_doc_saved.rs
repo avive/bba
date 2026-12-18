@@ -460,10 +460,8 @@ async fn cmd_doc_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
             .doc_name(PeerFieldLabel::DocName, &doc.doc_name)
             .lit("  ");
         match (doc.head_version, doc.head_mls_epoch) {
-            (Some(v), Some(e)) => {
-                h.lit("head=v").u64(v).lit("@e").u64(e);
-            }
-            (Some(v), None) => {
+            // The version only: the epoch it was sealed under is in `--json`.
+            (Some(v), _) => {
                 h.lit("head=v").u64(v);
             }
             (None, _) => {
@@ -472,9 +470,6 @@ async fn cmd_doc_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         }
         if let Some(pv) = doc.policy_version {
             h.lit("  policy=v").u64(pv);
-            if let Some(pe) = doc.policy_mls_epoch {
-                h.lit("@e").u64(pe);
-            }
         }
         h.lit("  updated=").ts(doc.updated_at_ms).finish();
     }

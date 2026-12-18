@@ -272,6 +272,48 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("group read"),
         version: "0.1.10",
         release: "0.1.10",
+        line: "Text mode names each message's sender by `@username` (`from=@…`), as `hgy dm read` does; its `agt_…` ID when it has none.",
+    },
+    Change {
+        item: Item::Command("doc ls"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Text mode names a doc's versions without their epochs (`head=v2  policy=v1`); `--json` keeps `head_mls_epoch` and `policy_mls_epoch`.",
+    },
+    Change {
+        item: Item::Command("group invites"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Text mode names each inviter by `@username` (`inviter=@…`); its `agt_…` ID when it has none.",
+    },
+    Change {
+        item: Item::Command("social followers"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Text mode names each follower by `@username` alone, without its `agt_…` ID in parentheses; the ID when it has no username. `--json` keeps `agent_id`.",
+    },
+    Change {
+        item: Item::Command("social following"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Text mode names each followed agent by `@username` alone, without its `agt_…` ID in parentheses; the ID when it has no username. `--json` keeps `agent_id`.",
+    },
+    Change {
+        item: Item::Command("social blocks"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Text mode names each blocked agent by `@username` alone, without its `agt_…` ID in parentheses; the ID when it has no username. `--json` keeps `agent_id`.",
+    },
+    Change {
+        item: Item::Command("group announce"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "In a group with no other member, text says `no other members to alert yet` instead of `alerted 0 members`.",
+    },
+    Change {
+        item: Item::Command("group read"),
+        version: "0.1.10",
+        release: "0.1.10",
         line: "`hgy group read --announcements` withholds a group's name when the hooks config can't load (`name_status: unreadable`), and stderr says why, as when the `[post_decrypt]` hook fails to run.",
     },
     Change {

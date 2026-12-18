@@ -4311,7 +4311,9 @@ pub(crate) async fn run_mls_read(
         }
     } else {
         use std::io::Write as _;
-        let usernames = if page.dm_id.is_some() {
+        // Every sender by `@username`, in a group as in a DM, looked up best effort (at most 32
+        // agents); its `agt_` ID when it has none or the lookup fails.
+        let usernames = {
             let sender_ids = page
                 .opening_item
                 .as_ref()
@@ -4329,8 +4331,6 @@ pub(crate) async fn run_mls_read(
                 sender_ids,
             )
             .await
-        } else {
-            std::collections::HashMap::new()
         };
         let mut text_out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
         if let Some(ref status) = group_name {
