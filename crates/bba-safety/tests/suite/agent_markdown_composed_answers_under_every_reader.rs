@@ -666,18 +666,20 @@ fn compose_and_escape_bitmap_scale_linearly() {
         "heading-heavy compose not linear: 128 KiB={h_small_time:?}, 1 MiB={h_big_time:?}"
     );
 
-    // Multi-size scaling for actual repeated fallback on chained-bracket pieces (500 vs 4,000):
-    // exercises targeted fallback, second check_composed_answer pass, and whole-page fallback.
-    // `n` separate `![a` pieces followed by `n` separate `](u)` pieces blame `2n` spans via
-    // PieceBlamer in O(N), and with an extra trailing `](u)` piece the chained brackets trigger
-    // both targeted fallback and whole-page fallback cleanly.
-    let run_composer_chained_fallback = |n: usize| {
-        let mut sources = Vec::with_capacity(2 * n + 1);
+    // Multi-size scaling for actual two-pass fallback reaching whole-page fallback (500 vs 4,000
+    // pieces): each 4-piece gadget (`![o`, `[i ![x`, `](a)`, `](b)`) passes Stage-0 independently.
+    // On pass 1, `](a)` pops `![x` (blaming pieces 4k+1 and 4k+2) while `](b)` pops non-image `[i`
+    // (emitting nothing), leaving `![o` (4k+0) and `](b)` (4k+3) unblamed. After targeted plain
+    // fallback escapes `[i ![x` and `](a)`, pass 2 exposes `n` cross-piece `![o ... ](b)` pairs and
+    // MUST return `Err` (`2n` pieces), genuinely triggering whole-page plain fallback before pass 3
+    // re-validates under all 18 readers and Stage-0.
+    let run_composer_two_pass_whole_page_fallback = |n: usize| {
+        let mut sources = Vec::with_capacity(4 * n);
         for _ in 0..n {
-            sources.push("![a".to_string());
-        }
-        for _ in 0..=n {
-            sources.push("](u)".to_string());
+            sources.push("![o".to_string());
+            sources.push("[i ![x".to_string());
+            sources.push("](a)".to_string());
+            sources.push("](b)".to_string());
         }
         let mut rendered: Vec<String> = sources.iter().map(|s| agent_markdown(s)).collect();
         let assemble = |parts: &[String]| {
@@ -703,11 +705,11 @@ fn compose_and_escape_bitmap_scale_linearly() {
         };
         let (doc1, pieces1, headings1) = assemble(&rendered);
         let fault1 =
-            check_composed_answer(&doc1, &pieces1, &headings1).expect_err("chained brackets fail");
-        assert!(
-            fault1.pieces.len() >= 2 * n,
-            "expected at least 2n blamed pieces, got {}",
-            fault1.pieces.len()
+            check_composed_answer(&doc1, &pieces1, &headings1).expect_err("pass 1 must fail");
+        assert_eq!(
+            fault1.pieces.len(),
+            2 * n,
+            "pass 1 must blame exactly the 2n inner `[i ![x` / `](a)` pieces"
         );
         let mut shown_plain = vec![false; rendered.len()];
         for idx in fault1.pieces {
@@ -715,29 +717,35 @@ fn compose_and_escape_bitmap_scale_linearly() {
             rendered[idx] = agent_markdown_plain(&sources[idx]);
         }
         let (doc2, pieces2, headings2) = assemble(&rendered);
-        if check_composed_answer(&doc2, &pieces2, &headings2).is_err() {
-            for (idx, done) in shown_plain.iter_mut().enumerate() {
-                if !*done {
-                    *done = true;
-                    rendered[idx] = agent_markdown_plain(&sources[idx]);
-                }
+        let fault2 = check_composed_answer(&doc2, &pieces2, &headings2).expect_err(
+            "pass 2 must fail on newly exposed outer `![o` / `](b)` pairs to reach whole-page fallback",
+        );
+        assert_eq!(
+            fault2.pieces.len(),
+            2 * n,
+            "pass 2 must blame all 2n newly exposed outer pieces"
+        );
+        for (idx, done) in shown_plain.iter_mut().enumerate() {
+            if !*done {
+                *done = true;
+                rendered[idx] = agent_markdown_plain(&sources[idx]);
             }
         }
         let (doc_final, pieces_final, headings_final) = assemble(&rendered);
         check_composed_answer(&doc_final, &pieces_final, &headings_final)
-            .expect("composed answer must pass after fallback");
+            .expect("pass 3 must pass after whole-page plain fallback");
         sanitize_pure_text_capped(&doc_final, usize::MAX)
             .expect("final fallback document must pass Stage-0");
     };
     let tb0 = std::time::Instant::now();
-    run_composer_chained_fallback(250);
+    run_composer_two_pass_whole_page_fallback(125);
     let b_small_time = tb0.elapsed();
     let tb1 = std::time::Instant::now();
-    run_composer_chained_fallback(2_000);
+    run_composer_two_pass_whole_page_fallback(1_000);
     let b_big_time = tb1.elapsed();
     assert!(
         b_big_time <= b_small_time * 24 + Duration::from_millis(200),
-        "repeated-fallback composer not linear: 501={b_small_time:?}, 4001={b_big_time:?}"
+        "two-pass whole-page fallback composer not linear: 500={b_small_time:?}, 4000={b_big_time:?}"
     );
 
     // Multi-size scaling for mixed fenced code + metadata + `]:` (128 KiB vs 1 MiB).
