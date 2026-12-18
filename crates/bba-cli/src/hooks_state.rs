@@ -996,7 +996,13 @@ pub struct WatchDlqEntry {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DlqMlsReplay {
     /// `fenced_body` is the message's sealed inbox item, which replay decrypts again in memory.
-    SealedItem,
+    /// `deadlines_seal` holds this device's sealed copy of the row's identity, envelope digest,
+    /// and retention deadlines (`crate::watch_dlq_copy::DlqSealedItemAuth`), required on replay so
+    /// removing or moving the row's plain deadlines can never bypass expiry.
+    SealedItem {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deadlines_seal: Option<String>,
+    },
     /// `fenced_body` is this device's own sealed copy of the decrypted message and the callback
     /// payload live watch sent (`crate::watch_dlq_copy::DlqMlsCopy`), which replay opens; the
     /// message's ratchet may be gone.
@@ -1044,7 +1050,13 @@ impl WatchDlqEntry {
     pub fn callback_failure(row: CallbackFailureRow) -> Self {
         let (fenced_body, mls_replay, prompt_injection_warnings) = match row.body {
             DlqRowBody::Text(text) => (text, None, row.prompt_injection_warnings),
-            DlqRowBody::SealedMls(sealed) => (sealed, Some(DlqMlsReplay::SealedItem), Vec::new()),
+            DlqRowBody::SealedMls(sealed) => (
+                sealed,
+                Some(DlqMlsReplay::SealedItem {
+                    deadlines_seal: None,
+                }),
+                Vec::new(),
+            ),
             DlqRowBody::LocalSealed(blob) => (blob, Some(DlqMlsReplay::LocalSealed), Vec::new()),
         };
         Self {
@@ -1167,33 +1179,28 @@ pub fn callback_failure_retain_deadlines_for_item_at_server_time(
     }
 }
 
-/// Clamp a callback-failure row's `(local, server)` retention deadlines to its message's own local
-/// deadline (first receipt + 15 minutes for a burned message, the local delete-after-read or
-/// expiry deadline), so a row never outlives the message: its clock starts when the message
-/// arrived, not when the callback failed. With a server clock reading taken at `local_now_ms`, the
-/// message's deadline is carried to the server clock too (with the `Date` truncation slack). An
-/// untimed row (an ordinary message, whose own deadline is its long relay retention) stays
-/// untimed, so it replays at once.
+/// Clamp a callback-failure row's `(local, server)` retention deadlines to its message's own
+/// receipt-anchored deadlines (`message_local_deadline_ms`, `message_server_deadline_ms`), so a
+/// row never outlives the message: its clock starts when the message arrived, not when the
+/// callback failed, and a backward local clock correction between receipt and failure never
+/// extends the server cutoff. An untimed row (an ordinary message, whose own deadline is its long
+/// relay retention) stays untimed, so it replays at once.
 #[must_use]
 pub fn clamp_dlq_deadlines_to_message(
     deadlines: (Option<u64>, Option<u64>),
     message_local_deadline_ms: Option<u64>,
-    local_now_ms: u64,
-    server_now_ms: Option<u64>,
+    message_server_deadline_ms: Option<u64>,
 ) -> (Option<u64>, Option<u64>) {
     let (local, server) = deadlines;
-    let (Some(message_dl), Some(_)) = (message_local_deadline_ms, local) else {
-        return (local, server);
+    let Some(local_dl) = local else {
+        return (None, server);
     };
-    let local = Some(local.map_or(message_dl, |dl| dl.min(message_dl)));
-    let server = match server_now_ms {
-        Some(srv_now) => {
-            let message_srv_dl = srv_now
-                .saturating_add(message_dl.saturating_sub(local_now_ms))
-                .saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS);
-            Some(server.map_or(message_srv_dl, |dl| dl.min(message_srv_dl)))
-        }
-        None => server,
+    let local = Some(message_local_deadline_ms.map_or(local_dl, |m| local_dl.min(m)));
+    let server = match (server, message_server_deadline_ms) {
+        (Some(s), Some(m)) => Some(s.min(m)),
+        (Some(s), None) => Some(s),
+        (None, Some(m)) => Some(m),
+        (None, None) => None,
     };
     (local, server)
 }
@@ -1408,10 +1415,22 @@ pub fn prune_expired_watch_dlq_recovery_entries_at_server_time(
     })
 }
 
+/// Returns `true` when `entry` carries device-sealed retention deadlines (`LocalSealed` or
+/// `SealedItem`) that must be evaluated by `DlqCopyDeadlines::judge` before plain-field missing-
+/// server-cutoff withholding can retain the row on disk.
+fn has_authenticated_dlq_deadlines(entry: &WatchDlqEntry) -> bool {
+    entry.entry_kind == WatchDlqEntryKind::CallbackFailure
+        && matches!(
+            entry.mls_replay,
+            Some(DlqMlsReplay::LocalSealed | DlqMlsReplay::SealedItem { .. })
+        )
+}
+
 /// Inspect `path` under the DLQ lock to check whether any expiring row carries a persisted
-/// `server_retain_until_ms` cutoff (for this `(server_url, agent_id, device_id)` or any recovery
-/// row), so `hgy watch --replay-dlq` issues a lightweight `HEAD /v1` clock probe only when a
-/// server-side cutoff exists to resolve.
+/// `server_retain_until_ms` cutoff — or carries device-sealed MLS deadlines whose plain
+/// `server_retain_until_ms` may have been stripped — for this `(server_url, agent_id, device_id)`,
+/// so `hgy watch --replay-dlq` issues a lightweight `HEAD /v1` clock probe whenever a server-side
+/// cutoff may exist to resolve.
 pub fn watch_dlq_has_server_expiring_entries(
     path: &Path,
     server_url: &str,
@@ -1426,7 +1445,7 @@ pub fn watch_dlq_has_server_expiring_entries(
     with_private_file_lock(path, || {
         let all_raw = read_watch_dlq_unlocked(path)?;
         Ok(all_raw.iter().any(|e| {
-            e.server_retain_until_ms.is_some()
+            (e.server_retain_until_ms.is_some() || has_authenticated_dlq_deadlines(e))
                 && normalize_origin_key(&e.server_url) == norm_origin
                 && e.agent_id == agent_id
                 && e.device_id == device_id
@@ -1608,11 +1627,9 @@ pub fn claim_watch_dlq_batch_at_server_time(
                 }
                 if entry.entry_kind == WatchDlqEntryKind::SuppressedRecoveryOnly {
                     skipped_recovery_only += 1;
-                } else if is_withheld_dlq_entry_for_clock_step(
-                    &entry,
-                    now_ms,
-                    current_server_now_ms,
-                ) {
+                } else if !has_authenticated_dlq_deadlines(&entry)
+                    && is_withheld_dlq_entry_for_clock_step(&entry, now_ms, current_server_now_ms)
+                {
                     if !entry.clock_step_withheld {
                         entry.clock_step_withheld = true;
                         needs_rewrite = true;
@@ -1624,7 +1641,7 @@ pub fn claim_watch_dlq_batch_at_server_time(
                     }
                     skipped_clock_withheld += 1;
                 } else {
-                    if entry.clock_step_withheld {
+                    if !has_authenticated_dlq_deadlines(&entry) && entry.clock_step_withheld {
                         entry.clock_step_withheld = false;
                         needs_rewrite = true;
                     }
@@ -1712,6 +1729,58 @@ pub fn commit_watch_dlq_replay_at_server_time(
             merged.push(entry);
         }
         write_watch_dlq_bounded_unlocked(path, merged, &[])
+    })
+}
+
+/// Atomically replace one dead-letter row's `fenced_body` (and optionally `mls_replay`) under the
+/// interprocess DLQ file lock while clearing `prompt_injection_warnings`, so a `[post_decrypt]`
+/// quarantine verdict is persisted before callback dispatch and can never be undone if delivery
+/// fails.
+pub fn replace_watch_dlq_row_body(
+    path: &Path,
+    entry_id: &str,
+    new_fenced_body: &str,
+    new_mls_replay: Option<DlqMlsReplay>,
+) -> Result<(), String> {
+    with_private_file_lock(path, || {
+        let mut existing = read_watch_dlq_unlocked(path)?;
+        let Some(row) = existing.iter_mut().find(|e| e.entry_id == entry_id) else {
+            return Err(format!("DLQ entry `{entry_id}` is no longer present"));
+        };
+        row.fenced_body = new_fenced_body.to_string();
+        if let Some(replay) = new_mls_replay {
+            row.mls_replay = Some(replay);
+        }
+        row.prompt_injection_warnings.clear();
+        write_watch_dlq_bounded_unlocked(path, existing, &[entry_id.to_string()])
+    })
+}
+
+/// Stamp `clock_step_withheld = true` on matching DLQ rows under the interprocess file lock so
+/// sealed rows withheld during an offline replay preserve the hold flag on disk.
+pub fn mark_watch_dlq_clock_step_withheld(
+    path: &Path,
+    withheld_ids: &HashSet<String>,
+) -> Result<(), String> {
+    if withheld_ids.is_empty() {
+        return Ok(());
+    }
+    with_private_file_lock(path, || {
+        let mut existing = read_watch_dlq_unlocked(path)?;
+        let mut changed = false;
+        for row in &mut existing {
+            if !row.entry_id.is_empty()
+                && withheld_ids.contains(&row.entry_id)
+                && !row.clock_step_withheld
+            {
+                row.clock_step_withheld = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        write_watch_dlq_bounded_unlocked(path, existing, &[])
     })
 }
 

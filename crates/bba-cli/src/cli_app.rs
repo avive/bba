@@ -7042,6 +7042,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             &opts.server_url,
             &self_agent_id,
             &self_device_id,
+            pass,
             server_clock,
         )
         .await?;

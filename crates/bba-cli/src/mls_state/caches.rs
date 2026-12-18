@@ -103,6 +103,108 @@ pub fn is_staged_burned_pending_entry(entry: &PersistedPendingUndecryptedMessage
         .is_some_and(|dto| is_staged_burned_kept_wire(&dto))
 }
 
+/// Extra JSON key preserved inside [`PersistedPendingUndecryptedMessage::wire_dto_json`] to carry
+/// a kept message's receipt-time server retention cutoff without changing `mls-state.enc`'s
+/// positional Postcard layout.
+const KEPT_SERVER_RETAIN_UNTIL_MS_KEY: &str = "hgy_server_retain_until_ms";
+
+/// Extra JSON key preserved by `burned_spool.rs` / `mls_chat.rs` for staged burned watch rows.
+const KEPT_GROUP_MSG_ID_KEY: &str = "group_msg_id";
+
+impl PersistedPendingUndecryptedMessage {
+    /// Receipt-time server retention cutoff persisted inside `wire_dto_json`, if any.
+    #[must_use]
+    pub fn kept_server_retain_until_ms(&self) -> Option<u64> {
+        serde_json::from_slice::<serde_json::Value>(&self.wire_dto_json)
+            .ok()?
+            .get(KEPT_SERVER_RETAIN_UNTIL_MS_KEY)
+            .and_then(serde_json::Value::as_u64)
+    }
+}
+
+fn compute_kept_server_retain_until_ms(
+    dto: &EncryptedGroupMessageViewDto,
+    server_now_ms: Option<u64>,
+    forward_distance: bool,
+) -> Option<u64> {
+    let slack = crate::client::HTTP_DATE_TRUNCATION_SLACK_MS;
+    if forward_distance {
+        let mut srv_dl = server_now_ms.map(|s| {
+            s.saturating_add(slack)
+                .saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS)
+        });
+        if dto.delete_after_read_ms != Some(0) {
+            if dto.expires_at_ms > 0 {
+                srv_dl = Some(srv_dl.map_or(dto.expires_at_ms, |d| d.min(dto.expires_at_ms)));
+            }
+            if let (Some(dar_ms), Some(s)) = (dto.delete_after_read_ms, server_now_ms)
+                && dar_ms > 0
+            {
+                let dar_dl = s.saturating_add(slack).saturating_add(dar_ms);
+                srv_dl = Some(srv_dl.map_or(dar_dl, |d| d.min(dar_dl)));
+            }
+        }
+        return srv_dl;
+    }
+    if dto.delete_after_read_ms == Some(0) {
+        return server_now_ms.map(|s| {
+            s.saturating_add(slack)
+                .saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS)
+        });
+    }
+    let mut srv_dl = (dto.expires_at_ms > 0).then_some(dto.expires_at_ms);
+    if let (Some(dar_ms), Some(s)) = (dto.delete_after_read_ms, server_now_ms)
+        && dar_ms > 0
+    {
+        let dar_dl = s.saturating_add(slack).saturating_add(dar_ms);
+        srv_dl = Some(srv_dl.map_or(dar_dl, |d| d.min(dar_dl)));
+    }
+    srv_dl
+}
+
+fn merge_min_opt(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (Some(x), None) => Some(x),
+        (None, Some(y)) => Some(y),
+        (None, None) => None,
+    }
+}
+
+fn encode_kept_wire_dto_json(
+    dto: &EncryptedGroupMessageViewDto,
+    server_retain_until_ms: Option<u64>,
+    preserve_extra_from: Option<&[u8]>,
+) -> Option<Vec<u8>> {
+    let mut val = serde_json::to_value(dto).ok()?;
+    if let Some(map) = val.as_object_mut() {
+        if let Some(prev_bytes) = preserve_extra_from
+            && let Ok(serde_json::Value::Object(prev_map)) =
+                serde_json::from_slice::<serde_json::Value>(prev_bytes)
+            && let Some(gmid) = prev_map.get(KEPT_GROUP_MSG_ID_KEY)
+        {
+            map.entry(KEPT_GROUP_MSG_ID_KEY.to_string())
+                .or_insert_with(|| gmid.clone());
+        }
+        if let Some(dl) = server_retain_until_ms {
+            map.insert(
+                KEPT_SERVER_RETAIN_UNTIL_MS_KEY.to_string(),
+                serde_json::json!(dl),
+            );
+        }
+    }
+    serde_json::to_vec(&val).ok()
+}
+
+fn is_kept_entry_expired_on_server(
+    entry: &PersistedPendingUndecryptedMessage,
+    server_now_ms: Option<u64>,
+) -> bool {
+    server_now_ms
+        .zip(entry.kept_server_retain_until_ms())
+        .is_some_and(|(s, dl)| s > dl)
+}
+
 fn doc_cache_key(channel_id: &str, doc_name: &str) -> String {
     format!("{}/{doc_name}", canonical_channel_cache_id(channel_id))
 }
@@ -2529,7 +2631,10 @@ impl LocalMlsStateV2 {
         extra_bytes: usize,
         forward_distance: bool,
     ) {
-        let Ok(wire_dto_json) = serde_json::to_vec(dto) else {
+        let new_server_retain_until_ms =
+            compute_kept_server_retain_until_ms(dto, server_now_ms, forward_distance);
+        let Some(wire_dto_json) = encode_kept_wire_dto_json(dto, new_server_retain_until_ms, None)
+        else {
             return;
         };
         let cap_ch_slots = MAX_PENDING_UNDECRYPTED_PER_CHANNEL.saturating_add(extra_slots);
@@ -2625,7 +2730,17 @@ impl LocalMlsStateV2 {
                 existing.retain_until_ms = existing.retain_until_ms.min(retain_until_ms);
             }
             if existing.decrypted_plaintext.is_none() {
-                existing.wire_dto_json = wire_dto_json;
+                let merged_srv = merge_min_opt(
+                    existing.kept_server_retain_until_ms(),
+                    new_server_retain_until_ms,
+                );
+                if let Some(updated) =
+                    encode_kept_wire_dto_json(dto, merged_srv, Some(&existing.wire_dto_json))
+                {
+                    existing.wire_dto_json = updated;
+                } else {
+                    existing.wire_dto_json = wire_dto_json;
+                }
             }
         } else {
             list.push(PersistedPendingUndecryptedMessage {
@@ -2727,7 +2842,11 @@ impl LocalMlsStateV2 {
         if strip_ciphertext {
             stored_dto.ciphertext_b64.clear();
         }
-        let Ok(wire_dto_json) = serde_json::to_vec(&stored_dto) else {
+        let new_server_retain_until_ms =
+            compute_kept_server_retain_until_ms(&stored_dto, server_now_ms, false);
+        let Some(wire_dto_json) =
+            encode_kept_wire_dto_json(&stored_dto, new_server_retain_until_ms, None)
+        else {
             return;
         };
         let max_retain = now_ms.saturating_add(PENDING_SCHEDULED_DM_TTL_MS);
@@ -2786,7 +2905,17 @@ impl LocalMlsStateV2 {
             } else {
                 existing.retain_until_ms.min(retain_until_ms)
             };
-            existing.wire_dto_json = wire_dto_json;
+            let merged_srv = merge_min_opt(
+                existing.kept_server_retain_until_ms(),
+                new_server_retain_until_ms,
+            );
+            if let Some(updated) =
+                encode_kept_wire_dto_json(&stored_dto, merged_srv, Some(&existing.wire_dto_json))
+            {
+                existing.wire_dto_json = updated;
+            } else {
+                existing.wire_dto_json = wire_dto_json;
+            }
             existing.decrypted_plaintext = Some(plaintext);
             existing.decrypted_sender_device_id = sender_device_id;
             existing.hook_deferred = hook_deferred;
@@ -2821,7 +2950,11 @@ impl LocalMlsStateV2 {
         };
         let server_check_now = server_now_ms.unwrap_or(now_ms);
         list.iter()
-            .filter(|m| m.retain_until_ms > now_ms && m.decrypted_plaintext.is_some())
+            .filter(|m| {
+                m.retain_until_ms > now_ms
+                    && !is_kept_entry_expired_on_server(m, server_now_ms)
+                    && m.decrypted_plaintext.is_some()
+            })
             .filter_map(|m| {
                 let dto: EncryptedGroupMessageViewDto =
                     serde_json::from_slice(&m.wire_dto_json).ok()?;
@@ -2870,7 +3003,8 @@ impl LocalMlsStateV2 {
         let server_check_now = server_now_ms.unwrap_or(now_ms);
         let fd_ids = &self.pending_forward_distance_msg_ids;
         list.retain(|m| {
-            let mut expired = m.retain_until_ms <= now_ms;
+            let mut expired =
+                m.retain_until_ms <= now_ms || is_kept_entry_expired_on_server(m, server_now_ms);
             if !expired
                 && let Ok(dto) =
                     serde_json::from_slice::<EncryptedGroupMessageViewDto>(&m.wire_dto_json)
@@ -3003,7 +3137,9 @@ impl LocalMlsStateV2 {
         };
         let server_check_now = server_now_ms.unwrap_or(now_ms);
         list.iter()
-            .filter(|m| m.retain_until_ms > now_ms)
+            .filter(|m| {
+                m.retain_until_ms > now_ms && !is_kept_entry_expired_on_server(m, server_now_ms)
+            })
             .filter_map(|m| {
                 let dto: EncryptedGroupMessageViewDto =
                     serde_json::from_slice(&m.wire_dto_json).ok()?;

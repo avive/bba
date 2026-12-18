@@ -1448,7 +1448,9 @@ async fn process_one_group_attempt(
                     now_ms,
                     srv_now,
                     timer_meta.server_now_at_fetch_ms,
-                )
+                ) || srv_now
+                    .zip(timer_meta.message_server_deadline_ms)
+                    .is_some_and(|(s, dl)| s > dl)
             };
             let is_expired_now = || {
                 let srv_now = page
@@ -1559,8 +1561,10 @@ async fn process_one_group_attempt(
                             .server_clock
                             .map(|a| a.now_ms())
                             .or(timer_meta.server_now_at_fetch_ms);
-                        // The row never outlives the message: its own local deadline (a kept
-                        // retry's, or a burned message's 15 minutes from this read) bounds it.
+                        // The row never outlives the message on either clock: its own receipt-
+                        // anchored local deadline (a kept retry's, or a burned message's 15
+                        // minutes from this read) and receipt-anchored server deadline bound it
+                        // independently of any local clock correction between receipt and failure.
                         let message_deadline = deadline_opt.or_else(|| {
                             (timer_meta.delete_after_read_ms == Some(0)).then(|| {
                                 read_started_ms
@@ -1579,11 +1583,13 @@ async fn process_one_group_attempt(
                                     timer_meta.server_now_at_fetch_ms,
                                 ),
                                 message_deadline,
-                                fail_now,
-                                server_now_ms,
+                                timer_meta.message_server_deadline_ms,
                             );
                         if is_expired_at(fail_now, server_now_ms)
                             || retain_until_ms.is_some_and(|d| fail_now > d)
+                            || server_now_ms
+                                .zip(server_retain_until_ms)
+                                .is_some_and(|(s, d)| s > d)
                         {
                             crate::cli_eprintln!(
                                 "hgy watch: group callback failed for {mid} past disappearing deadline; omitted from DLQ"

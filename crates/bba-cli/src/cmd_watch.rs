@@ -242,12 +242,14 @@ pub async fn run_inbox_hooks_for_items(
     server_url: &str,
     agent_id: &str,
     device_id: &str,
+    pass: &[u8],
     server_clock: Option<crate::client::ServerClockAnchor>,
 ) -> Result<(usize, usize), CliError> {
     let sem = Arc::new(Semaphore::new(watch_cfg.max_concurrent_callbacks));
     let mut join_set: JoinSet<InboxHookTaskOutcome> = JoinSet::new();
     let mut recent_window: VecDeque<Instant> = VecDeque::new();
     let mut last_route_at: HashMap<String, Instant> = HashMap::new();
+    let mut dlq_copy_cache = bba_crypto::InboxRecoveryKeyCache::default();
     let mut dispatched = 0usize;
     let mut failed = 0usize;
     let mut expired_omitted_ids: Vec<String> = Vec::new();
@@ -272,6 +274,47 @@ pub async fn run_inbox_hooks_for_items(
             String::new(),
             server_clock.map(|a| a.now_ms()),
         );
+        if matches!(
+            template.mls_replay,
+            Some(crate::hooks_state::DlqMlsReplay::SealedItem {
+                deadlines_seal: None
+            })
+        ) {
+            let pass_z = Zeroizing::new(pass.to_vec());
+            let mut cache = std::mem::take(&mut dlq_copy_cache);
+            let entry_for_seal = template.clone();
+            let sealed = tokio::task::spawn_blocking(move || {
+                let res = crate::watch_dlq_copy::DlqSealedItemAuth::seal_for(
+                    &entry_for_seal,
+                    &pass_z,
+                    Some(&mut cache),
+                );
+                (res, cache)
+            })
+            .await;
+            match sealed {
+                Ok((Ok(blob), cache)) => {
+                    dlq_copy_cache = cache;
+                    template.mls_replay = Some(crate::hooks_state::DlqMlsReplay::SealedItem {
+                        deadlines_seal: Some(blob),
+                    });
+                }
+                Ok((Err(e), cache)) => {
+                    dlq_copy_cache = cache;
+                    crate::cli_eprintln!(
+                        "hgy inbox --run-hooks: could not seal dead-letter deadlines for {}: {}",
+                        dec.event_id,
+                        e.body.message
+                    );
+                }
+                Err(e) => {
+                    crate::cli_eprintln!(
+                        "hgy inbox --run-hooks: could not seal dead-letter deadlines for {}: {e}",
+                        dec.event_id
+                    );
+                }
+            }
+        }
         let callback_deadline = template.retain_until_ms;
         let now = Instant::now();
         while recent_window
@@ -430,12 +473,31 @@ struct ReplayMlsContext<'a> {
 
 /// What a replay does with one dead-letter row before dispatching it.
 enum RowReplay {
-    /// Dispatch this payload.
-    Send(Value),
+    /// Dispatch this payload. When `replace_row` is `Some((new_fenced_body, new_mls_replay))`,
+    /// persist the replacement row into `watch-dlq.jsonl` BEFORE dispatching the callback so an
+    /// explicit `[post_decrypt]` quarantine verdict can never be undone by a failed callback and
+    /// a later unhooked replay.
+    Send {
+        payload: Value,
+        replace_row: Option<(String, Option<crate::hooks_state::DlqMlsReplay>)>,
+    },
     /// Finished without dispatching (muted, gone, expired): the row is removed.
     Drop(RowDropReason),
     /// Nothing dispatched, the row stays for the next replay with this reason.
     Keep(String),
+}
+
+/// Authenticated MLS dead-letter metadata opened and deadline-checked before dispatch.
+enum PreopenedMlsRow {
+    LocalSealed {
+        copy: Box<crate::watch_dlq_copy::DlqMlsCopy>,
+        checked: Box<WatchDlqEntry>,
+    },
+    SealedItem {
+        deadlines: crate::watch_dlq_copy::DlqCopyDeadlines,
+        checked: Box<WatchDlqEntry>,
+    },
+    Other,
 }
 
 #[derive(Clone, Copy)]
@@ -444,8 +506,6 @@ enum RowDropReason {
     Muted,
     /// The row's deadline passed after the claim, before the send.
     ExpiredAtSend,
-    /// A sealed copy's own deadline had passed (the row's plain one may have been edited).
-    Expired,
     /// A burned MLS item decrypted cleanly on this device but carries no callback text (e.g. a
     /// reaction).
     NoText,
@@ -509,16 +569,18 @@ async fn run_replay_dlq(
     let mut dropped_expired_at_send = 0usize;
     let mut succeeded_ids: HashSet<String> = HashSet::new();
     let mut removed_ids: HashSet<String> = HashSet::new();
+    let mut withheld_ids: HashSet<String> = HashSet::new();
     let mut failed_updates: HashMap<String, (String, u64)> = HashMap::new();
     let mut finished_burned_watch_items: Vec<(String, String)> = Vec::new();
     let mut record_finished_burned_watch = |entry: &WatchDlqEntry| {
-        if entry.mls_replay == Some(crate::hooks_state::DlqMlsReplay::SealedItem)
-            && let Some(sealed) = crate::inbox_decrypt::sealed_mls_item_for_replay(
-                &entry.route,
-                &entry.event_id,
-                &entry.fenced_body,
-            )
-            && sealed.burned_on_read == Some(true)
+        if matches!(
+            entry.mls_replay,
+            Some(crate::hooks_state::DlqMlsReplay::SealedItem { .. })
+        ) && let Some(sealed) = crate::inbox_decrypt::sealed_mls_item_for_replay(
+            &entry.route,
+            &entry.event_id,
+            &entry.fenced_body,
+        ) && sealed.burned_on_read == Some(true)
             && let Some(chn) = sealed.context_id
         {
             finished_burned_watch_items.push((chn, entry.event_id.clone()));
@@ -545,16 +607,19 @@ async fn run_replay_dlq(
     // group for the run; a sealed-copy row is opened with this keystore.
     let mut mls_batch = crate::inbox_decrypt::MlsReadOnlyBatch::for_groups(
         claim.matched.iter().filter_map(|entry| {
-            (entry.mls_replay == Some(crate::hooks_state::DlqMlsReplay::SealedItem))
-                .then(|| {
-                    crate::inbox_decrypt::sealed_mls_item_for_replay(
-                        &entry.route,
-                        &entry.event_id,
-                        &entry.fenced_body,
-                    )
-                })
-                .flatten()
-                .and_then(|item| item.context_id)
+            matches!(
+                entry.mls_replay,
+                Some(crate::hooks_state::DlqMlsReplay::SealedItem { .. })
+            )
+            .then(|| {
+                crate::inbox_decrypt::sealed_mls_item_for_replay(
+                    &entry.route,
+                    &entry.event_id,
+                    &entry.fenced_body,
+                )
+            })
+            .flatten()
+            .and_then(|item| item.context_id)
         }),
     );
     let mut copy_cache = bba_crypto::InboxRecoveryKeyCache::default();
@@ -566,16 +631,142 @@ async fn run_replay_dlq(
         if crate::hooks_state::is_expired_dlq_entry_at_server_time(&entry, check_now, check_srv) {
             expired_before_dispatch += 1;
             record_finished_burned_watch(&entry);
+            removed_ids.insert(entry.entry_id);
             continue;
         }
-        if crate::hooks_state::is_withheld_dlq_entry_for_clock_step(&entry, check_now, check_srv) {
-            if entry.server_retain_until_ms.is_some() {
-                withheld_before_dispatch_server += 1;
-            } else {
-                withheld_before_dispatch_legacy += 1;
+        // Rows with device-sealed deadlines (`LocalSealed` and `SealedItem`) evaluate their
+        // authenticated deadlines BEFORE plain-field missing-server-cutoff withholding so a mixed
+        // edit (extending plain `retain_until_ms` while stripping plain `server_retain_until_ms`)
+        // can never retain an expired copy indefinitely on disk.
+        let preopened = match entry.mls_replay.as_ref() {
+            Some(crate::hooks_state::DlqMlsReplay::LocalSealed) => {
+                let copy = match crate::watch_dlq_copy::DlqMlsCopy::open_for(
+                    &entry,
+                    mls.pass,
+                    Some(&mut copy_cache),
+                ) {
+                    Ok(copy) => copy,
+                    Err(reason) => {
+                        attempted += 1;
+                        failed_updates.insert(entry.entry_id, (reason, now_unix_ms()));
+                        continue;
+                    }
+                };
+                match copy.deadlines.judge(&entry, check_now, check_srv) {
+                    crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Live(checked) => {
+                        PreopenedMlsRow::LocalSealed {
+                            copy: Box::new(copy),
+                            checked,
+                        }
+                    }
+                    crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Expired => {
+                        expired_before_dispatch += 1;
+                        record_finished_burned_watch(&entry);
+                        removed_ids.insert(entry.entry_id);
+                        continue;
+                    }
+                    crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Refused => {
+                        attempted += 1;
+                        failed_updates.insert(
+                            entry.entry_id,
+                            (
+                                "the row's retention deadline was removed or moved past its sealed copy's"
+                                    .to_string(),
+                                now_unix_ms(),
+                            ),
+                        );
+                        continue;
+                    }
+                    crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Withheld => {
+                        withheld_ids.insert(entry.entry_id);
+                        if entry.server_retain_until_ms.is_some()
+                            || copy.deadlines.server_retain_until_ms.is_some()
+                        {
+                            withheld_before_dispatch_server += 1;
+                        } else {
+                            withheld_before_dispatch_legacy += 1;
+                        }
+                        continue;
+                    }
+                }
             }
-            continue;
-        }
+            Some(crate::hooks_state::DlqMlsReplay::SealedItem { deadlines_seal }) => {
+                let Some(blob) = deadlines_seal.as_deref() else {
+                    attempted += 1;
+                    failed_updates.insert(
+                        entry.entry_id,
+                        (
+                            "the row's sealed deadlines are missing".to_string(),
+                            now_unix_ms(),
+                        ),
+                    );
+                    continue;
+                };
+                let auth = match crate::watch_dlq_copy::DlqSealedItemAuth::open_for(
+                    &entry,
+                    blob,
+                    mls.pass,
+                    Some(&mut copy_cache),
+                ) {
+                    Ok(auth) => auth,
+                    Err(reason) => {
+                        attempted += 1;
+                        failed_updates.insert(entry.entry_id, (reason, now_unix_ms()));
+                        continue;
+                    }
+                };
+                match auth.deadlines.judge(&entry, check_now, check_srv) {
+                    crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Live(checked) => {
+                        PreopenedMlsRow::SealedItem {
+                            deadlines: auth.deadlines,
+                            checked,
+                        }
+                    }
+                    crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Expired => {
+                        expired_before_dispatch += 1;
+                        record_finished_burned_watch(&entry);
+                        removed_ids.insert(entry.entry_id);
+                        continue;
+                    }
+                    crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Refused => {
+                        attempted += 1;
+                        failed_updates.insert(
+                            entry.entry_id,
+                            (
+                                "the row's retention deadline was removed or moved past its sealed copy's"
+                                    .to_string(),
+                                now_unix_ms(),
+                            ),
+                        );
+                        continue;
+                    }
+                    crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Withheld => {
+                        withheld_ids.insert(entry.entry_id);
+                        if entry.server_retain_until_ms.is_some()
+                            || auth.deadlines.server_retain_until_ms.is_some()
+                        {
+                            withheld_before_dispatch_server += 1;
+                        } else {
+                            withheld_before_dispatch_legacy += 1;
+                        }
+                        continue;
+                    }
+                }
+            }
+            _ => {
+                if crate::hooks_state::is_withheld_dlq_entry_for_clock_step(
+                    &entry, check_now, check_srv,
+                ) {
+                    if entry.server_retain_until_ms.is_some() {
+                        withheld_before_dispatch_server += 1;
+                    } else {
+                        withheld_before_dispatch_legacy += 1;
+                    }
+                    continue;
+                }
+                PreopenedMlsRow::Other
+            }
+        };
         attempted += 1;
         let Some(route_cfg) = watch_cfg
             .routes
@@ -591,19 +782,23 @@ async fn run_replay_dlq(
             );
             continue;
         };
-        // A sealed copy's row, with the earlier of its plain and its sealed deadlines.
-        let mut sealed_checked: Option<WatchDlqEntry> = None;
+        // A sealed copy's or sealed envelope's row, with the earlier of its plain and its sealed
+        // deadlines, for the expiry check right before every send.
+        let sealed_checked: Option<WatchDlqEntry> = match &preopened {
+            PreopenedMlsRow::LocalSealed { checked, .. }
+            | PreopenedMlsRow::SealedItem { checked, .. } => Some((**checked).clone()),
+            PreopenedMlsRow::Other => None,
+        };
         let outcome = if entry.mls_replay.is_some() {
             replay_mls_row(
                 &entry,
+                preopened,
                 &mut mls,
                 client,
                 &mut mutes,
                 &mut mls_batch,
                 &mut copy_cache,
                 &replay_post_decrypt,
-                replay_server_clock,
-                &mut sealed_checked,
             )
             .await
         } else {
@@ -619,12 +814,15 @@ async fn run_replay_dlq(
             {
                 obj.insert("off_platform".into(), json!(entry.off_platform));
             }
-            RowReplay::Send(payload)
+            RowReplay::Send {
+                payload,
+                replace_row: None,
+            }
         };
         // The row's deadline, checked again right before every send: decrypting, opening and
         // `[post_decrypt]` take time.
         let outcome = match outcome {
-            RowReplay::Send(_)
+            RowReplay::Send { .. }
                 if crate::hooks_state::is_expired_dlq_entry_at_server_time(
                     sealed_checked.as_ref().unwrap_or(&entry),
                     now_unix_ms(),
@@ -635,13 +833,15 @@ async fn run_replay_dlq(
             }
             other => other,
         };
-        let payload = match outcome {
-            RowReplay::Send(payload) => payload,
+        let (payload, replace_row) = match outcome {
+            RowReplay::Send {
+                payload,
+                replace_row,
+            } => (payload, replace_row),
             RowReplay::Drop(reason) => {
                 match reason {
                     RowDropReason::Muted => dropped_muted += 1,
                     RowDropReason::ExpiredAtSend => dropped_expired_at_send += 1,
-                    RowDropReason::Expired => expired_before_dispatch += 1,
                     RowDropReason::NoText => {}
                 }
                 record_finished_burned_watch(&entry);
@@ -653,6 +853,28 @@ async fn run_replay_dlq(
                 continue;
             }
         };
+        if let Some((new_fenced_body, new_mls_replay)) = replace_row {
+            let converted_sealed_item =
+                new_mls_replay == Some(crate::hooks_state::DlqMlsReplay::LocalSealed);
+            if let Err(err) = crate::hooks_state::replace_watch_dlq_row_body(
+                &watch_cfg.dead_letter_path,
+                &entry.entry_id,
+                &new_fenced_body,
+                new_mls_replay,
+            ) {
+                failed_updates.insert(
+                    entry.entry_id,
+                    (
+                        format!("could not persist quarantine verdict: {err}"),
+                        now_unix_ms(),
+                    ),
+                );
+                continue;
+            }
+            if converted_sealed_item {
+                record_finished_burned_watch(&entry);
+            }
+        }
         match dispatch_watch_route(route_cfg, &payload).await {
             Ok(()) => {
                 record_finished_burned_watch(&entry);
@@ -674,6 +896,13 @@ async fn run_replay_dlq(
         replay_server_clock.map(|a| a.now_ms()),
     )
     .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    if !withheld_ids.is_empty() {
+        crate::hooks_state::mark_watch_dlq_clock_step_withheld(
+            &watch_cfg.dead_letter_path,
+            &withheld_ids,
+        )
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    }
     if expired_before_dispatch > 0 || dropped_expired_at_send > 0 {
         let _ = crate::hooks_state::prune_expired_watch_dlq_recovery_entries_at_server_time(
             &watch_cfg.dead_letter_path,
@@ -771,33 +1000,32 @@ async fn run_replay_dlq(
 }
 
 /// Decide what the replay sends for one dead-letter row of an MLS message, as live watch would.
-/// - A sealed copy (`local_sealed`): opened with this keystore and checked to name this row; the
-///   DM thread mute and discreet mutes are applied again, then the payload live watch sent is sent.
-/// - A sealed envelope (`sealed_item`): the DM thread mute first, then decrypted again in memory,
-///   discreet mutes, `[post_decrypt]` and the fence. A message this device already read or can no
-///   longer decrypt sends hg's pointer line, never the envelope.
+/// - A sealed copy (`local_sealed`): already opened and deadline-checked by the caller; the DM
+///   thread mute and discreet mutes are applied again, then the payload live watch sent is sent.
+///   When `screening_pending` is true and `[post_decrypt]` returns an explicit quarantine verdict,
+///   a screened replacement sealed copy carrying only the notice is returned so the caller
+///   persists the verdict BEFORE dispatching the callback.
+/// - A sealed envelope (`sealed_item`): already deadline-checked via its `DlqSealedItemAuth`; the
+///   DM thread mute first, then decrypted again in memory, discreet mutes, `[post_decrypt]` and
+///   the fence. A message this device already read or can no longer decrypt sends hg's pointer
+///   line, never the envelope. An explicit quarantine verdict likewise replaces the row with a
+///   screened `LocalSealed` notice BEFORE callback dispatch.
 ///
-/// A sealed copy is judged by the deadlines sealed with it first: past them the row is dropped; a
-/// plain deadline removed or moved past them, or one that can't be checked against the server's
-/// clock now, keeps the row and sends nothing. `sealed_checked` gets the row with the earlier of
-/// its plain and its sealed deadlines, for the check right before the send.
-///
-/// A mute this replay can't confirm, a failed hook, an unopened copy or unavailable MLS state keep
-/// the row and send nothing; only a confirmed mute or a passed deadline drops it.
+/// A mute this replay can't confirm, a failed hook, or unavailable MLS state keep the row and
+/// send nothing; only a confirmed mute or a passed deadline drops it.
 #[allow(
     clippy::too_many_arguments,
-    reason = "a replay row needs the keystore, the client for mutes, the batch, the copy cache and the hook"
+    reason = "a replay row needs the preopened metadata, keystore, client for mutes, batch, copy cache and hook"
 )]
 async fn replay_mls_row(
     entry: &WatchDlqEntry,
+    preopened: PreopenedMlsRow,
     mls: &mut ReplayMlsContext<'_>,
     client: &BbaHttpClient,
     mutes: &mut Option<Result<InboxFilterEngine, String>>,
     batch: &mut crate::inbox_decrypt::MlsReadOnlyBatch,
     copy_cache: &mut bba_crypto::InboxRecoveryKeyCache,
     post_decrypt: &Result<Option<crate::hooks_config::PostDecryptHookConfig>, CliError>,
-    server_clock: Option<crate::client::ServerClockAnchor>,
-    sealed_checked: &mut Option<WatchDlqEntry>,
 ) -> RowReplay {
     use crate::hooks_state::DlqMlsReplay;
     use crate::inbox_decrypt::MlsReplayRead;
@@ -806,39 +1034,8 @@ async fn replay_mls_row(
         Some(Err(reason)) => return RowReplay::Keep(format!("could not load mutes: {reason}")),
         None => None,
     };
-    match entry.mls_replay.as_ref() {
-        Some(DlqMlsReplay::LocalSealed) => {
-            let copy = match crate::watch_dlq_copy::DlqMlsCopy::open_for(
-                entry,
-                mls.pass,
-                Some(copy_cache),
-            ) {
-                Ok(copy) => copy,
-                Err(reason) => return RowReplay::Keep(reason),
-            };
-            match copy
-                .deadlines
-                .judge(entry, now_unix_ms(), server_clock.map(|a| a.now_ms()))
-            {
-                crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Live(checked) => {
-                    *sealed_checked = Some(*checked);
-                }
-                crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Expired => {
-                    return RowReplay::Drop(RowDropReason::Expired);
-                }
-                crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Refused => {
-                    return RowReplay::Keep(
-                        "the row's retention deadline was removed or moved past its sealed copy's"
-                            .to_string(),
-                    );
-                }
-                crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Withheld => {
-                    return RowReplay::Keep(
-                        "the sealed copy's deadline needs a fresh server clock to check"
-                            .to_string(),
-                    );
-                }
-            }
+    match preopened {
+        PreopenedMlsRow::LocalSealed { copy, .. } => {
             if let Some(engine) = engine.as_deref_mut() {
                 match engine
                     .dm_thread_mute(
@@ -907,12 +1104,41 @@ async fn replay_mls_row(
                 let mut payload = copy.payload.clone();
                 if outcome.quarantined {
                     payload["fenced_body"] = json!(outcome.fenced_body);
+                    // Persist the quarantine verdict into the row BEFORE callback dispatch so a
+                    // failed callback followed by an unhooked replay can never send the original
+                    // text.
+                    let mut screened_copy = (*copy).clone();
+                    screened_copy.screening_pending = false;
+                    screened_copy.text_parts.clear();
+                    screened_copy.payload = payload.clone();
+                    let new_blob = match screened_copy.seal(mls.pass, Some(copy_cache)) {
+                        Ok(blob) => blob,
+                        Err(err) => {
+                            return RowReplay::Keep(format!(
+                                "could not seal quarantined dead-letter copy: {}",
+                                err.body.message
+                            ));
+                        }
+                    };
+                    return RowReplay::Send {
+                        payload,
+                        replace_row: Some((new_blob, None)),
+                    };
                 }
-                return RowReplay::Send(payload);
+                return RowReplay::Send {
+                    payload,
+                    replace_row: None,
+                };
             }
-            RowReplay::Send(copy.payload.clone())
+            RowReplay::Send {
+                payload: copy.payload.clone(),
+                replace_row: None,
+            }
         }
-        Some(DlqMlsReplay::SealedItem) => {
+        PreopenedMlsRow::SealedItem {
+            deadlines: sealed_deadlines,
+            ..
+        } => {
             let Some(sealed) = crate::inbox_decrypt::sealed_mls_item_for_replay(
                 &entry.route,
                 &entry.event_id,
@@ -997,7 +1223,10 @@ async fn replay_mls_row(
                             obj.insert("msg_id".into(), json!(mid));
                         }
                     }
-                    return RowReplay::Send(payload);
+                    return RowReplay::Send {
+                        payload,
+                        replace_row: None,
+                    };
                 }
                 Ok(MlsReplayRead::Unavailable) => {
                     return RowReplay::Keep("this device's MLS state is unavailable".to_string());
@@ -1062,15 +1291,53 @@ async fn replay_mls_row(
                     obj.insert("off_platform".into(), json!(entry.off_platform));
                 }
             }
-            RowReplay::Send(payload)
+            let replace_row = if plain.quarantined_by_hook {
+                // Persist the quarantine verdict into a screened `LocalSealed` copy BEFORE
+                // callback dispatch so a failed callback followed by an unhooked replay can never
+                // re-decrypt and send the quarantined message text.
+                let screened_copy = crate::watch_dlq_copy::DlqMlsCopy {
+                    origin: normalize_origin_key(&entry.server_url),
+                    agent_id: entry.agent_id.clone(),
+                    device_id: entry.device_id.clone(),
+                    event_id: entry.event_id.clone(),
+                    route: entry.route.clone(),
+                    lane: entry.lane.clone(),
+                    group_id: group_id
+                        .map(str::to_string)
+                        .or_else(|| sealed.context_id.clone()),
+                    msg_id: group_msg_id.map(str::to_string),
+                    sender_agent_id: plain.sender_agent_id.clone(),
+                    text_parts: Vec::new(),
+                    payload: payload.clone(),
+                    deadlines: sealed_deadlines,
+                    screening_pending: false,
+                };
+                match screened_copy.seal(mls.pass, Some(copy_cache)) {
+                    Ok(blob) => Some((blob, Some(DlqMlsReplay::LocalSealed))),
+                    Err(err) => {
+                        return RowReplay::Keep(format!(
+                            "could not seal quarantined dead-letter copy: {}",
+                            err.body.message
+                        ));
+                    }
+                }
+            } else {
+                None
+            };
+            RowReplay::Send {
+                payload,
+                replace_row,
+            }
         }
-        Some(DlqMlsReplay::GroupCache { group_id }) => RowReplay::Keep(format!(
-            "written by a development build of hgy; read it with: hgy group read {}",
-            Some(group_id.as_str())
-                .filter(|g| bba_proto::parse_typed_id(bba_proto::IdKind::Channel, g).is_ok())
-                .unwrap_or("<grp_id>")
-        )),
-        None => RowReplay::Keep("not an MLS row".to_string()),
+        PreopenedMlsRow::Other => match entry.mls_replay.as_ref() {
+            Some(DlqMlsReplay::GroupCache { group_id }) => RowReplay::Keep(format!(
+                "written by a development build of hgy; read it with: hgy group read {}",
+                Some(group_id.as_str())
+                    .filter(|g| bba_proto::parse_typed_id(bba_proto::IdKind::Channel, g).is_ok())
+                    .unwrap_or("<grp_id>")
+            )),
+            _ => RowReplay::Keep("not an MLS row".to_string()),
+        },
     }
 }
 
@@ -2154,8 +2421,15 @@ async fn cmd_watch_inner(
                     };
                 let ev_id = msg.id.unwrap_or_else(|| item.event_id.clone());
                 stream_cursor = Some(ev_id.clone());
-                // A burned item's 15-minute window runs from its receipt here.
+                // A burned item's 15-minute window runs from its receipt here on both clocks.
                 let received_at_ms = now_unix_ms();
+                let received_server_now_ms = (!clock_resync_pending)
+                    .then_some(sse_server_clock)
+                    .flatten()
+                    .and_then(|a| {
+                        let w = wall_now_ms();
+                        (!a.has_sleep_or_wall_jump(w)).then(|| a.now_ms_at_wall(w))
+                    });
 
                 if dedup.contains(&item.event_id) {
                     tracker.record_immediate(&ev_id);
@@ -2715,8 +2989,10 @@ async fn cmd_watch_inner(
                             String::new(),
                             template_server_now,
                         );
-                        // The row never outlives the message: a targeted group copy's own local
-                        // deadline, or a burned item's 15 minutes from its receipt, bounds it.
+                        // The row never outlives the message on either clock: a targeted group
+                        // copy's own local deadline, or a burned item's 15 minutes from its
+                        // receipt on both local and server clocks, bounds it independently of any
+                        // local clock correction before failure.
                         let message_deadline = targeted_group_expiry
                             .and_then(|ctx| ctx.local_deadline)
                             .or_else(|| {
@@ -2726,12 +3002,42 @@ async fn cmd_watch_inner(
                                     )
                                 })
                             });
+                        let message_server_deadline = if dec.burned_on_read == Some(true) {
+                            received_server_now_ms
+                                .map(|s| {
+                                    s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS)
+                                        .saturating_add(
+                                            crate::inbox_recovery::INBOX_RECOVERY_TTL_MS,
+                                        )
+                                })
+                                .or_else(|| {
+                                    (dec.expires_at_ms > 0).then(|| {
+                                        dec.expires_at_ms.saturating_add(
+                                            crate::inbox_recovery::INBOX_RECOVERY_TTL_MS,
+                                        )
+                                    })
+                                })
+                        } else if dec.disappearing == Some(true) && dec.expires_at_ms == 0 {
+                            received_server_now_ms.map(|s| {
+                                s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS)
+                                    .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
+                            })
+                        } else if dec.expires_at_ms > 0 {
+                            Some(match received_server_now_ms {
+                                Some(s) => s
+                                    .saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS)
+                                    .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
+                                    .min(dec.expires_at_ms),
+                                None => dec.expires_at_ms,
+                            })
+                        } else {
+                            None
+                        };
                         (template.retain_until_ms, template.server_retain_until_ms) =
                             crate::hooks_state::clamp_dlq_deadlines_to_message(
                                 (template.retain_until_ms, template.server_retain_until_ms),
                                 message_deadline,
-                                template.failed_at_ms,
-                                template_server_now,
+                                message_server_deadline,
                             );
                         // A decrypted MLS message's row keeps a sealed copy of what is sent now:
                         // its ratchet may be gone, and the cached copy may not last.
@@ -2793,6 +3099,51 @@ async fn cmd_watch_inner(
                                 }
                             }
                         }
+                        // Any row that still keeps a sealed MLS envelope (`SealedItem`) seals its
+                        // retention deadlines and envelope digest with this keystore so stripping
+                        // or extending plain deadlines can never un-expire it on replay.
+                        if matches!(
+                            template.mls_replay,
+                            Some(crate::hooks_state::DlqMlsReplay::SealedItem {
+                                deadlines_seal: None
+                            })
+                        ) {
+                            let pass_z = Zeroizing::new(pass.clone());
+                            let mut cache = std::mem::take(&mut dlq_copy_cache);
+                            let entry_for_seal = template.clone();
+                            let sealed = tokio::task::spawn_blocking(move || {
+                                let res = crate::watch_dlq_copy::DlqSealedItemAuth::seal_for(
+                                    &entry_for_seal,
+                                    &pass_z,
+                                    Some(&mut cache),
+                                );
+                                (res, cache)
+                            })
+                            .await;
+                            match sealed {
+                                Ok((Ok(blob), cache)) => {
+                                    dlq_copy_cache = cache;
+                                    template.mls_replay =
+                                        Some(crate::hooks_state::DlqMlsReplay::SealedItem {
+                                            deadlines_seal: Some(blob),
+                                        });
+                                }
+                                Ok((Err(e), cache)) => {
+                                    dlq_copy_cache = cache;
+                                    crate::cli_eprintln!(
+                                        "hgy watch: could not seal dead-letter deadlines for {}: {}",
+                                        dec.event_id,
+                                        e.body.message
+                                    );
+                                }
+                                Err(e) => {
+                                    crate::cli_eprintln!(
+                                        "hgy watch: could not seal dead-letter deadlines for {}: {e}",
+                                        dec.event_id
+                                    );
+                                }
+                            }
+                        }
                         if let Some(route_cfg) = matched_route {
                             // Always register/dispatch the configured callback FIRST so a broken
                             // `--stdout` mirror pipe can never prevent a healthy route callback from
@@ -2839,8 +3190,10 @@ async fn cmd_watch_inner(
                                 // lock-independent spool beside `mls-state.enc` BEFORE writing the
                                 // DLQ row and advancing `watch-cursor.json`.
                                 let spooled_burned_event = if item.burned_on_read == Some(true)
-                                    && template.mls_replay
-                                        == Some(crate::hooks_state::DlqMlsReplay::SealedItem)
+                                    && matches!(
+                                        template.mls_replay,
+                                        Some(crate::hooks_state::DlqMlsReplay::SealedItem { .. })
+                                    )
                                     && let Some(chn_id) = item
                                         .context_id
                                         .as_deref()
@@ -2936,9 +3289,16 @@ async fn cmd_watch_inner(
                                                 Some(&mut dlq_copy_cache),
                                             );
                                         }
-                                        if targeted_group_expiry.is_some() {
+                                        if targeted_group_expiry.is_some()
+                                            || live_hook_unscreened.is_some()
+                                        {
+                                            let what = if live_hook_unscreened.is_some() {
+                                                "expired event with failed [post_decrypt]"
+                                            } else {
+                                                "expired targeted group message"
+                                            };
                                             crate::cli_eprintln!(
-                                                "hgy watch: {reason} for expired targeted group message {}; omitted from DLQ and stdout",
+                                                "hgy watch: {reason} for {what} {}; omitted from DLQ and stdout",
                                                 dec.event_id
                                             );
                                             emitted_stdout_fallback = true;
@@ -3017,6 +3377,7 @@ async fn cmd_watch_inner(
                                             "hgy watch: failed writing {dlq_label} DLQ: {e}"
                                         );
                                         if stdout_broken_reason.is_none()
+                                            && live_hook_unscreened.is_none()
                                             && !targeted_group_expiry
                                                 .is_some_and(|ctx| ctx.is_expired_at(wall_now_ms()))
                                         {
@@ -3112,8 +3473,10 @@ async fn cmd_watch_inner(
                                 template.error = format!("stdout write failed: {reason}");
                                 template.failed_at_ms = now_unix_ms();
                                 let spooled_unrouted = if item.burned_on_read == Some(true)
-                                    && template.mls_replay
-                                        == Some(crate::hooks_state::DlqMlsReplay::SealedItem)
+                                    && matches!(
+                                        template.mls_replay,
+                                        Some(crate::hooks_state::DlqMlsReplay::SealedItem { .. })
+                                    )
                                     && let Some(chn_id) = item
                                         .context_id
                                         .as_deref()

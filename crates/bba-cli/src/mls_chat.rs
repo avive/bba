@@ -1348,6 +1348,10 @@ pub(crate) struct MlsOutputTimerMeta {
     pub(crate) delete_after_read_ms: Option<u64>,
     pub(crate) disappearing: bool,
     pub(crate) server_now_at_fetch_ms: Option<u64>,
+    /// Receipt-anchored server-clock deadline for this message (carried from the kept entry on
+    /// retries, or anchored at `server_now_at_fetch_ms` on first receipt), immune to local
+    /// wall-clock adjustments between receipt and callback failure.
+    pub(crate) message_server_deadline_ms: Option<u64>,
 }
 
 /// Output of one page ingestion through the single shared group/DM decrypt step (doc 05 §4.3).
@@ -1985,6 +1989,26 @@ pub(crate) async fn ingest_mls_channel_page(
         .load_channel_group(channel_id)?
         .map(|g| g.epoch().as_u64())
         .unwrap_or(0);
+
+    // Snapshot every live kept entry's original first-receipt deadlines (`retain_until_ms` and
+    // receipt-anchored server cutoff) right after Step 1 / server-clock pruning so retried
+    // zero-delay burn-on-read and delete-after-read messages carry their original deadlines into
+    // dispatch and DLQ retention rather than getting a fresh 15-minute window on retry.
+    let kept_deadlines_by_id: HashMap<String, (u64, Option<u64>)> = session
+        .state
+        .pending_undecrypted_messages
+        .get(channel_id)
+        .map(|list| {
+            list.iter()
+                .map(|m| {
+                    (
+                        m.msg_id.clone(),
+                        (m.retain_until_ms, m.kept_server_retain_until_ms()),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
 
     // Load kept already-decrypted messages (timer messages waiting for stdout flush after a
     // broken pipe, or `hook_deferred` messages awaiting `[post_decrypt]` retry) BEFORE merging
@@ -3501,7 +3525,9 @@ pub(crate) async fn ingest_mls_channel_page(
                 mls_server_clock.map(|a| a.now_ms()),
             )
         });
-        let output_deadline = if rec_deadline.is_some() || entry.rendered.is_some() {
+        let kept_dl = kept_deadlines_by_id.get(&entry.wire.msg_id).copied();
+        let kept_server_dl = kept_dl.and_then(|(_, s)| s);
+        let mut output_deadline = if rec_deadline.is_some() || entry.rendered.is_some() {
             compute_effective_output_deadline(
                 &entry.wire,
                 rec_deadline,
@@ -3513,7 +3539,18 @@ pub(crate) async fn ingest_mls_channel_page(
         } else {
             None
         };
-        if output_deadline.is_some_and(|d| rec_check_now > d) {
+        if rec_deadline.is_none()
+            && is_timer_mls_message(&entry.wire)
+            && let Some((kept_local_dl, _)) = kept_dl
+        {
+            output_deadline = Some(output_deadline.map_or(kept_local_dl, |d| d.min(kept_local_dl)));
+        }
+        let rec_check_srv = mls_server_clock.map(|a| a.now_ms()).or(server_now_at_fetch);
+        if output_deadline.is_some_and(|d| rec_check_now > d)
+            || rec_check_srv
+                .zip(kept_server_dl)
+                .is_some_and(|(s, dl)| s > dl)
+        {
             if step1_failed_write_err.is_none() {
                 if session
                     .state
@@ -3570,7 +3607,12 @@ pub(crate) async fn ingest_mls_channel_page(
                 // hook carried a short-lived message past its expiry; drop it unprinted without
                 // retaining it in the kept set or cache.
                 let post_hook_now = now_unix_ms();
-                if output_deadline.is_some_and(|d| post_hook_now > d) {
+                let post_hook_srv = mls_server_clock.map(|a| a.now_ms()).or(server_now_at_fetch);
+                if output_deadline.is_some_and(|d| post_hook_now > d)
+                    || post_hook_srv
+                        .zip(kept_server_dl)
+                        .is_some_and(|(s, dl)| s > dl)
+                {
                     if step1_failed_write_err.is_none() {
                         if session
                             .state
@@ -3802,6 +3844,28 @@ pub(crate) async fn ingest_mls_channel_page(
                 );
             }
         }
+        let message_server_deadline_ms = kept_server_dl.or_else(|| {
+            let slack = crate::client::HTTP_DATE_TRUNCATION_SLACK_MS;
+            if entry.wire.delete_after_read_ms == Some(0) {
+                server_now_at_fetch.map(|s| {
+                    s.saturating_add(slack)
+                        .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
+                })
+            } else if let Some(dar) = entry.wire.delete_after_read_ms
+                && dar > 0
+            {
+                let dar_dl =
+                    server_now_at_fetch.map(|s| s.saturating_add(slack).saturating_add(dar));
+                match (dar_dl, entry.wire.expires_at_ms > 0) {
+                    (Some(d), true) => Some(entry.wire.expires_at_ms.min(d)),
+                    (Some(d), false) => Some(d),
+                    (None, true) => Some(entry.wire.expires_at_ms),
+                    (None, false) => None,
+                }
+            } else {
+                (entry.wire.expires_at_ms > 0).then_some(entry.wire.expires_at_ms)
+            }
+        });
         output_timer_meta.insert(
             entry.wire.msg_id.clone(),
             MlsOutputTimerMeta {
@@ -3810,6 +3874,7 @@ pub(crate) async fn ingest_mls_channel_page(
                 delete_after_read_ms: entry.wire.delete_after_read_ms,
                 disappearing: is_timer_mls_message(&entry.wire),
                 server_now_at_fetch_ms: server_now_at_fetch,
+                message_server_deadline_ms,
             },
         );
         output_items.push((output_deadline, Value::Object(obj)));
@@ -4808,16 +4873,20 @@ pub(crate) fn reconcile_suppressed_burned_inbox_items(
     let mut mutated = false;
     let retag_filtered =
         |entry: &mut crate::mls_state::PersistedPendingUndecryptedMessage| -> bool {
-            let Ok(mut wire) =
-                serde_json::from_slice::<EncryptedGroupMessageViewDto>(&entry.wire_dto_json)
+            let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(&entry.wire_dto_json)
             else {
                 return false;
             };
-            if wire.signing_domain.as_deref() == Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN) {
+            if map.get("signing_domain").and_then(Value::as_str)
+                == Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN)
+            {
                 return false;
             }
-            wire.signing_domain = Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN.to_string());
-            if let Ok(encoded) = serde_json::to_vec(&wire) {
+            map.insert(
+                "signing_domain".into(),
+                json!(BURNED_INBOX_FILTERED_SIGNING_DOMAIN),
+            );
+            if let Ok(encoded) = serde_json::to_vec(&Value::Object(map)) {
                 entry.wire_dto_json = encoded;
                 true
             } else {

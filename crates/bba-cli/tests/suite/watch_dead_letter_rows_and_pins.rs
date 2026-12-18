@@ -16,14 +16,17 @@
 
 use bba_cli::hooks_state::{
     CallbackFailureRow, DlqMlsReplay, DlqRowBody, WatchDlqEntry, WatchDlqEntryKind,
-    callback_failure_retain_deadlines_for_item_at_server_time, clamp_dlq_deadlines_to_message,
-    normalize_origin_key,
+    append_watch_dlq_entry, callback_failure_retain_deadlines_for_item_at_server_time,
+    claim_watch_dlq_batch_at_server_time, clamp_dlq_deadlines_to_message, normalize_origin_key,
+    replace_watch_dlq_row_body, watch_dlq_has_server_expiring_entries,
 };
 use bba_cli::inbox_recovery::INBOX_RECOVERY_TTL_MS;
-use bba_cli::mls_state::{CachedMlsMessage, LocalMlsStateV2};
-use bba_cli::watch_dlq_copy::{DlqCopyDeadlineVerdict, DlqCopyDeadlines, DlqMlsCopy};
+use bba_cli::mls_state::{CachedMlsMessage, LocalMlsStateV2, PENDING_UNDECRYPTED_RETRY_TTL_MS};
+use bba_cli::watch_dlq_copy::{
+    DlqCopyDeadlineVerdict, DlqCopyDeadlines, DlqMlsCopy, DlqSealedItemAuth,
+};
 use bba_crypto::{InboxRecoveryKeyCache, RootIdentity};
-use bba_proto::{IdKind, format_typed_id};
+use bba_proto::{CipherSuiteId, EncryptedGroupMessageViewDto, IdKind, format_typed_id};
 
 fn row(body: DlqRowBody) -> WatchDlqEntry {
     WatchDlqEntry::callback_failure(CallbackFailureRow {
@@ -59,7 +62,12 @@ fn callback_failure_rows_keep_no_mls_text_and_old_rows_read_in_place() {
         "<fenced>{sealed}</fenced>".to_string(),
     ));
     assert_eq!(sealed.fenced_body, "<fenced>{sealed}</fenced>");
-    assert_eq!(sealed.mls_replay, Some(DlqMlsReplay::SealedItem));
+    assert_eq!(
+        sealed.mls_replay,
+        Some(DlqMlsReplay::SealedItem {
+            deadlines_seal: None
+        })
+    );
     assert!(sealed.prompt_injection_warnings.is_empty());
 
     // A decrypted MLS message keeps this device's sealed copy, and no warnings.
@@ -247,28 +255,75 @@ fn a_sealed_copys_deadlines_bound_its_row() {
 fn a_rows_deadlines_start_at_its_messages_clock() {
     let receipt = 100_000_000u64;
     let fail_now = receipt + 30_000;
-    let srv_now = 500_000_000u64;
+    let srv_receipt = 500_000_000u64;
+    let srv_fail = srv_receipt + 30_000;
+    let slack = 999u64;
     // A burned message whose callback failed 30 s after receipt ends 15 minutes after receipt.
     let at_failure = callback_failure_retain_deadlines_for_item_at_server_time(
         receipt - 1_000,
-        srv_now - 1_000,
+        srv_receipt - 1_000,
         Some(true),
         None,
         fail_now,
-        Some(srv_now),
+        Some(srv_fail),
     );
     assert_eq!(at_failure.0, Some(fail_now + INBOX_RECOVERY_TTL_MS));
     let clamped = clamp_dlq_deadlines_to_message(
         at_failure,
         Some(receipt + INBOX_RECOVERY_TTL_MS),
-        fail_now,
-        Some(srv_now),
+        Some(srv_receipt + slack + INBOX_RECOVERY_TTL_MS),
     );
     assert_eq!(clamped.0, Some(receipt + INBOX_RECOVERY_TTL_MS));
     assert_eq!(
         at_failure.1.expect("server") - clamped.1.expect("server"),
         30_000,
         "the server deadline moves back to receipt too"
+    );
+
+    // Backward local clock correction between receipt and callback failure: local clock was 1 min
+    // fast at receipt (`T + 60s`), then corrects to `T + 30s` when the callback fails 30 s later.
+    // The receipt-anchored server deadline (`T + 15m + slack`) MUST still win over the failure-
+    // time server deadline (`T + 15m30s + slack`), so replay at `T + 15m15s` drops the row!
+    let true_receipt = 600_000_000u64;
+    let fast_local_receipt = true_receipt + 60_000;
+    let corrected_local_fail = true_receipt + 30_000;
+    let true_srv_fail = true_receipt + 30_000;
+    let at_fail_after_correction = callback_failure_retain_deadlines_for_item_at_server_time(
+        true_receipt - 1_000,
+        true_receipt - 1_000,
+        Some(true),
+        None,
+        corrected_local_fail,
+        Some(true_srv_fail),
+    );
+    let receipt_srv_dl = true_receipt + slack + INBOX_RECOVERY_TTL_MS;
+    let clamped_after_correction = clamp_dlq_deadlines_to_message(
+        at_fail_after_correction,
+        Some(fast_local_receipt + INBOX_RECOVERY_TTL_MS),
+        Some(receipt_srv_dl),
+    );
+    assert_eq!(
+        clamped_after_correction.0,
+        Some(corrected_local_fail + INBOX_RECOVERY_TTL_MS),
+        "corrected local deadline is earlier than fast-receipt local deadline"
+    );
+    assert_eq!(
+        clamped_after_correction.1,
+        Some(receipt_srv_dl),
+        "receipt-anchored server deadline must survive backward local clock correction"
+    );
+    let mut burned_row = row(DlqRowBody::LocalSealed("blob".to_string()));
+    burned_row.retain_until_ms = clamped_after_correction.0;
+    burned_row.server_retain_until_ms = clamped_after_correction.1;
+    burned_row.failed_at_ms = corrected_local_fail;
+    let replay_at_15m15s = true_receipt + INBOX_RECOVERY_TTL_MS + 15_000;
+    assert!(
+        bba_cli::hooks_state::is_expired_dlq_entry_at_server_time(
+            &burned_row,
+            replay_at_15m15s,
+            Some(replay_at_15m15s),
+        ),
+        "replay at T+15m15s must treat the burned row as expired on server time"
     );
 
     // Delete-after-read with no server clock: the local delete-after-read deadline bounds it.
@@ -283,8 +338,7 @@ fn a_rows_deadlines_start_at_its_messages_clock() {
         None,
     );
     assert_eq!(at_failure.0, Some(fail_now + INBOX_RECOVERY_TTL_MS));
-    let clamped =
-        clamp_dlq_deadlines_to_message(at_failure, Some(receipt + 60_000), fail_now, None);
+    let clamped = clamp_dlq_deadlines_to_message(at_failure, Some(receipt + 60_000), None);
     assert_eq!(clamped, (Some(receipt + 60_000), at_failure.1));
 
     // An untimed (ordinary) row stays untimed, whatever its message's long retention.
@@ -292,15 +346,14 @@ fn a_rows_deadlines_start_at_its_messages_clock() {
         clamp_dlq_deadlines_to_message(
             (None, None),
             Some(receipt + 90 * 24 * 3_600_000),
-            fail_now,
-            Some(srv_now)
+            Some(srv_receipt + 90 * 24 * 3_600_000),
         ),
         (None, None)
     );
 
     // No deadline of its own: unchanged.
     assert_eq!(
-        clamp_dlq_deadlines_to_message(at_failure, None, fail_now, None),
+        clamp_dlq_deadlines_to_message(at_failure, None, None),
         at_failure
     );
 }
@@ -396,4 +449,262 @@ async fn unix_socket_callback_error_keeps_only_the_status() {
         done.expect("socket server");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sealed_item_auth_mixed_edit_claim_and_quarantine_replace() {
+    let pass = b"dlq-sealed-item-pass-789";
+    let mut cache = InboxRecoveryKeyCache::default();
+    let now_ms = 500_000_000u64;
+    let mut sealed_item = row(DlqRowBody::SealedMls(
+        "<bba-untrusted-data>{\"ciphertext_b64\":\"abc\"}</bba-untrusted-data>".to_string(),
+    ));
+    sealed_item.retain_until_ms = Some(now_ms + 60_000);
+    sealed_item.server_retain_until_ms = Some(now_ms + 61_000);
+    let seal_blob = DlqSealedItemAuth::seal_for(&sealed_item, pass, Some(&mut cache))
+        .expect("seal item deadlines");
+    sealed_item.mls_replay = Some(DlqMlsReplay::SealedItem {
+        deadlines_seal: Some(seal_blob.clone()),
+    });
+
+    // Matching row opens and authenticates its deadlines.
+    let auth = DlqSealedItemAuth::open_for(&sealed_item, &seal_blob, pass, Some(&mut cache))
+        .expect("open sealed item auth");
+    assert_eq!(auth.deadlines, DlqCopyDeadlines::of(&sealed_item));
+
+    // Tampering with route, lane, device, or fenced_body fails closed.
+    for edit in ["route", "lane", "device", "body"] {
+        let mut tampered = sealed_item.clone();
+        match edit {
+            "route" => tampered.route = "on_market_message".to_string(),
+            "lane" => tampered.lane = "market".to_string(),
+            "device" => tampered.device_id = format_typed_id(IdKind::Device, 9999),
+            _ => {
+                tampered.fenced_body = "<bba-untrusted-data>other</bba-untrusted-data>".to_string()
+            }
+        }
+        let err = DlqSealedItemAuth::open_for(&tampered, &seal_blob, pass, Some(&mut cache))
+            .expect_err(edit);
+        assert!(err.contains("another row"), "{edit}: {err}");
+    }
+    assert!(
+        DlqSealedItemAuth::open_for(&sealed_item, &seal_blob, b"wrong-pass", None).is_err(),
+        "wrong keystore passphrase must not open sealed deadlines"
+    );
+
+    // Removing BOTH plain deadlines on a SealedItem row is refused while live and expired past
+    // the sealed cutoff.
+    let mut stripped = sealed_item.clone();
+    stripped.retain_until_ms = None;
+    stripped.server_retain_until_ms = None;
+    assert!(matches!(
+        auth.deadlines
+            .judge(&stripped, now_ms + 30_000, Some(now_ms + 30_000)),
+        DlqCopyDeadlineVerdict::Refused
+    ));
+    assert!(matches!(
+        auth.deadlines
+            .judge(&stripped, now_ms + 65_000, Some(now_ms + 65_000)),
+        DlqCopyDeadlineVerdict::Expired
+    ));
+
+    // Mixed tamper (plain `retain_until_ms` extended far into the future, ONLY plain
+    // `server_retain_until_ms` removed): both `LocalSealed` and `SealedItem` rows MUST trigger
+    // `watch_dlq_has_server_expiring_entries` AND pass through `claim_watch_dlq_batch_at_server_time`
+    // into `matched` so `DlqCopyDeadlines::judge` drops expired copies instead of withholding them
+    // indefinitely. A plain non-MLS row lacking `server_retain_until_ms` remains withheld.
+    let dir = std::env::temp_dir().join(format!(
+        "hgy-dlq-mixed-edit-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default()
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dlq_path = dir.join("watch-dlq.jsonl");
+
+    let mut plain_legacy = row(DlqRowBody::Text("<fenced>legacy</fenced>".to_string()));
+    plain_legacy.event_id = format_typed_id(IdKind::Event, 9310);
+    plain_legacy.retain_until_ms = Some(u64::MAX / 2);
+    plain_legacy.server_retain_until_ms = None;
+    plain_legacy.failed_at_ms = u64::MAX / 4;
+    append_watch_dlq_entry(&dlq_path, &plain_legacy).expect("append plain legacy");
+    assert!(
+        !watch_dlq_has_server_expiring_entries(
+            &dlq_path,
+            &plain_legacy.server_url,
+            &plain_legacy.agent_id,
+            &plain_legacy.device_id,
+        )
+        .expect("probe check plain only"),
+        "legacy non-MLS rows without server_retain_until_ms must not trigger HEAD /v1 probe"
+    );
+
+    let mut mixed_local = row(DlqRowBody::LocalSealed("c2VhbGVk".to_string()));
+    mixed_local.event_id = format_typed_id(IdKind::Event, 9311);
+    mixed_local.retain_until_ms = Some(u64::MAX / 2);
+    mixed_local.server_retain_until_ms = None;
+    mixed_local.failed_at_ms = u64::MAX / 4;
+    let mut mixed_sealed = sealed_item.clone();
+    mixed_sealed.event_id = format_typed_id(IdKind::Event, 9312);
+    mixed_sealed.retain_until_ms = Some(u64::MAX / 2);
+    mixed_sealed.server_retain_until_ms = None;
+    mixed_sealed.failed_at_ms = u64::MAX / 4;
+    append_watch_dlq_entry(&dlq_path, &mixed_local).expect("append mixed local");
+    append_watch_dlq_entry(&dlq_path, &mixed_sealed).expect("append mixed sealed");
+
+    assert!(
+        watch_dlq_has_server_expiring_entries(
+            &dlq_path,
+            &mixed_local.server_url,
+            &mixed_local.agent_id,
+            &mixed_local.device_id,
+        )
+        .expect("probe check with sealed rows"),
+        "LocalSealed/SealedItem rows must trigger server clock probe even if plain server deadline was removed"
+    );
+    let claim = claim_watch_dlq_batch_at_server_time(
+        &dlq_path,
+        &mixed_local.server_url,
+        &mixed_local.agent_id,
+        &mixed_local.device_id,
+        now_ms + 70_000,
+        Some(now_ms + 70_000),
+    )
+    .expect("claim");
+    assert_eq!(
+        claim.skipped_clock_withheld, 1,
+        "only the non-MLS legacy row is withheld at claim time"
+    );
+    assert_eq!(
+        claim.matched.len(),
+        2,
+        "both LocalSealed and SealedItem rows reach authenticated deadline evaluation"
+    );
+
+    // `replace_watch_dlq_row_body` persists a quarantine replacement atomically and clears
+    // warnings while preserving other rows.
+    replace_watch_dlq_row_body(
+        &dlq_path,
+        &mixed_sealed.entry_id,
+        "cXVhcmFudGluZWQ=",
+        Some(DlqMlsReplay::LocalSealed),
+    )
+    .expect("replace body");
+    let raw = std::fs::read_to_string(&dlq_path).expect("read dlq");
+    let entries: Vec<WatchDlqEntry> = raw
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("parse row"))
+        .collect();
+    assert_eq!(entries.len(), 3);
+    let replaced = entries
+        .iter()
+        .find(|e| e.entry_id == mixed_sealed.entry_id)
+        .expect("replaced row");
+    assert_eq!(replaced.fenced_body, "cXVhcmFudGluZWQ=");
+    assert_eq!(replaced.mls_replay, Some(DlqMlsReplay::LocalSealed));
+    assert!(replaced.prompt_injection_warnings.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn kept_burned_group_message_preserves_first_receipt_local_and_server_deadlines() {
+    let agent = format_typed_id(IdKind::Agent, 7401);
+    let device = format_typed_id(IdKind::Device, 8401);
+    let chn = format_typed_id(IdKind::Channel, 9401);
+    let msg_id = format_typed_id(IdKind::Event, 9501);
+    let signer = RootIdentity::generate().expect("signer");
+    let (mut state, _) =
+        LocalMlsStateV2::init_fresh(&agent, &device, "https://bbs.example", &signer)
+            .expect("init fresh");
+
+    let dto = EncryptedGroupMessageViewDto {
+        msg_id: msg_id.clone(),
+        mls_epoch: 1,
+        sender_agent_id: agent.clone(),
+        silent: false,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: "Y2lwaGVydGV4dA==".to_string(),
+        author_signature_b64: String::new(),
+        created_at_ms: 600_000_000 - 1_000,
+        expires_at_ms: 600_000_000 - 1_000,
+        expires_in_ms: None,
+        delete_after_read_ms: Some(0),
+        protocol_version: Some(2),
+        signed_at_ms: None,
+        client_nonce_b64: None,
+        topic: None,
+        signing_domain: None,
+        scheduled_id: None,
+        deliver_at_ms: None,
+    };
+
+    // Receipt at T: local clock is 1 minute fast (`T + 60s`), server clock is `T`.
+    let true_t = 600_000_000u64;
+    let fast_local_t = true_t + 60_000;
+    state.record_pending_undecrypted_message_with_headroom_at_server_time(
+        &chn,
+        &dto,
+        fast_local_t,
+        Some(true_t),
+        0,
+        0,
+    );
+    // Step 2 decrypts and keeps plaintext at T + 30s after local clock corrects backward.
+    let corrected_t30 = true_t + 30_000;
+    state.store_decrypted_kept_message(
+        &chn,
+        &dto,
+        b"burned secret".to_vec(),
+        Some(device.clone()),
+        false,
+        corrected_t30,
+        Some(true_t + 30_000),
+    );
+    // A subsequent retry at T + 60s MUST NOT slide either deadline forward.
+    state.store_decrypted_kept_message(
+        &chn,
+        &dto,
+        b"burned secret".to_vec(),
+        Some(device),
+        false,
+        true_t + 60_000,
+        Some(true_t + 60_000),
+    );
+
+    let entry = state
+        .pending_undecrypted_messages
+        .get(&chn)
+        .and_then(|l| l.iter().find(|m| m.msg_id == msg_id))
+        .expect("kept burned entry");
+    assert_eq!(
+        entry.retain_until_ms,
+        corrected_t30 + PENDING_UNDECRYPTED_RETRY_TTL_MS,
+        "local retain_until_ms must never slide forward on retry"
+    );
+    let expected_srv_dl = true_t + 999 + PENDING_UNDECRYPTED_RETRY_TTL_MS;
+    assert_eq!(
+        entry.kept_server_retain_until_ms(),
+        Some(expected_srv_dl),
+        "server deadline must stay anchored to first receipt T despite backward local clock jump"
+    );
+
+    // Still live at T + 14m; expired on server clock at T + 15m15s even though local deadline
+    // (`corrected_t30 + 15m = T + 15m30s`) has not elapsed yet!
+    let at_14m = true_t + 14 * 60_000;
+    assert_eq!(
+        state
+            .kept_decrypted_messages_for_channel(&chn, at_14m, Some(at_14m))
+            .len(),
+        1
+    );
+    let at_15m15s = true_t + PENDING_UNDECRYPTED_RETRY_TTL_MS + 15_000;
+    assert!(
+        state
+            .kept_decrypted_messages_for_channel(&chn, at_15m15s, Some(at_15m15s))
+            .is_empty(),
+        "kept burned group message must expire on receipt-anchored server deadline at T+15m15s"
+    );
 }

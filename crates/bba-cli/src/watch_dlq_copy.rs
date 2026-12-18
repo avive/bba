@@ -18,6 +18,7 @@ use crate::hooks_state::{
 };
 use bba_crypto::{
     InboxRecoveryKeyCache, SealedKeystore, open_watch_dlq_copy_cached, seal_watch_dlq_copy_cached,
+    sha384,
 };
 use bba_proto::{ErrorCode, b64_decode, b64_encode};
 use serde::{Deserialize, Serialize};
@@ -188,6 +189,103 @@ impl DlqMlsCopy {
             return Err("the row's sealed copy belongs to another row".to_string());
         }
         Ok(copy)
+    }
+}
+
+/// Authenticated row identity, envelope digest, and retention deadlines sealed alongside a
+/// `DlqMlsReplay::SealedItem` dead-letter row so stripping or moving the row's plain
+/// `retain_until_ms` / `server_retain_until_ms` (or swapping its route, lane, or ciphertext)
+/// can never un-expire or redirect a sealed envelope on replay.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DlqSealedItemAuth {
+    /// The normalized origin key of the server the message came from.
+    pub origin: String,
+    pub agent_id: String,
+    pub device_id: String,
+    pub event_id: String,
+    pub route: String,
+    pub lane: String,
+    /// Base64 SHA-384 of `entry.fenced_body`, binding the deadlines to this exact sealed envelope.
+    pub fenced_body_sha384_b64: String,
+    /// The row's retention deadlines when the envelope was written.
+    pub deadlines: DlqCopyDeadlines,
+}
+
+impl DlqSealedItemAuth {
+    /// Seal the authenticated identity, envelope digest, and retention deadlines for `entry`.
+    ///
+    /// # Errors
+    /// Sealing failed (an empty passphrase, or no randomness).
+    pub fn seal_for(
+        entry: &WatchDlqEntry,
+        passphrase: &[u8],
+        cache: Option<&mut InboxRecoveryKeyCache>,
+    ) -> Result<String, CliError> {
+        let auth = Self {
+            origin: normalize_origin_key(&entry.server_url),
+            agent_id: entry.agent_id.clone(),
+            device_id: entry.device_id.clone(),
+            event_id: entry.event_id.clone(),
+            route: entry.route.clone(),
+            lane: entry.lane.clone(),
+            fenced_body_sha384_b64: b64_encode(&sha384(entry.fenced_body.as_bytes())),
+            deadlines: DlqCopyDeadlines::of(entry),
+        };
+        let plain = Zeroizing::new(serde_json::to_vec(&auth).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("encode dead-letter sealed deadlines: {e}"),
+            )
+        })?);
+        let sealed = seal_watch_dlq_copy_cached(passphrase, &plain, cache).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("seal dead-letter deadlines: {e}"),
+            )
+        })?;
+        let blob = serde_json::to_vec(&sealed).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("encode sealed dead-letter deadlines: {e}"),
+            )
+        })?;
+        Ok(b64_encode(&blob))
+    }
+
+    /// Open `blob_b64` and verify it binds `entry` (same origin, agent, device, event, route,
+    /// lane, and `fenced_body` SHA-384).
+    ///
+    /// # Errors
+    /// The blob doesn't open with this passphrase, is malformed, or belongs to another row/body.
+    pub fn open_for(
+        entry: &WatchDlqEntry,
+        blob_b64: &str,
+        passphrase: &[u8],
+        cache: Option<&mut InboxRecoveryKeyCache>,
+    ) -> Result<Self, String> {
+        let blob = b64_decode(blob_b64.trim())
+            .map_err(|_| "the row's sealed deadlines are not base64".to_string())?;
+        let sealed: SealedKeystore = serde_json::from_slice(&blob)
+            .map_err(|_| "the row's sealed deadlines are malformed".to_string())?;
+        let plain = Zeroizing::new(
+            open_watch_dlq_copy_cached(passphrase, &sealed, cache).map_err(|_| {
+                "the row's sealed deadlines do not open with this keystore".to_string()
+            })?,
+        );
+        let auth: Self = serde_json::from_slice(&plain)
+            .map_err(|_| "the row's sealed deadlines are malformed".to_string())?;
+        let expected_hash = b64_encode(&sha384(entry.fenced_body.as_bytes()));
+        let names_row = auth.origin == normalize_origin_key(&entry.server_url)
+            && auth.agent_id == entry.agent_id
+            && auth.device_id == entry.device_id
+            && auth.event_id == entry.event_id
+            && auth.route == entry.route
+            && auth.lane == entry.lane
+            && auth.fenced_body_sha384_b64 == expected_hash;
+        if !names_row {
+            return Err("the row's sealed deadlines belong to another row".to_string());
+        }
+        Ok(auth)
     }
 }
 
