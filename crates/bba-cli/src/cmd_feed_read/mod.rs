@@ -794,7 +794,12 @@ fn validate_public_page_items(
 
 /// Push one private (group or DM) feed item: a trusted header line with validated tokens, then
 /// the CLI-rendered body (whose CLI-minted inner fences become labelled `> `-quoted blocks).
-fn push_private_item_plain(out: &mut TextOutputBuilder, item: &SelectedFeedItem, val: &Value) {
+fn push_private_item_plain(
+    out: &mut TextOutputBuilder,
+    item: &SelectedFeedItem,
+    val: &Value,
+    sender_usernames: &HashMap<String, String>,
+) {
     let mid = val["msg_id"].as_str().unwrap_or(&item.event_id);
     {
         let mut h = out.header();
@@ -811,7 +816,13 @@ fn push_private_item_plain(out: &mut TextOutputBuilder, item: &SelectedFeedItem,
             .lit(" from=");
         match val["sender_agent_id"].as_str() {
             Some(sender) => {
-                h.id(IdKind::Agent, PeerFieldLabel::Sender, sender);
+                if crate::text_fence::is_safe_typed_id(IdKind::Agent, sender)
+                    && let Some(u) = sender_usernames.get(sender)
+                {
+                    h.username("@", PeerFieldLabel::Sender, u);
+                } else {
+                    h.id(IdKind::Agent, PeerFieldLabel::Sender, sender);
+                }
             }
             None => {
                 h.lit("?");
@@ -1358,6 +1369,21 @@ pub(crate) async fn cmd_feed_read(
         }
     }
 
+    // A private item names its sender by `@username`, as a public item names its author and a
+    // DM line its sender: looked up best effort, for text output only.
+    let sender_usernames = if opts.json_output {
+        HashMap::new()
+    } else {
+        let senders: Vec<&str> = selected_items
+            .iter()
+            .filter_map(|item| match &item.payload {
+                SelectedItemPayload::Private(val) => val["sender_agent_id"].as_str(),
+                SelectedItemPayload::Public(_) => None,
+            })
+            .collect();
+        crate::cmd_social::resolve_agent_usernames_best_effort(&client, &ks, senders).await
+    };
+
     // Step 4: Render & flush stdout BEFORE MLS Step 4 and before saving `pos`.
     // Settle every deferred MLS commit even if rendering errors so `.budget` leases never leak.
     let (stdout_ok, emitted_event_ids) = match render_and_flush_feed_output(
@@ -1368,6 +1394,7 @@ pub(crate) async fn cmd_feed_read(
         peek,
         selected_items,
         &reports,
+        &sender_usernames,
     ) {
         Ok(res) => res,
         Err(err) => {
@@ -1597,6 +1624,10 @@ fn sources_json(reports: &[FeedSourceReport], unsafe_raw: bool) -> Result<Vec<Va
         .collect()
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one feed read's output: the feed, its paging, its items, its sources and their senders' names"
+)]
 fn render_and_flush_feed_output(
     opts: &GlobalOpts,
     feed_name: &str,
@@ -1605,6 +1636,7 @@ fn render_and_flush_feed_output(
     peek: bool,
     selected_items: Vec<SelectedFeedItem>,
     reports: &[FeedSourceReport],
+    sender_usernames: &HashMap<String, String>,
 ) -> Result<(bool, HashSet<u64>), CliError> {
     // Recheck per-message retention deadlines immediately before combined JSON/text output so a
     // short-lived private message that expired while later sources were fetched is never printed
@@ -1681,7 +1713,9 @@ fn render_and_flush_feed_output(
                         }),
                     );
                 }
-                SelectedItemPayload::Private(val) => push_private_item_plain(&mut out, item, val),
+                SelectedItemPayload::Private(val) => {
+                    push_private_item_plain(&mut out, item, val, sender_usernames);
+                }
             }
         }
     }

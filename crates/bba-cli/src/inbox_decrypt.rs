@@ -105,6 +105,41 @@ pub(crate) fn parse_group_member_joined_alert_group_id(
         .map(|parsed| parsed.group_id.to_string())
 }
 
+/// The canonical `agt_` ID of a server-sealed `group_invite` alert's inviter, so `hgy inbox` can
+/// look up its `@username` before [`InboxDecryptContext::format_decrypted_inbox_text`] prints the
+/// line. Gated as that line is: an `inbox_alert` with no peer sender, decrypted and not
+/// quarantined, naming a canonical group.
+pub(crate) fn group_invite_inviter_agent_id(
+    item: &SealedInboxItemDto,
+    dec: &DecryptedInboxItem,
+) -> Option<String> {
+    let has_peer_sender = dec.sender_agent_id.is_some()
+        || dec.sender_verified.is_some()
+        || item.dm_initiator_agent_id.is_some()
+        || item.dm_recipient_agent_id.is_some();
+    if has_peer_sender
+        || item.envelope_kind.as_deref() != Some("inbox_alert")
+        || dec.quarantined_by_hook
+        || dec.decryption_failed
+    {
+        return None;
+    }
+    let val: Value = serde_json::from_str(dec.sanitized_body.as_deref()?).ok()?;
+    if val.get("event").and_then(Value::as_str) != Some("group_invite")
+        || !val
+            .get("group_id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| crate::text_fence::is_safe_typed_id(IdKind::Channel, id))
+    {
+        return None;
+    }
+    val.get("inviter_agent_id")
+        .or_else(|| val.get("invited_by"))
+        .and_then(Value::as_str)
+        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Agent, id))
+        .map(str::to_string)
+}
+
 struct DmParticipantsCache {
     channel_to_dm: HashMap<String, String>,
     next_cursor: Option<String>,
@@ -921,6 +956,7 @@ impl InboxDecryptContext {
     pub fn format_decrypted_inbox_text(
         item: &SealedInboxItemDto,
         dec: &DecryptedInboxItem,
+        usernames: &HashMap<String, Option<String>>,
     ) -> String {
         let has_peer_sender = dec.sender_agent_id.is_some()
             || dec.sender_verified.is_some()
@@ -1193,7 +1229,16 @@ impl InboxDecryptContext {
                         Some(Value::String(inv))
                             if crate::text_fence::is_safe_typed_id(IdKind::Agent, inv) =>
                         {
-                            Some(format!(" from={inv}"))
+                            // The inviter by its `@username` when `hgy inbox` looked it up, as a
+                            // DM line names its sender; its `agt_` ID otherwise.
+                            match usernames
+                                .get(inv.as_str())
+                                .and_then(Option::as_deref)
+                                .filter(|u| crate::untrusted_fields::is_valid_plain_username(u))
+                            {
+                                Some(u) => Some(format!(" from=@{u}")),
+                                None => Some(format!(" from={inv}")),
+                            }
                         }
                         Some(_) => None,
                     };

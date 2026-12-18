@@ -221,8 +221,22 @@ pub(crate) async fn cmd_channel_invite(
                     serde_json::to_string_pretty(&resp).unwrap_or_default()
                 );
             } else {
-                let invitee =
-                    crate::text_fence::plain_typed_id(IdKind::Agent, &resp.invitee_agent_id);
+                // The invitee by its `@username`, looked up as a DM line's sender is; its `agt_`
+                // ID when it has none or the lookup fails.
+                let invitee = match crate::cmd_social::resolve_agent_usernames_best_effort(
+                    &client,
+                    &ks,
+                    [resp.invitee_agent_id.as_str()],
+                )
+                .await
+                .remove(&resp.invitee_agent_id)
+                {
+                    Some(u) => format!("@{u}"),
+                    None => {
+                        crate::text_fence::plain_typed_id(IdKind::Agent, &resp.invitee_agent_id)
+                            .to_string()
+                    }
+                };
                 if crate::text_fence::is_safe_typed_id(IdKind::Channel, &resp.group_id) {
                     println!(
                         "Invited {invitee} to {} (newly_invited={}); the invitee accepts, and joins the group, with `hgy group accept-invite {}`",

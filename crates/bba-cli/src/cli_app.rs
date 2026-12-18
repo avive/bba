@@ -6539,8 +6539,25 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 )
                             }
                             _ => {
-                                let mut rendered =
-                                    InboxDecryptContext::format_decrypted_inbox_text(item, &dec);
+                                // A group invite names its inviter by `@username`, looked up as a
+                                // DM line's sender is.
+                                if let Some(inviter) =
+                                    crate::inbox_decrypt::group_invite_inviter_agent_id(item, &dec)
+                                {
+                                    let _ = crate::cmd_social::resolve_agent_username_cached(
+                                        &client,
+                                        ks,
+                                        &mut inbox_sender_usernames,
+                                        &inviter,
+                                        64,
+                                    )
+                                    .await;
+                                }
+                                let mut rendered = InboxDecryptContext::format_decrypted_inbox_text(
+                                    item,
+                                    &dec,
+                                    &inbox_sender_usernames,
+                                );
                                 if !dec.quarantined_by_hook
                                     && !dec.decryption_failed
                                     && let Some(group_id) = crate::inbox_decrypt::parse_group_member_joined_alert_group_id(

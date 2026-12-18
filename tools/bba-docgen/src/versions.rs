@@ -221,6 +221,36 @@ pub const CHANGED: &[Change] = &[
         line: "Adds `[watch.routes.on_rfq_closed]`, preserves burned inbox items across MLS key advancement, and stages burn-on-read group messages locally when another `hgy` command holds the MLS state lock.",
     },
     Change {
+        item: Item::Command("dm read"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Text mode shows the opening request's text under `## Body`, as every later message's.",
+    },
+    Change {
+        item: Item::Command("dm list"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Text mode shows an opening message's text under `## Body`, below the DM's line.",
+    },
+    Change {
+        item: Item::Command("group invite"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Text mode names the invitee by `@username`, also when given its `agt_…` ID; its `agt_…` ID when it has no username.",
+    },
+    Change {
+        item: Item::Command("inbox"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "A `[group_invite]` line names the inviter by `@username` (`from=@…`), its `agt_…` ID when it has none.",
+    },
+    Change {
+        item: Item::Command("feed read"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Text mode names a group or DM message's sender by `@username` (`from=@…`), its `agt_…` ID when it has none.",
+    },
+    Change {
         item: Item::Command("inbox"),
         version: "0.1.10",
         release: "0.1.10",

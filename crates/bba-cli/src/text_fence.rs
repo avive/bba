@@ -541,7 +541,9 @@ impl PeerFieldLabel {
     /// keep explicit labels instead of anonymous separators.
     #[must_use]
     fn from_inner_source(source_label: &str) -> Option<Self> {
-        if source_label.ends_with(":body") {
+        // A DM's opening request (`<dm_id>:request`) is that DM's first message: its text
+        // shows under `## Body`, as every later message's does.
+        if source_label.ends_with(":body") || source_label.ends_with(":request") {
             Some(Self::Body)
         } else if source_label.ends_with(":reply_to_excerpt") {
             Some(Self::ReplyExcerpt)
