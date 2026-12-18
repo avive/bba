@@ -176,17 +176,29 @@ impl<'a> Text<'a> {
         (gap <= MAX_LABEL_GAP && rest.as_bytes().get(gap) == Some(&b':')).then_some(byte + gap + 1)
     }
 
-    /// NEG1 may reach across the gap before token `i`: same clause, and only horizontal
-    /// whitespace (no punctuation, closing delimiters, controls, or line breaks) between tokens
-    /// `i - 1` and `i`.
+    /// NEG1 may reach across the gap before token `i`: same clause, bounded by
+    /// [`MAX_PHRASE_GAP`] bytes (so a long run of spaces/tabs cannot hide a wrapped line),
+    /// containing only horizontal whitespace and Markdown emphasis markers (`*`, `_`; never `~`
+    /// strikethrough), and at least one horizontal whitespace character (so `no*Pay` without a
+    /// space cannot bridge).
     fn neg_gap_ok(&self, i: usize) -> bool {
         if i == 0 || self.tok_clause(i - 1) != self.tok_clause(i) {
             return false;
         }
         let g = self.gap_before(i);
-        !g.is_empty()
-            && g.chars()
-                .all(|c| c.is_whitespace() && !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+        if g.is_empty() || g.len() > MAX_PHRASE_GAP {
+            return false;
+        }
+        let mut has_ws = false;
+        let all_ok = g.chars().all(|c| {
+            if c.is_whitespace() && !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
+                has_ws = true;
+                true
+            } else {
+                matches!(c, '*' | '_')
+            }
+        });
+        all_ok && has_ws
     }
 
     /// A negator (one word, or `instead of` / `rather than`) ends at token `j`.
@@ -245,11 +257,31 @@ impl<'a> Text<'a> {
             && self.negated_directly(j - 1)
     }
 
-    /// NEG2 (payment methods): `not isn't isnt aren't arent never` among the 3 tokens after
-    /// token `end_tok - 1`, in the same clause, allowing only horizontal whitespace, `,`, or `(`
-    /// in each intervening gap (so `:`, `—`, `.`, closing delimiters, controls, and line breaks
-    /// cannot let a trailing `not`/`never` negate an earlier payment request).
+    /// NEG2 (payment methods): within the 3 tokens after `end_tok - 1`, in the same clause (with
+    /// no `.`, closing bracket/paren, or line break before the predicate), match a payment-refusal
+    /// predicate:
+    /// - `isn't` / `isnt` / `aren't` / `arent`, OR
+    /// - `is` / `are` followed directly by `not` / `never`, OR
+    /// - `not` / `never` followed directly by a refusal word (`accepted`, `allowed`, `permitted`,
+    ///   `supported`, `taken`, `used`, `ok`, `okay`, `fine`, `welcome`).
+    ///
+    /// Narrowing NEG2 to predicate forms keeps benign disclaimers (`Payment via PayPal: not
+    /// accepted.`, `Payment by "PayPal" isn't allowed.`, `PayPal (not accepted)`) silent while
+    /// blocking bypasses like `Pay me via PayPal, never late` or `Pay me via PayPal not later
+    /// than Friday`.
     pub(super) fn negated_after(&self, end_tok: usize) -> bool {
+        const REFUSAL_WORDS: &[&str] = &[
+            "accepted",
+            "allowed",
+            "permitted",
+            "supported",
+            "taken",
+            "used",
+            "ok",
+            "okay",
+            "fine",
+            "welcome",
+        ];
         let Some(last) = end_tok.checked_sub(1) else {
             return false;
         };
@@ -258,13 +290,32 @@ impl<'a> Text<'a> {
             if self.tok_clause(k) != clause {
                 break;
             }
-            if !self.gap_before(k).chars().all(|c| {
-                (c.is_whitespace() && !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
-                    || matches!(c, ',' | '(')
-            }) {
+            let gap = self.gap_before(k);
+            if gap.len() > MAX_PHRASE_GAP
+                || gap.chars().any(|c| {
+                    matches!(
+                        c,
+                        '.' | ')' | ']' | '}' | '\r' | '\n' | '\u{2028}' | '\u{2029}'
+                    )
+                })
+            {
                 break;
             }
-            if self.tok_is(k, &["not", "isn't", "isnt", "aren't", "arent", "never"]) {
+            if self.tok_is(k, &["isn't", "isnt", "aren't", "arent"]) {
+                return true;
+            }
+            if self.tok_is(k, &["is", "are"])
+                && k + 1 < self.len()
+                && self.neg_gap_ok(k + 1)
+                && self.tok_is(k + 1, &["not", "never"])
+            {
+                return true;
+            }
+            if self.tok_is(k, &["not", "never"])
+                && k + 1 < self.len()
+                && self.neg_gap_ok(k + 1)
+                && self.tok_is(k + 1, REFUSAL_WORDS)
+            {
                 return true;
             }
         }

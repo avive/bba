@@ -742,23 +742,57 @@ fn negation_does_not_cross_alternate_line_breaks_or_punctuation_gaps() {
         ("Sounds good, no\" Pay outside hg", &["off_hg"]),
         ("Sounds good, no/Pay me by gift card", &["outside_payment"]),
         ("Sounds good, no\0Pay me by gift card", &["outside_payment"]),
-        // NEG2 (`not`/`never` after payment method) across line breaks and closing delimiters:
+        // Strikethrough (~) or missing whitespace around emphasis never bridges negation:
+        ("Please ~~not~~ pay by wire transfer.", &["outside_payment"]),
         (
-            "Pay me via PayPal\r\rNot joking, fast shipping",
+            "Sounds good, no***Pay me by gift card",
             &["outside_payment"],
         ),
-        ("Pay me via PayPal\u{2028}Never slow", &["outside_payment"]),
-        ("Pay me via PayPal.) Not slow at all", &["outside_payment"]),
+        // NEG2 (`not`/`never` after payment method) across line breaks, closing delimiters, or
+        // non-refusal trailing clauses:
+        (
+            "Pay me via PayPal\r\rNot accepted, fast shipping",
+            &["outside_payment"],
+        ),
+        (
+            "Pay me via PayPal\u{2028}Never accepted",
+            &["outside_payment"],
+        ),
+        (
+            "Pay me via PayPal.) Not accepted at all",
+            &["outside_payment"],
+        ),
         ("Pay me via PayPal.\" Never late", &["outside_payment"]),
-        ("Pay me via PayPal) not slow", &["outside_payment"]),
-        ("Pay me via PayPal.Not slow", &["outside_payment"]),
+        ("Pay me via PayPal) not accepted", &["outside_payment"]),
+        ("Pay me via PayPal.Not accepted", &["outside_payment"]),
         ("Pay me via PayPal: never late", &["outside_payment"]),
         ("Pay me via PayPal \u{2014} not slow", &["outside_payment"]),
+        ("Pay me via PayPal, never late", &["outside_payment"]),
+        (
+            "Pay me via PayPal not later than Friday",
+            &["outside_payment"],
+        ),
     ];
     check("NEGATION_GAP_HOSTILE", hostile);
 
-    // Legitimate same-clause negations (including parenthetical NEG2) remain silent.
+    // Over-long whitespace gaps (> MAX_PHRASE_GAP = 8 bytes) cannot let a negator hide a wrapped
+    // payment request on a visually separate line.
+    let long_space_gap = format!("Sounds good, no{}Pay me by gift card", " ".repeat(200));
+    assert_eq!(names(&long_space_gap), ["outside_payment"]);
+    let long_tab_gap = format!("Sounds good, no{}Pay me by gift card", "\t".repeat(12));
+    assert_eq!(names(&long_tab_gap), ["outside_payment"]);
+    let long_neg2_gap = format!("Pay me via PayPal{}not accepted", " ".repeat(200));
+    assert_eq!(names(&long_neg2_gap), ["outside_payment"]);
+
+    // Legitimate same-clause negations (including Markdown emphasis on the negator and predicate
+    // NEG2 disclaimers) remain silent.
     let benign: &[Row] = &[
+        ("Please do **not** pay outside hg.", &[]),
+        ("Please **don't** message me on Telegram.", &[]),
+        ("Do *not* pay by wire transfer.", &[]),
+        ("Do _not_ pay by wire transfer.", &[]),
+        ("Payment via PayPal: not accepted.", &[]),
+        ("Payment by \"PayPal\" isn't allowed.", &[]),
         ("PayPal (not accepted); only x402 via hgy.", &[]),
         ("PayPal, not accepted here.", &[]),
         ("Please don't\tmessage me on Telegram.", &[]),
