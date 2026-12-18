@@ -657,7 +657,19 @@ async fn screen_name_body(
     body: &str,
 ) -> Result<Screening, CliError> {
     let warnings = scan_local_prompt_injection(body);
-    let cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
+    let cfg = match crate::hooks_runtime::load_post_decrypt_config(opts) {
+        Ok(cfg) => cfg,
+        // A hooks file that can't be loaded can't screen the name: it is withheld this time, as
+        // when the hook fails to run, and never shown from this device's record instead.
+        Err(err) => {
+            crate::cli_eprintln!(
+                "hgy: the name of group {group_id} is withheld: the hooks config could not be loaded ({}: {})",
+                err.body.code.wire_name(),
+                err.body.message
+            );
+            return Ok(Screening::Unscreened);
+        }
+    };
     let src =
         crate::mls_doc_rewrap::living_doc_post_decrypt_source(group_id, GROUP_NAME_DOC, version);
     let pd = crate::hooks_runtime::apply_post_decrypt_hook(
