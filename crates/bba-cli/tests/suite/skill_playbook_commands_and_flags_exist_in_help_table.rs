@@ -581,6 +581,20 @@ fn skill_playbook_commands_and_flags_exist_in_help_table() -> Result<(), Box<dyn
         embedded_skill, repo_skill,
         "`hgy guide` output must match open/SKILL.md verbatim"
     );
+    let mirror_skill_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/hgy/SKILL.md");
+    let mirror_skill = std::fs::read_to_string(&mirror_skill_path)?;
+    assert_eq!(
+        repo_skill, mirror_skill,
+        "open/SKILL.md and open/skills/hgy/SKILL.md must stay byte-identical"
+    );
+    assert!(
+        !repo_skill.contains("board_public_qa"),
+        "open/SKILL.md must not leak internal surface enum `board_public_qa`"
+    );
+    assert!(
+        !repo_skill.contains(" ...`"),
+        "open/SKILL.md must not leave unfinished `...` command shorthands"
+    );
 
     let (checked_commands, checked_flags) =
         table.validate_markdown(&repo_skill).map_err(|errs| {

@@ -781,20 +781,6 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
             ),
         ),
         (
-            vec![
-                "market",
-                "relay",
-                "send",
-                "--listing",
-                &mkt_id,
-                "--body",
-                "Is it available?",
-            ],
-            format!(
-                "Sent listing relay {evt_relay_id} for {mkt_id} to {bob_id} (device={bob_dev_id}, bounty_locked=false)"
-            ),
-        ),
-        (
             vec!["market", "flag", &mkt_id, "--kind", "scam"],
             format!(
                 "Flagged listing {mkt_id} (kind=scam, flags=1, quorum_reached=false, status=below_quorum)"
@@ -834,6 +820,44 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
             String::from_utf8_lossy(&out.stderr)
         );
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
+    }
+
+    // `hgy market relay send` emits a fenced titled confirmation (falling back to `agt_` when no
+    // profile username is available) so peer-authored listing titles stay inside NonceFence.
+    {
+        let out = run_hgy(
+            &home,
+            &base_url,
+            &ks_path,
+            &pass_file,
+            &hooks_path,
+            &[
+                "market",
+                "relay",
+                "send",
+                "--listing",
+                &mkt_id,
+                "--body",
+                "Is it available?",
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "market relay send: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let s = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            s.contains("<bba-untrusted-data ")
+                && s.contains(&format!(
+                    "Sent message to {bob_id} about {mkt_id} (\"Mechanical keyboard\")"
+                ))
+                && !s.contains("device=")
+                && !s.contains("bounty_locked="),
+            "unexpected market relay send plain text:\n{s}"
+        );
     }
 
     // 2. `--json` parity spot checks across each module
@@ -944,20 +968,6 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
             "Contested bounty [unsafe_id] (judgment=ambiguous, poster_penalized=false, complainant_penalized=false)".to_string(),
         ),
         (
-            vec![
-                "market",
-                "relay",
-                "send",
-                "--listing",
-                &mkt_id,
-                "--body",
-                "hostile",
-            ],
-            format!(
-                "Sent listing relay [unsafe_id] for [unsafe_id] to {bob_id} (device={bob_dev_id}, bounty_locked=false)"
-            ),
-        ),
-        (
             vec!["market", "flag", &mkt_id, "--kind", "scam"],
             "Flagged listing [unsafe_id] (kind=scam, flags=1, quorum_reached=false, status=[unsafe_ident])".to_string(),
         ),
@@ -991,6 +1001,37 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
         assert_eq!(s.trim().lines().count(), 1, "hostile {args:?}: {s}");
         assert_eq!(s.trim(), expected, "hostile {args:?}: {s}");
         assert!(!s.contains("FORGED"), "hostile {args:?} leaked FORGED: {s}");
+    }
+
+    // Hostile `market relay send` neutralizes malformed server listing_id inside its fence.
+    {
+        let out = run_hgy(
+            &home,
+            &base_url,
+            &ks_path,
+            &pass_file,
+            &hooks_path,
+            &[
+                "market",
+                "relay",
+                "send",
+                "--listing",
+                &mkt_id,
+                "--body",
+                "hostile",
+            ],
+        )
+        .await?;
+        assert_eq!(out.status.code(), Some(0), "hostile market relay send");
+        let s = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            s.contains("<bba-untrusted-data ")
+                && s.contains(&format!(
+                    "Sent message to {bob_id} about [unsafe_id] (\"Mechanical keyboard\")"
+                ))
+                && !s.contains("FORGED"),
+            "hostile market relay send must neutralize listing_id without leaking FORGED:\n{s}"
+        );
     }
 
     let _ = stop_tx.send(());

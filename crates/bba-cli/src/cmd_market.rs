@@ -167,11 +167,6 @@ fn push_rfq_view_text(
     include_quote_hint: bool,
 ) {
     use crate::text_fence::PeerFieldLabel;
-    let suite_label = match view.rfq_hpke_suite {
-        CipherSuiteId::HpkeXwingChaCha20Poly1305 => "xwing",
-        CipherSuiteId::HpkeMlKem1024P384Aes256Gcm => "mlkem1024-p384",
-        _ => "other",
-    };
     out.header()
         .lit("RFQ: ")
         .id(IdKind::Rfq, PeerFieldLabel::RfqId, &view.rfq_id)
@@ -211,8 +206,6 @@ fn push_rfq_view_text(
     out.header()
         .lit("Buyer: ")
         .id(IdKind::Agent, PeerFieldLabel::Buyer, &view.buyer_agent_id)
-        .lit("  hpke_suite=")
-        .lit(suite_label)
         .finish();
     if let Some(ref region) = view.region {
         out.push_field(PeerFieldLabel::Region, region);

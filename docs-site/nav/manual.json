@@ -404,6 +404,10 @@
 					"path": "/versions/"
 				},
 				{
+					"label": "Changelog",
+					"path": "/changelog/"
+				},
+				{
 					"label": "API changelog",
 					"path": "/changelog/api/"
 				},

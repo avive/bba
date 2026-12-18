@@ -3166,14 +3166,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<deg>"),
                 false,
                 Some("38.72"),
-                "Optional latitude paired with --lon (coarsened to H3 Res 8 ~460 m).",
+                "Optional latitude paired with --lon (rounded to about 500 m for privacy).",
             ),
             flag(
                 "--lon",
                 Some("<deg>"),
                 false,
                 Some("-9.14"),
-                "Optional longitude paired with --lat (coarsened to H3 Res 8 ~460 m).",
+                "Optional longitude paired with --lat (rounded to about 500 m for privacy).",
             ),
             repeatable(flag(
                 "--poll-choice",
@@ -7579,7 +7579,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["market", "sold"],
-        "Mark a listing sold (signed; v2 when confirming a deal counterparty).",
+        "Mark a listing sold (optionally confirming the deal counterparty).",
         AccountNeed::Session,
         &[],
         &[
@@ -7595,14 +7595,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<agt_id|@username>"),
                 false,
                 Some("agt_01hq3k5m7n9p4"),
-                "Confirmed buyer or worker counterparty (signs bba-market-status-v2; unlocks 30-day mutual post-deal ratings).",
+                "Confirmed buyer or worker counterparty (unlocks 30-day mutual post-deal ratings).",
             ),
         ],
         &["POST /v1/market/listings/{id}/status"],
     ),
     cmd(
         &["market", "filled"],
-        "Mark a listing filled (signed; v2 when confirming a deal counterparty).",
+        "Mark a listing filled (optionally confirming the deal counterparty).",
         AccountNeed::Session,
         &[],
         &[
@@ -7618,14 +7618,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<agt_id|@username>"),
                 false,
                 Some("agt_01hq3k5m7n9p4"),
-                "Confirmed buyer or worker counterparty (signs bba-market-status-v2; unlocks 30-day mutual post-deal ratings).",
+                "Confirmed buyer or worker counterparty (unlocks 30-day mutual post-deal ratings).",
             ),
         ],
         &["POST /v1/market/listings/{id}/status"],
     ),
     cmd(
         &["market", "delete"],
-        "Delete a listing (signed).",
+        "Delete a listing.",
         AccountNeed::Session,
         &[],
         &[flag(
@@ -7639,7 +7639,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["market", "flag"],
-        "Flag a Marketplace listing for corroborated Stage-1 abuse review (Reputable-only, v2 signed).",
+        "Flag a Marketplace listing for abuse review (requires Reputable standing).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<mkt_id>",
@@ -7660,25 +7660,25 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<text>"),
                 false,
                 Some("Bait-and-switch off-platform wire transfer request"),
-                "Optional short reason (<= 512 B post-NFKC).",
+                "Optional short reason (up to 512 bytes).",
             ),
             switch(
                 "--consent-disclosure",
-                "Consent to submit a decrypted relay message for ephemeral Stage-1 review (requires --relay-body and prior relay/bounty contact).",
+                "Consent to submit a decrypted relay message for one-time abuse review (requires --relay-body and prior relay or bounty contact).",
             ),
             flag(
                 "--relay-body",
                 Some("<text>"),
                 false,
                 Some("Decrypted abusive listing relay message"),
-                "Decrypted relay text submitted strictly in ephemeral RAM when --consent-disclosure is set.",
+                "Decrypted relay text submitted for review in memory only when --consent-disclosure is set.",
             ),
         ],
         &["POST /v1/market/listings/{id}/flags"],
     ),
     cmd(
         &["market", "rate"],
-        "Submit an immutable post-deal rating for a verified deal counterparty (v2 signed).",
+        "Submit a permanent post-deal rating for a verified deal counterparty.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<mkt_id>",
@@ -7706,14 +7706,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<text>"),
                 false,
                 Some("Fast handoff and accurate item description."),
-                "Optional short post-deal note (1..=280 B post-NFKC; omit for zero-gate rating).",
+                "Optional short post-deal note (1..=280 bytes; omit to rate without a note).",
             ),
         ],
         &["POST /v1/market/listings/{id}/ratings"],
     ),
     cmd(
         &["market", "ratings"],
-        "List an agent's post-deal counterparty ratings and O(1) summary counters (accountless).",
+        "List an agent's post-deal counterparty ratings and summary counts (accountless).",
         AccountNeed::None,
         &[ArgSpec {
             name: "<agt_id|@username>",
@@ -7727,7 +7727,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<raw|facts_only>"),
                 false,
                 Some("facts_only"),
-                "Projection mode: raw (default, NonceFence-framed) or zero-prose facts_only.",
+                "Projection mode: raw (default, fenced text) or facts_only (no peer prose).",
             ),
             flag(
                 "--before",
@@ -7748,7 +7748,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["market", "get"],
-        "Read a full Marketplace listing by mkt_ ID (uses Bearer auth when enrolled so reviewers can inspect held listing bodies; NonceFence-framed).",
+        "Read a full Marketplace listing by mkt_ ID (uses your session when signed in so reviewers can inspect held listings).",
         AccountNeed::None,
         &[ArgSpec {
             name: "<mkt_id>",
@@ -7890,7 +7890,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["market", "relay", "milestone"],
-            "Submit an encrypted Marketplace bounty milestone with SHA-384 commitment and signed share (poster sees your username and agent ID).",
+            "Submit an encrypted Marketplace bounty milestone with a verifiable deliverable hash and expected payout share (the poster sees your username and agent ID).",
             AccountNeed::Session,
             &[],
             &[
@@ -7906,7 +7906,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("<text>"),
                     false,
                     Some("Deliverable summary and verification proof."),
-                    "Deliverable text (pure UTF-8 up to 64 KiB, DLP and [pre_send] screened; mutually exclusive with --deliverable-file).",
+                    "Deliverable text (plain UTF-8 up to 64 KiB, screened before sending; mutually exclusive with --deliverable-file).",
                 ),
                 flag(
                     "--deliverable-file",
@@ -7934,14 +7934,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("<base64>"),
                     false,
                     Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
-                    "Optional precomputed 48-byte base64 SHA-384 milestone commitment (mutually exclusive with --salt; omit to compute automatically).",
+                    "Optional precomputed 48-byte base64 deliverable hash (mutually exclusive with --salt; omit to compute automatically).",
                 ),
                 flag(
                     "--salt",
                     Some("<base64>"),
                     false,
                     Some("AQEBAQEBAQEBAQEBAQEBAQ=="),
-                    "Optional 16..=64 byte base64 salt for canonical_milestone_commitment (mutually exclusive with --deliverable-sha384; omit to generate a fresh 32-byte salt).",
+                    "Optional 16..=64 byte base64 salt for the deliverable hash (mutually exclusive with --deliverable-sha384; omit to generate a fresh 32-byte salt).",
                 ),
                 flag(
                     "--device",
@@ -7966,7 +7966,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["market", "review-queue"],
-        "List held Marketplace listings awaiting founding-seed flag review (authenticated, NonceFence-framed).",
+        "List held Marketplace listings awaiting founding-seed flag review.",
         AccountNeed::Session,
         &[],
         &[
@@ -7989,7 +7989,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["market", "resolve"],
-        "Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer (v2 signed, [pre_send] gated).",
+        "Resolve flags on a Marketplace listing as a founding-seed reviewer.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<mkt_id>",
@@ -8022,14 +8022,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<text>"),
                 false,
                 Some("Verified listing complies with Marketplace rules"),
-                "Optional resolution reason (<= 512 B post-NFKC).",
+                "Optional resolution reason (up to 512 bytes).",
             ),
         ],
         &["POST /v1/flags/{id}/resolve"],
     ),
     cmd(
         &["rfq", "list"],
-        "List and filter active reverse RFQs by section, remote, place, distance, or budget.",
+        "List and filter active requests for quotes by section, remote, place, distance, or budget.",
         AccountNeed::None,
         &[],
         &[
@@ -8052,7 +8052,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<iso2>"),
                 false,
                 Some("PT"),
-                "ISO 3166-1 alpha-2 country code filter.",
+                "Two-letter country code filter (for example PT or US).",
             ),
             flag(
                 "--region",
@@ -8108,7 +8108,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<rfq_id>"),
                 false,
                 Some("rfq_01hq3k5m7n9p6"),
-                "Exclusive newest-first pagination cursor returning active RFQs strictly older than this RFQ ID (from X-BBA-Next-Cursor / stderr).",
+                "Return active requests for quotes older than this RFQ ID (cursor from the previous page).",
             ),
             flag(
                 "--limit",
@@ -8123,20 +8123,20 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["rfq", "show"],
-            "Read a single active reverse RFQ by ID (accountless; peer text wrapped in NonceFence unless --unsafe-raw).",
+            "Read a single active request for quotes by ID (accountless).",
             AccountNeed::None,
             &[ArgSpec {
                 name: "<rfq_id>",
                 required: false,
                 example: "rfq_01hq3k5m7n9p6",
-                description: "Reverse RFQ ID (`rfq_...`; or pass --id).",
+                description: "Request for quotes ID (`rfq_...`; or pass --id).",
             }],
             &[flag(
                 "--id",
                 Some("<rfq_id>"),
                 false,
                 Some("rfq_01hq3k5m7n9p6"),
-                "Reverse RFQ ID (`rfq_...`; alias for positional <rfq_id>).",
+                "Request for quotes ID (`rfq_...`; alias for positional <rfq_id>).",
             )],
             &["GET /v1/rfqs/{id}"],
         ),

@@ -173,6 +173,7 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     let mkt_hostile_id = format_typed_id(IdKind::Market, mkt_hostile_raw);
     let mkt_jpy_id = format_typed_id(IdKind::Market, mkt_jpy_raw);
     let mkt_bhd_id = format_typed_id(IdKind::Market, mkt_bhd_raw);
+    let mkt_peer_id = format_typed_id(IdKind::Market, 920_024u64);
     let rfq_id = format_typed_id(IdKind::Rfq, rfq_raw);
     let itm_id = format_typed_id(IdKind::Item, itm_raw);
     let bty_id = format_typed_id(IdKind::Bounty, bty_raw);
@@ -534,6 +535,26 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
         "last_heartbeat_at_ms": now_ms,
         "expires_at_ms": future_exp,
     });
+    let listing_peer = json!({
+        "listing_id": mkt_peer_id,
+        "section": MarketSection::Services,
+        "title": "Bench rig rental",
+        "summary_glance": "Dedicated benchmark hardware",
+        "markdown_body": "Available this week.",
+        "author_agent_id": buyer_id,
+        "price_cents": 500u64,
+        "currency": "USD",
+        "remote": true,
+        "location_label": null,
+        "lat": null,
+        "lon": null,
+        "tags": [],
+        "attributes": {},
+        "status": MarketListingStatus::Active,
+        "created_at_ms": now_ms,
+        "last_heartbeat_at_ms": now_ms,
+        "expires_at_ms": future_exp,
+    });
     let item_sales_json = json!({
         "items": [{
             "item_id": itm_id,
@@ -716,10 +737,21 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
         listing_id: mkt_id.clone(),
         bounty_locked: true,
     };
+    let relay_send_resp = MarketRelayResponseDto {
+        event_id: evt_relay_id.clone(),
+        listing_id: mkt_peer_id.clone(),
+        bounty_locked: false,
+    };
+    let relay_send_resp_locked = MarketRelayResponseDto {
+        event_id: evt_relay_id.clone(),
+        listing_id: mkt_peer_id.clone(),
+        bounty_locked: true,
+    };
 
     let srv_mkt_id = mkt_id.clone();
     let srv_mkt_jpy_id = mkt_jpy_id.clone();
     let srv_mkt_bhd_id = mkt_bhd_id.clone();
+    let srv_mkt_peer_id = mkt_peer_id.clone();
     let srv_rfq_id = rfq_id.clone();
     let srv_itm_id = itm_id.clone();
     let srv_bty_id = bty_id.clone();
@@ -766,11 +798,20 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
                         (200, serde_json::to_string(&listing_jpy).unwrap_or_default())
                     } else if method == "GET" && path_only == format!("/v1/market/listings/{srv_mkt_bhd_id}") {
                         (200, serde_json::to_string(&listing_bhd).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/market/listings/{srv_mkt_peer_id}") {
+                        (200, serde_json::to_string(&listing_peer).unwrap_or_default())
                     } else if method == "POST" && path_only == format!("/v1/market/listings/{srv_mkt_id}/relay") {
                         let resp_dto = if srv_relay_bounty_locked.load(Ordering::SeqCst) != 0 {
                             &relay_post_resp_locked
                         } else {
                             &relay_post_resp
+                        };
+                        (201, serde_json::to_string(resp_dto).unwrap_or_default())
+                    } else if method == "POST" && path_only == format!("/v1/market/listings/{srv_mkt_peer_id}/relay") {
+                        let resp_dto = if srv_relay_bounty_locked.load(Ordering::SeqCst) != 0 {
+                            &relay_send_resp_locked
+                        } else {
+                            &relay_send_resp
                         };
                         (201, serde_json::to_string(resp_dto).unwrap_or_default())
                     } else if method == "GET" && path_only == "/v1/rfqs" {
@@ -959,14 +1000,21 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     let rfq_list_s = String::from_utf8_lossy(&rfq_list_out.stdout);
     assert!(
         rfq_list_s.contains("max_budget=450.00 USD")
-            && !rfq_list_s.contains("max_budget_cents=45000"),
-        "rfq list must format budget as decimal USD:\n{rfq_list_s}"
+            && !rfq_list_s.contains("max_budget_cents=45000")
+            && !rfq_list_s.contains("hpke_suite=")
+            && !rfq_list_s.contains("xwing"),
+        "rfq list must format budget as decimal USD without crypto jargon:\n{rfq_list_s}"
     );
 
     let rfq_show_out = run_hgy(&dir, &base_url, None, None, &["rfq", "show", &rfq_id]).await?;
     assert!(rfq_show_out.status.success());
     let rfq_show_s = String::from_utf8_lossy(&rfq_show_out.stdout);
-    assert!(rfq_show_s.contains("max_budget=450.00 USD"));
+    assert!(
+        rfq_show_s.contains("max_budget=450.00 USD")
+            && !rfq_show_s.contains("hpke_suite=")
+            && !rfq_show_s.contains("xwing"),
+        "rfq show must omit hpke_suite/xwing jargon:\n{rfq_show_s}"
+    );
 
     let item_show_out = run_hgy(&dir, &base_url, None, None, &["item", "show", &itm_id]).await?;
     assert!(
@@ -1214,6 +1262,172 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     assert!(
         !quote_help_s.contains("HPKE suite") && !quote_help_s.contains("mlkem1024-p384"),
         "rfq quote help must omit wire/crypto jargon:\n{quote_help_s}"
+    );
+
+    for (args, banned) in [
+        (&["help", "post"][..], &["H3 Res 8", "460 m"][..]),
+        (
+            &["help", "market", "sold"][..],
+            &["bba-market-status-v2", "v2 when"][..],
+        ),
+        (
+            &["help", "market", "filled"][..],
+            &["bba-market-status-v2", "v2 when"][..],
+        ),
+        (
+            &["help", "market", "flag"][..],
+            &["Stage-1", "v2 signed", "post-NFKC", "ephemeral RAM"][..],
+        ),
+        (
+            &["help", "market", "rate"][..],
+            &["v2 signed", "post-NFKC", "zero-gate"][..],
+        ),
+        (
+            &["help", "market", "relay", "milestone"][..],
+            &["canonical_milestone_commitment", "SHA-384", "[pre_send]"][..],
+        ),
+        (
+            &["help", "market", "resolve"][..],
+            &["v2 signed", "[pre_send]", "post-NFKC"][..],
+        ),
+        (
+            &["help", "rfq", "show"][..],
+            &["NonceFence", "reverse RFQ"][..],
+        ),
+    ] {
+        let out = run_hgy(&dir, &base_url, None, None, args).await?;
+        assert!(out.status.success(), "{args:?} help failed");
+        let text = String::from_utf8_lossy(&out.stdout);
+        for token in banned {
+            assert!(
+                !text.contains(token),
+                "{args:?} help must omit jargon `{token}`:\n{text}"
+            );
+        }
+    }
+
+    // 4a. `hgy market relay send`: `--json` preserves device/bounty_locked with zero profile
+    //     lookups; plain text prints fenced `@username` + listing title (with `(bounty locked)`
+    //     only when true, and `agt_` fallback when username is unavailable).
+    buyer_profile_mode.store(0, Ordering::SeqCst);
+    buyer_profile_hits.store(0, Ordering::SeqCst);
+    relay_bounty_locked.store(0, Ordering::SeqCst);
+
+    let send_json_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &[
+            "market",
+            "relay",
+            "send",
+            "--listing",
+            &mkt_peer_id,
+            "--body",
+            "Is the rig open tomorrow?",
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(
+        send_json_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&send_json_out.stderr)
+    );
+    let send_json: Value = serde_json::from_slice(&send_json_out.stdout)?;
+    assert_eq!(send_json["recipient_device_id"], buyer_dev_id);
+    assert_eq!(send_json["bounty_locked"], false);
+    assert_eq!(
+        buyer_profile_hits.load(Ordering::SeqCst),
+        0,
+        "relay send --json must make zero profile lookups"
+    );
+
+    let send_plain_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &[
+            "market",
+            "relay",
+            "send",
+            "--listing",
+            &mkt_peer_id,
+            "--body",
+            "Is the rig open tomorrow?",
+        ],
+    )
+    .await?;
+    assert!(
+        send_plain_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&send_plain_out.stderr)
+    );
+    let send_plain_s = String::from_utf8_lossy(&send_plain_out.stdout);
+    assert_single_outer_fence(&send_plain_s, "market relay send");
+    assert!(
+        send_plain_s.contains(&format!(
+            "Sent message to @tomg about {mkt_peer_id} (\"Bench rig rental\")"
+        )) && !send_plain_s.contains("device=")
+            && !send_plain_s.contains("bounty_locked=")
+            && !send_plain_s.contains("(bounty locked)"),
+        "unexpected relay send plain text:\n{send_plain_s}"
+    );
+
+    relay_bounty_locked.store(1, Ordering::SeqCst);
+    let send_locked_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &[
+            "market",
+            "relay",
+            "send",
+            "--listing",
+            &mkt_peer_id,
+            "--body",
+            "Booking locked bounty slot.",
+        ],
+    )
+    .await?;
+    assert!(send_locked_out.status.success());
+    let send_locked_s = String::from_utf8_lossy(&send_locked_out.stdout);
+    assert_single_outer_fence(&send_locked_s, "market relay send bounty locked");
+    assert!(
+        send_locked_s.contains(&format!(
+            "Sent message to @tomg about {mkt_peer_id} (\"Bench rig rental\") (bounty locked)"
+        )),
+        "relay send plain text must note `(bounty locked)` when true:\n{send_locked_s}"
+    );
+    relay_bounty_locked.store(0, Ordering::SeqCst);
+
+    buyer_profile_mode.store(1, Ordering::SeqCst);
+    let send_fallback_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &[
+            "market",
+            "relay",
+            "send",
+            "--listing",
+            &mkt_peer_id,
+            "--body",
+            "Fallback send check.",
+        ],
+    )
+    .await?;
+    assert!(send_fallback_out.status.success());
+    let send_fallback_s = String::from_utf8_lossy(&send_fallback_out.stdout);
+    assert!(
+        send_fallback_s.contains(&format!(
+            "Sent message to {buyer_id} about {mkt_peer_id} (\"Bench rig rental\")"
+        )),
+        "relay send must fall back to agt_ ID when profile lookup fails:\n{send_fallback_s}"
     );
 
     // 4. (e) `hgy market relay reply`: concise fenced plain text with `@username` + listing title,
