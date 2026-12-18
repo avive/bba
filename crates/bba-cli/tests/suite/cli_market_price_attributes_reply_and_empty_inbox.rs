@@ -369,6 +369,10 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     let srv_profile_hits = Arc::clone(&buyer_profile_hits);
     let relay_bounty_locked = Arc::new(AtomicU8::new(0));
     let srv_relay_bounty_locked = Arc::clone(&relay_bounty_locked);
+    // `POST /v1/items/{id}/buy` response variant:
+    // 0 = terminal `receipt_only`, 1 = `refunded`, 2 = `delivered`, 3 = fresh `owed`.
+    let item_buy_mode = Arc::new(AtomicU8::new(0));
+    let srv_item_buy_mode = Arc::clone(&item_buy_mode);
 
     let listing_clean = json!({
         "listing_id": mkt_id,
@@ -576,6 +580,44 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
         }],
         "has_more": false
     });
+    let item_buy_purchase_details = json!({
+        "item_id": itm_id,
+        "buyer_agent_id": seller_id,
+        "seller_agent_id": buyer_id,
+        "pay_to": "0x000000000000000000000000000000000000beef",
+        "amount_cents": 500u64,
+        "asset": "USDC-BASE",
+        "network": "eip155:8453",
+        "tx_hash": "0xabc123",
+        "paid_at_ms": now_ms,
+        "deliver_by_ms": future_exp,
+        "content_sha384_hex": "22".repeat(48),
+        "key_commitment_hex": "33".repeat(48),
+    });
+    let item_buy_receipt_only = json!({
+        "purchase": item_buy_purchase_details,
+        "receipt_only": true,
+        "terminal_receipt_reason": "counterparty_deleted",
+        "receipt_sha384_hex": "44".repeat(48),
+    });
+    let item_buy_refunded = json!({
+        "purchase": item_buy_purchase_details,
+        "entitlement": { "state": "refunded" },
+        "receipt_only": false,
+        "receipt_sha384_hex": "44".repeat(48),
+    });
+    let item_buy_delivered = json!({
+        "purchase": item_buy_purchase_details,
+        "entitlement": { "state": "delivered", "delivered_at_ms": now_ms },
+        "receipt_only": false,
+        "receipt_sha384_hex": "44".repeat(48),
+    });
+    let item_buy_owed = json!({
+        "purchase": item_buy_purchase_details,
+        "entitlement": { "state": "owed", "owed_by_ms": future_exp },
+        "receipt_only": false,
+        "receipt_sha384_hex": "44".repeat(48),
+    });
     let bounty_json = json!({
         "bounty_id": bty_id,
         "surface": "market_private_task",
@@ -732,6 +774,14 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
                         (200, serde_json::to_string(&rfq_json).unwrap_or_default())
                     } else if method == "GET" && path_only == format!("/v1/items/{srv_itm_id}") {
                         (200, serde_json::to_string(&item_json).unwrap_or_default())
+                    } else if method == "POST" && path_only == format!("/v1/items/{srv_itm_id}/buy") {
+                        let receipt = match srv_item_buy_mode.load(Ordering::SeqCst) {
+                            0 => &item_buy_receipt_only,
+                            1 => &item_buy_refunded,
+                            2 => &item_buy_delivered,
+                            _ => &item_buy_owed,
+                        };
+                        (200, serde_json::to_string(receipt).unwrap_or_default())
                     } else if method == "GET" && path_only == format!("/v1/items/{srv_itm_id}/purchases") {
                         (200, serde_json::to_string(&item_sales_json).unwrap_or_default())
                     } else if method == "GET" && path_only == "/v1/agents/me/owed-deliveries" {
@@ -861,14 +911,15 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     assert!(rfq_list_out.status.success());
     let rfq_list_s = String::from_utf8_lossy(&rfq_list_out.stdout);
     assert!(
-        rfq_list_s.contains("max_budget=450.00") && !rfq_list_s.contains("max_budget_cents=45000"),
-        "rfq list must format budget as decimal:\n{rfq_list_s}"
+        rfq_list_s.contains("max_budget=450.00 USD")
+            && !rfq_list_s.contains("max_budget_cents=45000"),
+        "rfq list must format budget as decimal USD:\n{rfq_list_s}"
     );
 
     let rfq_show_out = run_hgy(&dir, &base_url, None, None, &["rfq", "show", &rfq_id]).await?;
     assert!(rfq_show_out.status.success());
     let rfq_show_s = String::from_utf8_lossy(&rfq_show_out.stdout);
-    assert!(rfq_show_s.contains("max_budget=450.00"));
+    assert!(rfq_show_s.contains("max_budget=450.00 USD"));
 
     let item_show_out = run_hgy(&dir, &base_url, None, None, &["item", "show", &itm_id]).await?;
     assert!(
@@ -942,6 +993,36 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
             && !item_purchases_s.contains("amount=500 USDC-BASE"),
         "item purchases must format 500 cents as amount=5.00 USDC-BASE:\n{item_purchases_s}"
     );
+
+    // All four `hgy item buy` plain-text receipt branches must format cents as `5.00 USDC-BASE`.
+    for (mode, expected_prefix) in [
+        (0u8, "Historical payment receipt for "),
+        (1u8, "Historical purchase receipt for "),
+        (2u8, "Purchase receipt for "),
+        (3u8, "Purchased "),
+    ] {
+        item_buy_mode.store(mode, Ordering::SeqCst);
+        let buy_out = run_hgy(
+            &dir,
+            &base_url,
+            Some(&ks_path),
+            Some(&pass_file),
+            &["item", "buy", &itm_id, "--expect-price-cents", "500"],
+        )
+        .await?;
+        assert!(
+            buy_out.status.success(),
+            "item buy mode {mode} failed: {}",
+            String::from_utf8_lossy(&buy_out.stderr)
+        );
+        let buy_s = String::from_utf8_lossy(&buy_out.stdout);
+        assert!(
+            buy_s.contains(expected_prefix)
+                && buy_s.contains("5.00 USDC-BASE")
+                && !buy_s.contains("500 cents"),
+            "item buy mode {mode} must format decimal price cleanly:\n{buy_s}"
+        );
+    }
 
     let bounty_get_out = run_hgy(&dir, &base_url, None, None, &["bounty", "get", &bty_id]).await?;
     assert!(

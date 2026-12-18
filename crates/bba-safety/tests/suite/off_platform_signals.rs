@@ -772,6 +772,10 @@ fn negation_does_not_cross_alternate_line_breaks_or_punctuation_gaps() {
             "Pay me via PayPal not later than Friday",
             &["outside_payment"],
         ),
+        (
+            "Pay me via PayPal: not an issue at all",
+            &["outside_payment"],
+        ),
     ];
     check("NEGATION_GAP_HOSTILE", hostile);
 
@@ -792,6 +796,10 @@ fn negation_does_not_cross_alternate_line_breaks_or_punctuation_gaps() {
         ("Do *not* pay by wire transfer.", &[]),
         ("Do _not_ pay by wire transfer.", &[]),
         ("Payment via PayPal: not accepted.", &[]),
+        ("Payment via Venmo: not possible.", &[]),
+        ("PayPal (not available).", &[]),
+        ("Wire transfer: not an option.", &[]),
+        ("PayPal: never an option here.", &[]),
         ("Payment by \"PayPal\" isn't allowed.", &[]),
         ("PayPal (not accepted); only x402 via hgy.", &[]),
         ("PayPal, not accepted here.", &[]),

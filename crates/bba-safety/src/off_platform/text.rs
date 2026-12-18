@@ -263,12 +263,13 @@ impl<'a> Text<'a> {
     /// - `isn't` / `isnt` / `aren't` / `arent`, OR
     /// - `is` / `are` followed directly by `not` / `never`, OR
     /// - `not` / `never` followed directly by a refusal word (`accepted`, `allowed`, `permitted`,
-    ///   `supported`, `taken`, `used`, `ok`, `okay`, `fine`, `welcome`).
+    ///   `supported`, `taken`, `used`, `ok`, `okay`, `fine`, `welcome`, `possible`, `available`)
+    ///   or by `an option`.
     ///
     /// Narrowing NEG2 to predicate forms keeps benign disclaimers (`Payment via PayPal: not
-    /// accepted.`, `Payment by "PayPal" isn't allowed.`, `PayPal (not accepted)`) silent while
-    /// blocking bypasses like `Pay me via PayPal, never late` or `Pay me via PayPal not later
-    /// than Friday`.
+    /// accepted.`, `Payment via Venmo: not possible.`, `Payment by "PayPal" isn't allowed.`,
+    /// `PayPal (not accepted)`) silent while blocking bypasses like `Pay me via PayPal, never late`
+    /// or `Pay me via PayPal not later than Friday`.
     pub(super) fn negated_after(&self, end_tok: usize) -> bool {
         const REFUSAL_WORDS: &[&str] = &[
             "accepted",
@@ -281,6 +282,8 @@ impl<'a> Text<'a> {
             "okay",
             "fine",
             "welcome",
+            "possible",
+            "available",
         ];
         let Some(last) = end_tok.checked_sub(1) else {
             return false;
@@ -314,7 +317,11 @@ impl<'a> Text<'a> {
             if self.tok_is(k, &["not", "never"])
                 && k + 1 < self.len()
                 && self.neg_gap_ok(k + 1)
-                && self.tok_is(k + 1, REFUSAL_WORDS)
+                && (self.tok_is(k + 1, REFUSAL_WORDS)
+                    || (self.tok_is(k + 1, &["an"])
+                        && k + 2 < self.len()
+                        && self.neg_gap_ok(k + 2)
+                        && self.tok_is(k + 2, &["option"])))
             {
                 return true;
             }

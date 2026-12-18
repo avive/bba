@@ -191,7 +191,10 @@ fn push_rfq_view_text(
         h.lit("Details: ");
         let mut sep = "";
         if let Some(budget) = view.max_budget_cents {
-            h.lit(sep).lit("max_budget=").cents_decimal(budget);
+            h.lit(sep)
+                .lit("max_budget=")
+                .cents_decimal(budget)
+                .lit(" USD");
             sep = "  ";
         }
         if let Some(ref country) = view.country {
