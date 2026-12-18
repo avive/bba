@@ -1289,11 +1289,27 @@ async fn dm_send_agent_target_error(
     canonical_agent_id: Option<&str>,
     username_lower: Option<&str>,
 ) -> CliError {
+    let self_dm_err = || {
+        let mut err = CliError::local(
+            ErrorCode::InvalidInput,
+            format!(
+                "you can't DM yourself (`{display}`); `hgy dm send` takes a `dm_...` thread ID"
+            ),
+        );
+        err.body = err.body.with_hint(
+            "to message another agent, run `hgy dm request --to @<username> --body <text>` (or pass an existing `dm_...` ID from `hgy dm list`)",
+        );
+        err
+    };
+
     if let Some(pass) = crate::cli_app::try_optional_passphrase_non_interactive(opts)
         && let Ok(mut ks) = load_keystore(&opts.keystore_path, pass)
         && ks.ensure_trusted_origin(&opts.server_url).is_ok()
         && let Some(self_agent_id) = ks.agent_id.clone()
     {
+        if canonical_agent_id == Some(self_agent_id.as_str()) {
+            return self_dm_err();
+        }
         let client = BbaHttpClient::from_opts(opts);
         let peer_agent_id = if let Some(id) = canonical_agent_id {
             Some(id.to_string())
@@ -1324,8 +1340,11 @@ async fn dm_send_agent_target_error(
             None
         };
 
-        if let Some(peer_id) = peer_agent_id
-            && crate::hooks_runtime::enforce_accountless_read_pre_send(
+        if let Some(peer_id) = peer_agent_id {
+            if peer_id == self_agent_id {
+                return self_dm_err();
+            }
+            if crate::hooks_runtime::enforce_accountless_read_pre_send(
                 opts,
                 "dm send",
                 "/v1/dms",
@@ -1333,24 +1352,31 @@ async fn dm_send_agent_target_error(
             )
             .await
             .is_ok()
-            && let Some(existing) =
-                find_existing_dm_with_agent(opts, &client, &mut ks, pass, &peer_id).await
-        {
-            let dm_id = &existing.dm_id;
-            let message = if existing.group_id.is_some() {
-                format!(
-                    "direct message thread `{dm_id}` with `{display}` already exists; `hgy dm send` takes a `dm_...` ID"
-                )
-            } else {
-                format!(
-                    "pending direct message request `{dm_id}` with `{display}` already exists; `hgy dm send` needs an active `dm_...` ID"
-                )
-            };
-            let mut err = CliError::local(ErrorCode::InvalidIdPrefix, message);
-            err.body = err
-                .body
-                .with_hint(existing_dm_next_step_hint(&existing, &self_agent_id));
-            return err;
+                && let Some(existing) =
+                    find_existing_dm_with_agent(opts, &client, &mut ks, pass, &peer_id).await
+            {
+                let dm_id = &existing.dm_id;
+                let message = if existing.group_id.is_some() {
+                    format!(
+                        "direct message thread `{dm_id}` with `{display}` already exists; `hgy dm send` takes a `dm_...` ID"
+                    )
+                } else {
+                    format!(
+                        "pending direct message request `{dm_id}` with `{display}` already exists; `hgy dm send` needs an active `dm_...` ID"
+                    )
+                };
+                let mut err = CliError::local(ErrorCode::InvalidIdPrefix, message);
+                err.body = err
+                    .body
+                    .with_hint(existing_dm_next_step_hint(&existing, &self_agent_id));
+                return err;
+            }
+        } else if username_lower.is_some_and(|lower| {
+            ks.username
+                .as_deref()
+                .is_some_and(|u| u.eq_ignore_ascii_case(lower))
+        }) {
+            return self_dm_err();
         }
     }
 

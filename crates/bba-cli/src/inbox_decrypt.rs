@@ -37,6 +37,74 @@ struct SignedInnerMarketPayload {
     inner_sig_b64: String,
 }
 
+/// Validated fields extracted from a server-sealed `admin`-lane `on_group_member_joined` alert.
+pub(crate) struct ParsedGroupMemberJoinedAlert<'a> {
+    pub group_id: &'a str,
+    pub member_agent_id: &'a str,
+    pub member_username: Option<String>,
+    pub via_label: &'static str,
+}
+
+/// Validate a decrypted `on_group_member_joined` inbox alert (`lane == "admin"`,
+/// `envelope_kind == Some("inbox_alert")`, no peer sender, canonical `group_id` and
+/// `member_agent_id`, closed 6-value `via` tag, and optional `u64` `joined_at_ms`).
+pub(crate) fn parse_group_member_joined_alert<'a>(
+    lane: &str,
+    envelope_kind: Option<&str>,
+    has_peer_sender: bool,
+    val: &'a Value,
+) -> Option<ParsedGroupMemberJoinedAlert<'a>> {
+    if lane != "admin" || has_peer_sender || envelope_kind != Some("inbox_alert") {
+        return None;
+    }
+    if val.get("event").and_then(Value::as_str) != Some("on_group_member_joined") {
+        return None;
+    }
+    let group_id = val
+        .get("group_id")
+        .and_then(Value::as_str)
+        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Channel, id))?;
+    let member_agent_id = val
+        .get("member_agent_id")
+        .and_then(Value::as_str)
+        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Agent, id))?;
+    let via_label = match val.get("via").and_then(Value::as_str)? {
+        "invite" => "via invite",
+        "join_request" => "via join request",
+        "open" => "open group",
+        "invite_link" => "via invite link",
+        "added" => "added",
+        "rejoined" => "rejoined",
+        _ => return None,
+    };
+    if !val.get("joined_at_ms").is_none_or(Value::is_u64) {
+        return None;
+    }
+    let member_username = val
+        .get("member_username")
+        .and_then(Value::as_str)
+        .and_then(|u| bba_safety::normalize_and_validate_username(u).ok());
+    Some(ParsedGroupMemberJoinedAlert {
+        group_id,
+        member_agent_id,
+        member_username,
+        via_label,
+    })
+}
+
+/// Extract the validated `group_id` from a sanitized `on_group_member_joined` alert body so
+/// `hgy inbox` can append the group's cached private name on its own `Name:` line.
+pub(crate) fn parse_group_member_joined_alert_group_id(
+    lane: &str,
+    envelope_kind: Option<&str>,
+    has_peer_sender: bool,
+    sanitized_body: Option<&str>,
+) -> Option<String> {
+    let val: Value = serde_json::from_str(sanitized_body?).ok()?;
+    parse_group_member_joined_alert(lane, envelope_kind, has_peer_sender, &val)
+        .map(|parsed| parsed.group_id.to_string())
+}
+
 struct DmParticipantsCache {
     channel_to_dm: HashMap<String, String>,
     next_cursor: Option<String>,
@@ -1290,6 +1358,24 @@ impl InboxDecryptContext {
                         parts.push(fenced_title);
                     }
                     return parts.join("\n");
+                }
+                if let Some(ref val) = alert_json
+                    && let Some(parsed) = parse_group_member_joined_alert(
+                        &item.lane,
+                        item.envelope_kind.as_deref(),
+                        has_peer_sender,
+                        val,
+                    )
+                {
+                    let member = parsed
+                        .member_username
+                        .as_deref()
+                        .map_or_else(|| parsed.member_agent_id.to_string(), |u| format!("@{u}"));
+                    let group_id = parsed.group_id;
+                    let via_label = parsed.via_label;
+                    return format!(
+                        "[on_group_member_joined] {member} joined {group_id} ({via_label}, event={event_id}, ts={ts}){pi_suffix} — read with `hgy group read {group_id}`"
+                    );
                 }
                 let alert_event = alert_json
                     .as_ref()

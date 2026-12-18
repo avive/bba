@@ -505,6 +505,9 @@ pub(crate) async fn find_existing_dm_with_agent(
     pass: &[u8],
     peer_agent_id: &str,
 ) -> Option<DmViewDto> {
+    if ks.agent_id.as_deref() == Some(peer_agent_id) {
+        return None;
+    }
     let mut before: Option<String> = None;
     for _ in 0..8 {
         let mut path = "/v1/dms?limit=100".to_string();

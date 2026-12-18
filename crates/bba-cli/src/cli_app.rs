@@ -6517,7 +6517,33 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     &rendered,
                                 )
                             }
-                            _ => InboxDecryptContext::format_decrypted_inbox_text(item, &dec),
+                            _ => {
+                                let mut rendered =
+                                    InboxDecryptContext::format_decrypted_inbox_text(item, &dec);
+                                if !dec.quarantined_by_hook
+                                    && !dec.decryption_failed
+                                    && let Some(group_id) = crate::inbox_decrypt::parse_group_member_joined_alert_group_id(
+                                        &item.lane,
+                                        item.envelope_kind.as_deref(),
+                                        has_peer_sender(item, &dec),
+                                        dec.sanitized_body.as_deref(),
+                                    )
+                                {
+                                    let name = match read_only_mls.as_ref() {
+                                        Some(snap) => snap.group_name(&group_id),
+                                        None => crate::group_name::cached_status_offline(
+                                            opts, ks, pass, &group_id,
+                                        ),
+                                    };
+                                    if let Some(line) =
+                                        name.inline_line(&group_id, opts.unsafe_raw)?
+                                    {
+                                        rendered.push('\n');
+                                        rendered.push_str(&line);
+                                    }
+                                }
+                                rendered
+                            }
                         };
                         Ok((
                             text,
