@@ -2375,7 +2375,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         let page: bba_proto::PostPageDto = client.get_json(&posts_path, None).await?;
         if mode == Some("facts_only") {
             for item in &page.items {
-                validate_facts_only_view(&item.post)?;
+                cmd_posts::validate_facts_only_page_item(item)?;
             }
         }
         if opts.json_output {

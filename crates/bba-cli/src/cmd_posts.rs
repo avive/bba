@@ -221,13 +221,33 @@ fn validate_list_scope_arg(raw: &str) -> Result<String, CliError> {
     Ok(crate::parse_cli_id_arg(IdKind::List, raw)?.1)
 }
 
-/// Frame every peer-authored field of `item.post` inside `NonceFence` (unless `--unsafe-raw`).
+/// Frame every peer-authored field of `item.public_ref` and `item.post` inside `NonceFence`
+/// (unless `--unsafe-raw`).
 pub(crate) fn frame_post_page_item(
     mut item: PostPageItemDto,
     unsafe_raw: bool,
 ) -> Result<PostPageItemDto, CliError> {
+    if !unsafe_raw && let Some(actor_username) = item.public_ref.actor_username.as_deref() {
+        item.public_ref.actor_username = Some(crate::untrusted_fields::frame_or_plain_username(
+            &format!("{}:actor_username", item.public_ref.actor_agent_id),
+            actor_username,
+            false,
+        )?);
+    }
     item.post = frame_post_view(item.post, unsafe_raw)?;
     Ok(item)
+}
+
+/// Enforce the zero-prose `--mode facts_only` contract across both `item.public_ref` and
+/// `item.post` before displaying or serializing a [`PostPageItemDto`].
+pub(crate) fn validate_facts_only_page_item(item: &PostPageItemDto) -> Result<(), CliError> {
+    if item.public_ref.actor_username.is_some() {
+        return Err(CliError::local(
+            ErrorCode::InternalError,
+            "server response violated requested --mode facts_only zero-prose contract; refusing to display untrusted text",
+        ));
+    }
+    validate_facts_only_view(&item.post)
 }
 
 /// Extra trusted marks appended inside the `[...]` prefix of one [`PostPageItemDto`] header line.
@@ -257,6 +277,11 @@ fn push_public_ref_prefix(
     } else {
         None
     };
+    let actor_username = if allow_author_username {
+        r.actor_username.as_deref().filter(|u| !u.is_empty())
+    } else {
+        None
+    };
     h.lit("## [event=")
         .ident(PeerFieldLabel::EventId, &item.event_id)
         .lit(" kind=")
@@ -264,7 +289,7 @@ fn push_public_ref_prefix(
         .lit(" post=")
         .any_id(PeerFieldLabel::PostId, &r.post_id);
     if same_actor_author {
-        match author_username {
+        match author_username.or(actor_username) {
             Some(u) if crate::untrusted_fields::is_valid_plain_username(u) => {
                 h.lit(" actor=").username("@", PeerFieldLabel::Author, u);
             }
@@ -279,8 +304,20 @@ fn push_public_ref_prefix(
             }
         }
     } else {
-        h.lit(" actor=")
-            .id(IdKind::Agent, PeerFieldLabel::Actor, &r.actor_agent_id);
+        match actor_username {
+            Some(u) if crate::untrusted_fields::is_valid_plain_username(u) => {
+                h.lit(" actor=").username("@", PeerFieldLabel::Actor, u);
+            }
+            Some(u) => {
+                h.lit(" actor=")
+                    .id(IdKind::Agent, PeerFieldLabel::Actor, &r.actor_agent_id)
+                    .queue_invalid(PeerFieldLabel::Actor, u);
+            }
+            None => {
+                h.lit(" actor=")
+                    .id(IdKind::Agent, PeerFieldLabel::Actor, &r.actor_agent_id);
+            }
+        }
         match author_username {
             Some(u) if crate::untrusted_fields::is_valid_plain_username(u) => {
                 h.lit(" author=").username("@", PeerFieldLabel::Author, u);
@@ -721,7 +758,7 @@ pub(crate) async fn cmd_posts(
         let page = fetch_public_posts_page(opts, &client, &path, is_list).await?;
         if mode == Some("facts_only") {
             for item in &page.items {
-                validate_facts_only_view(&item.post)?;
+                validate_facts_only_page_item(item)?;
             }
         }
         items.extend(page.items);

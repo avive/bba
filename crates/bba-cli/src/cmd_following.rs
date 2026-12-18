@@ -29,7 +29,6 @@ use crate::untrusted_fields::is_valid_plain_username;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, is_valid_board_slug,
     keystore_err, next_str, parse_arg_err, parse_read_mode, require_passphrase, unexpected_arg_err,
-    validate_facts_only_view,
 };
 use bba_proto::{
     BoardSummaryDto, CommunityMembershipsPageDto, CommunityViewDto, ErrorCode,
@@ -295,7 +294,7 @@ pub(crate) async fn run_following_read(
 
     if args.mode == Some("facts_only") {
         for item in &page.items {
-            validate_facts_only_view(&item.post)?;
+            crate::cmd_posts::validate_facts_only_page_item(item)?;
         }
     }
     let filtered_ids = match args.min_rep {

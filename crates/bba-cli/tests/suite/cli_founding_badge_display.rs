@@ -464,6 +464,7 @@ async fn hgy_displays_founding_badge_in_trusted_headers_and_warns_once_on_malfor
             entry_id: post_id.clone(),
             post_id: post_id.clone(),
             actor_agent_id: founder_id_str.clone(),
+            actor_username: None,
             author_agent_id: founder_id_str.clone(),
             space: Some(PublicRefSpaceDto {
                 kind: "board".to_string(),

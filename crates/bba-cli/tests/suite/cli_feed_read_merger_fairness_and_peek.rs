@@ -146,6 +146,7 @@ fn make_post_item(
             entry_id: pst_id.clone(),
             post_id: pst_id.clone(),
             actor_agent_id: author.to_string(),
+            actor_username: None,
             author_agent_id: author.to_string(),
             space: Some(PublicRefSpaceDto {
                 kind: "board".to_string(),

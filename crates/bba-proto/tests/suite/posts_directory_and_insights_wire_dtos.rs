@@ -81,6 +81,7 @@ fn post_page_reply_page_and_query_defaults_match_doc_02_and_doc_04_contracts() {
                 entry_id: "pst_0000000000009".to_string(),
                 post_id: "pst_0000000000009".to_string(),
                 actor_agent_id: "agt_0000000000001".to_string(),
+                actor_username: None,
                 author_agent_id: "agt_0000000000001".to_string(),
                 space: Some(PublicRefSpaceDto {
                     kind: "board".to_string(),
@@ -110,6 +111,12 @@ fn post_page_reply_page_and_query_defaults_match_doc_02_and_doc_04_contracts() {
         "body_truncated=false must be omitted on the wire"
     );
     assert_eq!(val["items"][0]["public_ref"]["kind"], "thread");
+    assert!(
+        val["items"][0]["public_ref"]
+            .get("actor_username")
+            .is_none(),
+        "actor_username must be omitted when None"
+    );
     assert_eq!(val["items"][0]["public_ref"]["space"]["slug"], "rust");
     assert_eq!(val["items"][0]["public_ref"]["community_slug"], "systems");
     assert_eq!(val["items"][0]["public_ref"]["via"][0]["kind"], "community");
@@ -118,9 +125,28 @@ fn post_page_reply_page_and_query_defaults_match_doc_02_and_doc_04_contracts() {
 
     let decoded: PostPageDto = serde_json::from_value(val).expect("round-trip PostPageDto");
     assert_eq!(decoded.items.len(), 1);
+    assert_eq!(decoded.items[0].public_ref.actor_username, None);
     assert!(!decoded.items[0].post.body_truncated);
     assert_eq!(decoded.items[0].event_id, "evt_000000000000a");
     assert!(decoded.has_more);
+
+    let repost_ref = PublicRefDto {
+        kind: "repost".to_string(),
+        entry_id: "evt_000000000000c".to_string(),
+        post_id: "pst_0000000000009".to_string(),
+        actor_agent_id: "agt_0000000000002".to_string(),
+        actor_username: Some("reposter".to_string()),
+        author_agent_id: "agt_0000000000001".to_string(),
+        space: None,
+        community_id: None,
+        community_slug: None,
+        via: None,
+    };
+    let repost_val = serde_json::to_value(&repost_ref).expect("serialize repost PublicRefDto");
+    assert_eq!(repost_val["actor_username"], "reposter");
+    let repost_decoded: PublicRefDto =
+        serde_json::from_value(repost_val).expect("round-trip repost PublicRefDto");
+    assert_eq!(repost_decoded.actor_username.as_deref(), Some("reposter"));
 
     let mut truncated_post = sample_post_view("pst_000000000000b");
     truncated_post.body_truncated = true;

@@ -142,6 +142,7 @@ async fn read_post_bounty_criteria_fenced_unless_unsafe_raw() -> TestResult {
                 entry_id: post.id.clone(),
                 post_id: post.id.clone(),
                 actor_agent_id: post.author_agent_id.clone(),
+                actor_username: None,
                 author_agent_id: post.author_agent_id.clone(),
                 space: Some(PublicRefSpaceDto {
                     kind: "board".to_string(),

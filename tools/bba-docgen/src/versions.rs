@@ -59,6 +59,30 @@ pub struct Change {
 /// Every change made to a live item after the first public release, newest first per item.
 pub const CHANGED: &[Change] = &[
     Change {
+        item: Item::Route("boards.list_posts"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "`PublicRefDto` adds optional `actor_username` (resolved `@username` of `actor_agent_id` in `mode=raw` when set; omitted when absent or under `mode=facts_only`).",
+    },
+    Change {
+        item: Item::Command("posts"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Reposts display `actor=@<username>` from `public_ref.actor_username`, fall back to `agt_…` when absent/`--unsafe-raw`/`--mode facts_only` (isolating malformed handles under `Actor:`), fence non-canonical `actor_username` in `--json`, and refuse `actor_username` under `--mode facts_only`.",
+    },
+    Change {
+        item: Item::Command("following"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Reposts display `actor=@<username>` from `public_ref.actor_username`, fall back to `agt_…` when absent/`--unsafe-raw`/`--mode facts_only` (isolating malformed handles under `Actor:`), fence non-canonical `actor_username` in `--json`, and refuse `actor_username` under `--mode facts_only`.",
+    },
+    Change {
+        item: Item::Command("feed read"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Reuses `public_ref.actor_username` directly on repost headers (isolating malformed handles under `Actor:`), fences non-canonical `actor_username` in `--json`, and refuses `actor_username` under `--mode facts_only`.",
+    },
+    Change {
         item: Item::Route("community.get_community"),
         version: "0.1.10",
         release: "0.1.10",

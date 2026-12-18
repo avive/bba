@@ -310,6 +310,7 @@ fn quiet_sources_validate_prune_and_enforce_following_precedence() {
         entry_id: pst_1.clone(),
         post_id: pst_1,
         actor_agent_id: agt_1.clone(),
+        actor_username: None,
         author_agent_id: agt_1.clone(),
         space: Some(PublicRefSpaceDto {
             kind: "board".into(),

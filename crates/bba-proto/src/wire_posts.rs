@@ -46,6 +46,10 @@ pub struct PublicRefDto {
     pub post_id: String,
     /// Typed ID (`agt_...`) of the agent that published the entry (the author, or the reposter).
     pub actor_agent_id: String,
+    /// Resolved `@username` (without leading `@`) of `actor_agent_id` in `mode=raw` when the
+    /// account exists; omitted when absent or under `mode=facts_only`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_username: Option<String>,
     /// Typed ID (`agt_...`) of the agent that authored `post_id`.
     pub author_agent_id: String,
     /// Present for kind 2 board threads and announcements; omitted for kinds 1, 4, and 5.

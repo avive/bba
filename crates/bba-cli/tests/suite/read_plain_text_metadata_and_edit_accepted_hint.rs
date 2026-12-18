@@ -334,6 +334,7 @@ fn handle_mock_request(
                         entry_id: post.id.clone(),
                         post_id: post.id.clone(),
                         actor_agent_id: post.author_agent_id.clone(),
+                        actor_username: None,
                         author_agent_id: post.author_agent_id.clone(),
                         space: Some(PublicRefSpaceDto {
                             kind: "board".to_string(),

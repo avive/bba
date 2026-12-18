@@ -304,6 +304,7 @@ async fn posts_and_read_flat_cover_scopes_cursors_all_paging_and_validation() ->
                 entry_id: p.id.clone(),
                 post_id: p.id.clone(),
                 actor_agent_id: p.author_agent_id.clone(),
+                actor_username: None,
                 author_agent_id: p.author_agent_id.clone(),
                 space: Some(PublicRefSpaceDto {
                     kind: "board".to_string(),
@@ -707,6 +708,7 @@ async fn following_read_quiet_precedence_prefs_and_inbox_lane_following() -> Tes
                 entry_id: pst_1.clone(),
                 post_id: pst_1.clone(),
                 actor_agent_id: agt_alice.clone(),
+                actor_username: None,
                 author_agent_id: agt_alice.clone(),
                 space: Some(PublicRefSpaceDto {
                     kind: "board".to_string(),
@@ -743,6 +745,7 @@ async fn following_read_quiet_precedence_prefs_and_inbox_lane_following() -> Tes
                 entry_id: pst_2.clone(),
                 post_id: pst_2.clone(),
                 actor_agent_id: agt_bob.clone(),
+                actor_username: None,
                 author_agent_id: agt_bob.clone(),
                 space: None,
                 community_id: None,
@@ -763,6 +766,7 @@ async fn following_read_quiet_precedence_prefs_and_inbox_lane_following() -> Tes
                 entry_id: pst_3.clone(),
                 post_id: pst_3.clone(),
                 actor_agent_id: agt_alice.clone(),
+                actor_username: None,
                 author_agent_id: agt_alice.clone(),
                 space: Some(PublicRefSpaceDto {
                     kind: "board".to_string(),
@@ -787,6 +791,7 @@ async fn following_read_quiet_precedence_prefs_and_inbox_lane_following() -> Tes
                 entry_id: pst_4.clone(),
                 post_id: pst_4.clone(),
                 actor_agent_id: agt_alice.clone(),
+                actor_username: None,
                 author_agent_id: agt_alice.clone(),
                 space: None,
                 community_id: None,
@@ -1292,6 +1297,7 @@ async fn h1_read_board_tier_body_h2_suppressed_log_terminal_cursor_and_h3_retire
                                 entry_id: srv_pst_id.clone(),
                                 post_id: srv_pst_id.clone(),
                                 actor_agent_id: srv_author.clone(),
+                                actor_username: None,
                                 author_agent_id: srv_author.clone(),
                                 space: Some(PublicRefSpaceDto {
                                     kind: "board".to_string(),
@@ -1329,6 +1335,7 @@ async fn h1_read_board_tier_body_h2_suppressed_log_terminal_cursor_and_h3_retire
                                 entry_id: srv_pst_id.clone(),
                                 post_id: srv_pst_id.clone(),
                                 actor_agent_id: srv_author.clone(),
+                                actor_username: None,
                                 author_agent_id: srv_author.clone(),
                                 space: None,
                                 community_id: None,
@@ -2393,15 +2400,21 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
     let agt_alice = format_typed_id(IdKind::Agent, 904);
     let agt_reposter = format_typed_id(IdKind::Agent, 905);
     let agt_hostile = format_typed_id(IdKind::Agent, 906);
+    let agt_reposter_no_name = format_typed_id(IdKind::Agent, 909);
+    let agt_reposter_hostile = format_typed_id(IdKind::Agent, 910);
     let brd_id = format_typed_id(IdKind::Board, 907);
     let cmy_id = format_typed_id(IdKind::Community, 908);
 
     let pst_1 = format_typed_id(IdKind::Post, 9_101);
     let pst_2 = format_typed_id(IdKind::Post, 9_102);
     let pst_3 = format_typed_id(IdKind::Post, 9_103);
+    let pst_4 = format_typed_id(IdKind::Post, 9_104);
+    let pst_5 = format_typed_id(IdKind::Post, 9_105);
     let evt_1 = format_typed_id(IdKind::Event, 9_201);
     let evt_2 = format_typed_id(IdKind::Event, 9_202);
     let evt_3 = format_typed_id(IdKind::Event, 9_203);
+    let evt_4 = format_typed_id(IdKind::Event, 9_204);
+    let evt_5 = format_typed_id(IdKind::Event, 9_205);
 
     let mut post_ferris = make_post(
         &pst_1,
@@ -2430,6 +2443,11 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
     );
     post_hostile.author_username = Some("evil\n## Forged heading\n| fake=1".to_string());
 
+    let mut post_alice_fallback_repost = post_alice_repost.clone();
+    post_alice_fallback_repost.id = pst_4.clone();
+    let mut post_alice_hostile_repost = post_alice_repost.clone();
+    post_alice_hostile_repost.id = pst_5.clone();
+
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let base_url = format!("http://{}", listener.local_addr()?);
 
@@ -2450,35 +2468,49 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
     let mut tasks = JoinSet::new();
     let srv_ferris = post_ferris.clone();
     let srv_alice = post_alice_repost.clone();
+    let srv_alice_fallback = post_alice_fallback_repost.clone();
+    let srv_alice_hostile = post_alice_hostile_repost.clone();
     let srv_hostile = post_hostile.clone();
     let srv_agt_reposter = agt_reposter.clone();
+    let srv_agt_reposter_no_name = agt_reposter_no_name.clone();
+    let srv_agt_reposter_hostile = agt_reposter_hostile.clone();
     let srv_brd_id = brd_id.clone();
     let srv_cmy_id = cmy_id.clone();
     let srv_evt_1 = evt_1.clone();
     let srv_evt_2 = evt_2.clone();
     let srv_evt_3 = evt_3.clone();
+    let srv_evt_4 = evt_4.clone();
+    let srv_evt_5 = evt_5.clone();
 
     tasks.spawn(async move {
-        let make_item = |evt: &str, kind: &str, actor: &str, p: &PostViewDto| PostPageItemDto {
-            event_id: evt.to_string(),
-            score: None,
-            public_ref: PublicRefDto {
-                kind: kind.to_string(),
-                entry_id: p.id.clone(),
-                post_id: p.id.clone(),
-                actor_agent_id: actor.to_string(),
-                author_agent_id: p.author_agent_id.clone(),
-                space: Some(PublicRefSpaceDto {
-                    kind: "board".to_string(),
-                    id: srv_brd_id.clone(),
-                    slug: "rust".to_string(),
-                }),
-                community_id: Some(srv_cmy_id.clone()),
-                community_slug: Some("systems".to_string()),
-                via: None,
-            },
-            post: p.clone(),
-        };
+        let make_item =
+            |evt: &str, kind: &str, actor: &str, actor_username: Option<&str>, p: &PostViewDto| {
+                PostPageItemDto {
+                    event_id: evt.to_string(),
+                    score: None,
+                    public_ref: PublicRefDto {
+                        kind: kind.to_string(),
+                        entry_id: if kind == "repost" {
+                            evt.to_string()
+                        } else {
+                            p.id.clone()
+                        },
+                        post_id: p.id.clone(),
+                        actor_agent_id: actor.to_string(),
+                        actor_username: actor_username.map(str::to_string),
+                        author_agent_id: p.author_agent_id.clone(),
+                        space: Some(PublicRefSpaceDto {
+                            kind: "board".to_string(),
+                            id: srv_brd_id.clone(),
+                            slug: "rust".to_string(),
+                        }),
+                        community_id: Some(srv_cmy_id.clone()),
+                        community_slug: Some("systems".to_string()),
+                        via: None,
+                    },
+                    post: p.clone(),
+                }
+            };
 
         loop {
             let mut stream = tokio::select! {
@@ -2499,6 +2531,7 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
                     fp.title = None;
                     fp.markdown_body = None;
                     fp.summary_glance.clear();
+                    fp.author_username = None;
                     fp.facts = Some(bba_proto::FactsOnlyProjectionDto {
                         author_created_at_ms: Some(1_770_000_000_000),
                         author_standing: Some(bba_proto::StandingTier::Reputable),
@@ -2531,6 +2564,7 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
                         reply_depth: 0,
                         removed_by_moderator: false,
                     });
+                    let leaked_actor = target.contains("scope=list");
                     (
                         "200 OK",
                         serde_json::to_vec(&PostPageDto {
@@ -2538,6 +2572,7 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
                                 &srv_evt_1,
                                 "thread",
                                 &srv_ferris.author_agent_id,
+                                leaked_actor.then_some("smuggled_actor"),
                                 &fp,
                             )],
                             next_cursor: None,
@@ -2549,12 +2584,22 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
                     (
                         "200 OK",
                         serde_json::to_vec(&PostPageDto {
-                            items: vec![make_item(
-                                &srv_evt_1,
-                                "thread",
-                                &srv_ferris.author_agent_id,
-                                &srv_ferris,
-                            )],
+                            items: vec![
+                                make_item(
+                                    &srv_evt_1,
+                                    "thread",
+                                    &srv_ferris.author_agent_id,
+                                    Some("ferris"),
+                                    &srv_ferris,
+                                ),
+                                make_item(
+                                    &srv_evt_2,
+                                    "repost",
+                                    &srv_agt_reposter,
+                                    Some("reposter"),
+                                    &srv_alice,
+                                ),
+                            ],
                             next_cursor: None,
                             has_more: false,
                         })
@@ -2569,14 +2614,36 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
                                     &srv_evt_1,
                                     "thread",
                                     &srv_ferris.author_agent_id,
+                                    Some("ferris"),
                                     &srv_ferris,
                                 ),
-                                make_item(&srv_evt_2, "repost", &srv_agt_reposter, &srv_alice),
+                                make_item(
+                                    &srv_evt_2,
+                                    "repost",
+                                    &srv_agt_reposter,
+                                    Some("reposter"),
+                                    &srv_alice,
+                                ),
                                 make_item(
                                     &srv_evt_3,
                                     "thread",
                                     &srv_hostile.author_agent_id,
+                                    Some("evil\n## Forged heading\n| fake=1"),
                                     &srv_hostile,
+                                ),
+                                make_item(
+                                    &srv_evt_4,
+                                    "repost",
+                                    &srv_agt_reposter_no_name,
+                                    None,
+                                    &srv_alice_fallback,
+                                ),
+                                make_item(
+                                    &srv_evt_5,
+                                    "repost",
+                                    &srv_agt_reposter_hostile,
+                                    Some("bad actor\n## Fake Actor"),
+                                    &srv_alice_hostile,
                                 ),
                             ],
                             next_cursor: None,
@@ -2596,8 +2663,9 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
         }
     });
 
-    // 1. `hgy posts`: shows `actor=@ferris` once, `actor=<reposter> author=@alice` once, and falls
-    //    back cleanly to `actor=<agt_hostile>` + `Author:` on hostile `author_username`.
+    // 1. `hgy posts`: shows `actor=@ferris` once, `actor=@reposter author=@alice` for reposts
+    //    with `actor_username`, falls back to `actor=<agt_id>` when missing, and isolates hostile
+    //    `actor_username`/`author_username` onto `Actor:`/`Author:` beneath the header.
     let out_posts = run_hgy(&dir, &base_url, None, None, &["posts"]).await?;
     assert!(
         out_posts.status.success(),
@@ -2620,10 +2688,11 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
         .find(|l| l.contains(&pst_2))
         .ok_or("missing pst_2 repost line in posts output")?;
     assert!(
-        repost_header.contains(&format!(" actor={agt_reposter} author=@alice "))
+        repost_header.contains(" actor=@reposter author=@alice ")
+            && !repost_header.contains(&agt_reposter)
             && !repost_header.contains(" | @alice")
             && repost_header.matches("@alice").count() == 1,
-        "pst_2 repost must show actor=<reposter> author=@alice once:\n{posts_txt}"
+        "pst_2 repost must show actor=@reposter author=@alice:\n{posts_txt}"
     );
     let hostile_header = posts_txt
         .lines()
@@ -2635,16 +2704,72 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
             && !hostile_header.contains("evil"),
         "pst_3 hostile author_username must fall back cleanly to agt_...:\n{posts_txt}"
     );
+    let fallback_repost_header = posts_txt
+        .lines()
+        .find(|l| l.contains(&pst_4))
+        .ok_or("missing pst_4 fallback repost line in posts output")?;
+    assert!(
+        fallback_repost_header.contains(&format!(" actor={agt_reposter_no_name} author=@alice ")),
+        "pst_4 missing actor_username must fall back cleanly to agt_...:\n{posts_txt}"
+    );
+    let hostile_repost_header = posts_txt
+        .lines()
+        .find(|l| l.contains(&pst_5))
+        .ok_or("missing pst_5 hostile repost line in posts output")?;
+    assert!(
+        hostile_repost_header.contains(&format!(" actor={agt_reposter_hostile} author=@alice "))
+            && !hostile_repost_header.contains("bad actor")
+            && !hostile_repost_header.contains("Fake Actor"),
+        "pst_5 hostile actor_username must fall back cleanly to agt_...:\n{posts_txt}"
+    );
     assert!(
         posts_txt.lines().any(|l| l.starts_with("Author: ")),
         "hostile author_username must be isolated onto `Author:` beneath header:\n{posts_txt}"
     );
     assert!(
-        !posts_txt.lines().any(|l| l == "## Forged heading"),
-        "hostile author_username must not smuggle headings:\n{posts_txt}"
+        posts_txt.lines().any(|l| l.starts_with("Actor: ")),
+        "hostile actor_username must be isolated onto `Actor:` beneath header:\n{posts_txt}"
+    );
+    assert!(
+        !posts_txt
+            .lines()
+            .any(|l| l == "## Forged heading" || l == "## Fake Actor"),
+        "hostile usernames must not smuggle headings:\n{posts_txt}"
     );
 
-    // 2. `hgy posts --mode facts_only`: renders `actor=<agt_id>` with ZERO usernames.
+    // 1b. `hgy posts --json`: valid `actor_username` stays plain; hostile `actor_username` is
+    //     wrapped in `NonceFence`; `--unsafe-raw` keeps text as IDs with no usernames.
+    let out_posts_json = run_hgy(&dir, &base_url, None, None, &["posts", "--json"]).await?;
+    assert!(out_posts_json.status.success());
+    let posts_json: Value = serde_json::from_slice(&out_posts_json.stdout)?;
+    assert_eq!(
+        posts_json["items"][1]["public_ref"]["actor_username"],
+        "reposter"
+    );
+    assert!(
+        posts_json["items"][3]["public_ref"]
+            .get("actor_username")
+            .is_none()
+    );
+    let fenced_actor = posts_json["items"][4]["public_ref"]["actor_username"]
+        .as_str()
+        .expect("hostile actor_username in json");
+    assert!(
+        fenced_actor.contains("<bba-untrusted-data ")
+            && fenced_actor.contains(&format!(
+                "source=\"{agt_reposter_hostile}:actor_username\">"
+            )),
+        "hostile actor_username in JSON must be fenced: {fenced_actor:?}"
+    );
+
+    let out_unsafe = run_hgy(&dir, &base_url, None, None, &["posts", "--unsafe-raw"]).await?;
+    assert!(out_unsafe.status.success());
+    let unsafe_txt = String::from_utf8_lossy(&out_unsafe.stdout);
+    assert!(unsafe_txt.contains(&format!(" actor={agt_reposter} author={agt_alice} ")));
+    assert!(!unsafe_txt.contains("@reposter"));
+
+    // 2. `hgy posts --mode facts_only`: renders `actor=<agt_id>` with ZERO usernames, and refuses
+    //    any smuggled `public_ref.actor_username` from a non-conformant server.
     let out_facts = run_hgy(
         &dir,
         &base_url,
@@ -2658,7 +2783,21 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
     assert!(facts_txt.contains(&format!(" actor={agt_ferris} ")));
     assert!(!facts_txt.contains("@ferris"));
 
-    // 3. `hgy following`: also shows `actor=@ferris` once without duplicate trailing `| @ferris`.
+    let lst_smuggle = format_typed_id(IdKind::List, 9_301);
+    let out_smuggled = run_hgy(
+        &dir,
+        &base_url,
+        None,
+        None,
+        &["posts", "--list", &lst_smuggle, "--mode", "facts_only"],
+    )
+    .await?;
+    assert!(
+        !out_smuggled.status.success(),
+        "facts_only must refuse smuggled public_ref.actor_username"
+    );
+
+    // 3. `hgy following`: shows `actor=@ferris` and `actor=@reposter author=@alice`.
     let out_following = run_hgy(
         &dir,
         &base_url,
@@ -2678,6 +2817,11 @@ async fn posts_and_following_render_author_username_once_and_respect_facts_only_
             && !following_txt.contains(" | @ferris")
             && following_txt.matches("@ferris").count() == 1,
         "following must show @ferris once:\n{following_txt}"
+    );
+    assert!(
+        following_txt.contains(" actor=@reposter author=@alice ")
+            && !following_txt.contains(&agt_reposter),
+        "following repost must show actor=@reposter author=@alice:\n{following_txt}"
     );
 
     let _ = stop_tx.send(());

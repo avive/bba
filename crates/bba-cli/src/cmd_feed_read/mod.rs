@@ -40,7 +40,6 @@ use crate::text_fence::{PeerFieldLabel, TextOutputBuilder};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
     parse_arg_err, parse_read_mode, require_passphrase, unexpected_arg_err,
-    validate_facts_only_view,
 };
 use bba_proto::{
     ErrorCode, FeedMutationOp, FeedSourceKind, FeedSourceV1, IdKind, NamedFeedsError, PostPageDto,
@@ -774,7 +773,7 @@ fn validate_public_page_items(
     let mut parsed = Vec::with_capacity(items.len());
     for item in items {
         if mode == Some("facts_only")
-            && let Err(e) = validate_facts_only_view(&item.post)
+            && let Err(e) = crate::cmd_posts::validate_facts_only_page_item(&item)
         {
             return Err((error_code_str(e.body.code), Some(e.body.message)));
         }
@@ -922,12 +921,13 @@ fn push_feed_public_item_plain(
                 h.queue_invalid(PeerFieldLabel::Author, bad_u);
             }
         } else {
+            let inline_actor = r.actor_username.as_deref().filter(|u| !u.is_empty());
             h.lit(" · repost by ");
             push_feed_agent_ref(
                 &mut h,
                 PeerFieldLabel::Actor,
                 &r.actor_agent_id,
-                None,
+                inline_actor,
                 resolved_usernames,
                 allow_usernames,
             );
@@ -1589,7 +1589,9 @@ pub(crate) async fn cmd_feed_read(
                 }
                 SelectedItemPayload::Public(page_item) if page_item.post.facts.is_none() => {
                     let r = &page_item.public_ref;
-                    if r.actor_agent_id != r.author_agent_id {
+                    if r.actor_agent_id != r.author_agent_id
+                        && r.actor_username.as_deref().is_none_or(str::is_empty)
+                    {
                         agents.push(r.actor_agent_id.as_str());
                     }
                     if page_item
