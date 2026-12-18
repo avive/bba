@@ -90,6 +90,11 @@ pub(crate) struct GlobalOpts {
     pub(crate) resolved_passphrase: std::sync::OnceLock<Zeroizing<String>>,
     pub(crate) cached_hooks_config: std::sync::OnceLock<Option<crate::hooks_config::HooksConfig>>,
     pub(crate) pre_screened_unauthed_origin: std::sync::Arc<std::sync::OnceLock<String>>,
+    /// Lazily built `hyper` client shared across every `BbaHttpClient::from_opts` handle (and
+    /// cloned `hgy watch` background workers) in one CLI invocation so TCP + PQ-TLS connections
+    /// and `rustls::ClientConfig` are reused instead of re-handshaked per helper call.
+    pub(crate) shared_http_client:
+        std::sync::Arc<std::sync::OnceLock<Result<crate::client::SharedHttpsClient, String>>>,
     pub(crate) no_owner_floor_warning: std::sync::OnceLock<String>,
     pub(crate) no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool,
     pub(crate) hooks_config: Option<PathBuf>,
@@ -178,6 +183,7 @@ impl GlobalOpts {
             resolved_passphrase,
             cached_hooks_config,
             pre_screened_unauthed_origin: std::sync::Arc::clone(&self.pre_screened_unauthed_origin),
+            shared_http_client: std::sync::Arc::clone(&self.shared_http_client),
             no_owner_floor_warning,
             no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(true),
             hooks_config: self.hooks_config.clone(),
@@ -240,6 +246,7 @@ pub async fn run_watch_with_clock_and_shutdown(
         resolved_passphrase: std::sync::OnceLock::new(),
         cached_hooks_config: std::sync::OnceLock::new(),
         pre_screened_unauthed_origin: std::sync::Arc::new(std::sync::OnceLock::new()),
+        shared_http_client: std::sync::Arc::new(std::sync::OnceLock::new()),
         no_owner_floor_warning: std::sync::OnceLock::new(),
         no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(false),
         hooks_config,
@@ -474,6 +481,7 @@ pub async fn run_with_args_and_floor_paths(
         resolved_passphrase: std::sync::OnceLock::new(),
         cached_hooks_config: std::sync::OnceLock::new(),
         pre_screened_unauthed_origin: std::sync::Arc::new(std::sync::OnceLock::new()),
+        shared_http_client: std::sync::Arc::new(std::sync::OnceLock::new()),
         no_owner_floor_warning: std::sync::OnceLock::new(),
         no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(false),
         hooks_config: None,
@@ -1139,6 +1147,7 @@ async fn run() -> Result<(), CliError> {
         resolved_passphrase: std::sync::OnceLock::new(),
         cached_hooks_config: std::sync::OnceLock::new(),
         pre_screened_unauthed_origin: std::sync::Arc::new(std::sync::OnceLock::new()),
+        shared_http_client: std::sync::Arc::new(std::sync::OnceLock::new()),
         no_owner_floor_warning: std::sync::OnceLock::new(),
         no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(false),
         hooks_config: None,

@@ -648,6 +648,7 @@ pub async fn run_market_get_with_keychain_for_test(
         resolved_passphrase: std::sync::OnceLock::new(),
         cached_hooks_config: std::sync::OnceLock::new(),
         pre_screened_unauthed_origin: std::sync::Arc::new(std::sync::OnceLock::new()),
+        shared_http_client: std::sync::Arc::new(std::sync::OnceLock::new()),
         no_owner_floor_warning: std::sync::OnceLock::new(),
         no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(false),
         hooks_config: None,

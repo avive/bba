@@ -30,6 +30,7 @@ mod cli_founding_badge_display;
 mod cli_group_send_notify_non_member_warning;
 mod cli_group_unknown_args_and_help_hint;
 mod cli_help_read_inbox_ergonomics;
+mod cli_http_connection_reuse;
 mod cli_http_date_header_parsing;
 mod cli_identifier_unfencing_and_fallback;
 mod cli_inbox_default_all_lanes;

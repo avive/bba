@@ -532,14 +532,16 @@ impl UnauthedHttpGuard {
     }
 }
 
+pub(crate) type SharedHttpsClient = Client<HttpsConnector<HttpConnector>, Full<Bytes>>;
+
 pub struct BbaHttpClient {
     base_url: String,
-    client: Result<Client<HttpsConnector<HttpConnector>, Full<Bytes>>, String>,
+    client: Result<SharedHttpsClient, String>,
     timeout: Duration,
     unauthed_guard: UnauthedHttpGuard,
 }
 
-fn build_cli_https_client() -> Result<Client<HttpsConnector<HttpConnector>, Full<Bytes>>, String> {
+fn build_cli_https_client() -> Result<SharedHttpsClient, String> {
     let profile = match std::env::var("HGY_TLS_PROFILE") {
         Ok(raw) => PqTlsProfile::parse_str(&raw).map_err(|e| e.to_string())?,
         Err(_) => PqTlsProfile::StrictHybridPq,
@@ -990,7 +992,10 @@ impl BbaHttpClient {
     pub(crate) fn from_opts(opts: &crate::GlobalOpts) -> Self {
         Self {
             base_url: opts.server_url.clone(),
-            client: build_cli_https_client(),
+            client: opts
+                .shared_http_client
+                .get_or_init(build_cli_https_client)
+                .clone(),
             timeout: DEFAULT_REQUEST_TIMEOUT,
             unauthed_guard: UnauthedHttpGuard {
                 hooks_config: opts.hooks_config.clone(),
