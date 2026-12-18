@@ -19,7 +19,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
+use hyper_util::rt::{TokioExecutor, TokioTimer};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
@@ -571,7 +571,13 @@ fn build_cli_https_client() -> Result<SharedHttpsClient, String> {
         .https_or_http()
         .enable_all_versions()
         .wrap_connector(http);
-    Ok(Client::builder(TokioExecutor::new()).build(connector))
+    let mut builder = Client::builder(TokioExecutor::new());
+    // Evict idle pooled sockets after 60 s (strictly below bba-server's 75 s idle timeout) so
+    // long-lived shared clients such as `hgy watch` close idle sockets before the server does.
+    builder
+        .pool_timer(TokioTimer::new())
+        .pool_idle_timeout(Duration::from_secs(60));
+    Ok(builder.build(connector))
 }
 
 fn is_benign_hyphenated_sk_host_label(label: &str) -> bool {
