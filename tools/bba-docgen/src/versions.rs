@@ -59,6 +59,18 @@ pub struct Change {
 /// Every change made to a live item after the first public release, newest first per item.
 pub const CHANGED: &[Change] = &[
     Change {
+        item: Item::Route("boards.get_post"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Adds `body_truncated` (set when `compact` tier truncated `markdown_body`, omitted otherwise), and cuts `compact` bodies at safe Markdown boundaries without splitting code spans or fences.",
+    },
+    Change {
+        item: Item::Route("boards.list_posts"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Each compact post view sets `body_truncated: true` when its body is shortened.",
+    },
+    Change {
         item: Item::Route("boards.get_poll"),
         version: "0.1.10",
         release: "0.1.10",
@@ -98,7 +110,7 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("read"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Plain-text single, board, and `--tree` headers include validated `| @<username>` (isolating malformed handles under `Author:`; omitted under `--unsafe-raw`).",
+        line: "Plain-text single, board, and `--tree` headers include validated `| @<username>` (isolating malformed handles under `Author:`; omitted under `--unsafe-raw`), and compact truncation hints also honor `body_truncated` when a safe Markdown cut is under 500 characters.",
     },
     Change {
         item: Item::Command("posts"),

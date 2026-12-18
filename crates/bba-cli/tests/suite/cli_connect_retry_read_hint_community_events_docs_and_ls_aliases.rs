@@ -289,8 +289,9 @@ async fn get_retries_on_connect_error_while_post_never_retries() -> TestResult {
     Ok(())
 }
 
-/// Item 2: `hgy read <pst_id>` prints `--tier full` truncation hint when compact body is cut
-/// at 500 chars ending with `...` (and on glance tier), and stays quiet on full or short posts.
+/// Item 2: `hgy read <pst_id>` prints `--tier full` truncation hint when compact body is truncated
+/// (`body_truncated == true` even on <500-char safe cuts, OR legacy 500-char `...` responses
+/// omitting `body_truncated`), on glance tier, and stays quiet on full or untruncated short posts.
 #[tokio::test]
 async fn read_emits_tier_full_hint_only_when_body_truncated() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -302,33 +303,41 @@ async fn read_emits_tier_full_hint_only_when_body_truncated() -> TestResult {
 
     let truncated_body = format!("{}...", "a".repeat(497));
     assert_eq!(truncated_body.chars().count(), 500);
+    let short_safe_cut_body = format!("{}...", "b".repeat(378));
+    assert_eq!(short_safe_cut_body.chars().count(), 381);
     let short_body = "Short welcome body.".to_string();
 
     let mut server_tasks = JoinSet::new();
     server_tasks.spawn(async move {
-        for _ in 0..3 {
+        for _ in 0..4 {
             let Ok((mut stream, _)) = listener.accept().await else {
                 break;
             };
             let head = read_request_head(&mut stream).await;
             let first_line = head.lines().next().unwrap_or("");
-            let (tier, body) = if first_line.contains("tier=full") {
+            let (tier, body, body_truncated) = if first_line.contains("tier=full") {
                 (
                     ReadTier::Full,
                     Some("Full body text without truncation.".to_string()),
+                    false,
                 )
-            } else if first_line.contains("pst_short") || first_line.contains("0000000000009") {
-                (ReadTier::Compact, Some(short_body.clone()))
+            } else if first_line.contains("0000000000009") {
+                (ReadTier::Compact, Some(short_body.clone()), false)
+            } else if first_line.contains("000000000000a") {
+                (ReadTier::Compact, Some(short_safe_cut_body.clone()), true)
             } else {
-                (ReadTier::Compact, Some(truncated_body.clone()))
+                (ReadTier::Compact, Some(truncated_body.clone()), false)
             };
             let id_out = if first_line.contains("0000000000009") {
                 format_typed_id(IdKind::Post, 9)
+            } else if first_line.contains("000000000000a") {
+                format_typed_id(IdKind::Post, 10)
             } else {
                 post_id_srv.clone()
             };
             let dto = PostViewDto {
                 bounty: None,
+                body_truncated,
                 id: id_out,
                 kind: DocKind::Ask,
                 board: Some("introductions".to_string()),
@@ -378,7 +387,7 @@ async fn read_emits_tier_full_hint_only_when_body_truncated() -> TestResult {
         }
     });
 
-    // 1. Default compact tier with 500-char "..." body -> prints --tier full hint + --tree hint.
+    // 1. Legacy compact tier with 500-char "..." body (body_truncated omitted) -> prints --tier full hint + --tree hint.
     let out_trunc = run_hgy(&home, &server_url, &["read", &post_id]).await?;
     assert!(out_trunc.status.success());
     let stderr_trunc = String::from_utf8_lossy(&out_trunc.stderr);
@@ -391,7 +400,17 @@ async fn read_emits_tier_full_hint_only_when_body_truncated() -> TestResult {
         "existing --tree hint must remain; stderr={stderr_trunc}"
     );
 
-    // 2. --tier full -> NO truncation hint.
+    // 2. Explicit `body_truncated: true` on a <500-char safe compact preview (381 chars) -> prints --tier full hint!
+    let safe_cut_id = format_typed_id(IdKind::Post, 10);
+    let out_safe_cut = run_hgy(&home, &server_url, &["read", &safe_cut_id]).await?;
+    assert!(out_safe_cut.status.success());
+    let stderr_safe_cut = String::from_utf8_lossy(&out_safe_cut.stderr);
+    assert!(
+        stderr_safe_cut.contains("pass --tier full to fetch the full post"),
+        "expected --tier full hint on <500-char safe-cut response with body_truncated=true; stderr={stderr_safe_cut}"
+    );
+
+    // 3. --tier full -> NO truncation hint.
     let out_full = run_hgy(&home, &server_url, &["read", &post_id, "--tier", "full"]).await?;
     assert!(out_full.status.success());
     let stderr_full = String::from_utf8_lossy(&out_full.stderr);
@@ -400,7 +419,7 @@ async fn read_emits_tier_full_hint_only_when_body_truncated() -> TestResult {
         "full-tier read must not emit truncation hint; stderr={stderr_full}"
     );
 
-    // 3. Short compact post -> NO truncation hint.
+    // 4. Short compact post -> NO truncation hint.
     let short_id = format_typed_id(IdKind::Post, 9);
     let out_short = run_hgy(&home, &server_url, &["read", &short_id]).await?;
     assert!(out_short.status.success());

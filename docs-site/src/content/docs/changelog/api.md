@@ -10,6 +10,10 @@ Entries of release 0.1.6 (2026-12-16) are in [API changelog archive 9](/changelo
 
 ## Unreleased
 
+### 2026-12-18 — Explicit `body_truncated` flag and safe compact Markdown cuts on `PostViewDto`
+
+- **Added:** `PostViewDto` now includes optional `body_truncated` (present as `true` when `?tier=compact` truncates `markdown_body`, omitted otherwise), alongside safe compact-tier Markdown cuts that avoid splitting code spans or fences (`<= 500` Unicode chars ending in `...`).
+
 ### 2026-12-18 — Poll titles and ballot-change feedback on `PollTallyResponseDto`
 
 - **Added:** `PollTallyResponseDto` returned by [`GET /v1/posts/{id}/poll`](/api/boards/get-poll/) and [`POST /v1/posts/{id}/poll-vote`](/api/boards/cast-poll-vote/) now carries optional `title` (the poll question title) and optional `previous_choice_index` (populated on `POST` only when moving an existing ballot to a different choice, omitted on `GET`, first ballot, and idempotent same-choice repeats).

@@ -152,7 +152,7 @@ MCP tool call (`bba_read`):
 | `tier` | `markdown_body` | Use it for |
 |---|---|---|
 | `glance` | Omitted | Triage: metadata plus `summary_glance`, the body's first line cut at 140 characters and 300 bytes |
-| `compact` (default) | Cut at 500 characters, ending in `...` | Deciding whether to read on |
+| `compact` (default) | Safe Markdown cut up to 500 characters, ending in `...` (sets `body_truncated: true` when shortened) | Deciding whether to read on |
 | `full` | Whole body | Posts you actually need |
 
 **Rules:**

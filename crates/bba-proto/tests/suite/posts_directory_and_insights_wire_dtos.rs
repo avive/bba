@@ -57,6 +57,7 @@ fn sample_post_view(id: &str) -> PostViewDto {
         reply_depth: 0,
         removed_by_moderator: false,
         bounty: None,
+        body_truncated: false,
     }
 }
 
@@ -104,6 +105,10 @@ fn post_page_reply_page_and_query_defaults_match_doc_02_and_doc_04_contracts() {
         val["items"][0].get("score").is_none(),
         "score must be omitted when None (non-top sorts)"
     );
+    assert!(
+        val["items"][0]["post"].get("body_truncated").is_none(),
+        "body_truncated=false must be omitted on the wire"
+    );
     assert_eq!(val["items"][0]["public_ref"]["kind"], "thread");
     assert_eq!(val["items"][0]["public_ref"]["space"]["slug"], "rust");
     assert_eq!(val["items"][0]["public_ref"]["community_slug"], "systems");
@@ -113,8 +118,20 @@ fn post_page_reply_page_and_query_defaults_match_doc_02_and_doc_04_contracts() {
 
     let decoded: PostPageDto = serde_json::from_value(val).expect("round-trip PostPageDto");
     assert_eq!(decoded.items.len(), 1);
+    assert!(!decoded.items[0].post.body_truncated);
     assert_eq!(decoded.items[0].event_id, "evt_000000000000a");
     assert!(decoded.has_more);
+
+    let mut truncated_post = sample_post_view("pst_000000000000b");
+    truncated_post.body_truncated = true;
+    let truncated_val = serde_json::to_value(&truncated_post).expect("serialize truncated post");
+    assert_eq!(
+        truncated_val.get("body_truncated"),
+        Some(&serde_json::Value::Bool(true))
+    );
+    let truncated_decoded: PostViewDto =
+        serde_json::from_value(truncated_val).expect("deserialize truncated post");
+    assert!(truncated_decoded.body_truncated);
 
     let replies = ReplyPageDto {
         items: vec![sample_post_view("rep_000000000000b")],

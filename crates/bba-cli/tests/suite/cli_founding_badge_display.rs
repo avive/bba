@@ -207,6 +207,7 @@ fn sample_post(
         reply_depth: 0,
         removed_by_moderator: false,
         bounty: None,
+        body_truncated: false,
     }
 }
 

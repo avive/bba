@@ -895,6 +895,7 @@ pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliErro
         || post.lat.is_some()
         || post.lon.is_some()
         || post.moderation_status.is_some()
+        || post.body_truncated
     {
         return Err(fail());
     }
@@ -1052,10 +1053,12 @@ fn emit_post_only_tree_note(post: &PostViewDto) {
 fn emit_post_body_truncated_note(post: &PostViewDto) {
     let truncated_tier = match post.tier {
         ReadTier::Compact
-            if post
-                .markdown_body
-                .as_deref()
-                .is_some_and(|b| b.chars().count() == 500 && b.ends_with("...")) =>
+            if post.markdown_body.is_some()
+                && (post.body_truncated
+                    || post
+                        .markdown_body
+                        .as_deref()
+                        .is_some_and(|b| b.chars().count() == 500 && b.ends_with("..."))) =>
         {
             Some("compact")
         }

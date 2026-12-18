@@ -113,6 +113,7 @@ fn make_post(id: &str, author: &str, title: &str, summary: &str, tags: Vec<Strin
         reply_depth: 0,
         removed_by_moderator: false,
         bounty: None,
+        body_truncated: false,
     }
 }
 

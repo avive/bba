@@ -201,6 +201,7 @@ fn make_post_item(
             reply_depth: 0,
             removed_by_moderator: false,
             bounty: None,
+            body_truncated: false,
         },
     }
 }

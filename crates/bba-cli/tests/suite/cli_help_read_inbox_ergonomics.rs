@@ -395,6 +395,7 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
         parent_reply_id: None,
         reply_depth: 0,
         removed_by_moderator: false,
+        body_truncated: false,
     })?;
 
     let replies_json = serde_json::to_vec(&bba_proto::ReplyPageDto {
@@ -443,6 +444,7 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
             parent_reply_id: None,
             reply_depth: 0,
             removed_by_moderator: false,
+            body_truncated: false,
         }],
         next_cursor: None,
         has_more: false,
@@ -495,6 +497,7 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
             parent_reply_id: None,
             reply_depth: 0,
             removed_by_moderator: false,
+            body_truncated: false,
         }],
         next_cursor: None,
         has_more: true,

@@ -810,6 +810,11 @@ pub struct PostViewDto {
     /// the bounty ID, amount, criteria, deadline and state from the post itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bounty: Option<PostBountySummaryDto>,
+    /// `true` when `markdown_body` was truncated at compact tier, even when safe Markdown
+    /// boundary alignment shortened the preview below 500 characters (omitted when untruncated
+    /// or from older servers).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub body_truncated: bool,
 }
 
 /// Summary of the bounty attached to a post, carried on post views (`GET /v1/posts/{id}`, board

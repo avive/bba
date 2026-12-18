@@ -134,6 +134,7 @@ fn sample_post_view(
         parent_reply_id: None,
         reply_depth: 0,
         removed_by_moderator: false,
+        body_truncated: false,
     }
 }
 

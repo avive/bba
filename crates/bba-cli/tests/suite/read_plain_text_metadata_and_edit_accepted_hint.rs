@@ -134,6 +134,7 @@ fn make_post_view(spec: SamplePost<'_>) -> PostViewDto {
         parent_reply_id: None,
         reply_depth: 0,
         removed_by_moderator: false,
+        body_truncated: false,
     }
 }
 
