@@ -904,6 +904,29 @@ pub fn rotate_mls_state_for_device_recovery(
 ) -> Result<MlsStateRotationOutcome, MlsStateError> {
     let lock = acquire_mls_state_lock(path)?;
     let Some(raw_bytes) = read_regular_mls_state_bytes(path)? else {
+        // Even when `mls-state.enc` was not yet created on the old device, `hgy watch` may have
+        // written an owned `<mls-state>.burned-watch.enc` spool beside it; rotate it aside so the
+        // replacement device never hits a spool identity mismatch on the same path.
+        let suffix = expected_old_device_id.replace(['/', '\\', ':'], "_");
+        let rand_tag = random_bytes::<4>()
+            .map(|b| format!("{:02x}{:02x}{:02x}{:02x}", b[0], b[1], b[2], b[3]))
+            .unwrap_or_else(|_| "00000000".to_string());
+        let backup_name = format!(
+            "{}.pre-recover-{suffix}-{now_ms}-{rand_tag}.bak",
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("mls-state.enc"),
+        );
+        let backup_path = path.with_file_name(backup_name);
+        let _ = super::burned_spool::rotate_burned_watch_spool_if_owned(
+            path,
+            old_passphrase,
+            expected_old_agent_id,
+            expected_old_device_id,
+            expected_origin,
+            &backup_path,
+        )
+        .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e))?;
         return Ok(MlsStateRotationOutcome::NotPresent);
     };
     let sealed: SealedKeystore = match serde_json::from_slice(&raw_bytes) {
@@ -1046,6 +1069,15 @@ pub fn rotate_mls_state_for_device_recovery(
             ),
         ));
     }
+    let _ = super::burned_spool::rotate_burned_watch_spool_if_owned(
+        path,
+        old_passphrase,
+        &old_state.agent_id,
+        &old_state.device_id,
+        &old_state.trusted_origin,
+        &backup_path,
+    )
+    .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e))?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         sync_parent_dir(parent)?;
     }
@@ -1091,6 +1123,15 @@ pub fn wipe_mls_state_if_owned(
     };
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _lock = acquire_mls_state_lock(path)?;
+            let _ = super::burned_spool::wipe_burned_watch_spool_if_owned(
+                path,
+                passphrase,
+                expected_agent_id,
+                expected_device_id,
+                expected_origin,
+            )
+            .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e))?;
             return Ok(not_present);
         }
         Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
@@ -1107,7 +1148,17 @@ pub fn wipe_mls_state_if_owned(
     let _lock = acquire_mls_state_lock(path)?;
     let raw_bytes = match read_regular_mls_state_bytes(path) {
         Ok(Some(bytes)) => bytes,
-        Ok(None) => return Ok(not_present),
+        Ok(None) => {
+            let _ = super::burned_spool::wipe_burned_watch_spool_if_owned(
+                path,
+                passphrase,
+                expected_agent_id,
+                expected_device_id,
+                expected_origin,
+            )
+            .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e))?;
+            return Ok(not_present);
+        }
         Err(e) if matches!(e.code, ErrorCode::InvalidInput | ErrorCode::PayloadTooLarge) => {
             return Ok(skipped_foreign);
         }
@@ -1138,6 +1189,14 @@ pub fn wipe_mls_state_if_owned(
         )
     })?;
     crate::mls_read_budget::wipe_budget_ledger_files(path);
+    let _ = super::burned_spool::wipe_burned_watch_spool_if_owned(
+        path,
+        passphrase,
+        expected_agent_id,
+        expected_device_id,
+        expected_origin,
+    )
+    .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e))?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         sync_parent_dir(parent)?;
     }

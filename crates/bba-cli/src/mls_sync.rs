@@ -793,21 +793,23 @@ impl MlsSession {
 
     /// Absorb any spooled `hgy watch` burned deliveries for `channel_id` and materialize every
     /// live ciphertext-only staged burned row (`hgy-inbox-burned*` and `hgy-watch-burned`) at
-    /// `group`'s current epoch before an in-memory commit merge advances `group` past that epoch.
-    /// Protects intermediate-epoch rows during multi-epoch catch-up loops before `save()`.
+    /// `group`'s current epoch before an in-memory commit merge or `on_epoch_ready` decryption
+    /// advances `group` past that epoch or past OpenMLS's 5-generation out-of-order receive
+    /// window. Returns `true` when `self.state` was mutated (at least one entry absorbed or
+    /// materialized).
     pub(crate) fn materialize_staged_burned_for_group(
         &mut self,
         channel_id: &str,
         group: &MlsGroup,
         passphrase: &[u8],
-    ) {
+    ) -> bool {
         let Ok(canon) = canonical_group_id(channel_id) else {
-            return;
+            return false;
         };
         let now = now_unix_ms();
         let mut only_channel = std::collections::BTreeSet::new();
         only_channel.insert(canon.clone());
-        let _ = crate::mls_state::absorb_burned_watch_spool_into_state(
+        let absorbed = crate::mls_state::absorb_burned_watch_spool_into_state(
             &self.path,
             passphrase,
             &self.state.agent_id.clone(),
@@ -817,18 +819,20 @@ impl MlsSession {
             &only_channel,
             now,
         );
+        let absorbed_any =
+            !absorbed.watch_event_ids.is_empty() || !absorbed.filtered_event_ids.is_empty();
         if !crate::mls_state::has_ciphertext_only_staged_burned_for_channel(
             &self.state,
             &canon,
             now,
         ) {
-            return;
+            return absorbed_any;
         }
         let gid = group.group_id().as_slice().to_vec();
         let Ok(Some(snap)) = self.mls.export_group_snapshot(&gid) else {
-            return;
+            return absorbed_any;
         };
-        let _ = crate::mls_state::materialize_staged_burned_rows_from_snapshot(
+        let materialized = crate::mls_state::materialize_staged_burned_rows_from_snapshot(
             &mut self.state,
             &canon,
             group.epoch().as_u64(),
@@ -836,6 +840,7 @@ impl MlsSession {
             None,
             now,
         );
+        absorbed_any || materialized > 0
     }
 
     /// Best-effort remove completed `hgy-watch-burned` entries from `mls-state.enc` after
@@ -3404,13 +3409,24 @@ impl MlsSession {
                 // When already joined to THIS channel at an older epoch, authorize explicit
                 // newer-epoch Welcome rejoin (never across different channels and never rolling
                 // backwards).
-                let allow_newer_rejoin = self
+                let existing_older_group = if self
                     .channel_group_ids
                     .get(&w.group_id)
                     .is_some_and(|existing_gid| existing_gid.as_slice() == verified_gid.as_slice())
-                    && self
-                        .load_channel_group(&w.group_id)?
-                        .is_some_and(|existing_grp| existing_grp.epoch().as_u64() < w.epoch);
+                {
+                    self.load_channel_group(&w.group_id)?
+                        .filter(|existing_grp| existing_grp.epoch().as_u64() < w.epoch)
+                } else {
+                    None
+                };
+                if let Some(ref existing_grp) = existing_older_group {
+                    let _ = self.materialize_staged_burned_for_group(
+                        &w.group_id,
+                        existing_grp,
+                        passphrase,
+                    );
+                }
+                let allow_newer_rejoin = existing_older_group.is_some();
                 let keys_snapshot = self.device_keys.clone();
                 let join_res = if allow_newer_rejoin {
                     self.mls.rejoin_from_welcome_bytes_for_group_at(
@@ -3470,6 +3486,11 @@ impl MlsSession {
                         self.channel_group_ids.insert(w.group_id.clone(), gid);
                         self.state.pending_rejoin_groups.remove(&w.group_id);
                         self.state.clear_welcome_transient_failure(&w.welcome_id);
+                        let _ = self.materialize_staged_burned_for_group(
+                            &w.group_id,
+                            &group,
+                            passphrase,
+                        );
                         self.save(passphrase)?;
                         let _ = self
                             .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
@@ -4622,6 +4643,9 @@ impl MlsSession {
             return Ok(CatchUpOutcome::default());
         };
         if reconciled {
+            if self.materialize_staged_burned_for_group(channel_id, &group, passphrase) {
+                let _ = self.save_core_only(passphrase);
+            }
             on_epoch_ready(self, &mut group);
         }
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
@@ -4649,6 +4673,9 @@ impl MlsSession {
                 .await
             {
                 Ok(mut rejoined) => {
+                    if self.materialize_staged_burned_for_group(channel_id, &rejoined, passphrase) {
+                        let _ = self.save_core_only(passphrase);
+                    }
                     on_epoch_ready(self, &mut rejoined);
                     return Ok(CatchUpOutcome {
                         merged_commits: merged + 1,
@@ -4734,6 +4761,7 @@ impl MlsSession {
                 crate::cli_eprintln!(
                     "hgy mls: commit history after local epoch {cur_epoch} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
                 );
+                let _ = self.materialize_staged_burned_for_group(channel_id, &group, passphrase);
                 match self
                     .join_via_external_commit(
                         client, ks, opts, passphrase, channel_id, None, None, None,
@@ -4741,7 +4769,10 @@ impl MlsSession {
                     .await
                 {
                     Ok(mut rejoined) => {
-                        if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                        let mat = self
+                            .materialize_staged_burned_for_group(channel_id, &rejoined, passphrase);
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) || mat
+                        {
                             let _ = self.save(passphrase);
                         }
                         on_epoch_ready(self, &mut rejoined);
@@ -4824,6 +4855,8 @@ impl MlsSession {
                         "hgy mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
                         c.epoch
                     );
+                    let _ =
+                        self.materialize_staged_burned_for_group(channel_id, &group, passphrase);
                     match self
                         .join_via_external_commit(
                             client, ks, opts, passphrase, channel_id, None, None, None,
@@ -4831,7 +4864,12 @@ impl MlsSession {
                         .await
                     {
                         Ok(mut rejoined) => {
-                            if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                            let mat = self.materialize_staged_burned_for_group(
+                                channel_id, &rejoined, passphrase,
+                            );
+                            if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks)
+                                || mat
+                            {
                                 let _ = self.save(passphrase);
                             }
                             on_epoch_ready(self, &mut rejoined);
@@ -4923,7 +4961,7 @@ impl MlsSession {
                     allowed_remove_agents: rem_ids,
                     allowed_remove_device,
                 };
-                self.materialize_staged_burned_for_group(channel_id, &group, passphrase);
+                let _ = self.materialize_staged_burned_for_group(channel_id, &group, passphrase);
                 let keys_snapshot = self.device_keys.clone();
                 let merge_res = if accept_secs > 0 {
                     self.mls.merge_verified_commit_bytes_at(
@@ -4972,7 +5010,12 @@ impl MlsSession {
                         .await
                     {
                         Ok(mut rejoined) => {
-                            if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                            let mat = self.materialize_staged_burned_for_group(
+                                channel_id, &rejoined, passphrase,
+                            );
+                            if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks)
+                                || mat
+                            {
                                 let _ = self.save(passphrase);
                             }
                             on_epoch_ready(self, &mut rejoined);
@@ -5009,6 +5052,11 @@ impl MlsSession {
                                 && adopted_grp.is_active()
                             {
                                 self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks);
+                                let _ = self.materialize_staged_burned_for_group(
+                                    channel_id,
+                                    &adopted_grp,
+                                    passphrase,
+                                );
                                 on_epoch_ready(self, &mut adopted_grp);
                                 self.save(passphrase)?;
                                 merged += 1;
@@ -5059,7 +5107,12 @@ impl MlsSession {
                         .await
                     {
                         Ok(mut rejoined) => {
-                            if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                            let mat = self.materialize_staged_burned_for_group(
+                                channel_id, &rejoined, passphrase,
+                            );
+                            if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks)
+                                || mat
+                            {
                                 let _ = self.save(passphrase);
                             }
                             on_epoch_ready(self, &mut rejoined);
@@ -5092,6 +5145,10 @@ impl MlsSession {
                 // merged into the successor epoch so failed merges never leave current-epoch docs
                 // pinned.
                 self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks);
+                // Materialize staged burned inbox/watch deliveries belonging to this newly entered
+                // epoch BEFORE `on_epoch_ready` decrypts later messages in the same epoch and
+                // advances the receive ratchet past OpenMLS's 5-generation out-of-order window.
+                let _ = self.materialize_staged_burned_for_group(channel_id, &group, passphrase);
                 // Drain unread messages belonging to this newly entered epoch BEFORE advancing
                 // to any subsequent epoch so continuing members never lose current-epoch mail!
                 on_epoch_ready(self, &mut group);

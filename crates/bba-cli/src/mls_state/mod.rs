@@ -30,8 +30,12 @@ mod io;
 mod types;
 
 pub use burned_spool::{
-    BurnedWatchSpoolEntry, append_burned_watch_spool_entry, burned_watch_spool_lock_path,
-    burned_watch_spool_path, remove_burned_watch_spool_entries,
+    BurnedWatchSpoolEntry, MAX_BURNED_WATCH_SPOOL_ENTRIES, MAX_BURNED_WATCH_SPOOL_FILE_BYTES,
+    MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES, append_burned_watch_spool_entry,
+    append_burned_watch_spool_entry_with_caps, append_burned_watch_spool_filtered_entry,
+    burned_watch_spool_lock_path, burned_watch_spool_path,
+    prune_expired_burned_watch_spool_entries, remove_burned_watch_spool_entries,
+    remove_burned_watch_spool_filtered_entries,
 };
 pub(crate) use burned_spool::{
     absorb_burned_watch_spool_into_state, has_ciphertext_only_staged_burned_for_channel,

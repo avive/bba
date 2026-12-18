@@ -1645,3 +1645,280 @@ async fn muted_items_never_evict_unmuted_unstaged_burned_per_source_or_globally(
         }
     }
 }
+
+/// Regression for Opus `0110-T33b` LOW 3 & LOW 4:
+/// - LOW 4: when delivery retries (`UNSTAGED_BURNED_REASON`) fill the 256-item recovery tier and a
+///   page with no burned drops pauses pagination on `stopped_for_recovery_budget`, the pause notice
+///   names `hgy group sync-mls` (or waiting out the 15-minute window) rather than `--include-filtered`.
+/// - LOW 3: when stdout breaks (`EPIPE`) after a continuation `503 SERVICE_UNAVAILABLE` fetch error,
+///   stderr still surfaces the continuation error (`inbox pagination stopped after a fetch error`)
+///   alongside `"failed writing inbox output to stdout"`.
+#[tokio::test]
+async fn recovery_budget_pause_names_sync_mls_and_broken_stdout_warns_continuation_error() {
+    let dir = TempTestDir::new("t33b-low3-low4");
+    let pass = "strong-t33b-low34-pass";
+    let pass_file = write_passphrase_file(dir.path(), pass);
+    let bob_id = format_typed_id(IdKind::Agent, 89_001);
+    let bob_dev = format_typed_id(IdKind::Device, 89_002);
+    let chn_id = format_typed_id(IdKind::Channel, 89_003);
+    let now = now_unix_ms();
+
+    // Part A (LOW 4): 256 delivery retries on disk + 1 ordinary non-burned item + next_cursor ->
+    // `stopped_for_recovery_budget` must point at `hgy group sync-mls`, never `--include-filtered`.
+    {
+        let sub = dir.path().join("low4");
+        fs::create_dir_all(&sub).expect("create low4 dir");
+        let ks_path = sub.join("keystore.json");
+        let mls_path = sub.join("mls-state.enc");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let base_url = format!("http://{}", listener.local_addr().expect("addr"));
+        let mut bob_ks = LocalKeystoreState::generate("bob-low4").expect("generate keystore");
+        bob_ks.agent_id = Some(bob_id.clone());
+        bob_ks.device_id = Some(bob_dev.clone());
+        bob_ks
+            .bind_trusted_origin(&base_url, true)
+            .expect("bind origin");
+        bob_ks.set_session(
+            &base_url,
+            format!("bba_sess_{}", "a".repeat(64)),
+            now + 3_600_000,
+        );
+        save_keystore(&ks_path, pass.as_bytes(), &bob_ks).expect("save keystore");
+
+        let seed_items: Vec<(SealedInboxItemDto, String)> = (1..=256u64)
+            .map(|i| {
+                (
+                    make_burned_mls_item(
+                        &chn_id,
+                        9_100_000 + i,
+                        9_150_000 + i,
+                        now.saturating_sub(2_000),
+                        format!("low4-seed-{i:03}").as_bytes(),
+                    ),
+                    UNSTAGED_BURNED_REASON.to_string(),
+                )
+            })
+            .collect();
+        let seed_ctx = InboxRecoveryContext {
+            keystore_path: &ks_path,
+            passphrase: pass.as_bytes(),
+            agent_id: &bob_id,
+            device_id: &bob_dev,
+            trusted_origin: &base_url,
+            now_ms: now.saturating_sub(1_000),
+        };
+        let seeded = save_suppressed_inbox_items(&seed_ctx, &seed_items).expect("seed 256 retries");
+        assert_eq!(seeded.retained_total, 256);
+
+        let ordinary_item = SealedInboxItemDto {
+            event_id: format_typed_id(IdKind::Event, 9_200_001),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: now,
+            expires_at_ms: now + 86_400_000,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: b64_encode(b"ordinary-non-burned-mls-ct"),
+            device_seals: Vec::new(),
+            envelope_kind: Some("mls_group".to_string()),
+            context_id: Some(chn_id.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: Some(false),
+            disappearing: Some(false),
+            msg_id: None,
+        };
+        let get_count = Arc::new(AtomicUsize::new(0));
+        let (stop_tx, mut tasks) = start_mock_server(
+            listener,
+            MockInboxConfig {
+                page0_items: vec![ordinary_item],
+                page0_next_cursor: Some("cur_low4_page2".to_string()),
+                burn_on_first_get: true,
+                mutes_view: None,
+                dm_prefs_view: None,
+                dms_list: Vec::new(),
+            },
+            Arc::clone(&get_count),
+        )
+        .await;
+
+        let out = run_hgy(
+            &sub,
+            &base_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm", "--limit", "50"],
+        )
+        .await;
+        let _ = stop_tx.send(());
+        let _ = tasks.join_next().await;
+
+        let stderr_str = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "budget pause without burned drops must exit 0; stderr:\n{stderr_str}"
+        );
+        assert_eq!(
+            get_count.load(Ordering::SeqCst),
+            1,
+            "pagination must pause after page 0 when recovery budget is full"
+        );
+        assert!(
+            stderr_str.contains("hgy group sync-mls"),
+            "budget pause with retained delivery retries must name `hgy group sync-mls`; stderr:\n{stderr_str}"
+        );
+        assert!(
+            !stderr_str.contains("--include-filtered"),
+            "budget pause with retained delivery retries must NOT suggest `--include-filtered`; stderr:\n{stderr_str}"
+        );
+    }
+
+    // Part B (LOW 3): broken stdout pipe + mid-pagination 503 continuation error must report BOTH
+    // the continuation warning and the stdout write failure on stderr.
+    {
+        let sub = dir.path().join("low3");
+        fs::create_dir_all(&sub).expect("create low3 dir");
+        let ks_path = sub.join("keystore.json");
+        let mls_path = sub.join("mls-state.enc");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let base_url = format!("http://{}", listener.local_addr().expect("addr"));
+        let mut bob_ks = LocalKeystoreState::generate("bob-low3").expect("generate keystore");
+        bob_ks.agent_id = Some(bob_id.clone());
+        bob_ks.device_id = Some(bob_dev.clone());
+        bob_ks
+            .bind_trusted_origin(&base_url, true)
+            .expect("bind origin");
+        bob_ks.set_session(
+            &base_url,
+            format!("bba_sess_{}", "b".repeat(64)),
+            now + 3_600_000,
+        );
+        save_keystore(&ks_path, pass.as_bytes(), &bob_ks).expect("save keystore");
+
+        let page0_item = SealedInboxItemDto {
+            event_id: format_typed_id(IdKind::Event, 9_300_001),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: now,
+            expires_at_ms: now + 86_400_000,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: b64_encode(b"ordinary-page0-item"),
+            device_seals: Vec::new(),
+            envelope_kind: Some("mls_group".to_string()),
+            context_id: Some(chn_id.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: Some(false),
+            disappearing: Some(false),
+            msg_id: None,
+        };
+        let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+        let mut srv_tasks = JoinSet::new();
+        let inbox_gets = Arc::new(AtomicUsize::new(0));
+        let inbox_gets_srv = Arc::clone(&inbox_gets);
+        srv_tasks.spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut stop_rx => break,
+                    accepted = listener.accept() => {
+                        let Ok((mut stream, _)) = accepted else { break; };
+                        let mut reader = BufReader::new(&mut stream);
+                        let mut req_line = String::new();
+                        if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                            continue;
+                        }
+                        let path = req_line.split_whitespace().nth(1).unwrap_or("/").to_string();
+                        loop {
+                            let mut hdr = String::new();
+                            if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
+                                || hdr == "\r\n"
+                                || hdr == "\n"
+                            {
+                                break;
+                            }
+                        }
+                        let path_no_query = path.split_once('?').map_or(path.as_str(), |(p, _)| p);
+                        let date_hdr = format_imf_fixdate(now_unix_ms());
+                        let (status, reason, extra_headers, body) = if path_no_query == "/v1/inbox"
+                        {
+                            let idx = inbox_gets_srv.fetch_add(1, Ordering::SeqCst);
+                            if idx == 0 {
+                                (
+                                    200u16,
+                                    "OK",
+                                    "X-BBA-Has-More: true\r\nX-BBA-Next-Cursor: cur_low3_p2\r\n"
+                                        .to_string(),
+                                    serde_json::to_vec(&vec![page0_item.clone()]).unwrap(),
+                                )
+                            } else {
+                                let err = ApiErrorBody::new(
+                                    ErrorCode::ServiceUnavailable,
+                                    "simulated page-2 outage",
+                                );
+                                (
+                                    503u16,
+                                    "Service Unavailable",
+                                    String::new(),
+                                    serde_json::to_vec(&err).unwrap(),
+                                )
+                            }
+                        } else {
+                            let err = ApiErrorBody::new(ErrorCode::NotFound, "not found");
+                            (
+                                404u16,
+                                "Not Found",
+                                String::new(),
+                                serde_json::to_vec(&err).unwrap(),
+                            )
+                        };
+                        let resp_head = format!(
+                            "HTTP/1.1 {status} {reason}\r\nDate: {date_hdr}\r\nContent-Type: application/json\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp_head.as_bytes()).await;
+                        let _ = stream.write_all(&body).await;
+                        let _ = stream.flush().await;
+                    }
+                }
+            }
+        });
+
+        let mut child = build_hgy_cmd(
+            &sub,
+            &base_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm", "--limit", "50"],
+        )
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn hgy for closed stdout");
+        drop(child.stdout.take());
+        let out = child.wait_with_output().await.expect("wait hgy");
+        let _ = stop_tx.send(());
+        let _ = srv_tasks.join_next().await;
+
+        let stderr_str = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "broken stdout + 503 continuation must exit 1; stderr:\n{stderr_str}"
+        );
+        assert!(
+            stderr_str.contains("failed writing inbox output to stdout"),
+            "stderr must surface stdout write failure; stderr:\n{stderr_str}"
+        );
+        assert!(
+            stderr_str.contains("inbox pagination stopped after a fetch error")
+                && stderr_str.contains("stdout write also failed"),
+            "stderr must ALSO warn about the continuation fetch error when stdout fails; stderr:\n{stderr_str}"
+        );
+    }
+}

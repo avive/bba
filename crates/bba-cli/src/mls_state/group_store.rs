@@ -2559,7 +2559,7 @@ impl MlsGroupStore {
             .filter(|(_, e)| !e.forgetting)
             .map(|(chn, _)| chn.clone())
             .collect();
-        let absorbed_watch_spool_ids = super::burned_spool::absorb_burned_watch_spool_into_state(
+        let absorbed_watch_spool = super::burned_spool::absorb_burned_watch_spool_into_state(
             &self.mls_state_path,
             passphrase,
             &self.agent_id,
@@ -2758,16 +2758,15 @@ impl MlsGroupStore {
             let _ = self.unlink_core_tx_file()?;
             self.core_tx_poisoned.store(false, Ordering::Release);
         }
-        if !absorbed_watch_spool_ids.is_empty() {
-            let absorbed_set: std::collections::HashSet<String> =
-                absorbed_watch_spool_ids.into_iter().collect();
-            super::burned_spool::remove_burned_watch_spool_entries(
+        if !absorbed_watch_spool.is_empty() {
+            super::burned_spool::remove_burned_watch_spool_entries_both(
                 &self.mls_state_path,
                 passphrase,
                 &self.agent_id,
                 &self.device_id,
                 &self.trusted_origin,
-                &absorbed_set,
+                &absorbed_watch_spool.watch_event_ids,
+                &absorbed_watch_spool.filtered_event_ids,
                 now_ms,
                 None,
             );

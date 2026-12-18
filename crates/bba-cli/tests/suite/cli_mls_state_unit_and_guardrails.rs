@@ -7,19 +7,27 @@
 //! - bounded cached MLS message pruning (expiry + count/size limits)
 
 use bba_cli::mls_state::{
-    BURNED_INBOX_SIGNING_DOMAIN, BURNED_WATCH_SIGNING_DOMAIN, CachedMlsMessage,
-    DocCacheOverflowReason, LocalMlsStateV2, MAX_CACHED_MLS_MESSAGES,
+    BURNED_INBOX_SIGNING_DOMAIN, BURNED_WATCH_SIGNING_DOMAIN, BurnedWatchSpoolEntry,
+    CachedMlsMessage, DocCacheOverflowReason, LocalFileWipeOutcome, LocalMlsStateV2,
+    MAX_BURNED_WATCH_SPOOL_ENTRIES, MAX_BURNED_WATCH_SPOOL_FILE_BYTES,
+    MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES, MAX_CACHED_MLS_MESSAGES,
     MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL, MAX_LOCAL_DOC_DOCS, MAX_LOCAL_DOC_TOTAL_BYTES,
     MAX_LOCAL_SNAPSHOTS_PER_DOC, MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES,
-    MAX_TRACKED_WELCOME_FAILURES, PENDING_UNDECRYPTED_RETRY_TTL_MS, PendingLocalMlsCommit,
-    PersistedMlsGroupState, acquire_mls_state_lock, living_doc_envelope_sha384,
-    load_or_init_mls_state, save_mls_state_locked,
+    MAX_TRACKED_WELCOME_FAILURES, MlsStateRotationOutcome, PENDING_UNDECRYPTED_RETRY_TTL_MS,
+    PendingLocalMlsCommit, PersistedMlsGroupState, acquire_mls_state_lock,
+    append_burned_watch_spool_entry, append_burned_watch_spool_entry_with_caps,
+    append_burned_watch_spool_filtered_entry, burned_watch_spool_lock_path,
+    burned_watch_spool_path, living_doc_envelope_sha384, load_or_init_mls_state,
+    prune_expired_burned_watch_spool_entries, remove_burned_watch_spool_entries,
+    remove_burned_watch_spool_filtered_entries, rotate_mls_state_for_device_recovery,
+    save_mls_state_locked, wipe_mls_state_if_owned,
 };
 use bba_crypto::{RootIdentity, random_bytes, seal_keystore, seal_mls_state};
 use bba_proto::{
-    CipherSuiteId, EncryptedGroupMessageViewDto, ErrorCode, IdKind, b64_encode, format_typed_id,
+    CipherSuiteId, EncryptedGroupMessageViewDto, ErrorCode, IdKind, SealedInboxItemDto, b64_encode,
+    format_typed_id,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 struct TestDir(PathBuf);
@@ -1655,5 +1663,364 @@ fn burned_dar0_hook_deferred_never_slides_and_expired_staged_burned_skips_notice
     assert!(
         notices.contains(&expired_channel_id),
         "ordinary expired channel pending row must still emit expired_undecrypted notice: {notices:?}"
+    );
+}
+
+#[test]
+#[allow(clippy::expect_used, reason = "unit regression assertions")]
+fn burned_spool_capacity_refusal_perms_expiry_prune_wipe_and_rotation() {
+    const {
+        assert!(
+            MAX_BURNED_WATCH_SPOOL_ENTRIES >= 4096,
+            "burned spool entry cap must match or exceed DLQ 4,096 ceiling"
+        );
+        assert!(
+            MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES >= 10 * 1024 * 1024,
+            "burned spool plain byte cap must match or exceed DLQ 10 MiB ceiling"
+        );
+    }
+
+    let dir = TestDir::new("burned-spool-hardening");
+    let mls_path = dir.path().join("mls-state.enc");
+    let spool_path = burned_watch_spool_path(&mls_path);
+    let lock_path = burned_watch_spool_lock_path(&mls_path);
+    let pass = b"strong-burned-spool-test-passphrase";
+    let origin = "https://hg.example";
+    let agent = format_typed_id(IdKind::Agent, 9_101);
+    let dev1 = format_typed_id(IdKind::Device, 9_102);
+    let dev2 = format_typed_id(IdKind::Device, 9_103);
+    let chn = format_typed_id(IdKind::Channel, 9_104);
+    let signer1 = RootIdentity::generate().expect("signer1");
+    let signer2 = RootIdentity::generate().expect("signer2");
+    let t0 = 1_781_000_000_000u64;
+
+    let make_entry = |seq: u64, retain_until_ms: u64| BurnedWatchSpoolEntry {
+        channel_id: chn.clone(),
+        event_id: format_typed_id(IdKind::Event, 9_200 + seq),
+        group_msg_id: Some(format_typed_id(IdKind::Event, 9_300 + seq)),
+        retain_until_ms,
+        item: SealedInboxItemDto {
+            event_id: format_typed_id(IdKind::Event, 9_200 + seq),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: t0,
+            expires_at_ms: t0,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: b64_encode(&vec![0xABu8; 256]),
+            device_seals: Vec::new(),
+            envelope_kind: Some("mls_group".to_string()),
+            context_id: Some(chn.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+            burned_on_read: Some(true),
+            disappearing: Some(true),
+            msg_id: Some(format_typed_id(IdKind::Event, 9_300 + seq)),
+        },
+    };
+
+    // 1. Strict 0600 permissions: 0644 lock and 0644 spool files MUST be refused.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::write(&lock_path, b"").expect("create lock");
+        std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod lock 0644");
+        let err = append_burned_watch_spool_entry(
+            &mls_path,
+            pass,
+            &agent,
+            &dev1,
+            origin,
+            make_entry(1, t0 + 900_000),
+            t0,
+            None,
+        )
+        .expect_err("0644 lock file must be refused");
+        assert!(
+            err.contains("refusing insecure burned-watch spool lock"),
+            "unexpected 0644 lock error: {err}"
+        );
+        std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o600))
+            .expect("restore lock 0600");
+    }
+
+    // 2. Capacity reservation & refusal: NEVER silently evict live entries on count or byte cap.
+    let e1 = make_entry(1, t0 + 900_000);
+    let e2 = make_entry(2, t0 + 900_000);
+    let e3 = make_entry(3, t0 + 900_000);
+    append_burned_watch_spool_entry_with_caps(
+        &mls_path,
+        pass,
+        &agent,
+        &dev1,
+        origin,
+        e1.clone(),
+        false,
+        t0,
+        2,
+        MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES,
+        MAX_BURNED_WATCH_SPOOL_FILE_BYTES,
+        None,
+    )
+    .expect("append e1");
+    append_burned_watch_spool_entry_with_caps(
+        &mls_path,
+        pass,
+        &agent,
+        &dev1,
+        origin,
+        e2.clone(),
+        false,
+        t0,
+        2,
+        MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES,
+        MAX_BURNED_WATCH_SPOOL_FILE_BYTES,
+        None,
+    )
+    .expect("append e2");
+    let count_err = append_burned_watch_spool_entry_with_caps(
+        &mls_path,
+        pass,
+        &agent,
+        &dev1,
+        origin,
+        e3.clone(),
+        false,
+        t0,
+        2,
+        MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES,
+        MAX_BURNED_WATCH_SPOOL_FILE_BYTES,
+        None,
+    )
+    .expect_err("3rd live entry must be refused at max_entries=2 without evicting e1/e2");
+    assert!(
+        count_err.contains("capacity full"),
+        "expected capacity full refusal, got: {count_err}"
+    );
+    // In-place update of e1 still succeeds at cap 2 (tightening its deadline).
+    let mut e1_tight = e1.clone();
+    e1_tight.retain_until_ms = t0 + 600_000;
+    append_burned_watch_spool_entry_with_caps(
+        &mls_path,
+        pass,
+        &agent,
+        &dev1,
+        origin,
+        e1_tight,
+        false,
+        t0,
+        2,
+        MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES,
+        MAX_BURNED_WATCH_SPOOL_FILE_BYTES,
+        None,
+    )
+    .expect("in-place deadline tighten for existing entry must succeed at cap");
+    // Byte cap refusal also preserves existing live entries untouched.
+    let byte_err = append_burned_watch_spool_entry_with_caps(
+        &mls_path,
+        pass,
+        &agent,
+        &dev1,
+        origin,
+        e3.clone(),
+        false,
+        t0,
+        16,
+        512,
+        MAX_BURNED_WATCH_SPOOL_FILE_BYTES,
+        None,
+    )
+    .expect_err("byte-cap overflow must be refused loudly");
+    assert!(
+        byte_err.contains("capacity full"),
+        "expected byte capacity full refusal, got: {byte_err}"
+    );
+    // Both e1 and e2 must still be present (removing only e1 leaves spool on disk for e2).
+    let only_e1: HashSet<String> = [e1.event_id.clone()].into_iter().collect();
+    remove_burned_watch_spool_entries(&mls_path, pass, &agent, &dev1, origin, &only_e1, t0, None);
+    assert!(
+        spool_path.exists(),
+        "e2 must still be intact on disk after refusing e3 and removing only e1"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&spool_path, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod spool 0644");
+        let err = append_burned_watch_spool_entry(
+            &mls_path,
+            pass,
+            &agent,
+            &dev1,
+            origin,
+            e3.clone(),
+            t0,
+            None,
+        )
+        .expect_err("0644 spool file must be refused");
+        assert!(
+            err.contains("refusing insecure burned-watch spool"),
+            "unexpected 0644 spool error: {err}"
+        );
+        std::fs::set_permissions(&spool_path, std::fs::Permissions::from_mode(0o600))
+            .expect("restore spool 0600");
+    }
+
+    // 3. Independent expiry pruning unlinks expired spool even with empty `event_ids`.
+    prune_expired_burned_watch_spool_entries(
+        &mls_path,
+        pass,
+        &agent,
+        &dev1,
+        origin,
+        t0 + 900_000,
+        None,
+    );
+    assert!(
+        !spool_path.exists(),
+        "prune_expired_burned_watch_spool_entries must unlink expired spool independently of callbacks"
+    );
+    // Also verify `remove_burned_watch_spool_entries` with an empty set prunes expired rows.
+    append_burned_watch_spool_entry(&mls_path, pass, &agent, &dev1, origin, e2.clone(), t0, None)
+        .expect("re-append e2");
+    let empty_ids: HashSet<String> = HashSet::new();
+    remove_burned_watch_spool_entries(
+        &mls_path,
+        pass,
+        &agent,
+        &dev1,
+        origin,
+        &empty_ids,
+        t0 + 900_000,
+        None,
+    );
+    assert!(
+        !spool_path.exists(),
+        "remove_burned_watch_spool_entries with empty set must still prune expired rows"
+    );
+
+    // 4. Filtered watch spool entries stay independent of active watch entries.
+    let f1 = make_entry(4, t0 + 900_000);
+    append_burned_watch_spool_entry(&mls_path, pass, &agent, &dev1, origin, e1.clone(), t0, None)
+        .expect("append active watch entry");
+    append_burned_watch_spool_filtered_entry(
+        &mls_path,
+        pass,
+        &agent,
+        &dev1,
+        origin,
+        f1.clone(),
+        t0,
+        None,
+    )
+    .expect("append filtered watch entry");
+    remove_burned_watch_spool_entries(&mls_path, pass, &agent, &dev1, origin, &only_e1, t0, None);
+    assert!(
+        spool_path.exists(),
+        "removing active watch entry must preserve independent filtered watch entry"
+    );
+    let only_f1: HashSet<String> = [f1.event_id.clone()].into_iter().collect();
+    remove_burned_watch_spool_filtered_entries(
+        &mls_path, pass, &agent, &dev1, origin, &only_f1, t0, None,
+    );
+    assert!(
+        !spool_path.exists(),
+        "removing last filtered entry must unlink empty spool"
+    );
+
+    // 5. Device recovery rotation moves owned spool aside so replacement device succeeds.
+    {
+        let lock = acquire_mls_state_lock(&mls_path).expect("lock");
+        let mut loaded =
+            load_or_init_mls_state(&mls_path, pass, &agent, &dev1, origin, &signer1, t0, &lock)
+                .expect("init dev1 mls-state");
+        save_mls_state_locked(&mls_path, pass, &mut loaded.state, &lock).expect("save dev1");
+    }
+    append_burned_watch_spool_entry(&mls_path, pass, &agent, &dev1, origin, e1.clone(), t0, None)
+        .expect("append dev1 spool");
+    assert!(spool_path.exists());
+    let rot = rotate_mls_state_for_device_recovery(
+        &mls_path,
+        pass,
+        &agent,
+        &dev1,
+        origin,
+        pass,
+        &agent,
+        &dev2,
+        &signer2,
+        t0 + 1_000,
+    )
+    .expect("rotate dev1 -> dev2");
+    let backup_path = match rot {
+        MlsStateRotationOutcome::Rotated { backup_path, .. } => backup_path,
+        other => panic!("expected Rotated, got {other:?}"),
+    };
+    assert!(
+        !spool_path.exists(),
+        "active spool path must be rotated away during device recovery"
+    );
+    assert!(
+        burned_watch_spool_path(&backup_path).exists(),
+        "old device's owned spool must be backed up beside rotated mls-state backup"
+    );
+    // Replacement device dev2 can immediately write to the same spool path without identity error.
+    append_burned_watch_spool_entry(
+        &mls_path,
+        pass,
+        &agent,
+        &dev2,
+        origin,
+        e2.clone(),
+        t0 + 1_000,
+        None,
+    )
+    .expect("replacement device dev2 must write cleanly to rotated spool path");
+    assert!(spool_path.exists());
+
+    // 6. Account wipe removes ownership-verified spool and leaves foreign spool untouched.
+    let foreign_wipe = wipe_mls_state_if_owned(&mls_path, pass, &agent, &dev1, origin)
+        .expect("foreign wipe check");
+    assert_eq!(foreign_wipe.outcome, LocalFileWipeOutcome::SkippedForeign);
+    assert!(
+        spool_path.exists(),
+        "foreign wipe must never remove dev2's spool"
+    );
+    let owned_wipe =
+        wipe_mls_state_if_owned(&mls_path, pass, &agent, &dev2, origin).expect("owned wipe");
+    assert_eq!(owned_wipe.outcome, LocalFileWipeOutcome::Removed);
+    assert!(!mls_path.exists());
+    assert!(
+        !spool_path.exists(),
+        "owned wipe must remove owned burned-watch spool"
+    );
+
+    // Standalone owned spool (when `mls-state.enc` does not exist) is also wiped, while foreign stays.
+    append_burned_watch_spool_entry(
+        &mls_path,
+        pass,
+        &agent,
+        &dev2,
+        origin,
+        e3.clone(),
+        t0 + 2_000,
+        None,
+    )
+    .expect("write standalone dev2 spool");
+    let standalone_foreign =
+        wipe_mls_state_if_owned(&mls_path, pass, &agent, &dev1, origin).expect("foreign wipe 2");
+    assert_eq!(standalone_foreign.outcome, LocalFileWipeOutcome::NotPresent);
+    assert!(
+        spool_path.exists(),
+        "foreign wipe without mls-state must leave dev2's standalone spool intact"
+    );
+    let standalone_owned =
+        wipe_mls_state_if_owned(&mls_path, pass, &agent, &dev2, origin).expect("owned wipe 2");
+    assert_eq!(standalone_owned.outcome, LocalFileWipeOutcome::NotPresent);
+    assert!(
+        !spool_path.exists(),
+        "owned wipe without mls-state must still remove dev2's standalone spool"
     );
 }

@@ -2712,6 +2712,14 @@ pub(crate) async fn ingest_mls_channel_page(
                 }
             }
         } else {
+            // Materialize any staged burned inbox/watch deliveries at `local_group`'s current
+            // epoch BEFORE `drain_epoch` decrypts later messages and advances `local_group`'s
+            // receive ratchet in memory.
+            if step1_failed_write_err.is_none()
+                && session.materialize_staged_burned_for_group(channel_id, &local_group, pass)
+            {
+                state_mutated = true;
+            }
             drain_epoch(
                 &session.mls,
                 &mut session.state,
@@ -4849,14 +4857,13 @@ pub(crate) fn stage_burned_inbox_page(
 }
 
 /// Reconcile kept-set entries for burned-on-read MLS items that were suppressed by current mute
-/// rules in default (non-`--include-filtered`) `hgy inbox --json`:
-/// - For items saved cleanly into `inbox-filtered-recovery.enc`: remove undecrypted staged
-///   ciphertext entries (since recovery now holds the sealed envelope), and retag already-decrypted
-///   kept entries to `BURNED_INBOX_FILTERED_SIGNING_DOMAIN` so default polls stay quiet while
-///   `--include-filtered` still decrypts them after the disk ratchet moved past.
-/// - For items whose recovery save failed or hit capacity: retag their kept entry to
-///   `BURNED_INBOX_FILTERED_SIGNING_DOMAIN` so they remain suppressed on default runs yet
-///   recoverable via `--include-filtered` without losing the burned delivery.
+/// rules in default (non-`--include-filtered`) `hgy inbox` / `hgy inbox --json`:
+/// - For BOTH items saved cleanly into `inbox-filtered-recovery.enc` AND items whose recovery save
+///   failed or hit capacity: retag their staged `hgy-inbox-burned*` row to
+///   `BURNED_INBOX_FILTERED_SIGNING_DOMAIN` and RETAIN it in `pending_undecrypted_messages` so
+///   default reads stay quiet while the pre-advance materializer still decrypts and preserves
+///   their payload before later messages (>5 generations) or epoch commits retire their MLS key,
+///   ensuring `hgy inbox --include-filtered` recovers them within the promised 15 minutes.
 pub(crate) fn reconcile_suppressed_burned_inbox_items(
     opts: &GlobalOpts,
     ks: &crate::keystore::LocalKeystoreState,
@@ -4893,36 +4900,14 @@ pub(crate) fn reconcile_suppressed_burned_inbox_items(
                 false
             }
         };
-    for (channel_id, msg_id) in saved_to_recovery {
-        let has_plaintext = session
-            .state
-            .pending_undecrypted_messages
-            .get(channel_id)
-            .and_then(|list| list.iter().find(|e| e.msg_id == *msg_id))
-            .is_some_and(|e| e.decrypted_plaintext.is_some());
-        if has_plaintext {
-            if let Some(list) = session
-                .state
-                .pending_undecrypted_messages
-                .get_mut(channel_id)
-                && let Some(entry) = list.iter_mut().find(|e| e.msg_id == *msg_id)
-                && retag_filtered(entry)
-            {
-                mutated = true;
-            }
-        } else if session
-            .state
-            .remove_pending_undecrypted_message(channel_id, msg_id)
-        {
-            mutated = true;
-        }
-    }
-    for (channel_id, msg_id) in failed_recovery {
+    for (channel_id, msg_id) in saved_to_recovery.iter().chain(failed_recovery.iter()) {
         if let Some(list) = session
             .state
             .pending_undecrypted_messages
             .get_mut(channel_id)
-            && let Some(entry) = list.iter_mut().find(|e| e.msg_id == *msg_id)
+            && let Some(entry) = list
+                .iter_mut()
+                .find(|e| e.msg_id == *msg_id && crate::mls_state::is_burned_inbox_pending_entry(e))
             && retag_filtered(entry)
         {
             mutated = true;
@@ -4934,6 +4919,26 @@ pub(crate) fn reconcile_suppressed_burned_inbox_items(
             err.body.message
         );
     }
+}
+
+/// Remove ONLY `hgy-inbox-burned*` rows matching `(channel_id, msg_id)` from
+/// `pending_undecrypted_messages`, leaving any independent `hgy-watch-burned` row for the same
+/// event ID intact so `hgy inbox` draining stdout never deletes `hgy watch --replay-dlq`'s copy.
+fn remove_burned_inbox_pending_message(
+    state: &mut crate::mls_state::LocalMlsStateV2,
+    channel_id: &str,
+    msg_id: &str,
+) -> bool {
+    let Some(list) = state.pending_undecrypted_messages.get_mut(channel_id) else {
+        return false;
+    };
+    let before = list.len();
+    list.retain(|m| !(m.msg_id == msg_id && crate::mls_state::is_burned_inbox_pending_entry(m)));
+    let removed = list.len() != before;
+    if list.is_empty() {
+        let _ = state.pending_undecrypted_messages.remove(channel_id);
+    }
+    removed
 }
 
 /// Decrypt a burned-on-read (`burned_on_read == Some(true)`) `mls_group` inbox item for
@@ -5007,7 +5012,13 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
         .state
         .pending_undecrypted_messages
         .get(channel_id)
-        .and_then(|list| list.iter().find(|e| e.msg_id == item.event_id))
+        .and_then(|list| {
+            list.iter()
+                .find(|e| {
+                    e.msg_id == item.event_id && crate::mls_state::is_burned_inbox_pending_entry(e)
+                })
+                .or_else(|| list.iter().find(|e| e.msg_id == item.event_id))
+        })
         .cloned();
     let existing_kept_wire = existing_kept.as_ref().and_then(|e| {
         serde_json::from_slice::<EncryptedGroupMessageViewDto>(&e.wire_dto_json).ok()
@@ -5195,9 +5206,11 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
             }
             if msg_epoch < cur_epoch {
                 if step1_failed_write_err.is_none()
-                    && session
-                        .state
-                        .remove_pending_undecrypted_message(channel_id, &item.event_id)
+                    && remove_burned_inbox_pending_message(
+                        &mut session.state,
+                        channel_id,
+                        &item.event_id,
+                    )
                 {
                     let _ = session.save_core_only(pass);
                 }
@@ -5243,9 +5256,11 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                         "malformed"
                     };
                     if step1_failed_write_err.is_none()
-                        && session
-                            .state
-                            .remove_pending_undecrypted_message(channel_id, &item.event_id)
+                        && remove_burned_inbox_pending_message(
+                            &mut session.state,
+                            channel_id,
+                            &item.event_id,
+                        )
                     {
                         let _ = session.save_core_only(pass);
                     }
@@ -5287,9 +5302,11 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
             Err(_) => {
                 let mut save_error = step1_failed_write_err;
                 if save_error.is_none() {
-                    let _ = session
-                        .state
-                        .remove_pending_undecrypted_message(channel_id, &item.event_id);
+                    let _ = remove_burned_inbox_pending_message(
+                        &mut session.state,
+                        channel_id,
+                        &item.event_id,
+                    );
                     if let Err(err) = session.save_core_only(pass) {
                         save_error = Some(err);
                     }
@@ -5314,9 +5331,8 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
     if output_deadline.is_some_and(|d| pre_hook_now > d) {
         let mut save_error = step1_failed_write_err;
         if save_error.is_none() {
-            let _ = session
-                .state
-                .remove_pending_undecrypted_message(channel_id, &item.event_id);
+            let _ =
+                remove_burned_inbox_pending_message(&mut session.state, channel_id, &item.event_id);
             if let Err(err) = session.save_core_only(pass) {
                 save_error = Some(err);
             }
@@ -5351,9 +5367,8 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
     if output_deadline.is_some_and(|d| post_hook_now > d) {
         let mut save_error = step1_failed_write_err;
         if save_error.is_none() {
-            let _ = session
-                .state
-                .remove_pending_undecrypted_message(channel_id, &item.event_id);
+            let _ =
+                remove_burned_inbox_pending_message(&mut session.state, channel_id, &item.event_id);
             if let Err(err) = session.save_core_only(pass) {
                 save_error = Some(err);
             }
@@ -5561,10 +5576,7 @@ pub(crate) fn finish_burned_inbox_items(
     };
     let mut removed_any = false;
     for (channel_id, msg_id) in printed {
-        if session
-            .state
-            .remove_pending_undecrypted_message(channel_id, msg_id)
-        {
+        if remove_burned_inbox_pending_message(&mut session.state, channel_id, msg_id) {
             removed_any = true;
         }
     }

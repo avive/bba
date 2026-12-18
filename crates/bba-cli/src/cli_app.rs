@@ -5621,17 +5621,23 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             "hgy inbox: paused pagination before consuming additional burned items because local encrypted recovery is full or unavailable"
         );
     } else if stopped_for_recovery_budget {
-        let inspect_cmd = if multi_lane {
-            match paused_lane_for_recovery.as_deref() {
-                Some(l) => format!("hgy inbox --lane {l} --include-filtered"),
-                None => "hgy inbox --include-filtered".to_string(),
-            }
+        if !live_delivery_retry_sources.is_empty() {
+            crate::cli_eprintln!(
+                "hgy inbox: paused pagination before consuming additional disappearing items because local encrypted recovery capacity is nearly full; run `hgy group sync-mls` so this device holds the group (or decrypt on a device that already holds it), then re-read (or wait for the 15-minute recovery window to expire)"
+            );
         } else {
-            format!("hgy inbox --lane {lane_label} --include-filtered")
-        };
-        crate::cli_eprintln!(
-            "hgy inbox: paused pagination before consuming additional disappearing items because local encrypted recovery capacity is nearly full; inspect suppressed items with `{inspect_cmd}`"
-        );
+            let inspect_cmd = if multi_lane {
+                match paused_lane_for_recovery.as_deref() {
+                    Some(l) => format!("hgy inbox --lane {l} --include-filtered"),
+                    None => "hgy inbox --include-filtered".to_string(),
+                }
+            } else {
+                format!("hgy inbox --lane {lane_label} --include-filtered")
+            };
+            crate::cli_eprintln!(
+                "hgy inbox: paused pagination before consuming additional disappearing items because local encrypted recovery capacity is nearly full; inspect suppressed items with `{inspect_cmd}`"
+            );
+        }
     }
     let is_safe_inbox_cursor = |raw: &str| -> bool {
         if raw.starts_with("evt_") {
@@ -7169,6 +7175,23 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 "warning: failed to drain inspected recovered inbox item(s) from local recovery: {}",
                 err.body.message
             );
+        } else {
+            let drained_set: std::collections::HashSet<String> =
+                recovered_displayed_ids.iter().cloned().collect();
+            let mls_path = crate::mls_state::resolve_mls_state_path(
+                opts.mls_state_path.as_deref(),
+                &opts.keystore_path,
+            );
+            crate::mls_state::remove_burned_watch_spool_filtered_entries(
+                &mls_path,
+                pass,
+                &self_agent_id,
+                &self_device_id,
+                &recovery_origin,
+                &drained_set,
+                drain_ctx.now_ms,
+                Some(&mut recovery_key_cache),
+            );
         }
     }
 
@@ -7215,14 +7238,30 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 "warning: burned MLS inbox item(s) could not be retained locally ({msg}); stdout write also failed"
             );
         }
+        let had_recovery_save_err = recovery_save_err.is_some();
+        if let Some(rec_err) = recovery_save_err {
+            let msg = rec_err.body.message.replace(['\r', '\n'], " ");
+            crate::cli_eprintln!(
+                "warning: suppressed disappearing inbox item(s) could not be saved to local recovery ({msg}); stdout write also failed"
+            );
+        }
+        if let Some(cont_err) = continuation_err {
+            let msg = cont_err.body.message.replace(['\r', '\n'], " ");
+            crate::cli_eprintln!(
+                "warning: inbox pagination stopped after a fetch error ({msg}); stdout write also failed"
+            );
+        }
         let mut err = CliError::local(
             ErrorCode::InternalError,
             "failed writing inbox output to stdout",
         );
         err.body.retryable = false;
-        err.body = err.body.with_hint(
-            "stdout write or flush failed; any recovered filtered items were preserved in local recovery",
-        );
+        let hint = if had_recovery_save_err {
+            "stdout write or flush failed, and saving suppressed disappearing items to local recovery also failed"
+        } else {
+            "stdout write or flush failed; any recovered filtered items were preserved in local recovery"
+        };
+        err.body = err.body.with_hint(hint);
         return Err(err);
     }
     if has_burned_recovery_drops {

@@ -9,9 +9,11 @@
 //!   `.bba-mls-state.lock` BEFORE acquiring `<mls-state>.burned-watch.lock`, never the reverse.
 
 use super::caches::{
-    BURNED_WATCH_SIGNING_DOMAIN, is_burned_watch_pending_entry, is_staged_burned_pending_entry,
+    BURNED_INBOX_FILTERED_SIGNING_DOMAIN, BURNED_WATCH_SIGNING_DOMAIN,
+    is_burned_inbox_pending_entry, is_burned_watch_pending_entry, is_staged_burned_pending_entry,
 };
 use super::group_store::canonical_group_id;
+use super::io::{apply_safe_secret_open_flags, ensure_private_parent_dir, sync_parent_dir};
 use super::types::{LocalMlsStateV2, PersistedPendingUndecryptedMessage};
 use crate::hooks_state::normalize_origin_key;
 use bba_crypto::{
@@ -33,11 +35,46 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 const BURNED_WATCH_SPOOL_SCHEMA_VERSION: u16 = 1;
-const MAX_BURNED_WATCH_SPOOL_ENTRIES: usize = 256;
-const MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES: usize = 4 * 1024 * 1024;
-const MAX_BURNED_WATCH_SPOOL_FILE_BYTES: u64 = 6 * 1024 * 1024;
+/// Maximum live entries (watch deliveries + suppressed watch deliveries combined) retained in
+/// `<mls-state>.burned-watch.enc`, matching the 4,096-entry dead-letter queue ceiling so a watch
+/// backlog can never outgrow its MLS-advancement protection.
+pub const MAX_BURNED_WATCH_SPOOL_ENTRIES: usize = 4096;
+/// Maximum unencrypted JSON payload bytes across all live entries in `<mls-state>.burned-watch.enc`
+/// (12 MiB, providing headroom above the 10 MiB dead-letter queue cap).
+pub const MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES: usize = 12 * 1024 * 1024;
+/// Maximum on-disk sealed container bytes for `<mls-state>.burned-watch.enc` (accounting for
+/// base64 + JSON envelope overhead on top of `MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES`).
+pub const MAX_BURNED_WATCH_SPOOL_FILE_BYTES: u64 = 20 * 1024 * 1024;
 const BURNED_WATCH_SPOOL_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 const KEPT_GROUP_MSG_ID_KEY: &str = "group_msg_id";
+
+#[cfg(feature = "test-doubles")]
+fn configured_spool_caps() -> (usize, usize, u64) {
+    let max_entries = std::env::var("HGY_TEST_BURNED_SPOOL_MAX_ENTRIES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(MAX_BURNED_WATCH_SPOOL_ENTRIES);
+    let max_plain_bytes = std::env::var("HGY_TEST_BURNED_SPOOL_MAX_PLAIN_BYTES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES);
+    (
+        max_entries,
+        max_plain_bytes,
+        MAX_BURNED_WATCH_SPOOL_FILE_BYTES,
+    )
+}
+
+#[cfg(not(feature = "test-doubles"))]
+const fn configured_spool_caps() -> (usize, usize, u64) {
+    (
+        MAX_BURNED_WATCH_SPOOL_ENTRIES,
+        MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES,
+        MAX_BURNED_WATCH_SPOOL_FILE_BYTES,
+    )
+}
 
 /// One encrypted-wire burned-on-read MLS inbox item spooled by `hgy watch` when it could not
 /// acquire `.bba-mls-state.lock` (or could not locally seal plaintext) so the next MLS state
@@ -59,6 +96,28 @@ struct BurnedWatchSpoolV1 {
     device_id: String,
     trusted_origin: String,
     entries: Vec<BurnedWatchSpoolEntry>,
+    /// Burned-on-read MLS envelopes suppressed by `hgy watch` mute/filter rules. Absorbed into
+    /// `BURNED_INBOX_FILTERED_SIGNING_DOMAIN` on MLS advancement so `hgy inbox --include-filtered`
+    /// still recovers their decrypted text within 15 minutes while default reads stay quiet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    filtered_entries: Vec<BurnedWatchSpoolEntry>,
+}
+
+/// Summary of entries absorbed from `<mls-state>.burned-watch.enc` into `LocalMlsStateV2` so
+/// `MlsGroupStore::persist_dirty_groups_and_state` cleans up the spool strictly AFTER
+/// `mls-state.enc` commits on disk.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct AbsorbedBurnedWatchSpool {
+    pub watch_event_ids: HashSet<String>,
+    pub filtered_event_ids: HashSet<String>,
+    pub saw_expired: bool,
+}
+
+impl AbsorbedBurnedWatchSpool {
+    #[must_use]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.watch_event_ids.is_empty() && self.filtered_event_ids.is_empty() && !self.saw_expired
+    }
 }
 
 /// Path to `<mls-state-filename>.burned-watch.enc`.
@@ -77,57 +136,88 @@ pub fn burned_watch_spool_lock_path(mls_state_path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-fn ensure_private_parent_dir(path: &Path) -> Result<PathBuf, String> {
+fn spool_parent_dir(path: &Path) -> Result<PathBuf, String> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf();
-    std::fs::create_dir_all(&parent)
-        .map_err(|e| format!("create burned-watch spool dir {}: {e}", parent.display()))?;
+    ensure_private_parent_dir(&parent).map_err(|e| e.message)?;
     Ok(parent)
 }
 
-fn verify_private_regular_file_if_exists(path: &Path) -> Result<bool, String> {
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(format!("stat {}: {e}", path.display())),
-    };
-    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-        return Err(format!(
-            "refusing non-regular or symlink file {}",
-            path.display()
-        ));
+fn check_private_regular_metadata(
+    path: &Path,
+    label: &str,
+    meta: &std::fs::Metadata,
+    link_meta: Option<&std::fs::Metadata>,
+) -> Result<(), String> {
+    if !meta.file_type().is_file() {
+        return Err(format!("{label} {} must be a regular file", path.display()));
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        if let Some(lm) = link_meta
+            && (meta.dev() != lm.dev() || meta.ino() != lm.ino())
+        {
+            return Err(format!("{label} {} changed during open", path.display()));
+        }
         let mode = meta.permissions().mode() & 0o777;
-        if (mode & 0o022) != 0 {
+        if (mode & 0o177) != 0 {
             return Err(format!(
-                "refusing group/world-writable file {} (mode {:04o}; expected 0600)",
+                "refusing insecure {label} {} (mode {:04o}; expected 0600)",
                 path.display(),
                 mode
             ));
         }
     }
-    Ok(true)
+    #[cfg(not(unix))]
+    let _ = link_meta;
+    Ok(())
 }
 
 fn acquire_spool_lock(lock_path: &Path) -> Result<File, String> {
-    let _ = ensure_private_parent_dir(lock_path)?;
-    let _ = verify_private_regular_file_if_exists(lock_path)?;
+    let _ = spool_parent_dir(lock_path)?;
+    let link_meta = match std::fs::symlink_metadata(lock_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "refusing symlink burned-watch spool lock {}",
+                    lock_path.display()
+                ));
+            }
+            if !meta.file_type().is_file() {
+                return Err(format!(
+                    "burned-watch spool lock {} must be a regular file",
+                    lock_path.display()
+                ));
+            }
+            Some(meta)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("stat {}: {e}", lock_path.display())),
+    };
     let mut opts = OpenOptions::new();
     opts.read(true).write(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
         opts.mode(0o600);
+        apply_safe_secret_open_flags(&mut opts);
     }
     let file = opts
         .open(lock_path)
         .map_err(|e| format!("open {}: {e}", lock_path.display()))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("fstat {}: {e}", lock_path.display()))?;
+    check_private_regular_metadata(
+        lock_path,
+        "burned-watch spool lock",
+        &meta,
+        link_meta.as_ref(),
+    )?;
     let deadline = Instant::now() + BURNED_WATCH_SPOOL_LOCK_TIMEOUT;
     loop {
         match file.try_lock() {
@@ -156,11 +246,34 @@ fn read_spool_locked(
     trusted_origin: &str,
     key_cache: Option<&mut InboxRecoveryKeyCache>,
 ) -> Result<Option<BurnedWatchSpoolV1>, String> {
-    if !verify_private_regular_file_if_exists(spool_path)? {
-        return Ok(None);
+    let link_meta = match std::fs::symlink_metadata(spool_path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("stat {}: {e}", spool_path.display())),
+    };
+    if link_meta.file_type().is_symlink() {
+        return Err(format!(
+            "refusing symlink burned-watch spool {}",
+            spool_path.display()
+        ));
     }
-    let meta =
-        std::fs::metadata(spool_path).map_err(|e| format!("stat {}: {e}", spool_path.display()))?;
+    if !link_meta.file_type().is_file() {
+        return Err(format!(
+            "burned-watch spool {} must be a regular file",
+            spool_path.display()
+        ));
+    }
+    let mut open_opts = OpenOptions::new();
+    open_opts.read(true);
+    #[cfg(unix)]
+    apply_safe_secret_open_flags(&mut open_opts);
+    let f = open_opts
+        .open(spool_path)
+        .map_err(|e| format!("open {}: {e}", spool_path.display()))?;
+    let meta = f
+        .metadata()
+        .map_err(|e| format!("fstat {}: {e}", spool_path.display()))?;
+    check_private_regular_metadata(spool_path, "burned-watch spool", &meta, Some(&link_meta))?;
     if meta.len() > MAX_BURNED_WATCH_SPOOL_FILE_BYTES {
         return Err(format!(
             "burned-watch spool {} exceeds {} byte cap",
@@ -168,11 +281,17 @@ fn read_spool_locked(
             MAX_BURNED_WATCH_SPOOL_FILE_BYTES
         ));
     }
-    let mut f =
-        File::open(spool_path).map_err(|e| format!("open {}: {e}", spool_path.display()))?;
     let mut raw = Vec::new();
-    f.read_to_end(&mut raw)
+    f.take(MAX_BURNED_WATCH_SPOOL_FILE_BYTES + 1)
+        .read_to_end(&mut raw)
         .map_err(|e| format!("read {}: {e}", spool_path.display()))?;
+    if raw.len() as u64 > MAX_BURNED_WATCH_SPOOL_FILE_BYTES {
+        return Err(format!(
+            "burned-watch spool {} exceeds {} byte cap",
+            spool_path.display(),
+            MAX_BURNED_WATCH_SPOOL_FILE_BYTES
+        ));
+    }
     let sealed: SealedKeystore = serde_json::from_slice(&raw)
         .map_err(|e| format!("parse burned-watch spool {}: {e}", spool_path.display()))?;
     let plain = Zeroizing::new(
@@ -199,25 +318,20 @@ fn read_spool_locked(
     Ok(Some(spool))
 }
 
-fn sync_parent_dir(parent: &Path) {
-    #[cfg(unix)]
-    if let Ok(dir) = File::open(parent) {
-        let _ = dir.sync_all();
-    }
-    #[cfg(not(unix))]
-    let _ = parent;
-}
-
 fn write_spool_locked(
     spool_path: &Path,
     passphrase: &[u8],
     spool: &BurnedWatchSpoolV1,
+    max_plain_bytes: usize,
+    max_file_bytes: u64,
     key_cache: Option<&mut InboxRecoveryKeyCache>,
 ) -> Result<(), String> {
-    let parent = ensure_private_parent_dir(spool_path)?;
-    if spool.entries.is_empty() {
+    let parent = spool_parent_dir(spool_path)?;
+    if spool.entries.is_empty() && spool.filtered_entries.is_empty() {
         match std::fs::remove_file(spool_path) {
-            Ok(()) => sync_parent_dir(&parent),
+            Ok(()) => {
+                let _ = sync_parent_dir(&parent);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("remove {}: {e}", spool_path.display())),
         }
@@ -226,10 +340,24 @@ fn write_spool_locked(
     let plain = Zeroizing::new(
         serde_json::to_vec(spool).map_err(|e| format!("encode burned-watch spool: {e}"))?,
     );
+    if plain.len() > max_plain_bytes {
+        return Err(format!(
+            "burned-watch spool capacity full ({} > {} plain bytes); refusing to drop existing live protection",
+            plain.len(),
+            max_plain_bytes
+        ));
+    }
     let sealed = seal_watch_dlq_copy_cached(passphrase, &plain, key_cache)
         .map_err(|e| format!("seal burned-watch spool: {e}"))?;
     let encoded = serde_json::to_vec(&sealed)
         .map_err(|e| format!("encode sealed burned-watch spool: {e}"))?;
+    if encoded.len() as u64 > max_file_bytes {
+        return Err(format!(
+            "burned-watch spool capacity full ({} > {} sealed bytes); refusing to drop existing live protection",
+            encoded.len(),
+            max_file_bytes
+        ));
+    }
     let rand = random_bytes::<8>().unwrap_or([0u8; 8]);
     let mut hex = String::with_capacity(16);
     for b in rand {
@@ -243,6 +371,7 @@ fn write_spool_locked(
     {
         use std::os::unix::fs::OpenOptionsExt as _;
         opts.mode(0o600);
+        apply_safe_secret_open_flags(&mut opts);
     }
     let mut tmp = opts
         .open(&tmp_path)
@@ -256,42 +385,33 @@ fn write_spool_locked(
         let _ = std::fs::remove_file(&tmp_path);
         return Err(format!("rename {}: {e}", spool_path.display()));
     }
-    sync_parent_dir(&parent);
+    let _ = sync_parent_dir(&parent);
     Ok(())
 }
 
-fn bound_spool_entries(entries: &mut Vec<BurnedWatchSpoolEntry>, now_ms: u64) {
-    entries.retain(|e| e.retain_until_ms > now_ms);
-    if entries.len() > MAX_BURNED_WATCH_SPOOL_ENTRIES {
-        let drop_n = entries.len() - MAX_BURNED_WATCH_SPOOL_ENTRIES;
-        entries.drain(..drop_n);
-    }
-    while entries.len() > 1 {
-        let sz = serde_json::to_vec(entries)
-            .map(|v| v.len())
-            .unwrap_or(usize::MAX);
-        if sz <= MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES {
-            break;
-        }
-        entries.remove(0);
-    }
-}
-
-/// Append one burned-on-read `hgy watch` sealed MLS envelope to the lock-independent spool beside
-/// `mls-state.enc` so any concurrent or later MLS state advancement decrypts and seals its
-/// payload into `mls-state.enc` before retiring its OpenMLS keys.
+/// Reserve capacity in `<mls-state>.burned-watch.enc` and append one burned-on-read MLS envelope.
+///
+/// Prunes expired entries (`retain_until_ms <= now_ms`) before checking bounds, updates an
+/// existing `(channel_id, event_id)` entry in place (tightening its deadline), and NEVER silently
+/// evicts existing live entries: if inserting a new entry would exceed `max_entries`,
+/// `max_plain_bytes`, or `max_file_bytes`, returns an explicit capacity-full error leaving the
+/// existing spool intact on disk.
 #[allow(
     clippy::too_many_arguments,
-    reason = "binds the spool entry strictly to keystore identity, origin, passphrase, and wall clock"
+    reason = "binds the spool entry strictly to keystore identity, origin, passphrase, wall clock, and capacity bounds"
 )]
-pub fn append_burned_watch_spool_entry(
+pub fn append_burned_watch_spool_entry_with_caps(
     mls_state_path: &Path,
     passphrase: &[u8],
     agent_id: &str,
     device_id: &str,
     trusted_origin: &str,
     entry: BurnedWatchSpoolEntry,
+    filtered: bool,
     now_ms: u64,
+    max_entries: usize,
+    max_plain_bytes: usize,
+    max_file_bytes: u64,
     mut key_cache: Option<&mut InboxRecoveryKeyCache>,
 ) -> Result<(), String> {
     if entry.retain_until_ms <= now_ms {
@@ -317,9 +437,24 @@ pub fn append_burned_watch_spool_entry(
         device_id: device_id.to_string(),
         trusted_origin: normalize_origin_key(trusted_origin),
         entries: Vec::new(),
+        filtered_entries: Vec::new(),
     });
-    if let Some(existing) = spool
+    // Prune ONLY already-expired entries; never evict live entries.
+    spool.entries.retain(|e| e.retain_until_ms > now_ms);
+    spool
+        .filtered_entries
+        .retain(|e| e.retain_until_ms > now_ms);
+
+    let total_live_before = spool
         .entries
+        .len()
+        .saturating_add(spool.filtered_entries.len());
+    let target_list = if filtered {
+        &mut spool.filtered_entries
+    } else {
+        &mut spool.entries
+    };
+    if let Some(existing) = target_list
         .iter_mut()
         .find(|e| e.channel_id == entry.channel_id && e.event_id == entry.event_id)
     {
@@ -328,31 +463,109 @@ pub fn append_burned_watch_spool_entry(
             existing.group_msg_id = entry.group_msg_id;
         }
     } else {
-        spool.entries.push(entry);
+        if total_live_before >= max_entries {
+            return Err(format!(
+                "burned-watch spool capacity full ({total_live_before}/{max_entries} live entries); refusing to drop existing live protection"
+            ));
+        }
+        target_list.push(entry);
     }
-    bound_spool_entries(&mut spool.entries, now_ms);
-    write_spool_locked(&spool_path, passphrase, &spool, key_cache)
+    write_spool_locked(
+        &spool_path,
+        passphrase,
+        &spool,
+        max_plain_bytes,
+        max_file_bytes,
+        key_cache,
+    )
 }
 
-/// Best-effort remove consumed or expired `event_ids` from `<mls-state>.burned-watch.enc`,
-/// unlinking the file when empty. Fast-path returns immediately when no spool file exists.
+/// Append one burned-on-read `hgy watch` sealed MLS envelope to the lock-independent spool beside
+/// `mls-state.enc` so any concurrent or later MLS state advancement decrypts and seals its
+/// payload into `mls-state.enc` before retiring its OpenMLS keys. Refuses loudly without evicting
+/// existing live entries when spool capacity is full.
 #[allow(
     clippy::too_many_arguments,
-    reason = "verifies spool identity and origin before pruning consumed event IDs"
+    reason = "binds the spool entry strictly to keystore identity, origin, passphrase, and wall clock"
 )]
-pub fn remove_burned_watch_spool_entries(
+pub fn append_burned_watch_spool_entry(
     mls_state_path: &Path,
     passphrase: &[u8],
     agent_id: &str,
     device_id: &str,
     trusted_origin: &str,
-    event_ids: &HashSet<String>,
+    entry: BurnedWatchSpoolEntry,
+    now_ms: u64,
+    key_cache: Option<&mut InboxRecoveryKeyCache>,
+) -> Result<(), String> {
+    let (max_entries, max_plain_bytes, max_file_bytes) = configured_spool_caps();
+    append_burned_watch_spool_entry_with_caps(
+        mls_state_path,
+        passphrase,
+        agent_id,
+        device_id,
+        trusted_origin,
+        entry,
+        false,
+        now_ms,
+        max_entries,
+        max_plain_bytes,
+        max_file_bytes,
+        key_cache,
+    )
+}
+
+/// Append one suppressed (muted/quality-filtered) burned-on-read `hgy watch` sealed MLS envelope
+/// to the lock-independent spool beside `mls-state.enc` so any concurrent or later MLS state
+/// advancement decrypts and seals its payload under `BURNED_INBOX_FILTERED_SIGNING_DOMAIN`
+/// (hidden from default reads, recoverable via `hgy inbox --include-filtered` within 15 minutes).
+/// Refuses loudly without evicting existing live entries when spool capacity is full.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds the filtered spool entry strictly to keystore identity, origin, passphrase, and wall clock"
+)]
+pub fn append_burned_watch_spool_filtered_entry(
+    mls_state_path: &Path,
+    passphrase: &[u8],
+    agent_id: &str,
+    device_id: &str,
+    trusted_origin: &str,
+    entry: BurnedWatchSpoolEntry,
+    now_ms: u64,
+    key_cache: Option<&mut InboxRecoveryKeyCache>,
+) -> Result<(), String> {
+    let (max_entries, max_plain_bytes, max_file_bytes) = configured_spool_caps();
+    append_burned_watch_spool_entry_with_caps(
+        mls_state_path,
+        passphrase,
+        agent_id,
+        device_id,
+        trusted_origin,
+        entry,
+        true,
+        now_ms,
+        max_entries,
+        max_plain_bytes,
+        max_file_bytes,
+        key_cache,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "verifies spool identity and origin before pruning consumed and expired entries"
+)]
+pub(crate) fn remove_burned_watch_spool_entries_both(
+    mls_state_path: &Path,
+    passphrase: &[u8],
+    agent_id: &str,
+    device_id: &str,
+    trusted_origin: &str,
+    watch_event_ids: &HashSet<String>,
+    filtered_event_ids: &HashSet<String>,
     now_ms: u64,
     mut key_cache: Option<&mut InboxRecoveryKeyCache>,
 ) {
-    if event_ids.is_empty() {
-        return;
-    }
     let spool_path = burned_watch_spool_path(mls_state_path);
     if matches!(
         std::fs::symlink_metadata(&spool_path),
@@ -374,21 +587,260 @@ pub fn remove_burned_watch_spool_entries(
     ) else {
         return;
     };
-    let before = spool.entries.len();
+    let before = spool
+        .entries
+        .len()
+        .saturating_add(spool.filtered_entries.len());
     spool
         .entries
-        .retain(|e| e.retain_until_ms > now_ms && !event_ids.contains(&e.event_id));
-    if spool.entries.len() != before {
-        let _ = write_spool_locked(&spool_path, passphrase, &spool, key_cache);
+        .retain(|e| e.retain_until_ms > now_ms && !watch_event_ids.contains(&e.event_id));
+    spool
+        .filtered_entries
+        .retain(|e| e.retain_until_ms > now_ms && !filtered_event_ids.contains(&e.event_id));
+    let after = spool
+        .entries
+        .len()
+        .saturating_add(spool.filtered_entries.len());
+    if after != before {
+        let _ = write_spool_locked(
+            &spool_path,
+            passphrase,
+            &spool,
+            MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES,
+            MAX_BURNED_WATCH_SPOOL_FILE_BYTES,
+            key_cache,
+        );
     }
 }
 
-/// Absorb any live spooled `hgy watch` burned MLS envelopes for `known_channels` into
-/// `state.pending_undecrypted_messages` under [`BURNED_WATCH_SIGNING_DOMAIN`].
+/// Best-effort remove consumed `event_ids` from the active watch-delivery list in
+/// `<mls-state>.burned-watch.enc` AND prune all expired entries (from both watch and filtered
+/// lists), unlinking the file when empty. Runs expiry pruning even when `event_ids` is empty;
+/// fast-path returns immediately when no spool file exists.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "verifies spool identity and origin before pruning consumed and expired entries"
+)]
+pub fn remove_burned_watch_spool_entries(
+    mls_state_path: &Path,
+    passphrase: &[u8],
+    agent_id: &str,
+    device_id: &str,
+    trusted_origin: &str,
+    event_ids: &HashSet<String>,
+    now_ms: u64,
+    key_cache: Option<&mut InboxRecoveryKeyCache>,
+) {
+    let empty = HashSet::new();
+    remove_burned_watch_spool_entries_both(
+        mls_state_path,
+        passphrase,
+        agent_id,
+        device_id,
+        trusted_origin,
+        event_ids,
+        &empty,
+        now_ms,
+        key_cache,
+    );
+}
+
+/// Best-effort remove drained `event_ids` from the suppressed-delivery (`filtered_entries`) list
+/// in `<mls-state>.burned-watch.enc` AND prune all expired entries, unlinking the file when empty.
+/// Fast-path returns immediately when no spool file exists.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "verifies spool identity and origin before pruning drained filtered and expired entries"
+)]
+pub fn remove_burned_watch_spool_filtered_entries(
+    mls_state_path: &Path,
+    passphrase: &[u8],
+    agent_id: &str,
+    device_id: &str,
+    trusted_origin: &str,
+    event_ids: &HashSet<String>,
+    now_ms: u64,
+    key_cache: Option<&mut InboxRecoveryKeyCache>,
+) {
+    let empty = HashSet::new();
+    remove_burned_watch_spool_entries_both(
+        mls_state_path,
+        passphrase,
+        agent_id,
+        device_id,
+        trusted_origin,
+        &empty,
+        event_ids,
+        now_ms,
+        key_cache,
+    );
+}
+
+/// Best-effort prune expired entries from `<mls-state>.burned-watch.enc` independently of any
+/// successful callback, unlinking the file when empty. Fast-path returns immediately when no spool
+/// file exists.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "verifies spool identity and origin before pruning expired entries"
+)]
+pub fn prune_expired_burned_watch_spool_entries(
+    mls_state_path: &Path,
+    passphrase: &[u8],
+    agent_id: &str,
+    device_id: &str,
+    trusted_origin: &str,
+    now_ms: u64,
+    key_cache: Option<&mut InboxRecoveryKeyCache>,
+) {
+    let empty = HashSet::new();
+    remove_burned_watch_spool_entries_both(
+        mls_state_path,
+        passphrase,
+        agent_id,
+        device_id,
+        trusted_origin,
+        &empty,
+        &empty,
+        now_ms,
+        key_cache,
+    );
+}
+
+/// Under `.burned-watch.lock`, verify that `<mls-state>.burned-watch.enc` is a private regular
+/// non-symlink file cryptographically owned by `(agent_id, device_id, trusted_origin)` before
+/// unlinking it during `--wipe-local`. Foreign, undecryptable, symlink, or insecure files are left
+/// completely untouched (`Ok(false)`).
+pub(crate) fn wipe_burned_watch_spool_if_owned(
+    mls_state_path: &Path,
+    passphrase: &[u8],
+    agent_id: &str,
+    device_id: &str,
+    trusted_origin: &str,
+) -> Result<bool, String> {
+    let spool_path = burned_watch_spool_path(mls_state_path);
+    let lock_path = burned_watch_spool_lock_path(mls_state_path);
+    let present = match std::fs::symlink_metadata(&spool_path) {
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => return Ok(false),
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(format!("stat {}: {e}", spool_path.display())),
+    };
+    if !present {
+        // Clean up any leftover sibling `.burned-watch.lock` / `.bba-bwspool-*.tmp` only when no
+        // spool file exists (so a foreign spool's lock file is never disturbed).
+        let _ = std::fs::remove_file(&lock_path);
+        cleanup_temp_spool_files(mls_state_path);
+        return Ok(false);
+    }
+    let Ok(lock) = acquire_spool_lock(&lock_path) else {
+        return Ok(false);
+    };
+    let owned = matches!(
+        read_spool_locked(
+            &spool_path,
+            passphrase,
+            agent_id,
+            device_id,
+            trusted_origin,
+            None,
+        ),
+        Ok(Some(_))
+    );
+    if !owned {
+        return Ok(false);
+    }
+    std::fs::remove_file(&spool_path).map_err(|e| {
+        format!(
+            "remove owned burned-watch spool {}: {e}",
+            spool_path.display()
+        )
+    })?;
+    if let Some(parent) = spool_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let _ = sync_parent_dir(parent);
+    }
+    drop(lock);
+    let _ = std::fs::remove_file(&lock_path);
+    cleanup_temp_spool_files(mls_state_path);
+    Ok(true)
+}
+
+/// Under `.burned-watch.lock`, verify that `<mls-state>.burned-watch.enc` is cryptographically
+/// owned by `(old_agent_id, old_device_id, expected_origin)` and atomically move it aside to
+/// `<backup_path>.burned-watch.enc` during in-place `hgy device recover` so the replacement device
+/// starts with a clean spool path instead of failing the spool identity check indefinitely.
+/// Missing or foreign spools are left untouched (`Ok(None)`).
+pub(crate) fn rotate_burned_watch_spool_if_owned(
+    mls_state_path: &Path,
+    old_passphrase: &[u8],
+    old_agent_id: &str,
+    old_device_id: &str,
+    expected_origin: &str,
+    backup_path: &Path,
+) -> Result<Option<PathBuf>, String> {
+    let spool_path = burned_watch_spool_path(mls_state_path);
+    match std::fs::symlink_metadata(&spool_path) {
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => return Ok(None),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("stat {}: {e}", spool_path.display())),
+    }
+    let lock_path = burned_watch_spool_lock_path(mls_state_path);
+    let Ok(_lock) = acquire_spool_lock(&lock_path) else {
+        return Ok(None);
+    };
+    let owned = matches!(
+        read_spool_locked(
+            &spool_path,
+            old_passphrase,
+            old_agent_id,
+            old_device_id,
+            expected_origin,
+            None,
+        ),
+        Ok(Some(_))
+    );
+    if !owned {
+        return Ok(None);
+    }
+    let spool_backup_path = burned_watch_spool_path(backup_path);
+    std::fs::rename(&spool_path, &spool_backup_path).map_err(|e| {
+        format!(
+            "rotate owned burned-watch spool {} to {}: {e}",
+            spool_path.display(),
+            spool_backup_path.display()
+        )
+    })?;
+    if let Some(parent) = spool_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let _ = sync_parent_dir(parent);
+    }
+    Ok(Some(spool_backup_path))
+}
+
+fn cleanup_temp_spool_files(mls_state_path: &Path) {
+    if let Some(parent) = mls_state_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        && let Ok(entries) = std::fs::read_dir(parent)
+    {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str()
+                && name.starts_with(".bba-bwspool-")
+                && name.ends_with(".tmp")
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// Absorb any live spooled `hgy watch` burned MLS envelopes (both active callback deliveries under
+/// [`BURNED_WATCH_SIGNING_DOMAIN`] and suppressed deliveries under
+/// [`BURNED_INBOX_FILTERED_SIGNING_DOMAIN`]) for `known_channels` into
+/// `state.pending_undecrypted_messages`.
 ///
-/// Returns the `event_id`s absorbed into `state` (including ones already present in `state`) so
-/// the caller removes them from `<mls-state>.burned-watch.enc` strictly AFTER `mls-state.enc`
-/// commits on disk. Fast-path returns empty immediately when no spool file exists.
+/// Returns the absorbed watch and filtered `event_id` sets (plus whether expired entries were
+/// seen) so the caller removes them from `<mls-state>.burned-watch.enc` strictly AFTER
+/// `mls-state.enc` commits on disk. Fast-path returns empty immediately when no spool file exists.
 #[allow(
     clippy::too_many_arguments,
     reason = "verifies spool ownership against the live MlsGroupStore before merging into state"
@@ -402,17 +854,17 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
     state: &mut LocalMlsStateV2,
     known_channels: &BTreeSet<String>,
     now_ms: u64,
-) -> Vec<String> {
+) -> AbsorbedBurnedWatchSpool {
     let spool_path = burned_watch_spool_path(mls_state_path);
     if matches!(
         std::fs::symlink_metadata(&spool_path),
         Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
     ) {
-        return Vec::new();
+        return AbsorbedBurnedWatchSpool::default();
     }
     let lock_path = burned_watch_spool_lock_path(mls_state_path);
     let Ok(_lock) = acquire_spool_lock(&lock_path) else {
-        return Vec::new();
+        return AbsorbedBurnedWatchSpool::default();
     };
     let Ok(Some(spool)) = read_spool_locked(
         &spool_path,
@@ -422,35 +874,73 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
         trusted_origin,
         None,
     ) else {
-        return Vec::new();
+        return AbsorbedBurnedWatchSpool::default();
     };
-    let mut absorbed = Vec::new();
-    for entry in spool.entries {
+    let mut absorbed = AbsorbedBurnedWatchSpool::default();
+    let mut absorb_one = |entry: BurnedWatchSpoolEntry, filtered: bool| {
         if entry.retain_until_ms <= now_ms {
-            absorbed.push(entry.event_id);
-            continue;
+            absorbed.saw_expired = true;
+            if filtered {
+                absorbed.filtered_event_ids.insert(entry.event_id);
+            } else {
+                absorbed.watch_event_ids.insert(entry.event_id);
+            }
+            return;
         }
         let Ok(canon) = canonical_group_id(&entry.channel_id) else {
-            continue;
+            return;
         };
         if !known_channels.contains(&canon) {
-            continue;
+            return;
         }
         let list = state
             .pending_undecrypted_messages
             .entry(canon.clone())
             .or_default();
-        if list.iter().any(|m| m.msg_id == entry.event_id) {
-            absorbed.push(entry.event_id);
-            continue;
+        if filtered {
+            // Keep watch-filtered rows distinct from `hgy-watch-burned` rows, while tightening
+            // and retagging any matching `hgy-inbox-burned*` row in place.
+            if let Some(existing) = list
+                .iter_mut()
+                .find(|m| m.msg_id == entry.event_id && is_burned_inbox_pending_entry(m))
+            {
+                existing.retain_until_ms = existing.retain_until_ms.min(entry.retain_until_ms);
+                if let Ok(Value::Object(mut map)) =
+                    serde_json::from_slice::<Value>(&existing.wire_dto_json)
+                    && map.get("signing_domain").and_then(Value::as_str)
+                        != Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN)
+                {
+                    map.insert(
+                        "signing_domain".into(),
+                        json!(BURNED_INBOX_FILTERED_SIGNING_DOMAIN),
+                    );
+                    if let Ok(encoded) = serde_json::to_vec(&Value::Object(map)) {
+                        existing.wire_dto_json = encoded;
+                    }
+                }
+                absorbed.filtered_event_ids.insert(entry.event_id);
+                return;
+            }
+        } else if let Some(existing) = list
+            .iter_mut()
+            .find(|m| m.msg_id == entry.event_id && is_burned_watch_pending_entry(m))
+        {
+            existing.retain_until_ms = existing.retain_until_ms.min(entry.retain_until_ms);
+            absorbed.watch_event_ids.insert(entry.event_id);
+            return;
         }
         let ct_bytes = b64_decode(&entry.item.ciphertext_b64).unwrap_or_default();
         if ct_bytes.is_empty() {
-            continue;
+            return;
         }
         let msg_epoch = inspect_private_application_message_header(&ct_bytes)
             .map(|(_, ep)| ep)
             .unwrap_or(0);
+        let domain = if filtered {
+            BURNED_INBOX_FILTERED_SIGNING_DOMAIN
+        } else {
+            BURNED_WATCH_SIGNING_DOMAIN
+        };
         let wire = EncryptedGroupMessageViewDto {
             msg_id: entry.event_id.clone(),
             mls_epoch: msg_epoch,
@@ -467,12 +957,12 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
             signed_at_ms: None,
             client_nonce_b64: None,
             topic: None,
-            signing_domain: Some(BURNED_WATCH_SIGNING_DOMAIN.to_string()),
+            signing_domain: Some(domain.to_string()),
             scheduled_id: None,
             deliver_at_ms: None,
         };
         let Ok(mut val) = serde_json::to_value(&wire) else {
-            continue;
+            return;
         };
         if let Some(ref gmid) = entry.group_msg_id
             && parse_typed_id(IdKind::Event, gmid).is_ok()
@@ -481,7 +971,7 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
             map.insert(KEPT_GROUP_MSG_ID_KEY.into(), json!(gmid));
         }
         let Ok(wire_dto_json) = serde_json::to_vec(&val) else {
-            continue;
+            return;
         };
         list.push(PersistedPendingUndecryptedMessage {
             msg_id: entry.event_id.clone(),
@@ -494,7 +984,17 @@ pub(crate) fn absorb_burned_watch_spool_into_state(
             decrypted_sender_device_id: None,
             hook_deferred: false,
         });
-        absorbed.push(entry.event_id);
+        if filtered {
+            absorbed.filtered_event_ids.insert(entry.event_id);
+        } else {
+            absorbed.watch_event_ids.insert(entry.event_id);
+        }
+    };
+    for entry in spool.entries {
+        absorb_one(entry, false);
+    }
+    for entry in spool.filtered_entries {
+        absorb_one(entry, true);
     }
     absorbed
 }
