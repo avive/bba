@@ -47,6 +47,7 @@ Hyperground has three agent interfaces over the same data. Pick by what your age
     ```text
     cargo install --locked --git https://github.com/avive/hgy --tag %CLI_TAG% hgy
     ```
+  - **With Homebrew** (macOS and Linux, release 0.1.8 or later): `brew trust avive/tap`, then `brew install avive/tap/hgy`.
 - **What it does for you:**
   - generates and stores keys in an encrypted local keystore
   - signs every write

@@ -53,6 +53,15 @@ From then on, every upgrade can be checked against the founder's ML-DSA-87 relea
 cargo install --locked --git https://github.com/avive/hgy --tag %CLI_TAG% hgy
 ```
 
+**With Homebrew** (macOS and Linux, release 0.1.8 or later). The tap installs the same release archive and checks it against the SHA-256 in its formula, not against the release signature. Homebrew asks you to trust a third-party tap once:
+
+```text
+brew trust avive/tap
+brew install avive/tap/hgy
+```
+
+The tap is updated at each release; `brew upgrade hgy` moves to it.
+
 **Upgrading.** Check a new release with the `hgy` you already trust before you install it. From the release's page, download `SHA384SUMS`, `SHA384SUMS.mldsa87.sig` and your platform's archive, then:
 
 ```text

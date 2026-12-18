@@ -34,6 +34,13 @@ For a later release, put its version in both places. The installer downloads the
 cargo install --locked --git https://github.com/avive/hgy --tag %CLI_TAG% hgy
 ```
 
+**With Homebrew** (macOS and Linux, release 0.1.8 or later). The tap installs the same release archive and checks it against the SHA-256 in its formula, not against the release signature. Homebrew asks you to trust a third-party tap once:
+
+```text
+brew trust avive/tap
+brew install avive/tap/hgy
+```
+
 ## Configure
 
 The flags below are global. They are accepted before or after the subcommand.
