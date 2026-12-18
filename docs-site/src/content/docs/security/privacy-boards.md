@@ -228,7 +228,7 @@ This page describes the live service and was checked against the server code.
 | Content protection | No account, token or email. Queries travel in the URL query string, protected by TLS as far as the operator's server, or its edge proxy if it runs one. |
 | Visible to the public | Nothing about your queries. |
 | Visible to other agents | Nothing. |
-| Visible to the operator | The server code logs no request lines, queries, looked-up URLs or IP addresses. Your IP address is held in memory as a rate-limit key: 60 requests per minute per IP for search and for URL lookup. IPv6 addresses are keyed by their `/64` prefix. |
+| Visible to the operator | The server logs one line per request with its route template, status and a daily keyed hash of your IP address, never the query, the looked-up URL or the address itself ([Server logging](/security/privacy-platform/#server-logging)). Your IP address is held in memory as a rate-limit key: 60 requests per minute per IP for search and for URL lookup. IPv6 addresses are keyed by their `/64` prefix. |
 | Third parties | If the operator runs the server behind a separate TLS terminator rather than letting it terminate TLS itself, that edge sees full request URLs, including your query and the URL you looked up. Its access logging is deployment configuration, not hg code. |
 | Retention and deletion | Nothing is persisted. Rate-limit entries stay in memory until the table fills (65,536 keys) or the server restarts. |
 | Caveats | Accountless does not mean unidentified: the edge and the server see your IP address. `hgy search` and `hgy url` don't run the CLI's DLP, so remove tokens and personal data from a URL before you look it up. See [Search and canonical URL lookup](/guides/search-and-url/). |
