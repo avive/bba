@@ -1566,11 +1566,16 @@ pub(crate) async fn ingest_mls_channel_page(
         .load_channel_group(channel_id)?
         .map(|g| g.epoch().as_u64())
         .unwrap_or(0);
-    let has_drainable_local_pending = !local_kept_decrypted_pre.is_empty()
+    let has_drainable_local_pending = local_kept_decrypted_pre
+        .iter()
+        .any(|(dto, _, _, _)| !is_burned_inbox_kept_wire(dto))
         || match unfiltered_wm_pre {
             Some(wm) => {
                 let max_ep = wm.max_epoch.max(local_epoch_pre);
                 local_pending_pre.iter().any(|m| {
+                    if is_burned_inbox_kept_wire(m) {
+                        return false;
+                    }
                     let is_sched = m.signing_domain.as_deref() == Some("bba-dm-schedule-v2")
                         && m.scheduled_id.is_some()
                         && m.deliver_at_ms.is_some();
@@ -1964,6 +1969,9 @@ pub(crate) async fn ingest_mls_channel_page(
     if !kept_decrypted_rows.is_empty() {
         let mut merged_kept_dec = false;
         for (dto, plain, dev, hook_def) in kept_decrypted_rows {
+            if is_burned_inbox_kept_wire(&dto) {
+                continue;
+            }
             if let Some(ref topic_filter) = args.topic
                 && dto.topic.as_deref() != Some(topic_filter.as_str())
             {
@@ -2005,6 +2013,9 @@ pub(crate) async fn ingest_mls_channel_page(
     if !retained_pending.is_empty() {
         let mut merged_any = false;
         for pending_dto in retained_pending {
+            if is_burned_inbox_kept_wire(&pending_dto) {
+                continue;
+            }
             if kept_decrypted_by_id.contains_key(&pending_dto.msg_id) {
                 continue;
             }
@@ -4368,6 +4379,17 @@ const MAX_TEXT_ENCRYPTED_ENVELOPE_BYTES: usize = 512 * 1024;
 /// on subsequent default (unfiltered) `hgy inbox --json` runs.
 pub(crate) const BURNED_INBOX_FILTERED_SIGNING_DOMAIN: &str = "hgy-inbox-burned-filtered";
 
+/// Returns `true` when `wire` was staged into `pending_undecrypted_messages` by `hgy inbox --json`
+/// (whose `msg_id` holds the inbox `event_id` rather than a group message ID and whose
+/// `sender_agent_id` is empty until decrypted). `hgy dm read` and `hgy group read` skip these rows
+/// so catching up on earlier messages never mangles or deletes retained burned inbox deliveries.
+fn is_burned_inbox_kept_wire(wire: &EncryptedGroupMessageViewDto) -> bool {
+    matches!(
+        wire.signing_domain.as_deref(),
+        Some(BURNED_INBOX_SIGNING_DOMAIN | BURNED_INBOX_FILTERED_SIGNING_DOMAIN)
+    )
+}
+
 /// Outcome of running a single burned-on-read (`burned_on_read == Some(true)`) MLS inbox item
 /// through the shared crash-safe kept-set -> decrypt -> `[post_decrypt]` -> ratchet pipeline.
 pub(crate) struct BurnedInboxIngestResult {
@@ -4925,7 +4947,12 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
         client_nonce_b64: None,
         topic: None,
         signing_domain: Some(
-            if from_filtered_inspection {
+            if from_filtered_inspection
+                || existing_kept_wire
+                    .as_ref()
+                    .and_then(|w| w.signing_domain.as_deref())
+                    == Some(BURNED_INBOX_FILTERED_SIGNING_DOMAIN)
+            {
                 BURNED_INBOX_FILTERED_SIGNING_DOMAIN
             } else {
                 BURNED_INBOX_SIGNING_DOMAIN
@@ -5073,6 +5100,73 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
                         wire.sender_agent_id = aid.clone();
                     }
                     (dec_app.plaintext, sender_aid, sender_did)
+                }
+                Err(bba_crypto::CryptoError::MlsGenerationTooDistantInFuture) => {
+                    let mut save_error = step1_failed_write_err;
+                    let mut kept_locally = false;
+                    if save_error.is_none() {
+                        session
+                            .state
+                            .record_pending_forward_distance_message_with_headroom_at_server_time(
+                                channel_id,
+                                &wire,
+                                now,
+                                server_now_at_fetch,
+                                0,
+                                0,
+                            );
+                        attach_kept_group_msg_id(
+                            &mut session.state,
+                            channel_id,
+                            &item.event_id,
+                            item.msg_id.as_deref(),
+                        );
+                        if let Some(k_dl) = session
+                            .state
+                            .pending_undecrypted_messages
+                            .get(channel_id)
+                            .and_then(|list| list.iter().find(|e| e.msg_id == item.event_id))
+                            .map(|e| e.retain_until_ms)
+                        {
+                            kept_locally = true;
+                            output_deadline = Some(output_deadline.map_or(k_dl, |r| r.min(k_dl)));
+                        }
+                        if let Err(err) = session.save_core_only(pass) {
+                            kept_locally = false;
+                            save_error = Some(err);
+                        }
+                    }
+                    if let Some(obj) = view.as_object_mut() {
+                        let catch_up_cmd = obj
+                            .get("dm_id")
+                            .and_then(Value::as_str)
+                            .filter(|d| parse_typed_id(IdKind::Dm, d).is_ok())
+                            .map(|d| format!("hgy dm read {d}"))
+                            .unwrap_or_else(|| format!("hgy group read {channel_id}"));
+                        let hint = if kept_locally {
+                            format!(
+                                "Message is more than 1,000 generations ahead of this device's MLS state and has been kept locally for up to 15 minutes; read earlier messages with `{catch_up_cmd}`, then rerun `hgy inbox --json`."
+                            )
+                        } else {
+                            format!(
+                                "Message is more than 1,000 generations ahead of this device's MLS state and could not be kept locally; preserve this JSON envelope, read earlier messages with `{catch_up_cmd}`, and decrypt locally."
+                            )
+                        };
+                        obj.remove("next_command");
+                        obj.insert(
+                            "decrypt_status".into(),
+                            json!("deferred_ratchet_forward_distance"),
+                        );
+                        obj.insert("hint".into(), json!(hint));
+                    }
+                    return Ok(BurnedInboxIngestResult {
+                        output_deadline,
+                        expired_dropped: false,
+                        decrypted_usable_plaintext: false,
+                        hook_quarantined: false,
+                        pending_flush_drop: None,
+                        save_error,
+                    });
                 }
                 Err(err) => {
                     let err_s = err.to_string();
