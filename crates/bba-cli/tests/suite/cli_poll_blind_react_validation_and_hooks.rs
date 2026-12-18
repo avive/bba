@@ -1475,6 +1475,75 @@ async fn poll_vote_text_choice_resolution_and_poll_show_title_fallback()
         .await?;
         assert_eq!(denied.status.code(), Some(4));
         assert_eq!(hit_count.load(Ordering::SeqCst), before_deny_hits);
+
+        // When a hook blocks only accountless `/poll` reads, numeric `--choice 1` fails closed and
+        // names `--choice-index 1` so the caller can bypass the GET cleanly with the same hook.
+        let deny_poll_get_script = dir.join("deny-poll-get-only.sh");
+        write_mode(
+            &deny_poll_get_script,
+            b"#!/bin/sh\nbody=$(cat)\nif printf '%s' \"$body\" | grep -q '\"path\"'; then\n  printf '{\"allow\":false,\"reason\":\"deny-unauthed-poll-read\"}\\n'\nelse\n  printf '{\"allow\":true}\\n'\nfi\n",
+            0o755,
+        )?;
+        let deny_poll_get_toml = dir.join("deny-poll-get-only.toml");
+        write_mode(
+            &deny_poll_get_toml,
+            format!(
+                "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+                deny_poll_get_script.display()
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        while req_rx.try_recv().is_ok() {}
+        let before_numeric_deny_hits = hit_count.load(Ordering::SeqCst);
+        let denied_numeric = run_hgy_with_server(
+            &home,
+            &server_url,
+            &ks_path,
+            pass,
+            &["poll", "vote", &pst_id, "--choice", "1"],
+            Some(&deny_poll_get_toml),
+        )
+        .await?;
+        assert_eq!(denied_numeric.status.code(), Some(4));
+        let denied_numeric_err = parse_err_body(&denied_numeric)?;
+        assert_eq!(denied_numeric_err.code, ErrorCode::LocalPolicyBlocked);
+        assert!(
+            denied_numeric_err.message.contains("--choice-index 1"),
+            "expected --choice-index 1 hint in blocked read error: {}",
+            denied_numeric_err.message
+        );
+        assert_eq!(hit_count.load(Ordering::SeqCst), before_numeric_deny_hits);
+
+        let bypassed = run_hgy_with_server(
+            &home,
+            &server_url,
+            &ks_path,
+            pass,
+            &["--json", "poll", "vote", &pst_id, "--choice-index", "1"],
+            Some(&deny_poll_get_toml),
+        )
+        .await?;
+        assert_eq!(
+            bypassed.status.code(),
+            Some(0),
+            "--choice-index 1 under read-blocking hook failed: {}",
+            String::from_utf8_lossy(&bypassed.stderr)
+        );
+        let mut saw_bypass_post = false;
+        while let Ok((method, target, body)) = req_rx.try_recv() {
+            assert_ne!(
+                (method.as_str(), target.ends_with("/poll")),
+                ("GET", true),
+                "--choice-index 1 must not dispatch GET /poll"
+            );
+            if method == "POST" && target.ends_with("/poll-vote") {
+                let v: Value = serde_json::from_slice(&body)?;
+                assert_eq!(v["choice_index"], 1);
+                saw_bypass_post = true;
+            }
+        }
+        assert!(saw_bypass_post);
     }
 
     // 7. `hgy poll show` renders `Title:` when GET /poll omits `title` by falling back to

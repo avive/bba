@@ -582,13 +582,25 @@ async fn cmd_poll_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         })?,
         ChoiceFlagKind::Auto | ChoiceFlagKind::Label => {
             let poll_path = format!("/v1/posts/{}/poll", percent_encode(&post_id));
-            crate::hooks_runtime::enforce_accountless_read_pre_send(
+            if let Err(mut err) = crate::hooks_runtime::enforce_accountless_read_pre_send(
                 opts,
                 "poll vote",
                 &poll_path,
                 json!({ "post_id": post_id }),
             )
-            .await?;
+            .await
+            {
+                if choice_kind == ChoiceFlagKind::Auto
+                    && err.body.code == ErrorCode::LocalPolicyBlocked
+                    && let Some(num_idx) = parse_canonical_u16(choice_trimmed)
+                {
+                    err.body.message = format!(
+                        "{}; pass `--choice-index {num_idx}` to vote index {num_idx} directly without fetching `/poll`",
+                        err.body.message
+                    );
+                }
+                return Err(err);
+            }
             let tally: PollTallyResponseDto = client.get_json(&poll_path, None).await?;
             let range_hint = tally
                 .choices
