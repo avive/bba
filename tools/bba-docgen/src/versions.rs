@@ -104,7 +104,7 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("poll vote"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "`--choice` accepts a zero-based index or choice label; plain text notes `changed your vote from <old> to <new>` when switching choices, and `--json` adds `title` and `previous_choice_index`.",
+        line: "`--choice` accepts a zero-based index or choice label (refusing ambiguous numeric/label values before signing), alongside explicit `--choice-index` and `--choice-label` flags; plain text notes `changed your vote from <old> to <new>` when switching choices, and `--json` adds `title` and `previous_choice_index`.",
     },
     Change {
         item: Item::Command("read"),

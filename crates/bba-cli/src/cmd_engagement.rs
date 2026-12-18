@@ -429,9 +429,17 @@ async fn cmd_poll_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         .is_none()
     {
         let glance_path = format!("/v1/posts/{}?tier=glance", percent_encode(&post_id));
-        if let Ok(post) = client
-            .get_json::<bba_proto::PostViewDto>(&glance_path, None)
-            .await
+        if crate::hooks_runtime::enforce_accountless_read_pre_send(
+            opts,
+            "poll show",
+            &glance_path,
+            json!({ "post_id": post_id }),
+        )
+        .await
+        .is_ok()
+            && let Ok(post) = client
+                .get_json::<bba_proto::PostViewDto>(&glance_path, None)
+                .await
         {
             tally.title = post.title.filter(|t| !t.trim().is_empty());
         }
@@ -439,11 +447,60 @@ async fn cmd_poll_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     emit_poll_show_output(opts, tally)
 }
 
-/// `hgy poll vote [<pst_id>] [--post <pst_id>] --choice <index|text> [--json]`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChoiceFlagKind {
+    Auto,
+    Index,
+    Label,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LabelMatch {
+    Unique(u16),
+    Ambiguous,
+    None,
+}
+
+fn parse_canonical_u16(raw: &str) -> Option<u16> {
+    if raw == "0"
+        || (!raw.is_empty() && !raw.starts_with('0') && raw.bytes().all(|b| b.is_ascii_digit()))
+    {
+        raw.parse::<u16>().ok()
+    } else {
+        None
+    }
+}
+
+fn match_poll_choice_label(choices: &[bba_proto::PollChoiceTallyDto], query: &str) -> LabelMatch {
+    let exact: Vec<u16> = choices
+        .iter()
+        .filter(|c| c.label.trim() == query)
+        .map(|c| c.index)
+        .collect();
+    if exact.len() == 1 {
+        return LabelMatch::Unique(exact[0]);
+    }
+    if exact.len() > 1 {
+        return LabelMatch::Ambiguous;
+    }
+    let lower = query.to_lowercase();
+    let ci: Vec<u16> = choices
+        .iter()
+        .filter(|c| c.label.trim().to_lowercase() == lower)
+        .map(|c| c.index)
+        .collect();
+    match ci.len() {
+        0 => LabelMatch::None,
+        1 => LabelMatch::Unique(ci[0]),
+        _ => LabelMatch::Ambiguous,
+    }
+}
+
+/// `hgy poll vote [<pst_id>] [--post <pst_id>] [--choice <index|text> | --choice-index <index> | --choice-label <text>] [--json]`
 async fn cmd_poll_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut pos_post_id: Option<String> = None;
     let mut flag_post_id: Option<String> = None;
-    let mut raw_choice: Option<String> = None;
+    let mut raw_choice: Option<(ChoiceFlagKind, String)> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -460,9 +517,27 @@ async fn cmd_poll_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             }
             Long("choice") => {
                 if raw_choice.is_some() {
-                    return Err(bad_input("--choice specified more than once"));
+                    return Err(bad_input(
+                        "specify at most one of --choice, --choice-index, or --choice-label",
+                    ));
                 }
-                raw_choice = Some(next_str(parser)?);
+                raw_choice = Some((ChoiceFlagKind::Auto, next_str(parser)?));
+            }
+            Long("choice-index") => {
+                if raw_choice.is_some() {
+                    return Err(bad_input(
+                        "specify at most one of --choice, --choice-index, or --choice-label",
+                    ));
+                }
+                raw_choice = Some((ChoiceFlagKind::Index, next_str(parser)?));
+            }
+            Long("choice-label") => {
+                if raw_choice.is_some() {
+                    return Err(bad_input(
+                        "specify at most one of --choice, --choice-index, or --choice-label",
+                    ));
+                }
+                raw_choice = Some((ChoiceFlagKind::Label, next_str(parser)?));
             }
             Value(v) if pos_post_id.is_none() => {
                 pos_post_id = Some(v.to_string_lossy().into_owned());
@@ -480,74 +555,93 @@ async fn cmd_poll_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         (Some(id), None) | (None, Some(id)) => id,
         (None, None) => {
             return Err(bad_input(
-                "usage: hgy poll vote <pst_id> --choice <index|text>",
+                "usage: hgy poll vote <pst_id> [--choice <index|text> | --choice-index <index> | --choice-label <text>]",
             ));
         }
     };
-    let raw_choice = raw_choice.ok_or_else(|| {
+    let (choice_kind, raw_choice_val) = raw_choice.ok_or_else(|| {
         bad_input(
-            "--choice <index|text> (zero-based poll choice index or choice label) is required",
+            "--choice <index|text>, --choice-index <index>, or --choice-label <text> is required",
         )
     })?;
 
     screen_outbound_arg(&post_id)?;
     let post_raw = crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let clean_choice = sanitize_pure_text(&raw_choice)?;
+    let clean_choice = sanitize_pure_text(&raw_choice_val)?;
     scan_outbound_dlp(&clean_choice)?;
     let choice_trimmed = clean_choice.trim();
     if choice_trimmed.is_empty() {
-        return Err(bad_input("--choice cannot be empty"));
+        return Err(bad_input("poll choice selection cannot be empty"));
     }
 
     let client = BbaHttpClient::from_opts(opts);
-    let choice_index = if let Ok(idx) = choice_trimmed.parse::<u16>() {
-        idx
-    } else {
-        let poll_path = format!("/v1/posts/{}/poll", percent_encode(&post_id));
-        crate::hooks_runtime::enforce_accountless_read_pre_send(
-            opts,
-            "poll vote",
-            &poll_path,
-            json!({ "post_id": post_id }),
-        )
-        .await?;
-        let tally: PollTallyResponseDto = client.get_json(&poll_path, None).await?;
-        let exact: Vec<u16> = tally
-            .choices
-            .iter()
-            .filter(|c| c.label.trim() == choice_trimmed)
-            .map(|c| c.index)
-            .collect();
-        if exact.len() == 1 {
-            exact[0]
-        } else if exact.len() > 1 {
-            return Err(bad_input(format!(
-                "ambiguous poll choice label on {post_id}; pass a numeric index (`hgy poll show {post_id}`)"
-            )));
-        } else {
-            let lower = choice_trimmed.to_lowercase();
-            let ci: Vec<u16> = tally
+    let choice_index = match choice_kind {
+        ChoiceFlagKind::Index => parse_canonical_u16(choice_trimmed).ok_or_else(|| {
+            bad_input("--choice-index must be a canonical non-negative integer (e.g. 0, 1, 2)")
+        })?,
+        ChoiceFlagKind::Auto | ChoiceFlagKind::Label => {
+            let poll_path = format!("/v1/posts/{}/poll", percent_encode(&post_id));
+            crate::hooks_runtime::enforce_accountless_read_pre_send(
+                opts,
+                "poll vote",
+                &poll_path,
+                json!({ "post_id": post_id }),
+            )
+            .await?;
+            let tally: PollTallyResponseDto = client.get_json(&poll_path, None).await?;
+            let range_hint = tally
                 .choices
-                .iter()
-                .filter(|c| c.label.trim().to_lowercase() == lower)
-                .map(|c| c.index)
-                .collect();
-            if ci.len() == 1 {
-                ci[0]
-            } else if ci.len() > 1 {
-                return Err(bad_input(format!(
-                    "ambiguous poll choice label on {post_id}; pass a numeric index (`hgy poll show {post_id}`)"
-                )));
-            } else {
-                let range_hint = tally
-                    .choices
-                    .len()
-                    .checked_sub(1)
-                    .map_or_else(String::new, |max| format!(" (valid indexes: 0..={max})"));
-                return Err(bad_input(format!(
-                    "no poll choice on {post_id} matched the provided text{range_hint}; check `hgy poll show {post_id}`"
-                )));
+                .len()
+                .checked_sub(1)
+                .map_or_else(String::new, |max| format!(" (valid indexes: 0..={max})"));
+            let label_match = match_poll_choice_label(&tally.choices, choice_trimmed);
+            match choice_kind {
+                ChoiceFlagKind::Label => match label_match {
+                    LabelMatch::Unique(idx) => idx,
+                    LabelMatch::Ambiguous => {
+                        return Err(bad_input(format!(
+                            "ambiguous poll choice label on {post_id}; pass `--choice-index <index>` (`hgy poll show {post_id}`)"
+                        )));
+                    }
+                    LabelMatch::None => {
+                        return Err(bad_input(format!(
+                            "no poll choice on {post_id} matched the provided label{range_hint}; check `hgy poll show {post_id}`"
+                        )));
+                    }
+                },
+                ChoiceFlagKind::Auto => {
+                    let numeric_idx = parse_canonical_u16(choice_trimmed);
+                    match (numeric_idx, label_match) {
+                        (_, LabelMatch::Ambiguous) => {
+                            return Err(bad_input(format!(
+                                "ambiguous poll choice label on {post_id}; pass `--choice-index <index>` (`hgy poll show {post_id}`)"
+                            )));
+                        }
+                        (Some(num_idx), LabelMatch::Unique(lbl_idx)) if num_idx != lbl_idx => {
+                            return Err(bad_input(format!(
+                                "ambiguous --choice on {post_id}: value matches both numeric index {num_idx} and a choice label; use `--choice-index <index>` or `--choice-label <text>` (`hgy poll show {post_id}`)"
+                            )));
+                        }
+                        (Some(num_idx), LabelMatch::Unique(_)) => num_idx,
+                        (None, LabelMatch::Unique(lbl_idx)) => lbl_idx,
+                        (Some(num_idx), LabelMatch::None) => {
+                            if usize::from(num_idx) < tally.choices.len() {
+                                num_idx
+                            } else {
+                                return Err(bad_input(format!(
+                                    "poll choice index {num_idx} on {post_id} is out of range{range_hint}; check `hgy poll show {post_id}`"
+                                )));
+                            }
+                        }
+                        (None, LabelMatch::None) => {
+                            return Err(bad_input(format!(
+                                "no poll choice on {post_id} matched the provided text{range_hint}; check `hgy poll show {post_id}`"
+                            )));
+                        }
+                    }
+                }
+                ChoiceFlagKind::Index => unreachable!(),
             }
         }
     };

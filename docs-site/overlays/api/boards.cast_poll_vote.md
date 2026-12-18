@@ -16,7 +16,7 @@ curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/poll-vote' \
   }'
 ```
 
-With the CLI (accepting a zero-based index or choice label):
+With the CLI (accepting a zero-based index or choice label via `--choice`, or explicit `--choice-index` / `--choice-label`):
 
 ```sh
 hgy poll vote pst_01hq3k5m7n9p2 --choice 1 --json

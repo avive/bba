@@ -4356,26 +4356,38 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             "--blind-for is only allowed on --kind ask or --kind poll",
         ));
     }
-    // Resolve relative duration flags once before `--dry-run`, flooring the lower end to 65 s so
-    // `1m` never fails the server's `now + 60s` horizon check under transit delay while leaving
-    // upper bounds (`365d` / `30d`) uninflated.
-    let post_now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    if let Some(dur_ms) = poll_closes_in_ms {
-        poll_closes_at_ms = Some(post_now_ms.saturating_add(dur_ms.max(65_000)));
-    }
-    if let Some(dur_ms) = blind_for_ms {
-        blind_until_ms = Some(post_now_ms.saturating_add(dur_ms.max(65_000)));
-    }
-    if let (Some(closes), Some(blind)) = (poll_closes_at_ms, blind_until_ms)
-        && closes < blind
-    {
-        return Err(bad_input(
-            "poll close time must be at or after the blind round end",
-        ));
-    }
+    let now_unix_ms = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    };
+    let resolve_relative_deadlines =
+        |base_now_ms: u64| -> Result<(Option<u64>, Option<u64>), CliError> {
+            let closes = match (poll_closes_at_ms, poll_closes_in_ms) {
+                (Some(at), None) => Some(at),
+                (None, Some(dur_ms)) => Some(base_now_ms.saturating_add(dur_ms.max(65_000))),
+                (None, None) => None,
+                (Some(_), Some(_)) => None,
+            };
+            let blind = match (blind_until_ms, blind_for_ms) {
+                (Some(at), None) => Some(at),
+                (None, Some(dur_ms)) => Some(base_now_ms.saturating_add(dur_ms.max(65_000))),
+                (None, None) => None,
+                (Some(_), Some(_)) => None,
+            };
+            if let (Some(c), Some(b)) = (closes, blind)
+                && c < b
+            {
+                return Err(bad_input(
+                    "poll close time must be at or after the blind round end",
+                ));
+            }
+            Ok((closes, blind))
+        };
+    // Validate relative ordering upfront (and capture preview deadlines if `--dry-run` is set),
+    // without locking the live timestamp before owner hooks, passphrase prompts, and Argon2id KDF.
+    let (preview_closes_at_ms, preview_blind_until_ms) = resolve_relative_deadlines(now_unix_ms())?;
     if kind == DocKind::Link
         && canonical_url
             .as_deref()
@@ -4500,8 +4512,8 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 "city": clean_city,
                 "neighborhood": clean_neighborhood,
                 "poll_choices": (!clean_poll_choices.is_empty()).then_some(clean_poll_choices),
-                "poll_closes_at_ms": poll_closes_at_ms,
-                "blind_until_ms": blind_until_ms,
+                "poll_closes_at_ms": preview_closes_at_ms,
+                "blind_until_ms": preview_blind_until_ms,
                 "blind_quorum": blind_quorum,
             }),
         );
@@ -4512,7 +4524,10 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
-    let ts = post_now_ms;
+    // Resolve live relative deadlines immediately before signing so time spent in `[pre_send]`
+    // hooks, passphrase prompts, and Argon2id unlock never eats into a 1-minute window.
+    let ts = now_unix_ms();
+    let (poll_closes_at_ms, blind_until_ms) = resolve_relative_deadlines(ts)?;
     let client_nonce = random_bytes::<16>()
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
     let base_input = BoardPostV2SignInput {

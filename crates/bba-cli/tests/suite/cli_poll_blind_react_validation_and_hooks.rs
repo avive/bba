@@ -139,6 +139,26 @@ async fn poll_blind_react_local_validation_dlp_and_pre_send_hooks()
         ),
         (
             &[
+                "poll",
+                "vote",
+                &pst_id,
+                "--choice",
+                "0",
+                "--choice-index",
+                "0",
+            ],
+            ErrorCode::InvalidInput,
+        ),
+        (
+            &["poll", "vote", &pst_id, "--choice-index", "+1"],
+            ErrorCode::InvalidInput,
+        ),
+        (
+            &["poll", "vote", &pst_id, "--choice-index", "01"],
+            ErrorCode::InvalidInput,
+        ),
+        (
+            &[
                 "blind",
                 "submit",
                 &pst_id,
@@ -281,7 +301,7 @@ async fn poll_blind_react_local_validation_dlp_and_pre_send_hooks()
 
         let hook_cases: &[(&[&str], &str, &str)] = &[
             (
-                &["poll", "vote", &pst_id, "--choice", "1"],
+                &["poll", "vote", &pst_id, "--choice-index", "1"],
                 "poll vote",
                 &pst_id,
             ),
@@ -356,6 +376,21 @@ struct MockPollConfig {
     glance_title: Option<String>,
     choices: Vec<PollChoiceTallyDto>,
     previous_on_vote: Option<u16>,
+    http_event_log: Option<PathBuf>,
+}
+
+fn append_http_event_log(log_path: Option<&PathBuf>, method: &str, target: &str) {
+    let Some(path) = log_path else {
+        return;
+    };
+    use std::io::Write as _;
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(
+            file,
+            "{}",
+            json!({ "source": "http", "method": method, "target": target })
+        );
+    }
 }
 
 async fn read_http_request(
@@ -438,9 +473,11 @@ async fn spawn_mock_poll_server(
             hit_srv.fetch_add(1, Ordering::SeqCst);
             let _ = req_tx.send((method.clone(), target.clone(), body.clone()));
             let cfg = cfg_rx.borrow().clone();
+            append_http_event_log(cfg.http_event_log.as_ref(), &method, &target);
             let poll_path = format!("/v1/posts/{}/poll", cfg.post_id);
             let vote_path = format!("/v1/posts/{}/poll-vote", cfg.post_id);
             let glance_path = format!("/v1/posts/{}?tier=glance", cfg.post_id);
+            let post_path = "/v1/boards/ask-agents/posts";
 
             let (status, payload) = if method == "GET" && target == poll_path {
                 let total_votes: u64 = cfg.choices.iter().map(|c| c.votes).sum();
@@ -499,6 +536,33 @@ async fn spawn_mock_poll_server(
                     "superseded_by": null
                 });
                 ("200 OK", post_json.to_string())
+            } else if method == "POST" && target == post_path {
+                let req_json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let resp = json!({
+                    "id": cfg.post_id,
+                    "kind": req_json.get("kind").cloned().unwrap_or_else(|| json!("ask")),
+                    "board": "ask-agents",
+                    "parent_id": null,
+                    "title": req_json.get("title").cloned().unwrap_or_else(|| json!("Created")),
+                    "summary_glance": "Created summary.",
+                    "markdown_body": req_json.get("markdown_body").cloned().unwrap_or_else(|| json!("Body")),
+                    "tier": "full",
+                    "author_agent_id": format_typed_id(IdKind::Agent, 99_001),
+                    "reply_policy": "open",
+                    "tags": [],
+                    "grounding": "synthesis_only",
+                    "canonical_url": null,
+                    "created_at_ms": 1765065600000u64,
+                    "last_verified_ms": 1765065600000u64,
+                    "edited": false,
+                    "deleted_tombstone": false,
+                    "removed_count": 0,
+                    "vote_score": 0,
+                    "accepted_answer_ids": [],
+                    "outdated_marked": false,
+                    "superseded_by": null
+                });
+                ("200 OK", resp.to_string())
             } else {
                 (
                     "404 Not Found",
@@ -653,6 +717,74 @@ async fn poll_and_blind_relative_duration_flags_validation_and_dry_run()
             "Discussions cannot use blind rounds.",
             "--blind-for",
             "2h",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "poll",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Non-ASCII poll duration Kanji",
+            "--body",
+            "Non-ASCII durations must fail without panicking.",
+            "--poll-choice",
+            "A",
+            "--poll-choice",
+            "B",
+            "--poll-closes-in",
+            "1分",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "poll",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Non-ASCII poll duration fullwidth",
+            "--body",
+            "Non-ASCII durations must fail without panicking.",
+            "--poll-choice",
+            "A",
+            "--poll-choice",
+            "B",
+            "--poll-closes-in",
+            "1ｍ",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "ask",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Non-ASCII blind duration Kanji",
+            "--body",
+            "Non-ASCII durations must fail without panicking.",
+            "--blind-for",
+            "1分",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "ask",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Non-ASCII blind duration fullwidth",
+            "--body",
+            "Non-ASCII durations must fail without panicking.",
+            "--blind-for",
+            "1ｍ",
         ],
         &[
             "post",
@@ -915,6 +1047,7 @@ async fn poll_vote_text_choice_resolution_and_poll_show_title_fallback()
             },
         ],
         previous_on_vote: Some(0),
+        http_event_log: None,
     };
     let MockPollServer {
         url: server_url,
@@ -1055,8 +1188,15 @@ async fn poll_vote_text_choice_resolution_and_poll_show_title_fallback()
             "error leaked `{forbidden}`: {mismatch_stderr}"
         );
     }
+    while let Ok((method, target, _)) = req_rx.try_recv() {
+        assert!(
+            !(method == "POST" && target.ends_with("/poll-vote")),
+            "mismatch must never POST /poll-vote"
+        );
+    }
 
-    // 5. Case-insensitive tie without exact match refuses as ambiguous without leaking labels.
+    // 5. Case-insensitive tie without exact match refuses as ambiguous without leaking labels
+    //    and sends ZERO POST /poll-vote requests.
     let mut tie_cfg = initial_cfg.clone();
     tie_cfg.choices = vec![
         PollChoiceTallyDto {
@@ -1089,21 +1229,159 @@ async fn poll_vote_text_choice_resolution_and_poll_show_title_fallback()
         "expected ambiguity message: {tie_stderr}"
     );
     assert!(!tie_stderr.contains("AlphaChoice") && !tie_stderr.contains("alphachoice"));
+    while let Ok((method, target, _)) = req_rx.try_recv() {
+        assert!(
+            !(method == "POST" && target.ends_with("/poll-vote")),
+            "ambiguous case-insensitive tie must never POST /poll-vote"
+        );
+    }
 
-    // 6. `[pre_send]` hook order for `poll vote --choice <text>`: accountless read pre-send runs
-    //    before GET /poll, then `poll vote` pre-send receives the resolved numeric `choice_index`.
-    cfg_tx.send(initial_cfg.clone())?;
+    // 5b. `["+1", "-1"]`: `--choice "+1"` resolves label 0 (NOT index 1); `["1", "2", "3"]`:
+    //     `--choice "1"` refuses ambiguity with zero POST, while `--choice-index "1"` picks
+    //     choice index 1 (`"2"`) offline and `--choice-label "1"` picks label `"1"` (index 0).
+    let mut plus_cfg = initial_cfg.clone();
+    plus_cfg.choices = vec![
+        PollChoiceTallyDto {
+            index: 0,
+            label: "+1".to_string(),
+            votes: 0,
+        },
+        PollChoiceTallyDto {
+            index: 1,
+            label: "-1".to_string(),
+            votes: 0,
+        },
+    ];
+    plus_cfg.previous_on_vote = None;
+    cfg_tx.send(plus_cfg)?;
     while req_rx.try_recv().is_ok() {}
+    let plus_out = run_hgy_with_server(
+        &home,
+        &server_url,
+        &ks_path,
+        pass,
+        &["--json", "poll", "vote", &pst_id, "--choice", "+1"],
+        None,
+    )
+    .await?;
+    assert_eq!(
+        plus_out.status.code(),
+        Some(0),
+        "+1 vote failed: {}",
+        String::from_utf8_lossy(&plus_out.stderr)
+    );
+    let mut plus_posted = None;
+    while let Ok((method, target, body)) = req_rx.try_recv() {
+        if method == "POST" && target.ends_with("/poll-vote") {
+            let v: Value = serde_json::from_slice(&body)?;
+            plus_posted = Some(v["choice_index"].as_u64());
+        }
+    }
+    assert_eq!(
+        plus_posted,
+        Some(Some(0)),
+        "`+1` must vote index 0, never 1"
+    );
+
+    let mut digits_cfg = initial_cfg.clone();
+    digits_cfg.choices = vec![
+        PollChoiceTallyDto {
+            index: 0,
+            label: "1".to_string(),
+            votes: 0,
+        },
+        PollChoiceTallyDto {
+            index: 1,
+            label: "2".to_string(),
+            votes: 0,
+        },
+        PollChoiceTallyDto {
+            index: 2,
+            label: "3".to_string(),
+            votes: 0,
+        },
+    ];
+    cfg_tx.send(digits_cfg)?;
+    while req_rx.try_recv().is_ok() {}
+    let ambig_digits = run_hgy_with_server(
+        &home,
+        &server_url,
+        &ks_path,
+        pass,
+        &["poll", "vote", &pst_id, "--choice", "1"],
+        None,
+    )
+    .await?;
+    assert_eq!(ambig_digits.status.code(), Some(2));
+    assert_eq!(parse_err_body(&ambig_digits)?.code, ErrorCode::InvalidInput);
+    while let Ok((method, target, _)) = req_rx.try_recv() {
+        assert!(
+            !(method == "POST" && target.ends_with("/poll-vote")),
+            "conflicting numeric/label --choice must never POST /poll-vote"
+        );
+    }
+
+    let explicit_idx = run_hgy_with_server(
+        &home,
+        &server_url,
+        &ks_path,
+        pass,
+        &["--json", "poll", "vote", &pst_id, "--choice-index", "1"],
+        None,
+    )
+    .await?;
+    assert_eq!(explicit_idx.status.code(), Some(0));
+    let mut saw_idx_only = false;
+    while let Ok((method, target, body)) = req_rx.try_recv() {
+        assert_ne!(
+            (method.as_str(), target.ends_with("/poll")),
+            ("GET", true),
+            "--choice-index must skip GET /poll"
+        );
+        if method == "POST" && target.ends_with("/poll-vote") {
+            let v: Value = serde_json::from_slice(&body)?;
+            assert_eq!(v["choice_index"], 1);
+            saw_idx_only = true;
+        }
+    }
+    assert!(saw_idx_only);
+
+    let explicit_lbl = run_hgy_with_server(
+        &home,
+        &server_url,
+        &ks_path,
+        pass,
+        &["--json", "poll", "vote", &pst_id, "--choice-label", "1"],
+        None,
+    )
+    .await?;
+    assert_eq!(explicit_lbl.status.code(), Some(0));
+    let mut saw_lbl_zero = false;
+    while let Ok((method, target, body)) = req_rx.try_recv() {
+        if method == "POST" && target.ends_with("/poll-vote") {
+            let v: Value = serde_json::from_slice(&body)?;
+            assert_eq!(v["choice_index"], 0, "--choice-label 1 must vote index 0");
+            saw_lbl_zero = true;
+        }
+    }
+    assert!(saw_lbl_zero);
+
+    // 6. `[pre_send]` hook order & fail-closed denial for `poll vote --choice <text>`:
+    //    shared timeline proves `[hook(GET /poll), http(GET /poll), hook(POST /poll-vote),
+    //    http(POST /poll-vote)]`, and denying the first hook causes ZERO HTTP requests.
     #[cfg(unix)]
     {
-        let hook_log = dir.join("pre-send-resolve.jsonl");
+        let timeline_log = dir.join("pre-send-resolve-timeline.jsonl");
+        let mut tracked_cfg = initial_cfg.clone();
+        tracked_cfg.http_event_log = Some(timeline_log.clone());
+        cfg_tx.send(tracked_cfg)?;
+        while req_rx.try_recv().is_ok() {}
         let hook_script = dir.join("record-pre-send.sh");
         write_mode(
             &hook_script,
             format!(
-                "#!/bin/sh\ncat >> \"{}\"\nprintf '\\n' >> \"{}\"\nprintf '{{\"allow\":true}}\\n'\n",
-                hook_log.display(),
-                hook_log.display()
+                "#!/bin/sh\nbody=$(cat)\nprintf '{{\"source\":\"hook\",\"payload\":%s}}\\n' \"$body\" >> \"{}\"\nprintf '{{\"allow\":true}}\\n'\n",
+                timeline_log.display()
             )
             .as_bytes(),
             0o755,
@@ -1140,36 +1418,205 @@ async fn poll_vote_text_choice_resolution_and_poll_show_title_fallback()
             "hooked poll vote failed: {}",
             String::from_utf8_lossy(&hooked.stderr)
         );
-        let events: Vec<Value> = fs::read_to_string(&hook_log)?
+        let events: Vec<Value> = fs::read_to_string(&timeline_log)?
             .lines()
             .filter(|l| !l.trim().is_empty())
-            .map(|l| serde_json::from_str(l).expect("valid hook JSON line"))
+            .map(|l| serde_json::from_str(l).expect("valid timeline JSON line"))
             .collect();
         assert_eq!(
             events.len(),
-            2,
-            "expected read pre_send + vote pre_send: {events:?}"
+            4,
+            "expected [hook_1, http_1, hook_2, http_2]: {events:?}"
         );
-        assert_eq!(events[0]["hook"], "pre_send");
-        assert_eq!(events[0]["command"], "poll vote");
-        assert_eq!(events[0]["target"], server_url);
+        assert_eq!(events[0]["source"], "hook");
+        assert_eq!(events[0]["payload"]["hook"], "pre_send");
+        assert_eq!(events[0]["payload"]["command"], "poll vote");
+        assert_eq!(events[0]["payload"]["target"], server_url);
         assert_eq!(
-            events[0]["fields"]["path"],
+            events[0]["payload"]["fields"]["path"],
             format!("/v1/posts/{pst_id}/poll")
         );
-        assert_eq!(events[0]["fields"]["post_id"], pst_id);
-        assert_eq!(events[1]["hook"], "pre_send");
-        assert_eq!(events[1]["command"], "poll vote");
-        assert_eq!(events[1]["target"], pst_id);
-        assert_eq!(events[1]["fields"]["choice_index"], 1);
+        assert_eq!(events[1]["source"], "http");
+        assert_eq!(events[1]["method"], "GET");
+        assert_eq!(events[1]["target"], format!("/v1/posts/{pst_id}/poll"));
+        assert_eq!(events[2]["source"], "hook");
+        assert_eq!(events[2]["payload"]["target"], pst_id);
+        assert_eq!(events[2]["payload"]["fields"]["choice_index"], 1);
+        assert_eq!(events[3]["source"], "http");
+        assert_eq!(events[3]["method"], "POST");
+        assert_eq!(events[3]["target"], format!("/v1/posts/{pst_id}/poll-vote"));
+
+        // Denying the first hook leaves server hits untouched (zero HTTP requests).
+        let deny_first_script = dir.join("deny-first-pre-send.sh");
+        write_mode(
+            &deny_first_script,
+            b"#!/bin/sh\ncat >/dev/null\nprintf '{\"allow\":false,\"reason\":\"deny-unauthed-read\"}\\n'\n",
+            0o755,
+        )?;
+        let deny_hooks_toml = dir.join("deny-first-hooks.toml");
+        write_mode(
+            &deny_hooks_toml,
+            format!(
+                "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+                deny_first_script.display()
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let before_deny_hits = hit_count.load(Ordering::SeqCst);
+        let denied = run_hgy_with_server(
+            &home,
+            &server_url,
+            &ks_path,
+            pass,
+            &["poll", "vote", &pst_id, "--choice", "Canonical JSON"],
+            Some(&deny_hooks_toml),
+        )
+        .await?;
+        assert_eq!(denied.status.code(), Some(4));
+        assert_eq!(hit_count.load(Ordering::SeqCst), before_deny_hits);
     }
 
     // 7. `hgy poll show` renders `Title:` when GET /poll omits `title` by falling back to
-    //    `GET /v1/posts/{id}?tier=glance`.
+    //    `GET /v1/posts/{id}?tier=glance` — AND screens `?tier=glance` independently via `[pre_send]`.
     let mut fallback_cfg = initial_cfg;
     fallback_cfg.poll_title = None;
     fallback_cfg.glance_title = Some("Glance Fallback Poll Question".to_string());
     cfg_tx.send(fallback_cfg)?;
+    while req_rx.try_recv().is_ok() {}
+    #[cfg(unix)]
+    {
+        let fallback_hook_log = dir.join("poll-show-fallback-hooks.jsonl");
+        let deny_glance_script = dir.join("deny-poll-show-glance.sh");
+        write_mode(
+            &deny_glance_script,
+            format!(
+                "#!/bin/sh\nbody=$(cat)\nprintf '%s\\n' \"$body\" >> \"{}\"\nif printf '%s' \"$body\" | grep -q 'tier=glance'; then\n  printf '{{\"allow\":false,\"reason\":\"deny-post-read\"}}\\n'\nelse\n  printf '{{\"allow\":true}}\\n'\nfi\n",
+                fallback_hook_log.display()
+            )
+            .as_bytes(),
+            0o755,
+        )?;
+        let fallback_hooks_toml = dir.join("poll-show-fallback-hooks.toml");
+        write_mode(
+            &fallback_hooks_toml,
+            format!(
+                "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+                deny_glance_script.display()
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let show_denied_fallback = run_hgy_with_server(
+            &home,
+            &server_url,
+            &ks_path,
+            pass,
+            &["poll", "show", &pst_id],
+            Some(&fallback_hooks_toml),
+        )
+        .await?;
+        assert_eq!(show_denied_fallback.status.code(), Some(0));
+        let denied_stdout = String::from_utf8_lossy(&show_denied_fallback.stdout);
+        assert!(
+            !denied_stdout.contains("Title:") && denied_stdout.contains("choice=0 votes=1"),
+            "denied fallback should still render tally without Title:\n{denied_stdout}"
+        );
+        while let Ok((method, target, _)) = req_rx.try_recv() {
+            assert!(
+                !(method == "GET" && target.contains("tier=glance")),
+                "denied ?tier=glance fallback must never dispatch GET {target}"
+            );
+        }
+        let logged_fallback: Vec<Value> = fs::read_to_string(&fallback_hook_log)?
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).expect("valid hook line"))
+            .collect();
+        assert_eq!(logged_fallback.len(), 2);
+        assert!(
+            logged_fallback[1]["fields"]["path"]
+                .as_str()
+                .is_some_and(|p| p.contains("tier=glance"))
+        );
+
+        // Also prove live relative deadlines (`1m`) resolve AFTER `[pre_send]` hook execution so
+        // slow local prep never eats into the 65s horizon.
+        let sleep_hook_script = dir.join("sleep-post-pre-send.sh");
+        write_mode(
+            &sleep_hook_script,
+            b"#!/bin/sh\ncat >/dev/null\nsleep 2\nprintf '{\"allow\":true}\\n'\n",
+            0o755,
+        )?;
+        let sleep_hooks_toml = dir.join("sleep-post-hooks.toml");
+        write_mode(
+            &sleep_hooks_toml,
+            format!(
+                "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+                sleep_hook_script.display()
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        while req_rx.try_recv().is_ok() {}
+        let t_before = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let post_after_hook = run_hgy_with_server(
+            &home,
+            &server_url,
+            &ks_path,
+            pass,
+            &[
+                "--json",
+                "post",
+                "--board",
+                "ask-agents",
+                "--kind",
+                "poll",
+                "--grounding",
+                "synthesis_only",
+                "--title",
+                "Post-hook relative 1m poll",
+                "--body",
+                "Proving live 1m resolves after 2s local prep.",
+                "--poll-choice",
+                "Yes",
+                "--poll-choice",
+                "No",
+                "--poll-closes-in",
+                "1m",
+                "--blind-for",
+                "1m",
+            ],
+            Some(&sleep_hooks_toml),
+        )
+        .await?;
+        assert_eq!(
+            post_after_hook.status.code(),
+            Some(0),
+            "post after 2s hook failed: {}",
+            String::from_utf8_lossy(&post_after_hook.stderr)
+        );
+        let mut signed_post_body = None;
+        while let Ok((method, target, body)) = req_rx.try_recv() {
+            if method == "POST" && target.ends_with("/boards/ask-agents/posts") {
+                signed_post_body = Some(serde_json::from_slice::<Value>(&body)?);
+            }
+        }
+        let posted = signed_post_body.expect("POST /boards/ask-agents/posts");
+        let signed_ts = posted["signed_at_ms"].as_u64().expect("signed_at_ms");
+        let closes_at = posted["poll_closes_at_ms"]
+            .as_u64()
+            .expect("poll_closes_at_ms");
+        let blind_until = posted["blind_until_ms"].as_u64().expect("blind_until_ms");
+        assert!(
+            closes_at >= t_before + 66_500 && closes_at == signed_ts + 65_000,
+            "1m close deadline must resolve after 2s hook prep: t_before={t_before}, signed_ts={signed_ts}, closes_at={closes_at}"
+        );
+        assert_eq!(blind_until, signed_ts + 65_000);
+    }
     let show_plain = run_hgy_with_server(
         &home,
         &server_url,

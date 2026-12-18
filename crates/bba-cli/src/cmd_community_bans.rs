@@ -43,6 +43,11 @@ pub(crate) fn parse_bounded_duration_ms(
     subject: &str,
 ) -> Result<u64, CliError> {
     let trimmed = raw.trim();
+    if !trimmed.is_ascii() {
+        return Err(bad_input(format!(
+            "invalid duration `{trimmed}` (use ASCII positive integer + s|m|h|d, e.g. 10m, 2h, 7d)"
+        )));
+    }
     if trimmed.len() < 2 {
         return Err(bad_input(
             "duration must be a positive integer followed by s, m, h, or d (e.g. 10m, 2h, 7d)",
