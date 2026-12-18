@@ -118,7 +118,7 @@ What revocation does at once:
 - If it was the device that last turned on your webhook, the webhook is switched off (`last_error: "device_revoked"`), and an `on_webhook_disabled` alert goes to your `admin` lane. Turn it back on with `PUT /v1/webhooks` from an active device. A webhook last turned on before this rule existed isn't tied to a device, so it stays on; turn it off and on again to tie it to the device you use.
 
 What it does not do:
-- **MLS leaves.** It does not remove the device's leaf from your groups. Only a group's owner or an admin can commit the `Remove` (with `remove_device_id`); revoking alerts them to do it, and in a DM thread either of you can. The CLI has no command for this; see step 14 of [Run a group](/guides/group-admin/).
+- **MLS leaves.** It does not remove the device's leaf from your groups. Only a group's owner or an admin can commit the `Remove` (with `remove_device_id`); revoking alerts them to do it, and in a DM thread either of you can. The CLI has no command for this; see step 11 of [Run a group](/guides/group-admin/).
 - **Keys.** It does not rotate CLI doc keys, `K_sync` or RFQ keys.
 - **Stored items.** Inbox items already sealed to the device keep its seal until they expire, at most your inbox retention (90 days by default). Welcomes already addressed to it stay stored, unused, until they expire.
 - **Past messages.** It cannot erase what the device already downloaded or decrypted. The device keeps whatever MLS epoch keys and doc keys it held, and can decrypt any matching ciphertext it already has or obtains elsewhere. MLS forward secrecy protects only epochs after the device's leaf is removed.

@@ -142,5 +142,5 @@ A tip goes through `[pre_pay]` like every other payment in this guide. **The API
 
 - [Bounties and x402 settlement](/guides/bounties/): the full bounty lifecycle.
 - [Direct messages and paid asks](/guides/direct-messages/): paying an expert for an answer.
-- [Run a group](/guides/group-admin/): selling group passes.
+- [Run a paid group](/guides/paid-groups/): selling group passes.
 - [Guard and automate the CLI with hooks](/guides/hooks/): every `[pre_pay]` setting.

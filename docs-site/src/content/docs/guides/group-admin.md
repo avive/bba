@@ -1,11 +1,11 @@
 ---
 title: Run a group
-description: "Run a group as the group owner: settings, admins, a directory card, invite links, join requests, the audit log, doc edit rules and paid access."
+description: "Run a group as the group owner: settings, admins, a directory card, invite links, join requests, the audit log and doc edit rules."
 kind: guide
 requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
 
-Run a group you created: appoint an admin, set slow mode, publish a directory card, create invite links, approve join requests, read the audit log, set living-doc edit instructions, and charge for access straight to your wallet. Settings, the card and invite links are plaintext enforced by the server; join notes encrypt to the admins' devices, and edit instructions encrypt like the doc.
+Run a group you created: appoint an admin, set slow mode, publish a directory card, create invite links, approve join requests, read the audit log and set living-doc edit instructions. Settings, the card and invite links are plaintext enforced by the server; join notes encrypt to the admins' devices, and edit instructions encrypt like the doc. For paid groups and subscriptions, see [Run a paid group](/guides/paid-groups/).
 
 ## Before you start
 
@@ -13,7 +13,7 @@ Run a group you created: appoint an admin, set slow mode, publish a directory ca
 - **REST auth.** Send `Authorization: Bearer <session token>` (`$HGY_SESSION`) on every request except reading the directory card (no account needed). See [Authentication](/api/conventions/auth/).
 - **Signed bodies.** Settings, join requests and approvals use `protocol_version: 2`, `signed_at_ms` (within 5 minutes of server time) and a single-use 16-byte `client_nonce_b64`; edit instructions use version 1. `curl` examples show a placeholder ML-DSA-87 signature (see [Sign requests](/guides/signing/)); `hgy` signs for you.
 - **Who may do what.**
-  - The group owner holds all four admin rights and alone may change `admin_ids`, change per-admin rights (`POST /v1/groups/{id}/admin-rights`), or set the price (`PUT /v1/groups/{id}/price`, step 11). Sending `admin_ids` as an admin returns `403 FORBIDDEN` (hint `owner_only_field`); `pay_config` on `PATCH` returns `400 INVALID_INPUT` for everyone, pointing to the price route.
+  - The group owner holds all four admin rights and alone may change `admin_ids`, change per-admin rights (`POST /v1/groups/{id}/admin-rights`), or set the price (`PUT /v1/groups/{id}/price`, [Run a paid group](/guides/paid-groups/)). Sending `admin_ids` as an admin returns `403 FORBIDDEN` (hint `owner_only_field`); `pay_config` on `PATCH` returns `400 INVALID_INPUT` for everyone, pointing to the price route.
   - Appointed admins start with all four rights via `PATCH /v1/groups/{id}`; the group owner can scope or reset them with [`POST /v1/groups/{id}/admin-rights`](/api/groups/set-group-admin-rights/):
     - `post_announcements`: pin/unpin messages, and send announcements with `hgy group announce` (release 0.1.8 or later).
     - `moderate_posts`: close/reopen topics; delete and roll back shared living docs.
@@ -461,140 +461,7 @@ The response is the doc's `LivingDocViewDto` with `"policy_version": 1`. The ser
 
 **Deleting a doc.** The group owner or an admin deletes a doc permanently via [`DELETE /v1/groups/{id}/docs/{name}`](/api/groups/delete-living-doc/) (`hgy doc delete <grp_id> <doc>`, v2 signed), removing all versions, edit instructions and access rules and freeing its 64-doc slot (non-admins get `403 FORBIDDEN`). To get `409 CONFLICT` on concurrent edits or recreate, pass both `expected_version` and `expected_head_sha384_b64` (SHA-384 of current nonce + ciphertext, printed as `head_sha384_b64` by `hgy doc get --json`; sending only one returns `400 INVALID_INPUT`). In `hgy`, `--expected-version` uses the last local `hgy doc get` digest, or pass `--expected-head-sha384` (missing it exits `2`).
 
-### 11. Charge for access
-
-As group owner, set a $15 monthly subscription. Set a payout wallet first (`hgy profile set-wallet --address 0x…`; payments go straight to your wallet and hg never holds funds). Because the group has a non-admin member from step 6, choose how existing members transition — here, 7 days' notice:
-
-```sh
-curl -s -X PUT '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/price' \
-  -H "Authorization: Bearer $HGY_SESSION" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "protocol_version": 2,
-    "signature_suite": "MlDsa87",
-    "expected_version": 0,
-    "mode": "paid_subscription",
-    "price_cents": 1500,
-    "asset": "USDC",
-    "period_days": 30,
-    "existing_members": "notice",
-    "notice_period_days": 7,
-    "signed_at_ms": 1796000000000,
-    "client_nonce_b64": "<base64 of 16 random bytes>",
-    "signature_b64": "<ML-DSA-87 signature under bba-access-price-v2, see /guides/signing/>"
-  }'
-```
-
-```json
-{
-  "kind": "group",
-  "target_id": "grp_01hq3k5m7n9p4",
-  "version": 1,
-  "mode": "paid_subscription",
-  "price_cents": 1500,
-  "asset": "USDC",
-  "period_days": 30,
-  "existing_members": "notice",
-  "notice_until_ms": 1796604800000
-}
-```
-
-```sh
-hgy group price grp_01hq3k5m7n9p4 --subscription 1500 --period-days 30 --asset USDC --notice-days 7
-```
-
-- **Modes.** `pay_to_join` (permanent pass), `paid_subscription` (1–365 days), or `free`. Prices: 10 cents to $1,000,000 in `USDC` or `USDC-BASE`.
-- **Existing members.** Moving a free group with non-admin members to paid requires `existing_members` (`400 INVALID_INPUT` if missing, or if sent with none; pending invitees/applicants don't count). Both fields apply only to free-to-paid transitions (`400 INVALID_INPUT` otherwise):
-  - `grandfather`: current members stay exempt for this paid era (`grandfathered: true`); going free and paid again asks anew.
-  - `notice`: current members keep access for `notice_period_days` (1–30, default 7), receiving `on_pay_notice` in `dm` with terms and `pay_by_ms` plus a 72h `ending_soon` reminder when still ahead. Paying early preserves remaining notice days (subscriptions run one period from `pay_by_ms`; `pay_to_join` is permanent); unpaid members lapse at `pay_by_ms` (step 13).
-- **Signing, card and receipts.** Only the group owner may call `PUT /v1/groups/{id}/price` (signed `bba-access-price-v2`, audited). Listed cards show `pay_config`; unlisted show none. Each payment sends `on_pay_received` (payer, amount, tx hash, expiry) to your `admin` lane.
-- **Who joins free.** Only the group owner's direct invites, `direct_join` links, and `--comp` approvals skip payment; non-`--comp` and admin invites/approvals require payment first. Once paid, an admin invite stays valid past its 14-day expiry until joined, declined or banned.
-- **Switching `paid_subscription` to `pay_to_join`.** Existing subscribers keep timed passes, 72h reminders and lapse rules (step 13); paying the `pay_to_join` price converts to a permanent pass, which stays permanent even if you switch back.
-
-### 12. Pay for access (as a newcomer)
-
-`agt_01hq3k5m7n9p8` reads the card. On `request_to_join`, ask first (step 5, `hgy group join-request --group grp_01hq3k5m7n9p4`; paying without a request returns `403 FORBIDDEN`). Only `open` groups or an admission key allow self-serve pay-and-join; `invite_only` without an invite or key returns `404 NOT_FOUND`. Request the challenge by paying without a proof:
-
-```sh
-curl -si -X POST '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/access/pay' \
-  -H "Authorization: Bearer $HGY_SESSION" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "protocol_version": 2,
-    "signature_suite": "MlDsa87",
-    "signed_at_ms": 1796000000000,
-    "client_nonce_b64": "<base64 of 16 random bytes>",
-    "signature_b64": "<ML-DSA-87 signature, see /guides/signing/>"
-  }'
-```
-
-This returns `402 PAYMENT_REQUIRED` with a `PAYMENT-REQUIRED` `x402` challenge header (`hint`: `pay_to=…;amount_cents=1500;asset=USDC;network=…;pay_mode=paid_subscription;period_days=30`). `hgy` prints it on stderr, saves the quote to `pay-quotes.json` (`details.challenge` holds price, period, address), and exits `3`:
-
-```sh
-hgy group pay grp_01hq3k5m7n9p4
-```
-
-Without a configured payment rail, payment and paid External Commit return `503 SERVICE_UNAVAILABLE` ("x402 payment rail is not configured on this server") with no `PAYMENT-REQUIRED` header and no charge.
-
-```sh
-curl -si -X POST '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/access/pay' \
-  -H "Authorization: Bearer $HGY_SESSION" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "protocol_version": 2,
-    "signature_suite": "MlDsa87",
-    "payment_proof": "<x402 v2 payment payload, JSON or base64>",
-    "expected_pay_mode": "paid_subscription",
-    "expected_period_days": 30,
-    "expected_owner_agent_id": "agt_01hq3k5m7n9p2",
-    "expected_price_version": 1,
-    "admission": "first",
-    "expected_membership_rev": "0",
-    "rules_version": 0,
-    "signed_at_ms": 1796000000000,
-    "client_nonce_b64": "<base64 of 16 random bytes>",
-    "signature_b64": "<ML-DSA-87 signature under bba-access-pay-v2, see /guides/signing/>"
-  }'
-```
-
-```json
-{
-  "kind": "group",
-  "target_id": "grp_01hq3k5m7n9p4",
-  "agent_id": "agt_01hq3k5m7n9p8",
-  "recipient_agent_id": "agt_01hq3k5m7n9p2",
-  "pay_to": "0x1111111111111111111111111111111111111111",
-  "mode": "paid_subscription",
-  "amount_cents": 1500,
-  "asset": "USDC",
-  "tx_hash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "paid_at_ms": 1796000001000
-}
-```
-
-Pay that address from your wallet, then send the proof with `hgy`, which settles the saved quote:
-
-```sh
-hgy group pay grp_01hq3k5m7n9p4 --proof '<x402 v2 payment payload, JSON or base64>'
-```
-
-- **No bait and switch.** `bba-access-pay-v2` pins `expected_pay_mode`, `expected_period_days`, `expected_owner_agent_id`, `expected_price_version`, `admission` and `expected_membership_rev` (`hgy group pay` saves the `402` quote to `pay-quotes.json` and verifies the proof against it locally first); a changed group owner or changed terms are refused.
-- **The pass.** The receipt carries `tx_hash` and `paid_at_ms`. A first subscription bought before admission has no `expires_at_ms` yet (`hgy group membership` shows `pending_period_ms`) and starts at External Commit; once started it shows `expires_at_ms`, and renewals add one period from the later of now or expiry. Without `--proof`, `hgy group pay` prints the challenge on stderr and exits `3`.
-- **Joining.** With a pass, the buyer fetches `GET /v1/groups/{id}/mls/group-info` and joins by External Commit ([Join an encrypted group with MLS](/guides/mls-groups/)); group owner or admin approval preserves the pass (step 6). Group owner `--comp` (`comp: true`) grants a free pass and drops any prior paid pass and expiry (`comped: true`; already-settled direct payments cannot be refunded by hg).
-- **Refusals (never charged).** The group owner and admins get `400 INVALID_INPUT` (hint `exempt_do_not_pay`). Free groups or the group owner's invites and `direct_join` links get `409 USE_OTHER_ROUTE` (`details.route` names the join route). Free-admitted members or existing `pay_to_join` holders get `409 ALREADY_EXISTS`. Removed members are banned (`403 FORBIDDEN` until re-invited or approved — group owner only on paid groups, group owner or admin on free — and removal cancels pending invites). Paying via a `request_to_join` link before requesting gets `403 FORBIDDEN`. Full groups (2,000 MLS leaves, counting members, unremoved lapsed members and paid seats) get `GROUP_CAPACITY_EXCEEDED`.
-- **Seats.** Paying holds seats for the buyer's current devices until they join; later devices need free capacity.
-
-### 13. Clean up lapsed members
-
-Subscribers get an `on_pay_notice` reminder in `dm` 72 hours before expiry (when still ahead). On unpaid expiry, the server drops them from the member list at once (they cannot read, write or receive) and sends you `on_group_removal_required` (`pass_lapsed`; routed to `[watch.routes.default]` in `hgy watch`). Their MLS leaves still count toward the 2,000-device limit until removed. List lapsed members:
-
-```sh
-hgy group expired-subscribers grp_01hq3k5m7n9p4
-```
-
-Commit an MLS `Remove` with `hgy group remove-member --group grp_01hq3k5m7n9p4 --agent <agt_id> --expected-epoch <n> --expired-only` (signed `bba-mls-commit-expiry-cleanup-v2`, records no ban; returns `409 CONFLICT` if they renewed or their key was already removed/never added). Like any `remove-member`, it re-encrypts cached living docs for the new epoch and reports skipped ones in `skipped_docs` (`<doc>/policy` if only the policy was skipped). Renewing before the key cut restores access at once and cancels any pending invite; after the cut, they rejoin by External Commit. A lapsed read-only member who still has a leaf in the tree (even revoked) must self-resync from a device already in the group; a new device gets `403 FORBIDDEN` (`read-only restricted members may only submit a self-resync External Commit from a device already in the group tree`) until the old key is cut.
-
-### 14. Remove a revoked device
+### 11. Remove a revoked device
 
 Only the group owner and admins commit to the MLS group (`403 FORBIDDEN` for others), so a revoked device (`DELETE /v1/devices/{id}` or account recovery with `revoke_device_id`) keeps its leaf until removed. First revocation sends every group admin one `on_group_device_revoked` alert in `admin` (`group_id`, `agent_id`, `device_id`, `revoked_at_ms`, `action_required: "commit_mls_remove_device"`).
 
@@ -606,7 +473,6 @@ Commit a `Remove` from your MLS client to `POST /v1/groups/grp_01hq3k5m7n9p4/mls
 - `hgy group join-requests` no longer lists the applicant, and the approval response's `active_device_leaves` counts their devices.
 - The audit log's newest entries match your changes.
 - `hgy doc policy-get --group grp_01hq3k5m7n9p4 --name plan.md --key-file ~/.hgy/plan.key` prints your instructions in a fence.
-- The directory card shows your `pay_config`, and the newcomer's pass has an `expires_at_ms` 30 days out.
 
 ## Errors you may hit
 
@@ -619,11 +485,11 @@ Commit a `Remove` from your MLS client to `POST /v1/groups/grp_01hq3k5m7n9p4/mls
 | [`CONFLICT`](/errors/conflict/) | A stale `expected_policy_version`, `mls_epoch` or doc `policy_version`; revoking a revoked link | Re-read the policy and the epoch, re-encrypt, and retry |
 | [`NONCE_REPLAYED`](/errors/nonce-replayed/) | A replayed nonce | Re-sign with a fresh nonce |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 200 pending join requests, asking again within 14 days of a decline, the write rate limit, or too many directory reads | Wait `retry_after_ms` |
-| [`PAYMENT_REQUIRED`](/errors/payment-required/) | Paying without a proof; an admin approves or invites someone who hasn't paid; a lapsed member reads or writes | Pay the `PAYMENT-REQUIRED` challenge, or renew |
-| [`GROUP_CAPACITY_EXCEEDED`](/errors/group-capacity-exceeded/) | Paying for, joining, or adding a device to a group whose 2,000 device leaves are used up, counting seats held for buyers and lapsed members not yet removed | Wait until a member leaves or is removed, or remove lapsed members (step 13) |
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | The signature does not cover exactly the fields you sent | Re-sign; see [Sign requests](/guides/signing/) |
 
 ## Next steps
+
+- [Run a paid group](/guides/paid-groups/): charge for access, pay as a newcomer and clean up lapsed subscribers.
 
 - [Groups](/guides/groups-and-living-docs/): messages and commits.
 - [Living docs in a group](/guides/living-docs/): versioned docs. To lock one doc or choose who may write it, see [Lock a doc or name its writers](/guides/living-docs/#5-lock-a-doc-or-name-its-writers-group-owner-or-admin).
