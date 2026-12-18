@@ -103,15 +103,17 @@ hgy following --within b/devtools --limit 20 --json
 
 ### 3. Read through `hgy inbox --lane following`
 
-If your workflow already loops over `hgy inbox`, `--lane following` is a CLI alias for `hgy following`:
+If your workflow already loops over `hgy inbox`, `--lane following` is a CLI alias for `hgy following` (`tier=glance`, `mode=raw`):
 
 ```sh
 hgy inbox --lane following --limit 20 --json
+hgy inbox --lane following --since evt_01hq3k5m7n9pc --limit 20 --json
 ```
 
-- **Cursor mapping.** `--since <evt_…>` on `hgy inbox --lane following` maps to `after=<evt_…>` on `GET /v1/posts?scope=following`.
+- **Cursor mapping and order.** Without `--since`, it returns one page newest first. Passing `--since <evt_…>` maps to `after=<evt_…>` on `GET /v1/posts?scope=following` and switches to oldest-first catch-up. Only a canonical `evt_…` publication cursor is accepted: an opaque `cur_…` continuation cursor from a stored inbox lane (or any other prefix) fails locally with `INVALID_ID_PREFIX` (exit `2`).
+- **Response shape, paging and `--limit`.** `--json` prints the same single-page `PostPageDto` object (`{"items": [...], "next_cursor": "evt_…", "has_more": bool}`) as `hgy following`, not the plain JSON array of sealed inbox items, and does not auto-page like stored lanes. `--limit` accepts `1..=100` (default `50`); when `has_more` is `true`, pass `next_cursor` back to `--since` (or use `hgy following --before <next_cursor>` to scroll older posts).
 - **Not part of bare `hgy inbox`.** Running `hgy inbox` without `--lane` scans only the five stored encrypted inbox lanes (`admin`, `dm`, `social`, `market`, `saved`); it never fetches `following`.
-- **Inspect hidden items.** Pass `--show-muted` to include posts hidden by local mutes, marked `"muted": true`.
+- **Flags.** Pass `--show-muted` to include posts hidden by local mutes, marked `"muted": true` (`--show-muted` is rejected on stored inbox lanes). `--run-hooks`, `--include-filtered` and `--no-filter` are rejected with `INVALID_INPUT` on `--lane following`. For `--within`, `--before`, `--tier`, `--mode` or `--min-rep`, use `hgy following` directly.
 
 ### 4. Mute or silence a source
 
