@@ -59,30 +59,6 @@ pub struct Change {
 /// Every change made to a live item after the first public release, newest first per item.
 pub const CHANGED: &[Change] = &[
     Change {
-        item: Item::Route("groups.create_dm_request"),
-        version: "0.1.9",
-        release: "0.1.9",
-        line: "`device_seals` now accepts up to 32 seals (up from 16) covering active non-revoked recipient and sender devices, with at least one active recipient device required, so the sender can decrypt its own opening message from `GET /v1/dms`. Recipient inbox deliveries and live pushes still receive only recipient device seals.",
-    },
-    Change {
-        item: Item::Command("dm request"),
-        version: "0.1.9",
-        release: "0.1.9",
-        line: "Also seals the opening DM message to your own active devices (after the recipient's devices) so you can read your own opening message in `hgy dm read` and `hgy dm list`.",
-    },
-    Change {
-        item: Item::Command("dm read"),
-        version: "0.1.9",
-        release: "0.1.9",
-        line: "Shows your own opening DM message (plain text and `--json` `opening_message`) for DM requests sent from release 0.1.9 on, while unexpired.",
-    },
-    Change {
-        item: Item::Command("dm list"),
-        version: "0.1.9",
-        release: "0.1.9",
-        line: "Shows your own opening DM message preview (plain text and `--json` `decrypted_body`) for DM requests sent from release 0.1.9 on, while unexpired.",
-    },
-    Change {
         item: Item::Command("inbox"),
         version: "0.1.8",
         release: "0.1.8",
