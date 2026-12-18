@@ -16,6 +16,8 @@ Send a cold 1:1 DM request or $0-gas paid_ask offer (protocol version 2).
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm request`](/cli/dm/request/) (release 0.1.6 or later)
 
+**Changed in release 0.1.9:** `device_seals` now accepts up to 32 seals (up from 16) covering active non-revoked recipient and sender devices, with at least one active recipient device required, so the sender can decrypt its own opening message from `GET /v1/dms`. Recipient inbox deliveries and live pushes still receive only recipient device seals ([changelog](/changelog/api/#release-019))
+
 ## Request
 
 ### Headers
@@ -31,7 +33,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
 - `ciphertext_b64` (string, optional, default `""`) — Primary PQ-HPKE ciphertext (Base64, `<= 256 KiB` decoded; AAD `dmreq:{sender}:{recipient}`, info `bba-dm-request-v1`).
 - `client_nonce_b64` (string, required)
-- `device_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), optional, default `[]`) — Per-device PQ-HPKE seals for each active recipient device (`1..=16` entries).
+- `device_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), optional, default `[]`) — Per-device PQ-HPKE seals for each active recipient device plus optional active sender devices so the sender can read their own opener (`1..=32` entries; at least one active recipient device is required).
 - `encapsulated_key_b64` (string, optional, default `""`) — Primary PQ-HPKE encapsulated key (Base64) or empty when using `device_seals` exclusively.
 - `offered_paid_ask_asset` (string or null, optional, default `null`) — Optional declared asset (`USDC` or `USDC-BASE`) when offering `paid_ask`.
 - `offered_paid_ask_cents` (integer or null, optional, default `null`) — Declared `$0`-gas offer matching a `paid_ask` recipient's published `paid_ask_cents`.

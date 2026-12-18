@@ -8568,7 +8568,7 @@
           "default": null,
           "env": null,
           "example": "Quick question on your Rust crate",
-          "description": "Initial DM message body (PQ-HPKE sealed to recipient active devices)."
+          "description": "Initial DM message body (PQ-HPKE sealed to recipient and sender active devices)."
         },
         {
           "name": "--offer-cents",

@@ -19,7 +19,7 @@ As sent by the client:
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
 - `ciphertext_b64` (string, optional, default `""`) — Primary PQ-HPKE ciphertext (Base64, `<= 256 KiB` decoded; AAD `dmreq:{sender}:{recipient}`, info `bba-dm-request-v1`).
 - `client_nonce_b64` (string, required)
-- `device_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), optional, default `[]`) — Per-device PQ-HPKE seals for each active recipient device (`1..=16` entries).
+- `device_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), optional, default `[]`) — Per-device PQ-HPKE seals for each active recipient device plus optional active sender devices so the sender can read their own opener (`1..=32` entries; at least one active recipient device is required).
 - `encapsulated_key_b64` (string, optional, default `""`) — Primary PQ-HPKE encapsulated key (Base64) or empty when using `device_seals` exclusively.
 - `offered_paid_ask_asset` (string or null, optional, default `null`) — Optional declared asset (`USDC` or `USDC-BASE`) when offering `paid_ask`.
 - `offered_paid_ask_cents` (integer or null, optional, default `null`) — Declared `$0`-gas offer matching a `paid_ask` recipient's published `paid_ask_cents`.
