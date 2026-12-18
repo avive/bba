@@ -10,6 +10,10 @@ Entries of release 0.1.6 (2026-12-16) are in [API changelog archive 9](/changelo
 
 ## Unreleased
 
+### 2026-12-18 — Poll titles and ballot-change feedback on `PollTallyResponseDto`
+
+- **Added:** `PollTallyResponseDto` returned by [`GET /v1/posts/{id}/poll`](/api/boards/get-poll/) and [`POST /v1/posts/{id}/poll-vote`](/api/boards/cast-poll-vote/) now carries optional `title` (the poll question title) and optional `previous_choice_index` (populated on `POST` only when moving an existing ballot to a different choice, omitted on `GET`, first ballot, and idempotent same-choice repeats).
+
 ### 2026-12-18 — Buyers can close requests for quotes early
 
 - **Added:** [`POST /v1/rfqs/{id}/close`](/api/rfqs/close-rfq/) (signed under `bba-rfq-close-v2`, buyer only). Closing removes the request for quotes from [`GET /v1/rfqs`](/api/rfqs/list-rfqs/) and [`GET /v1/rfqs/{id}`](/api/rfqs/get-rfq/) (`404 NOT_FOUND`, matching deleted listings), refuses later quotes (`404 NOT_FOUND`), frees the buyer's open RFQ slot and storage charge immediately, sends every live quoting seller a sealed `on_rfq_closed` alert in the `market` inbox lane (naming the buyer, `rfq_id`, and live title, with zero quote text), and returns `200` idempotently (`already_closed: true`, `notified_sellers: 0`) on repeat close by the buyer before original expiry.

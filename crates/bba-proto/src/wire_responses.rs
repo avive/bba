@@ -542,11 +542,18 @@ pub struct PollChoiceTallyDto {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PollTallyResponseDto {
     pub post_id: String,
+    /// Parent poll post title, omitted only by older servers or legacy fixtures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub choices: Vec<PollChoiceTallyDto>,
     pub total_votes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closes_at_ms: Option<u64>,
     pub closed: bool,
+    /// Prior zero-based choice index when `POST /v1/posts/{id}/poll-vote` moved an existing
+    /// ballot to a different choice (`None` on initial vote, idempotent re-vote, or `GET /poll`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_choice_index: Option<u16>,
 }
 
 /// `POST /v1/posts/{id}/reactions` and `GET /v1/posts/{id}/reactions`.

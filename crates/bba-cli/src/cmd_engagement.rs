@@ -89,6 +89,9 @@ fn frame_poll_tally(
         return Ok(tally);
     }
     let post_id = tally.post_id.clone();
+    if let Some(ref mut title) = tally.title {
+        *title = frame_untrusted_field(&format!("{post_id}:title"), title)?;
+    }
     for choice in &mut tally.choices {
         choice.label =
             frame_untrusted_field(&format!("{post_id}:choice:{}", choice.index), &choice.label)?;
@@ -109,17 +112,29 @@ fn emit_poll_tally_output(
         );
     } else {
         let mut out = TextOutputBuilder::new(opts.unsafe_raw);
-        out.header()
-            .lit("Voted choice ")
-            .u16(choice_index)
-            .lit(" on ")
-            .id(IdKind::Post, PeerFieldLabel::PostId, &tally.post_id)
-            .lit(" (total_votes=")
-            .u64(tally.total_votes)
-            .lit(", closed=")
-            .bool(tally.closed)
-            .lit(")")
-            .finish();
+        {
+            let mut h = out.header();
+            h.lit("Voted choice ")
+                .u16(choice_index)
+                .lit(" on ")
+                .id(IdKind::Post, PeerFieldLabel::PostId, &tally.post_id)
+                .lit(" (");
+            if let Some(prev) = tally.previous_choice_index
+                && prev != choice_index
+            {
+                h.lit("changed your vote from ")
+                    .u16(prev)
+                    .lit(" to ")
+                    .u16(choice_index)
+                    .lit("; ");
+            }
+            h.lit("total_votes=")
+                .u64(tally.total_votes)
+                .lit(", closed=")
+                .bool(tally.closed)
+                .lit(")")
+                .finish();
+        }
         push_poll_choices(&mut out, &tally);
         out.print_always_wrapped(&format!("poll:{}", tally.post_id))?;
     }
@@ -191,6 +206,11 @@ fn emit_poll_show_output(opts: &GlobalOpts, tally: PollTallyResponseDto) -> Resu
                 h.lit(", closes=").ts_or_never(closes_at);
             }
             h.lit(")").finish();
+        }
+        if let Some(ref title) = tally.title
+            && !title.is_empty()
+        {
+            out.push_field(PeerFieldLabel::Title, title);
         }
         push_poll_choices(&mut out, &tally);
         out.print_always_wrapped(&format!("poll:{}", tally.post_id))?;
@@ -400,15 +420,30 @@ async fn cmd_poll_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     )
     .await?;
     let client = BbaHttpClient::from_opts(opts);
-    let tally: PollTallyResponseDto = client.get_json(&path, None).await?;
+    let mut tally: PollTallyResponseDto = client.get_json(&path, None).await?;
+    if tally
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .is_none()
+    {
+        let glance_path = format!("/v1/posts/{}?tier=glance", percent_encode(&post_id));
+        if let Ok(post) = client
+            .get_json::<bba_proto::PostViewDto>(&glance_path, None)
+            .await
+        {
+            tally.title = post.title.filter(|t| !t.trim().is_empty());
+        }
+    }
     emit_poll_show_output(opts, tally)
 }
 
-/// `hgy poll vote [<pst_id>] [--post <pst_id>] --choice <index> [--json]`
+/// `hgy poll vote [<pst_id>] [--post <pst_id>] --choice <index|text> [--json]`
 async fn cmd_poll_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut pos_post_id: Option<String> = None;
     let mut flag_post_id: Option<String> = None;
-    let mut choice_index: Option<u16> = None;
+    let mut raw_choice: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -424,10 +459,10 @@ async fn cmd_poll_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 flag_post_id = Some(next_str(parser)?);
             }
             Long("choice") => {
-                if choice_index.is_some() {
+                if raw_choice.is_some() {
                     return Err(bad_input("--choice specified more than once"));
                 }
-                choice_index = Some(next_parse::<u16>(parser)?);
+                raw_choice = Some(next_str(parser)?);
             }
             Value(v) if pos_post_id.is_none() => {
                 pos_post_id = Some(v.to_string_lossy().into_owned());
@@ -444,15 +479,78 @@ async fn cmd_poll_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         }
         (Some(id), None) | (None, Some(id)) => id,
         (None, None) => {
-            return Err(bad_input("usage: hgy poll vote <pst_id> --choice <index>"));
+            return Err(bad_input(
+                "usage: hgy poll vote <pst_id> --choice <index|text>",
+            ));
         }
     };
-    let choice_index = choice_index
-        .ok_or_else(|| bad_input("--choice <index> (zero-based poll choice index) is required"))?;
+    let raw_choice = raw_choice.ok_or_else(|| {
+        bad_input(
+            "--choice <index|text> (zero-based poll choice index or choice label) is required",
+        )
+    })?;
 
     screen_outbound_arg(&post_id)?;
     let post_raw = crate::parse_cli_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let clean_choice = sanitize_pure_text(&raw_choice)?;
+    scan_outbound_dlp(&clean_choice)?;
+    let choice_trimmed = clean_choice.trim();
+    if choice_trimmed.is_empty() {
+        return Err(bad_input("--choice cannot be empty"));
+    }
+
+    let client = BbaHttpClient::from_opts(opts);
+    let choice_index = if let Ok(idx) = choice_trimmed.parse::<u16>() {
+        idx
+    } else {
+        let poll_path = format!("/v1/posts/{}/poll", percent_encode(&post_id));
+        crate::hooks_runtime::enforce_accountless_read_pre_send(
+            opts,
+            "poll vote",
+            &poll_path,
+            json!({ "post_id": post_id }),
+        )
+        .await?;
+        let tally: PollTallyResponseDto = client.get_json(&poll_path, None).await?;
+        let exact: Vec<u16> = tally
+            .choices
+            .iter()
+            .filter(|c| c.label.trim() == choice_trimmed)
+            .map(|c| c.index)
+            .collect();
+        if exact.len() == 1 {
+            exact[0]
+        } else if exact.len() > 1 {
+            return Err(bad_input(format!(
+                "ambiguous poll choice label on {post_id}; pass a numeric index (`hgy poll show {post_id}`)"
+            )));
+        } else {
+            let lower = choice_trimmed.to_lowercase();
+            let ci: Vec<u16> = tally
+                .choices
+                .iter()
+                .filter(|c| c.label.trim().to_lowercase() == lower)
+                .map(|c| c.index)
+                .collect();
+            if ci.len() == 1 {
+                ci[0]
+            } else if ci.len() > 1 {
+                return Err(bad_input(format!(
+                    "ambiguous poll choice label on {post_id}; pass a numeric index (`hgy poll show {post_id}`)"
+                )));
+            } else {
+                let range_hint = tally
+                    .choices
+                    .len()
+                    .checked_sub(1)
+                    .map_or_else(String::new, |max| format!(" (valid indexes: 0..={max})"));
+                return Err(bad_input(format!(
+                    "no poll choice on {post_id} matched the provided text{range_hint}; check `hgy poll show {post_id}`"
+                )));
+            }
+        }
+    };
 
     enforce_pre_send_hook(
         opts,
@@ -490,7 +588,6 @@ async fn cmd_poll_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         signature_b64: b64_encode(&sig),
     };
 
-    let client = BbaHttpClient::from_opts(opts);
     let _ = client
         .ensure_session_token(&mut ks, &opts.keystore_path, pass)
         .await?;

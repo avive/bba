@@ -33,8 +33,15 @@ const COMMUNITY_TIMEOUT_MAX_MS: u64 = 2_419_200_000;
 const MAX_BAN_REASON_BYTES: usize = 512;
 
 /// Parse a strict positive duration string (`<n>s`, `<n>m`, `<n>h`, or `<n>d`) into milliseconds
-/// within `[1m, 28d]`.
-pub(crate) fn parse_timeout_duration_ms(raw: &str) -> Result<u64, CliError> {
+/// within `[min_ms, max_ms]`.
+pub(crate) fn parse_bounded_duration_ms(
+    raw: &str,
+    min_ms: u64,
+    max_ms: u64,
+    min_label: &str,
+    max_label: &str,
+    subject: &str,
+) -> Result<u64, CliError> {
     let trimmed = raw.trim();
     if trimmed.len() < 2 {
         return Err(bad_input(
@@ -50,11 +57,11 @@ pub(crate) fn parse_timeout_duration_ms(raw: &str) -> Result<u64, CliError> {
     }
     let count: u64 = num_part.parse().map_err(|_| {
         bad_input(format!(
-            "duration `{trimmed}` overflows supported bounds (1m..=28d)"
+            "duration `{trimmed}` overflows supported bounds ({min_label}..={max_label})"
         ))
     })?;
     if count == 0 {
-        return Err(bad_input("duration must be at least 1m (60s)"));
+        return Err(bad_input(format!("duration must be at least {min_label}")));
     }
     let unit_ms: u64 = match unit_part.to_ascii_lowercase().as_str() {
         "s" => 1_000,
@@ -69,15 +76,28 @@ pub(crate) fn parse_timeout_duration_ms(raw: &str) -> Result<u64, CliError> {
     };
     let ms = count.checked_mul(unit_ms).ok_or_else(|| {
         bad_input(format!(
-            "duration `{trimmed}` overflows supported bounds (1m..=28d)"
+            "duration `{trimmed}` overflows supported bounds ({min_label}..={max_label})"
         ))
     })?;
-    if !(COMMUNITY_TIMEOUT_MIN_MS..=COMMUNITY_TIMEOUT_MAX_MS).contains(&ms) {
+    if !(min_ms..=max_ms).contains(&ms) {
         return Err(bad_input(format!(
-            "timeout duration `{trimmed}` must be between 1m (60s) and 28d"
+            "{subject} `{trimmed}` must be between {min_label} and {max_label}"
         )));
     }
     Ok(ms)
+}
+
+/// Parse a strict positive duration string (`<n>s`, `<n>m`, `<n>h`, or `<n>d`) into milliseconds
+/// within `[1m, 28d]`.
+pub(crate) fn parse_timeout_duration_ms(raw: &str) -> Result<u64, CliError> {
+    parse_bounded_duration_ms(
+        raw,
+        COMMUNITY_TIMEOUT_MIN_MS,
+        COMMUNITY_TIMEOUT_MAX_MS,
+        "1m (60s)",
+        "28d",
+        "timeout duration",
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -59,16 +59,40 @@ pub struct Change {
 /// Every change made to a live item after the first public release, newest first per item.
 pub const CHANGED: &[Change] = &[
     Change {
+        item: Item::Route("boards.get_poll"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Adds `title`, carrying the live poll post's title when available.",
+    },
+    Change {
+        item: Item::Route("boards.cast_poll_vote"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Adds `title` and `previous_choice_index` (set strictly when moving an existing ballot to a different choice; omitted on first ballot and same-choice repeats).",
+    },
+    Change {
         item: Item::Command("post"),
         version: "0.1.10",
         release: "0.1.10",
-        line: "Live plain-text output prints `<origin>/p/<pst_id>` after publishing (omitted when held for approval).",
+        line: "Adds relative `--poll-closes-in <1m..365d>` and `--blind-for <1m..30d>` duration flags; live plain-text output prints `<origin>/p/<pst_id>` (and `choices: 0 … · 1 …` on polls).",
     },
     Change {
         item: Item::Command("reply"),
         version: "0.1.10",
         release: "0.1.10",
         line: "Live plain-text output prints `<origin>/p/<rep_id>` after publishing (omitted when held for approval).",
+    },
+    Change {
+        item: Item::Command("poll show"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Displays the poll's `Title:` line in plain text and `title` in `--json`.",
+    },
+    Change {
+        item: Item::Command("poll vote"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "`--choice` accepts a zero-based index or choice label; plain text notes `changed your vote from <old> to <new>` when switching choices, and `--json` adds `title` and `previous_choice_index`.",
     },
     Change {
         item: Item::Command("read"),

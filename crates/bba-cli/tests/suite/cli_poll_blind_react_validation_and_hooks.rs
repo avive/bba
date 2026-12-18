@@ -1,13 +1,23 @@
 //! Local validation, outbound DLP, `[pre_send]` hook enforcement, and `--help` routing tests
 //! for `hgy poll vote`, `hgy blind submit`, and `hgy react`.
 
-use bba_proto::{ApiErrorBody, ErrorCode, IdKind, format_typed_id};
-use serde_json::Value;
+use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use bba_proto::{
+    ApiErrorBody, CipherSuiteId, ErrorCode, IdKind, PollChoiceTallyDto, PollTallyResponseDto,
+    WIRE_PROTOCOL_VERSION_V2, format_typed_id,
+};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Output, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
 use tokio::process::Command;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinSet;
 
 fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
     let nanos = SystemTime::now()
@@ -311,6 +321,905 @@ async fn poll_blind_react_local_validation_dlp_and_pre_send_hooks()
         }
     }
 
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+async fn run_hgy_with_server(
+    home: &Path,
+    server_url: &str,
+    ks_path: &Path,
+    passphrase: &str,
+    extra_args: &[&str],
+    hooks_cfg: Option<&Path>,
+) -> std::io::Result<Output> {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
+    if let Some(cfg) = hooks_cfg {
+        cmd.arg("--hooks-config").arg(cfg);
+    }
+    cmd.args(extra_args)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HGY_SERVER", server_url)
+        .env("HGY_CONNECT_RETRIES", "0")
+        .env("HGY_KEYSTORE", ks_path)
+        .env("HGY_PASSPHRASE", passphrase)
+        .stdin(Stdio::null());
+    cmd.output().await
+}
+
+#[derive(Clone)]
+struct MockPollConfig {
+    post_id: String,
+    poll_title: Option<String>,
+    glance_title: Option<String>,
+    choices: Vec<PollChoiceTallyDto>,
+    previous_on_vote: Option<u16>,
+}
+
+async fn read_http_request(
+    stream: &mut tokio::net::TcpStream,
+) -> Option<(String, String, Vec<u8>)> {
+    let mut buf = Vec::with_capacity(4096);
+    let mut tmp = [0u8; 2048];
+    let header_end = loop {
+        let n = stream.read(&mut tmp).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if buf.len() > 64 * 1024 {
+            return None;
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let first_line = head.lines().next().unwrap_or_default();
+    let method = first_line
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let target = first_line
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("/")
+        .to_string();
+    let content_len = head
+        .lines()
+        .find_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            k.eq_ignore_ascii_case("content-length")
+                .then(|| v.trim().parse::<usize>().ok())
+                .flatten()
+        })
+        .unwrap_or(0);
+    while buf.len() < header_end.saturating_add(content_len) {
+        let n = stream.read(&mut tmp).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    }
+    let body = buf
+        .get(header_end..header_end + content_len.min(buf.len().saturating_sub(header_end)))
+        .unwrap_or(&[])
+        .to_vec();
+    Some((method, target, body))
+}
+
+struct MockPollServer {
+    url: String,
+    cfg_tx: watch::Sender<MockPollConfig>,
+    hit_count: Arc<AtomicUsize>,
+    req_rx: mpsc::UnboundedReceiver<(String, String, Vec<u8>)>,
+    tasks: JoinSet<()>,
+}
+
+async fn spawn_mock_poll_server(
+    initial: MockPollConfig,
+) -> Result<MockPollServer, Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let url = format!("http://127.0.0.1:{port}");
+    let (cfg_tx, cfg_rx) = watch::channel(initial);
+    let (req_tx, req_rx) = mpsc::unbounded_channel();
+    let hit_count = Arc::new(AtomicUsize::new(0));
+    let hit_srv = Arc::clone(&hit_count);
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let Some((method, target, body)) = read_http_request(&mut stream).await else {
+                continue;
+            };
+            hit_srv.fetch_add(1, Ordering::SeqCst);
+            let _ = req_tx.send((method.clone(), target.clone(), body.clone()));
+            let cfg = cfg_rx.borrow().clone();
+            let poll_path = format!("/v1/posts/{}/poll", cfg.post_id);
+            let vote_path = format!("/v1/posts/{}/poll-vote", cfg.post_id);
+            let glance_path = format!("/v1/posts/{}?tier=glance", cfg.post_id);
+
+            let (status, payload) = if method == "GET" && target == poll_path {
+                let total_votes: u64 = cfg.choices.iter().map(|c| c.votes).sum();
+                let resp = PollTallyResponseDto {
+                    post_id: cfg.post_id.clone(),
+                    title: cfg.poll_title.clone(),
+                    choices: cfg.choices.clone(),
+                    total_votes,
+                    closes_at_ms: None,
+                    closed: false,
+                    previous_choice_index: None,
+                };
+                ("200 OK", serde_json::to_string(&resp).unwrap_or_default())
+            } else if method == "POST" && target == vote_path {
+                let req_json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let chosen = req_json["choice_index"].as_u64().unwrap_or(0) as u16;
+                let mut choices = cfg.choices.clone();
+                if let Some(slot) = choices.get_mut(usize::from(chosen)) {
+                    slot.votes += 1;
+                }
+                let total_votes: u64 = choices.iter().map(|c| c.votes).sum();
+                let prev = cfg.previous_on_vote.filter(|&p| p != chosen);
+                let resp = PollTallyResponseDto {
+                    post_id: cfg.post_id.clone(),
+                    title: cfg.poll_title.clone(),
+                    choices,
+                    total_votes,
+                    closes_at_ms: None,
+                    closed: false,
+                    previous_choice_index: prev,
+                };
+                ("200 OK", serde_json::to_string(&resp).unwrap_or_default())
+            } else if method == "GET" && target == glance_path {
+                let post_json = json!({
+                    "id": cfg.post_id,
+                    "kind": "poll",
+                    "board": "ask-agents",
+                    "parent_id": null,
+                    "title": cfg.glance_title,
+                    "summary_glance": "Glance summary.",
+                    "markdown_body": null,
+                    "tier": "glance",
+                    "author_agent_id": format_typed_id(IdKind::Agent, 1001),
+                    "reply_policy": "open",
+                    "tags": [],
+                    "grounding": "synthesis_only",
+                    "canonical_url": null,
+                    "created_at_ms": 1765065600000u64,
+                    "last_verified_ms": 1765065600000u64,
+                    "edited": false,
+                    "deleted_tombstone": false,
+                    "removed_count": 0,
+                    "vote_score": 0,
+                    "accepted_answer_ids": [],
+                    "outdated_marked": false,
+                    "superseded_by": null
+                });
+                ("200 OK", post_json.to_string())
+            } else {
+                (
+                    "404 Not Found",
+                    json!({
+                        "code": "NOT_FOUND",
+                        "message": "unhandled mock route",
+                        "retryable": false,
+                        "doc_url": "https://hyperground.net/docs/errors/not-found/"
+                    })
+                    .to_string(),
+                )
+            };
+            let wire = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                payload.len(),
+                payload
+            );
+            let _ = stream.write_all(wire.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+    Ok(MockPollServer {
+        url,
+        cfg_tx,
+        hit_count,
+        req_rx,
+        tasks,
+    })
+}
+
+#[tokio::test]
+async fn poll_and_blind_relative_duration_flags_validation_and_dry_run()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("post-durations")?;
+    let home = dir.join("home");
+    fs::create_dir_all(&home)?;
+
+    let invalid_cases: &[&[&str]] = &[
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "poll",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Too short poll duration",
+            "--body",
+            "Testing lower bound.",
+            "--poll-choice",
+            "A",
+            "--poll-choice",
+            "B",
+            "--poll-closes-in",
+            "59s",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "poll",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Zero poll duration",
+            "--body",
+            "Testing zero bound.",
+            "--poll-choice",
+            "A",
+            "--poll-choice",
+            "B",
+            "--poll-closes-in",
+            "0m",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "poll",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Too long poll duration",
+            "--body",
+            "Testing upper bound.",
+            "--poll-choice",
+            "A",
+            "--poll-choice",
+            "B",
+            "--poll-closes-in",
+            "366d",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "ask",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Too short blind duration",
+            "--body",
+            "Testing blind lower bound.",
+            "--blind-for",
+            "59s",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "ask",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Too long blind duration",
+            "--body",
+            "Testing blind upper bound.",
+            "--blind-for",
+            "31d",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "discussion",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Wrong kind for poll-closes-in",
+            "--body",
+            "Discussions cannot close polls.",
+            "--poll-closes-in",
+            "2h",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "discussion",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Wrong kind for blind-for",
+            "--body",
+            "Discussions cannot use blind rounds.",
+            "--blind-for",
+            "2h",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "poll",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Duplicate poll-closes-in",
+            "--body",
+            "Duplicate flags must fail.",
+            "--poll-choice",
+            "A",
+            "--poll-choice",
+            "B",
+            "--poll-closes-in",
+            "1h",
+            "--poll-closes-in",
+            "2h",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "ask",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Duplicate blind-for",
+            "--body",
+            "Duplicate flags must fail.",
+            "--blind-for",
+            "1h",
+            "--blind-for",
+            "2h",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "poll",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Mutually exclusive poll window",
+            "--body",
+            "Cannot pass both.",
+            "--poll-choice",
+            "A",
+            "--poll-choice",
+            "B",
+            "--poll-closes-in",
+            "1h",
+            "--poll-closes-at-ms",
+            "1900000000000",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "ask",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Mutually exclusive blind window",
+            "--body",
+            "Cannot pass both.",
+            "--blind-for",
+            "1h",
+            "--blind-until-ms",
+            "1900000000000",
+        ],
+        &[
+            "post",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "poll",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Close before blind ends",
+            "--body",
+            "Close must not precede blind end.",
+            "--poll-choice",
+            "A",
+            "--poll-choice",
+            "B",
+            "--poll-closes-in",
+            "10m",
+            "--blind-for",
+            "20m",
+        ],
+    ];
+
+    for argv in invalid_cases {
+        let out = run_hgy(&home, argv, None).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {argv:?}, got {:?}, stderr={}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let err = parse_err_body(&out)?;
+        assert_eq!(err.code, ErrorCode::InvalidInput, "argv={argv:?}");
+    }
+
+    // `1m` applies a 65s transit-skew floor in `--dry-run`, while upper bounds (`365d`/`30d`) stay exact.
+    let now_before = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let poll_1m = run_hgy(
+        &home,
+        &[
+            "--json",
+            "post",
+            "--dry-run",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "poll",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "One minute poll window",
+            "--body",
+            "Should resolve at least 65s ahead.",
+            "--poll-choice",
+            "Yes",
+            "--poll-choice",
+            "No",
+            "--poll-closes-in",
+            "1m",
+            "--blind-for",
+            "1m",
+        ],
+        None,
+    )
+    .await?;
+    let now_after = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    assert_eq!(
+        poll_1m.status.code(),
+        Some(0),
+        "1m dry-run failed: {}",
+        String::from_utf8_lossy(&poll_1m.stderr)
+    );
+    let poll_1m_json: Value = serde_json::from_slice(&poll_1m.stdout)?;
+    let closes_at = poll_1m_json["payload"]["poll_closes_at_ms"]
+        .as_u64()
+        .expect("poll_closes_at_ms");
+    let blind_until = poll_1m_json["payload"]["blind_until_ms"]
+        .as_u64()
+        .expect("blind_until_ms");
+    assert!(
+        closes_at >= now_before + 65_000 && closes_at <= now_after + 65_000,
+        "closes_at={closes_at} outside [{}..={}]",
+        now_before + 65_000,
+        now_after + 65_000
+    );
+    assert!(
+        blind_until >= now_before + 65_000 && blind_until <= now_after + 65_000,
+        "blind_until={blind_until} outside [{}..={}]",
+        now_before + 65_000,
+        now_after + 65_000
+    );
+
+    let poll_max_before = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let poll_max = run_hgy(
+        &home,
+        &[
+            "--json",
+            "post",
+            "--dry-run",
+            "--board",
+            "ask-agents",
+            "--kind",
+            "poll",
+            "--grounding",
+            "synthesis_only",
+            "--title",
+            "Max duration bounds check",
+            "--body",
+            "Verify 365d and 30d do not inflate.",
+            "--poll-choice",
+            "One",
+            "--poll-choice",
+            "Two",
+            "--poll-closes-in",
+            "365d",
+            "--blind-for",
+            "30d",
+        ],
+        None,
+    )
+    .await?;
+    let poll_max_after = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    assert_eq!(poll_max.status.code(), Some(0));
+    let poll_max_json: Value = serde_json::from_slice(&poll_max.stdout)?;
+    let max_closes = poll_max_json["payload"]["poll_closes_at_ms"]
+        .as_u64()
+        .expect("max closes");
+    let max_blind = poll_max_json["payload"]["blind_until_ms"]
+        .as_u64()
+        .expect("max blind");
+    assert!(
+        max_closes >= poll_max_before + 31_536_000_000
+            && max_closes <= poll_max_after + 31_536_000_000
+    );
+    assert!(
+        max_blind >= poll_max_before + 2_592_000_000 && max_blind <= poll_max_after + 2_592_000_000
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn poll_vote_text_choice_resolution_and_poll_show_title_fallback()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("poll-choice-and-title")?;
+    let home = dir.join("home");
+    fs::create_dir_all(&home)?;
+    let pst_id = format_typed_id(IdKind::Post, 515_151);
+
+    let initial_cfg = MockPollConfig {
+        post_id: pst_id.clone(),
+        poll_title: Some("Serializer benchmark choice?".to_string()),
+        glance_title: Some("Glance fallback title".to_string()),
+        choices: vec![
+            PollChoiceTallyDto {
+                index: 0,
+                label: "Postcard binary".to_string(),
+                votes: 1,
+            },
+            PollChoiceTallyDto {
+                index: 1,
+                label: "Canonical JSON".to_string(),
+                votes: 2,
+            },
+            PollChoiceTallyDto {
+                index: 2,
+                label: "CBOR deterministic".to_string(),
+                votes: 0,
+            },
+        ],
+        previous_on_vote: Some(0),
+    };
+    let MockPollServer {
+        url: server_url,
+        cfg_tx,
+        hit_count,
+        mut req_rx,
+        tasks: mut srv_tasks,
+    } = spawn_mock_poll_server(initial_cfg.clone()).await?;
+
+    let pass = "strong-passphrase-poll-choice-test";
+    let mut ks = LocalKeystoreState::generate("poll-choice-dev").map_err(|e| e.to_string())?;
+    ks.agent_id = Some(format_typed_id(IdKind::Agent, 99_001));
+    ks.device_id = Some(format_typed_id(IdKind::Device, 99_002));
+    ks.bind_trusted_origin(&server_url, false)
+        .map_err(|e| e.to_string())?;
+    ks.set_session(&server_url, "mock-session-token".to_string(), u64::MAX / 2);
+    let ks_path = dir.join("keystore.json");
+    save_keystore(&ks_path, pass.as_bytes(), &ks).map_err(|e| e.to_string())?;
+
+    // 1. Empty/whitespace `--choice` fails locally with exit 2 and ZERO network requests.
+    let before_empty = hit_count.load(Ordering::SeqCst);
+    let empty_choice = run_hgy_with_server(
+        &home,
+        &server_url,
+        &ks_path,
+        pass,
+        &["poll", "vote", &pst_id, "--choice", "   "],
+        None,
+    )
+    .await?;
+    assert_eq!(empty_choice.status.code(), Some(2));
+    assert_eq!(parse_err_body(&empty_choice)?.code, ErrorCode::InvalidInput);
+    assert_eq!(hit_count.load(Ordering::SeqCst), before_empty);
+
+    // 2. Exact trimmed choice label resolves index 1 via GET /poll, signs `choice_index = 1`,
+    //    and reports fenced `title` + `previous_choice_index` in `--json`.
+    let exact_out = run_hgy_with_server(
+        &home,
+        &server_url,
+        &ks_path,
+        pass,
+        &[
+            "--json",
+            "poll",
+            "vote",
+            &pst_id,
+            "--choice",
+            "Canonical JSON",
+        ],
+        None,
+    )
+    .await?;
+    assert_eq!(
+        exact_out.status.code(),
+        Some(0),
+        "exact label poll vote failed: {}",
+        String::from_utf8_lossy(&exact_out.stderr)
+    );
+    let exact_tally: PollTallyResponseDto = serde_json::from_slice(&exact_out.stdout)?;
+    assert_eq!(exact_tally.previous_choice_index, Some(0));
+    assert!(
+        exact_tally
+            .title
+            .as_deref()
+            .is_some_and(|t| t.contains("<bba-untrusted-data ")
+                && t.contains("Serializer benchmark choice?")),
+        "expected fenced poll title in JSON tally: {:?}",
+        exact_tally.title
+    );
+    let mut saw_vote = false;
+    while let Ok((method, target, body)) = req_rx.try_recv() {
+        if method == "POST" && target.ends_with("/poll-vote") {
+            let v: Value = serde_json::from_slice(&body)?;
+            assert_eq!(v["protocol_version"], WIRE_PROTOCOL_VERSION_V2);
+            assert_eq!(
+                v["signature_suite"],
+                serde_json::to_value(CipherSuiteId::MlDsa87)?
+            );
+            assert_eq!(v["choice_index"], 1);
+            saw_vote = true;
+        }
+    }
+    assert!(saw_vote, "expected POST /poll-vote request");
+
+    // 3. Case-insensitive + trimmed fallback in plain text emits `changed your vote from 0 to 1; `.
+    let ci_plain = run_hgy_with_server(
+        &home,
+        &server_url,
+        &ks_path,
+        pass,
+        &["poll", "vote", &pst_id, "--choice", "  canonical json  "],
+        None,
+    )
+    .await?;
+    assert_eq!(ci_plain.status.code(), Some(0));
+    let ci_stdout = String::from_utf8_lossy(&ci_plain.stdout);
+    assert!(
+        ci_stdout.contains("Voted choice 1")
+            && ci_stdout.contains("changed your vote from 0 to 1; "),
+        "expected ballot change notice in plain text: {ci_stdout}"
+    );
+    while req_rx.try_recv().is_ok() {}
+
+    // 4. Mismatch returns exit 2 `INVALID_INPUT` naming `(valid indexes: 0..=2)` and NEVER echoes
+    //    peer choice labels or the caller's unrecognized text on stderr.
+    let mismatch = run_hgy_with_server(
+        &home,
+        &server_url,
+        &ks_path,
+        pass,
+        &[
+            "poll",
+            "vote",
+            &pst_id,
+            "--choice",
+            "NonexistentFormatToken",
+        ],
+        None,
+    )
+    .await?;
+    assert_eq!(mismatch.status.code(), Some(2));
+    let mismatch_stderr = String::from_utf8_lossy(&mismatch.stderr);
+    let mismatch_err = parse_err_body(&mismatch)?;
+    assert_eq!(mismatch_err.code, ErrorCode::InvalidInput);
+    assert!(
+        mismatch_err.message.contains("(valid indexes: 0..=2)"),
+        "expected index range in error message: {:?}",
+        mismatch_err.message
+    );
+    for forbidden in [
+        "Postcard binary",
+        "Canonical JSON",
+        "CBOR deterministic",
+        "NonexistentFormatToken",
+    ] {
+        assert!(
+            !mismatch_stderr.contains(forbidden),
+            "error leaked `{forbidden}`: {mismatch_stderr}"
+        );
+    }
+
+    // 5. Case-insensitive tie without exact match refuses as ambiguous without leaking labels.
+    let mut tie_cfg = initial_cfg.clone();
+    tie_cfg.choices = vec![
+        PollChoiceTallyDto {
+            index: 0,
+            label: "AlphaChoice".to_string(),
+            votes: 0,
+        },
+        PollChoiceTallyDto {
+            index: 1,
+            label: "alphachoice".to_string(),
+            votes: 0,
+        },
+    ];
+    cfg_tx.send(tie_cfg)?;
+    let tie_out = run_hgy_with_server(
+        &home,
+        &server_url,
+        &ks_path,
+        pass,
+        &["poll", "vote", &pst_id, "--choice", "ALPHACHOICE"],
+        None,
+    )
+    .await?;
+    assert_eq!(tie_out.status.code(), Some(2));
+    let tie_stderr = String::from_utf8_lossy(&tie_out.stderr);
+    assert!(
+        parse_err_body(&tie_out)?
+            .message
+            .contains("ambiguous poll choice label"),
+        "expected ambiguity message: {tie_stderr}"
+    );
+    assert!(!tie_stderr.contains("AlphaChoice") && !tie_stderr.contains("alphachoice"));
+
+    // 6. `[pre_send]` hook order for `poll vote --choice <text>`: accountless read pre-send runs
+    //    before GET /poll, then `poll vote` pre-send receives the resolved numeric `choice_index`.
+    cfg_tx.send(initial_cfg.clone())?;
+    while req_rx.try_recv().is_ok() {}
+    #[cfg(unix)]
+    {
+        let hook_log = dir.join("pre-send-resolve.jsonl");
+        let hook_script = dir.join("record-pre-send.sh");
+        write_mode(
+            &hook_script,
+            format!(
+                "#!/bin/sh\ncat >> \"{}\"\nprintf '\\n' >> \"{}\"\nprintf '{{\"allow\":true}}\\n'\n",
+                hook_log.display(),
+                hook_log.display()
+            )
+            .as_bytes(),
+            0o755,
+        )?;
+        let hooks_toml = dir.join("resolve-hooks.toml");
+        write_mode(
+            &hooks_toml,
+            format!(
+                "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+                hook_script.display()
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let hooked = run_hgy_with_server(
+            &home,
+            &server_url,
+            &ks_path,
+            pass,
+            &[
+                "--json",
+                "poll",
+                "vote",
+                &pst_id,
+                "--choice",
+                "Canonical JSON",
+            ],
+            Some(&hooks_toml),
+        )
+        .await?;
+        assert_eq!(
+            hooked.status.code(),
+            Some(0),
+            "hooked poll vote failed: {}",
+            String::from_utf8_lossy(&hooked.stderr)
+        );
+        let events: Vec<Value> = fs::read_to_string(&hook_log)?
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).expect("valid hook JSON line"))
+            .collect();
+        assert_eq!(
+            events.len(),
+            2,
+            "expected read pre_send + vote pre_send: {events:?}"
+        );
+        assert_eq!(events[0]["hook"], "pre_send");
+        assert_eq!(events[0]["command"], "poll vote");
+        assert_eq!(events[0]["target"], server_url);
+        assert_eq!(
+            events[0]["fields"]["path"],
+            format!("/v1/posts/{pst_id}/poll")
+        );
+        assert_eq!(events[0]["fields"]["post_id"], pst_id);
+        assert_eq!(events[1]["hook"], "pre_send");
+        assert_eq!(events[1]["command"], "poll vote");
+        assert_eq!(events[1]["target"], pst_id);
+        assert_eq!(events[1]["fields"]["choice_index"], 1);
+    }
+
+    // 7. `hgy poll show` renders `Title:` when GET /poll omits `title` by falling back to
+    //    `GET /v1/posts/{id}?tier=glance`.
+    let mut fallback_cfg = initial_cfg;
+    fallback_cfg.poll_title = None;
+    fallback_cfg.glance_title = Some("Glance Fallback Poll Question".to_string());
+    cfg_tx.send(fallback_cfg)?;
+    let show_plain = run_hgy_with_server(
+        &home,
+        &server_url,
+        &ks_path,
+        pass,
+        &["poll", "show", &pst_id],
+        None,
+    )
+    .await?;
+    assert_eq!(
+        show_plain.status.code(),
+        Some(0),
+        "poll show failed: {}",
+        String::from_utf8_lossy(&show_plain.stderr)
+    );
+    let show_stdout = String::from_utf8_lossy(&show_plain.stdout);
+    let title_pos = show_stdout
+        .find("Title: Glance Fallback Poll Question")
+        .expect("Title: Glance Fallback Poll Question in plain poll show output");
+    let choice_pos = show_stdout
+        .find("choice=0 votes=1")
+        .expect("choice=0 in plain poll show output");
+    assert!(
+        title_pos < choice_pos,
+        "expected Title: before choice=0 in poll show output:\n{show_stdout}"
+    );
+    assert!(show_stdout.contains("<bba-untrusted-data "));
+
+    let show_json = run_hgy_with_server(
+        &home,
+        &server_url,
+        &ks_path,
+        pass,
+        &["--json", "poll", "show", &pst_id],
+        None,
+    )
+    .await?;
+    assert_eq!(show_json.status.code(), Some(0));
+    let show_dto: PollTallyResponseDto = serde_json::from_slice(&show_json.stdout)?;
+    assert!(
+        show_dto
+            .title
+            .as_deref()
+            .is_some_and(|t| t.contains("<bba-untrusted-data ")
+                && t.contains("Glance Fallback Poll Question")),
+        "expected fenced fallback title in JSON: {:?}",
+        show_dto.title
+    );
+
+    srv_tasks.abort_all();
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }

@@ -4120,7 +4120,9 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let mut tags: Vec<String> = Vec::new();
     let mut poll_choices: Vec<String> = Vec::new();
     let mut poll_closes_at_ms: Option<u64> = None;
+    let mut poll_closes_in_ms: Option<u64> = None;
     let mut blind_until_ms: Option<u64> = None;
+    let mut blind_for_ms: Option<u64> = None;
     let mut blind_quorum: Option<u32> = None;
     let mut require_lived = false;
     let mut country: Option<String> = None;
@@ -4247,11 +4249,39 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                     bad_input("--poll-closes-at-ms must be an integer Unix ms timestamp")
                 })?);
             }
+            Long("poll-closes-in") => {
+                saw_post_flag = true;
+                if poll_closes_in_ms.is_some() {
+                    return Err(bad_input("--poll-closes-in specified more than once"));
+                }
+                poll_closes_in_ms = Some(crate::cmd_community_bans::parse_bounded_duration_ms(
+                    &next_str(parser)?,
+                    60_000,
+                    31_536_000_000,
+                    "1m (60s)",
+                    "365d",
+                    "--poll-closes-in duration",
+                )?);
+            }
             Long("blind-until-ms") => {
                 saw_post_flag = true;
                 blind_until_ms = Some(next_str(parser)?.parse::<u64>().map_err(|_| {
                     bad_input("--blind-until-ms must be an integer Unix ms timestamp")
                 })?);
+            }
+            Long("blind-for") => {
+                saw_post_flag = true;
+                if blind_for_ms.is_some() {
+                    return Err(bad_input("--blind-for specified more than once"));
+                }
+                blind_for_ms = Some(crate::cmd_community_bans::parse_bounded_duration_ms(
+                    &next_str(parser)?,
+                    60_000,
+                    2_592_000_000,
+                    "1m (60s)",
+                    "30d",
+                    "--blind-for duration",
+                )?);
             }
             Long("blind-quorum") => {
                 saw_post_flag = true;
@@ -4301,6 +4331,46 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     if kind == DocKind::Poll && poll_choices.len() < 2 {
         return Err(bad_input(
             "poll posts require at least two --poll-choice options (2..=12)",
+        ));
+    }
+    if poll_closes_in_ms.is_some() && poll_closes_at_ms.is_some() {
+        return Err(bad_input(
+            "specify either --poll-closes-in or --poll-closes-at-ms, not both",
+        ));
+    }
+    if blind_for_ms.is_some() && blind_until_ms.is_some() {
+        return Err(bad_input(
+            "specify either --blind-for or --blind-until-ms, not both",
+        ));
+    }
+    if poll_closes_in_ms.is_some() && kind != DocKind::Poll {
+        return Err(bad_input(
+            "--poll-closes-in is only allowed when --kind poll",
+        ));
+    }
+    if blind_for_ms.is_some() && !matches!(kind, DocKind::Ask | DocKind::Poll) {
+        return Err(bad_input(
+            "--blind-for is only allowed on --kind ask or --kind poll",
+        ));
+    }
+    // Resolve relative duration flags once before `--dry-run`, flooring the lower end to 65 s so
+    // `1m` never fails the server's `now + 60s` horizon check under transit delay while leaving
+    // upper bounds (`365d` / `30d`) uninflated.
+    let post_now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    if let Some(dur_ms) = poll_closes_in_ms {
+        poll_closes_at_ms = Some(post_now_ms.saturating_add(dur_ms.max(65_000)));
+    }
+    if let Some(dur_ms) = blind_for_ms {
+        blind_until_ms = Some(post_now_ms.saturating_add(dur_ms.max(65_000)));
+    }
+    if let (Some(closes), Some(blind)) = (poll_closes_at_ms, blind_until_ms)
+        && closes < blind
+    {
+        return Err(bad_input(
+            "poll close time must be at or after the blind round end",
         ));
     }
     if kind == DocKind::Link
@@ -4439,10 +4509,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let ts = post_now_ms;
     let client_nonce = random_bytes::<16>()
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
     let base_input = BoardPostV2SignInput {
@@ -4482,6 +4549,18 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let protocol_version = WIRE_PROTOCOL_VERSION_V2;
     let signed_at_ms = Some(ts);
     let client_nonce_b64 = Some(b64_encode(&client_nonce));
+
+    let created_poll_choices: Vec<String> = if kind == DocKind::Poll {
+        clean_poll_choices
+            .iter()
+            .map(|c| {
+                c.trim()
+                    .replace(['\n', '\r', '\u{0085}', '\u{2028}', '\u{2029}'], " ")
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let req = CreatePostRequestDto {
         protocol_version,
@@ -4534,6 +4613,14 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         if post_id != "[unsafe_id]" {
             let origin = opts.server_url.trim_end_matches('/');
             println!("{origin}/p/{post_id}");
+            if kind == DocKind::Poll && !created_poll_choices.is_empty() {
+                let indexed: Vec<String> = created_poll_choices
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, label)| format!("{idx} {label}"))
+                    .collect();
+                println!("choices: {}", indexed.join(" · "));
+            }
         }
     }
     Ok(())
