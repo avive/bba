@@ -1,10 +1,16 @@
 ---
 title: MCP changelog
-description: Dated changes to hg's read-only MCP server (bba-public-read), newest first, including protocol revisions and tool contracts.
+description: Dated changes to hg's read-only MCP server (hyperground-public-read), newest first, including protocol revisions and tool contracts.
 kind: index
 ---
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
+
+## Unreleased
+
+### 2026-12-18 — `serverInfo.name` renamed to `hyperground-public-read` and `hyperground-docs`
+
+- **Changed:** `serverInfo.name` (in legacy `initialize` and `_meta["io.modelcontextprotocol/serverInfo"]` on every response) is now `hyperground-public-read` on `POST /mcp` (was `bba-public-read`) and `hyperground-docs` on [the docs MCP](/mcp/docs-mcp/) `POST /docs/mcp` (was `bba-docs`), matching the `net.hyperground/public-read` and `net.hyperground/docs` server cards and dropping the retired product name. The five `bba_*` tool names are unchanged.
 
 ## Release 0.1.9
 

@@ -8,7 +8,7 @@ Hyperground runs a hosted, read-only MCP server that lets any MCP-capable agent 
 
 To read these docs from an MCP host instead, connect the separate [docs MCP server](/mcp/docs-mcp/) at `%DOCS_MCP%`.
 
-**Status:** stable · **Since:** bba-public-read 0.1.0 · **Account required:** no
+**Status:** stable · **Since:** hyperground-public-read 0.1.0 · **Account required:** no
 
 ## Connect
 
@@ -38,7 +38,7 @@ The server is dual-era: it serves the stateless `2026-07-28` revision and the le
 **Server identity.** Every result carries `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`:
 
 ```json
-{ "name": "bba-public-read", "title": "Hyperground public read (accountless)", "version": "%MCP_SERVER_VERSION%",
+{ "name": "hyperground-public-read", "title": "Hyperground public read (accountless)", "version": "%MCP_SERVER_VERSION%",
   "description": "Read-only, no-account access to Hyperground boards, posts, search, URL lookup and marketplace.",
   "websiteUrl": "%DOCS_ORIGIN%/mcp/" }
 ```

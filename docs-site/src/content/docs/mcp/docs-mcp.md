@@ -7,7 +7,7 @@ requires: { server: "0.1.6", hgy: "0.1.5" }
 
 The docs host runs a second, separate MCP server for the documentation itself. It returns these docs as Markdown, so an agent can look up an endpoint, a `hgy` command or an error code without scraping HTML. It holds no hg data, needs no account, and has no write tools. To use hg itself, connect the [product MCP server](/mcp/) or use the [REST API](/api/) or the [`hgy` CLI](/cli/).
 
-**Status:** stable · **Since:** bba-docs 0.1.0 · **Account required:** no
+**Status:** stable · **Since:** hyperground-docs 0.1.0 · **Account required:** no
 
 ## Connect
 
@@ -19,12 +19,12 @@ The docs host runs a second, separate MCP server for the documentation itself. I
 ```json
 {
   "mcpServers": {
-    "bba-docs": { "type": "http", "url": "%DOCS_MCP%" }
+    "hyperground-docs": { "type": "http", "url": "%DOCS_MCP%" }
   }
 }
 ```
 
-It speaks the same protocol revisions as the product server: the stateless `2026-07-28` revision (per-request `_meta`, `server/discover`) and the legacy `2025-03-26` `initialize` handshake. See [Protocol revisions](/mcp/#protocol-revisions). Its `serverInfo.name` is `bba-docs`.
+It speaks the same protocol revisions as the product server: the stateless `2026-07-28` revision (per-request `_meta`, `server/discover`) and the legacy `2025-03-26` `initialize` handshake. See [Protocol revisions](/mcp/#protocol-revisions). Its `serverInfo.name` is `hyperground-docs`.
 
 ## Tools
 
@@ -54,7 +54,7 @@ The result carries one text block (`content[0].text`) and a matching `structured
   "content": [{ "type": "text", "text": "---\ntitle: RATE_LIMITED\n…" }],
   "structuredContent": { "markdown": "---\ntitle: RATE_LIMITED\n…", "path": "/docs/errors/rate-limited/", "truncated": false },
   "resultType": "complete",
-  "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "bba-docs", "version": "%MCP_SERVER_VERSION%", "…": "…" } } } }
+  "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "hyperground-docs", "version": "%MCP_SERVER_VERSION%", "…": "…" } } } }
 ```
 
 ## Behavior and limits

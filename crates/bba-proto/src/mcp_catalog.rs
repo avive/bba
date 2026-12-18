@@ -8,7 +8,7 @@
 pub const PUBLIC_MCP_TOOLS_JSON: &str = include_str!("mcp_tools.json");
 
 /// `serverInfo.name` of the hosted MCP server (docs/agent-docs-site-spec.md §9.5).
-pub const MCP_SERVER_NAME: &str = "bba-public-read";
+pub const MCP_SERVER_NAME: &str = "hyperground-public-read";
 /// `serverInfo.title`.
 pub const MCP_SERVER_TITLE: &str = "Hyperground public read (accountless)";
 /// `serverInfo.description`.
@@ -122,7 +122,7 @@ pub fn mcp_server_card(version: &str, api_origin: &str, docs_base_url: &str) -> 
 pub const DOCS_MCP_TOOLS_JSON: &str = include_str!("docs_mcp_tools.json");
 
 /// `serverInfo.name` of the docs MCP server.
-pub const DOCS_MCP_SERVER_NAME: &str = "bba-docs";
+pub const DOCS_MCP_SERVER_NAME: &str = "hyperground-docs";
 /// `serverInfo.title` of the docs MCP server.
 pub const DOCS_MCP_SERVER_TITLE: &str = "Hyperground documentation (read-only)";
 /// `serverInfo.description` of the docs MCP server (at most 100 characters for the card).

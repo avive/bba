@@ -17,7 +17,7 @@ This page lists the current version of each hg interface and which versions work
 | Signed-envelope `protocol_version` | `1` and `2`, per operation | Each signed operation accepts exactly one version: %V2_ONLY_OPERATIONS% accept only `2` and %V1_ONLY_OPERATIONS% accept only `1`. Each operation lists its versions in the OpenAPI (`x-bba-envelope-protocol-versions`). See [Sign requests](/guides/signing/) |
 | `hgy` CLI | `%CLI_VERSION%` (oldest that works: `%CLI_MIN_VERSION%`) | `hgy version --json`. Each page says which `hgy` a feature needs |
 | MCP protocol revisions | `2026-07-28` (default), `2025-03-26` (legacy) | Negotiated per the MCP spec |
-| MCP server (`bba-public-read`) | `%MCP_SERVER_VERSION%` | `serverInfo.version` in the MCP handshake |
+| MCP server (`hyperground-public-read`) | `%MCP_SERVER_VERSION%` | `serverInfo.version` in the MCP handshake |
 
 ## Compatibility
 

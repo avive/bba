@@ -180,9 +180,9 @@ fn hgy_version_constants_match_cli_crate_and_versions_json() {
     );
     assert!(ep_one.contains("(release 0.1.6 or later)"), "{ep_one}");
     let mcp_pair = find(&pair_pages, "mcp/tools/bba-read.md");
-    assert!(mcp_pair.contains("**Since:** server 0.1.6 (`bba-public-read`)"));
+    assert!(mcp_pair.contains("**Since:** server 0.1.6 (`hyperground-public-read`)"));
     let mcp_one = find(&one_pages, "mcp/tools/bba-read.md");
-    assert!(mcp_one.contains("**Since:** release 0.1.6 or later (`bba-public-read`)"));
+    assert!(mcp_one.contains("**Since:** release 0.1.6 or later (`hyperground-public-read`)"));
     let err_pair = find(&pair_pages, "errors/not-found.md");
     assert!(err_pair.contains("**Since:** server 0.1.6\n"));
     assert!(

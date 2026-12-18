@@ -793,8 +793,9 @@ fn render_mcp_tool(t: &Value, one_version: bool) -> Option<Page> {
         ("since", yaml_str(&since_fm)),
     ]);
     body.push_str(&format!(
-        "{desc}\n\n**Status:** {} · **Since:** {since_body} (`bba-public-read`) · **Account required:** no · **Read-only:** yes\n\n",
-        LIVE.as_str()
+        "{desc}\n\n**Status:** {} · **Since:** {since_body} (`{}`) · **Account required:** no · **Read-only:** yes\n\n",
+        LIVE.as_str(),
+        bba_proto::MCP_SERVER_NAME,
     ));
     body.push_str(&crate::versions::changed_lines(
         crate::versions::Item::Tool(name),
