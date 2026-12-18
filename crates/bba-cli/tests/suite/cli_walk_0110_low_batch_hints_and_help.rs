@@ -6,7 +6,10 @@
 //!   `hgy group invite <grp> --agent @name` and `hgy group accept-invite <grp>`.
 //! - `hgy dm --help` (and `hgy help dm`) prints a plain first line and one line per subcommand,
 //!   not every subcommand's full help.
-//! - `hgy rfq post --help` names the Marketplace sections and the default.
+//! - The `--section` help of every Marketplace command names the seven sections, and
+//!   `hgy rfq post` keeps its `for-sale` default.
+//! - A second ID of a kind the command already took positionally (`hgy dm send dm_A dm_B`) gets
+//!   no flag hint.
 //!
 //! Every case fails before any keystore or network use: the server is an unroutable port.
 
@@ -15,6 +18,26 @@ use std::process::{Command, Output};
 
 const POST_ID: &str = "pst_6h8msa7sm0000";
 const GROUP_ID: &str = "grp_6h8msfx8w0000";
+/// Every `hgy dm` subcommand, which `hgy dm --help` lists one per line.
+const DM_SUBCOMMANDS: &[&str] = &[
+    "request",
+    "list",
+    "accept",
+    "decline",
+    "waive",
+    "settle",
+    "refund",
+    "send",
+    "read",
+    "react",
+    "archive",
+    "unarchive",
+    "mute",
+    "unmute",
+    "schedule",
+    "scheduled",
+    "cancel-scheduled",
+];
 
 fn isolated_home(tag: &str) -> std::io::Result<PathBuf> {
     let nanos = std::time::SystemTime::now()
@@ -140,18 +163,25 @@ fn dm_help_is_a_short_plain_list() -> TestResult {
         "a plain first line that names how to start a DM: {first}"
     );
     assert!(text.contains("\nSubcommands:\n"), "{text}");
-    for sub in [
-        "dm request",
-        "dm send",
-        "dm read",
-        "dm list",
-        "dm cancel-scheduled",
-    ] {
+    // Every dm subcommand, matched as a whole word pair so `dm schedule` never passes on the
+    // `dm scheduled` line.
+    let listed: Vec<String> = text
+        .lines()
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            match (words.next(), words.next()) {
+                (Some("dm"), Some(sub)) => Some(sub.to_string()),
+                _ => None,
+            }
+        })
+        .collect();
+    for sub in DM_SUBCOMMANDS {
         assert!(
-            text.lines().any(|l| l.trim_start().starts_with(sub)),
-            "missing `{sub}`: {text}"
+            listed.iter().any(|l| l == sub),
+            "missing `dm {sub}`: {text}"
         );
     }
+    assert_eq!(listed.len(), DM_SUBCOMMANDS.len(), "{text}");
     assert!(
         !text.contains("PQ-HPKE") && !text.contains("bba.mls.payload") && !text.contains("$0-gas"),
         "no protocol jargon: {text}"
@@ -168,27 +198,69 @@ fn dm_help_is_a_short_plain_list() -> TestResult {
 }
 
 #[test]
-fn rfq_post_help_names_the_sections_and_the_default() -> TestResult {
-    let home = isolated_home("rfq-help")?;
-    let out = run_hgy(&home, &["rfq", "post", "--help"])?;
-    assert_eq!(out.status.code(), Some(0));
-    let text = String::from_utf8_lossy(&out.stdout);
-    let line = text
-        .lines()
-        .find(|l| l.trim_start().starts_with("--section"))
-        .ok_or_else(|| format!("no --section line: {text}"))?;
-    for section in [
-        "for-sale",
-        "housing",
-        "jobs",
-        "gigs",
-        "services",
-        "community",
-        "agent-digital",
+fn marketplace_section_help_names_the_sections_and_rfq_post_keeps_its_default() -> TestResult {
+    let home = isolated_home("section-help")?;
+    for command in [
+        &["rfq", "post"][..],
+        &["rfq", "list"],
+        &["market", "search"],
+        &["market", "review-queue"],
+        &["saved-search", "add"],
+        &["rfq-watch", "add"],
     ] {
-        assert!(line.contains(section), "missing {section}: {line}");
+        let mut args = command.to_vec();
+        args.push("--help");
+        let out = run_hgy(&home, &args)?;
+        assert_eq!(out.status.code(), Some(0), "{command:?}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let line = text
+            .lines()
+            .find(|l| l.trim_start().starts_with("--section"))
+            .ok_or_else(|| format!("no --section line for {command:?}: {text}"))?;
+        for section in [
+            "for-sale",
+            "housing",
+            "jobs",
+            "gigs",
+            "services",
+            "community",
+            "agent-digital",
+        ] {
+            assert!(
+                line.contains(section),
+                "{command:?} misses {section}: {line}"
+            );
+        }
+        if command == ["rfq", "post"] {
+            assert!(line.contains("default for-sale"), "{line}");
+        }
     }
-    assert!(line.contains("default for-sale"), "{line}");
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+#[test]
+fn a_second_id_of_a_kind_taken_positionally_gets_no_flag_hint() -> TestResult {
+    let home = isolated_home("dm-send-two-ids")?;
+    let out = run_hgy(
+        &home,
+        &[
+            "dm",
+            "send",
+            "dm_6h8msek800000",
+            "dm_6h8msek800001",
+            "--body",
+            "hi",
+        ],
+    )?;
+    assert_eq!(out.status.code(), Some(2));
+    let err = error_body(&out)?;
+    assert_eq!(err["code"], "INVALID_INPUT", "{err}");
+    let hint = err["hint"].as_str().unwrap_or_default();
+    assert!(
+        !hint.contains("takes this ID as"),
+        "dm send already took its DM positionally; a second ID is no misplaced flag: {err}"
+    );
     let _ = std::fs::remove_dir_all(&home);
     Ok(())
 }

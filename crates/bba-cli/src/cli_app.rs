@@ -206,7 +206,7 @@ impl GlobalOpts {
             let hooks_url = bba_proto::docs::docs_url("/guides/hooks/");
             Some((
                 format!(
-                    "hgy hooks: note: no owner hooks floor is set — no owner rules apply, and `hgy device add|revoke|recover` stay off until your owner adds one (hgy docs hooks · {hooks_url})."
+                    "hgy hooks: note: no owner hooks floor is set — no owner rules apply, and `hgy device add|revoke|recover` and `hgy account delete` stay off until your owner adds one (hgy docs hooks · {hooks_url})."
                 ),
                 format!(
                     "your owner can add a hooks floor later; run `hgy docs hooks` or see {hooks_url}"
@@ -674,7 +674,8 @@ pub(crate) fn unexpected_arg_err(command_path: &str, arg: lexopt::Arg<'_>) -> Cl
 /// The flag of `command_path` that takes an ID like `raw` (a well-formed typed ID such as
 /// `pst_6h8msa7sm0000`), found from the flag's value placeholder (`<pst_id>`), so a positional ID
 /// the command doesn't take positionally is pointed at its flag. `None` unless `raw` is a
-/// canonical-looking typed ID (safe to echo) and exactly one flag of the command takes its kind.
+/// canonical-looking typed ID (safe to echo), the command takes no positional argument of that
+/// kind, and exactly one flag of the command takes it.
 fn typed_id_flag_for(command_path: &str, raw: &str) -> Option<&'static str> {
     let (prefix, rest) = raw.split_once('_')?;
     if !crate::has_known_typed_id_prefix(raw)
@@ -690,13 +691,20 @@ fn typed_id_flag_for(command_path: &str, raw: &str) -> Option<&'static str> {
     let path: Vec<&str> = command_path.split(' ').filter(|s| !s.is_empty()).collect();
     let spec = crate::commands::find(&path)?;
     let placeholder = format!("{prefix}_id");
-    let mut matching = spec.flags.iter().filter(|f| {
-        f.value.is_some_and(|v| {
-            v.trim_matches(|c| c == '<' || c == '>')
-                .split('|')
-                .any(|alt| alt == placeholder)
-        })
-    });
+    let takes_kind = |v: &str| {
+        v.trim_matches(|c| c == '<' || c == '>')
+            .split('|')
+            .any(|alt| alt == placeholder)
+    };
+    // A command that takes this kind positionally already had its ID (`hgy dm send dm_A dm_B`):
+    // the extra one is a second ID, not a misplaced flag value, so no flag is suggested.
+    if spec.args.iter().any(|a| takes_kind(a.name)) {
+        return None;
+    }
+    let mut matching = spec
+        .flags
+        .iter()
+        .filter(|f| f.value.is_some_and(takes_kind));
     let first = matching.next()?;
     matching.next().is_none().then_some(first.name)
 }
