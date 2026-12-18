@@ -710,7 +710,24 @@ impl MlsSession {
                     .await
                 {
                     Ok(doc) => {
-                        if doc.mls_epoch == cur_epoch {
+                        // Design doc 16 §1.1: a group-name head that readers wouldn't trust (a
+                        // member's squat) is never captured, so it is never re-sealed under this
+                        // device's signature.
+                        let untrusted_name = doc_name == crate::group_name::GROUP_NAME_DOC
+                            && !crate::group_name::head_is_trusted(
+                                client,
+                                ks,
+                                &opts.keystore_path,
+                                passphrase,
+                                channel_id,
+                                &doc,
+                            )
+                            .await
+                            .unwrap_or(false);
+                        if untrusted_name {
+                            cache_updated |=
+                                self.state.evict_doc_snapshots_only(channel_id, &doc_name);
+                        } else if doc.mls_epoch == cur_epoch {
                             let live_digest =
                                 living_doc_envelope_b64_sha384(&doc.nonce_b64, &doc.ciphertext_b64);
                             let already_matched = self
@@ -1762,7 +1779,22 @@ impl MlsSession {
                         .as_ref()
                         .map(|p| p.policy_version)
                         .unwrap_or(live_pol_ver);
-                    if doc.mls_epoch == cur_epoch {
+                    // Design doc 16 §1.1: a group-name head that readers wouldn't trust is never
+                    // re-sealed, from the live head or from this device's cache.
+                    let untrusted_name = doc_name == crate::group_name::GROUP_NAME_DOC
+                        && !crate::group_name::head_is_trusted(
+                            client,
+                            ks,
+                            &opts.keystore_path,
+                            passphrase,
+                            channel_id,
+                            &doc,
+                        )
+                        .await
+                        .unwrap_or(false);
+                    if untrusted_name {
+                        cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
+                    } else if doc.mls_epoch == cur_epoch {
                         match self
                             .verify_and_decrypt_live_doc(
                                 client,

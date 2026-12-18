@@ -70,6 +70,9 @@ pub(crate) async fn cmd_doc_access(
     // outbound DLP STRICTLY BEFORE ANY HTTP request (including `access-get`, `@username` lookup,
     // and version prefetch).
     let doc_name = sanitize_pure_text(&doc_name_raw)?;
+    if action != "access-get" {
+        crate::group_name::refuse_reserved_doc_write(&doc_name, action)?;
+    }
     scan_outbound_dlp(&doc_name)?;
     let mut clean_writers: Vec<String> = Vec::with_capacity(raw_writers.len());
     for w in &raw_writers {

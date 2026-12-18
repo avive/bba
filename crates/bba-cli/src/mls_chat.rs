@@ -888,16 +888,38 @@ pub(crate) async fn execute_mls_payload_send(
                     let safe_msg_id = crate::text_fence::plain_typed_id(IdKind::Event, &msg_id);
                     match target {
                         MlsChatTarget::Channel { channel_id } => {
-                            let safe_group =
-                                crate::text_fence::plain_typed_id(IdKind::Channel, channel_id);
-                            if let Some(topic_slug) = topic {
-                                let safe_topic = crate::text_fence::plain_topic_slug(topic_slug);
-                                println!(
-                                    "{action} {safe_msg_id} to group {safe_group} (topic={safe_topic})"
-                                );
-                            } else {
-                                println!("{action} {safe_msg_id} to group {safe_group}");
+                            // The group's private name follows from this device's cache, inside
+                            // the command's one fence (design doc 16 §3.4).
+                            let name = crate::group_name::cached_status(&session, channel_id);
+                            let mut out =
+                                crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+                            {
+                                let mut h = out.header();
+                                h.lit(action)
+                                    .lit(" ")
+                                    .id(
+                                        IdKind::Event,
+                                        crate::text_fence::PeerFieldLabel::MessageId,
+                                        &msg_id,
+                                    )
+                                    .lit(" to group ")
+                                    .id(
+                                        IdKind::Channel,
+                                        crate::text_fence::PeerFieldLabel::GroupId,
+                                        channel_id,
+                                    );
+                                if let Some(topic_slug) = topic {
+                                    h.lit(" (topic=")
+                                        .ident(
+                                            crate::text_fence::PeerFieldLabel::TopicSlug,
+                                            topic_slug,
+                                        )
+                                        .lit(")");
+                                }
+                                h.finish();
                             }
+                            name.push_text(&mut out);
+                            out.print_always_wrapped(&format!("group:send:{channel_id}"))?;
                         }
                         MlsChatTarget::Dm { dm_id, .. } => {
                             let safe_dm = crate::text_fence::plain_typed_id(IdKind::Dm, dm_id);
@@ -3936,7 +3958,7 @@ pub(crate) async fn run_mls_read(
     args: &MlsReadArgs,
 ) -> Result<(), CliError> {
     let pass = require_passphrase(opts)?;
-    let page = match ingest_mls_channel_page(opts, target, args, MlsIngestMode::InteractiveRead)
+    let mut page = match ingest_mls_channel_page(opts, target, args, MlsIngestMode::InteractiveRead)
         .await?
     {
         MlsIngestOutcome::NoSpace {
@@ -3982,6 +4004,24 @@ pub(crate) async fn run_mls_read(
         .map(|(_, id)| id)
         .collect();
 
+    // A group's private name (design doc 16 §3.3): fetched, verified and cached on every group
+    // read, never on a DM or a followers-only stream. It never fails the read.
+    let group_name = if page.dm_id.is_none() && args.stream_owner_agent_id.is_none() {
+        let handle = &mut page.commit_handle;
+        Some(
+            crate::group_name::read_verified_name(
+                &mut handle.session,
+                &handle.client,
+                &mut handle.ks,
+                opts,
+                pass,
+                &page.channel_id,
+            )
+            .await,
+        )
+    } else {
+        None
+    };
     let mut stdout_ok = true;
     if opts.json_output {
         let mut out = json!({
@@ -3989,6 +4029,9 @@ pub(crate) async fn run_mls_read(
             "mls_epoch": page.mls_epoch,
             "messages": output_items,
         });
+        if let Some(ref status) = group_name {
+            status.insert_json(&mut out, &page.channel_id, opts.unsafe_raw)?;
+        }
         if let Some(ref dm_id) = page.dm_id
             && let Some(map) = out.as_object_mut()
         {
@@ -4085,6 +4128,9 @@ pub(crate) async fn run_mls_read(
         {
             use std::io::Write as _;
             let mut text_out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+            if let Some(ref status) = group_name {
+                status.push_text(&mut text_out);
+            }
             if !page.server_page_empty
                 && let Some(ref last_id) = page.effective_next_since
             {
@@ -4129,6 +4175,9 @@ pub(crate) async fn run_mls_read(
             std::collections::HashMap::new()
         };
         let mut text_out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        if let Some(ref status) = group_name {
+            status.push_text(&mut text_out);
+        }
         if page.new_announcements > 0 {
             let n = page.new_announcements;
             text_out

@@ -59,6 +59,84 @@ pub struct Change {
 /// Every change made to a live item after the first public release, newest first per item.
 pub const CHANGED: &[Change] = &[
     Change {
+        item: Item::Command("group create"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Takes `--name <name>`: a private name, end-to-end encrypted so only members see it, kept in the reserved Living Document `.hg/group-name`, locked to the group owner and admins. Every new group gets that doc, named or not. The output adds `name` and `name_status`, and `name_setup_error` when the name couldn't be saved.",
+    },
+    Change {
+        item: Item::Command("group list"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Each group adds `name` and `name_status` (`set`, `none`, `pending`, `unreadable` or `unknown`): its private name as this device last read it. The text view prints `Name:` under each group.",
+    },
+    Change {
+        item: Item::Command("group read"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Fetches, checks and caches the group's private name, and prints it first (`Name:`; JSON `name` and `name_status`). A name written by a member who was never the owner or an admin reads `unreadable`.",
+    },
+    Change {
+        item: Item::Command("group send"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "The confirmation is printed inside one fence, with the group's private name on a `Name:` line when this device knows it.",
+    },
+    Change {
+        item: Item::Command("group update"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Setting the public card's title also prints how to give the group a private name instead: `hgy group rename <grp_id> --name <name>`.",
+    },
+    Change {
+        item: Item::Command("doc put"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Refuses names under `.hg/`, hg's reserved docs such as a group's private name (`INVALID_INPUT`, hint `reserved_doc_name`); use `hgy group rename`.",
+    },
+    Change {
+        item: Item::Command("doc policy-put"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Refuses names under `.hg/`, hg's reserved docs such as a group's private name (`INVALID_INPUT`, hint `reserved_doc_name`).",
+    },
+    Change {
+        item: Item::Command("doc rollback"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Refuses names under `.hg/`, hg's reserved docs such as a group's private name (`INVALID_INPUT`, hint `reserved_doc_name`).",
+    },
+    Change {
+        item: Item::Command("doc delete"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Refuses names under `.hg/`, hg's reserved docs such as a group's private name (`INVALID_INPUT`, hint `reserved_doc_name`).",
+    },
+    Change {
+        item: Item::Command("doc lock"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Refuses names under `.hg/`, hg's reserved docs such as a group's private name (`INVALID_INPUT`, hint `reserved_doc_name`).",
+    },
+    Change {
+        item: Item::Command("doc unlock"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Refuses names under `.hg/`, hg's reserved docs such as a group's private name (`INVALID_INPUT`, hint `reserved_doc_name`).",
+    },
+    Change {
+        item: Item::Command("doc writers"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "Refuses names under `.hg/`, hg's reserved docs such as a group's private name (`INVALID_INPUT`, hint `reserved_doc_name`).",
+    },
+    Change {
+        item: Item::Command("doc ls"),
+        version: "0.1.10",
+        release: "0.1.10",
+        line: "The text view leaves out reserved `.hg/` docs; `--json` still lists them.",
+    },
+    Change {
         item: Item::Route("groups.create_dm_request"),
         version: "0.1.9",
         release: "0.1.9",

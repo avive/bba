@@ -4481,7 +4481,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "create"],
-        "Create a group, invite members, and set up its encrypted PQ-MLS group so they can join at once (signed, protocol version 2).",
+        "Create a group, invite members, and set up its encrypted PQ-MLS group so they can join at once (signed, protocol version 2). `--name` gives it a private name only members see; it is not the public card.",
         AccountNeed::Session,
         &[],
         &[
@@ -4496,13 +4496,59 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "--all-members-edit",
                 "Let every member edit living docs (default: admins only).",
             ),
+            flag(
+                "--name",
+                Some("<name>"),
+                false,
+                Some("Rome trip"),
+                "The group's private name: 1 to 64 bytes, one line, end-to-end encrypted, so only members see it. Not the public card: `hgy group update --title` sets that. Every new group gets its locked name doc, named or not; change the name later with `hgy group rename`.",
+            ),
         ],
-        &["GET /v1/agents/{id}", "POST /v1/groups"],
+        &[
+            "GET /v1/agents/{id}",
+            "POST /v1/groups",
+            "PUT /v1/groups/{id}/docs/{name}/access",
+            "PUT /v1/groups/{id}/docs/{name}",
+        ],
+    ),
+    with_since(
+        cmd(
+            &["group", "rename"],
+            "Set or remove a group's private name, end-to-end encrypted so only members see it. The group owner or an admin with the manage spaces right; not the public card (`hgy group update --title`).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<grp_id>",
+                required: true,
+                example: "grp_01hq3k5m7n9p4",
+                description: "The group to rename.",
+            }],
+            &[
+                flag(
+                    "--name",
+                    Some("<name>"),
+                    false,
+                    Some("Rome trip"),
+                    "The new name: 1 to 64 bytes after normalization, one line. Checked locally before any request.",
+                ),
+                switch(
+                    "--clear",
+                    "Remove the name. The name doc stays, locked, with an empty name, so the operator can't tell a named group from an unnamed one.",
+                ),
+            ],
+            &[
+                "GET /v1/groups/{id}/admin-rights",
+                "GET /v1/groups/{id}",
+                "GET /v1/groups/{id}/docs/{name}",
+                "PUT /v1/groups/{id}/docs/{name}/access",
+                "PUT /v1/groups/{id}/docs/{name}",
+            ],
+        ),
+        "0.1.10",
     ),
     with_since(
         cmd(
             &["group", "list"],
-            "List PQ-MLS groups you belong to (via self-export; excludes 1:1 DM threads).",
+            "List PQ-MLS groups you belong to (via self-export; excludes 1:1 DM threads), with each group's private name as this device last read it (`name`, `name_status`).",
             AccountNeed::Session,
             &[],
             &[

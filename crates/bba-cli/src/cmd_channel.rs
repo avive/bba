@@ -315,10 +315,11 @@ pub(crate) async fn cmd_channel(
         opts,
         parser,
         "group",
-        "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|removals|access|access-lapsed|pins|pin|unpin|announce|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+        "usage: hgy group <create|rename|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|removals|access|access-lapsed|pins|pin|unpin|announce|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
     )?;
     match action.as_str() {
         "create" => cmd_channel_create(opts, parser).await,
+        "rename" => crate::group_name::cmd_group_rename(opts, parser).await,
         "list" | "ls" => cmd_channel_list(opts, parser).await,
         "invites" => cmd_channel_invites(opts, parser).await,
         "invite" => cmd_channel_invite(opts, parser).await,
@@ -362,7 +363,7 @@ pub(crate) async fn cmd_channel(
             cmd_channel_resolve_join(opts, parser, JoinRequestResolution::Decline).await
         }
         other => Err(bad_input(format!(
-            "unknown group action `{other}` (use create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|removals|access|access-lapsed|pins|pin|unpin|announce|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
+            "unknown group action `{other}` (use create|rename|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|removals|access|access-lapsed|pins|pin|unpin|announce|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
         ))),
     }
 }
@@ -433,8 +434,28 @@ async fn cmd_channel_list(
         }
     }
 
+    // Each group's private name, from this device's cache (design doc 16 §3.3): no request.
+    let names = crate::mls_sync::ReadOnlyMlsSnapshot::open_if_exists_for_groups(
+        opts,
+        &ks,
+        pass,
+        &std::collections::BTreeSet::new(),
+    )
+    .ok()
+    .flatten();
+    let name_of = |group_id: &str| match names.as_ref() {
+        Some(snap) => snap.group_name(group_id),
+        None => crate::group_name::GroupNameStatus::Unknown,
+    };
     if opts.json_output {
-        let mut out = json!({ "groups": channels });
+        let mut groups = Vec::with_capacity(channels.len());
+        for ch in &channels {
+            let mut val = serde_json::to_value(ch)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            name_of(&ch.group_id).insert_json(&mut val, &ch.group_id, opts.unsafe_raw)?;
+            groups.push(val);
+        }
+        let mut out = json!({ "groups": groups });
         if let Some(ref cur) = next_cursor
             && let Some(obj) = out.as_object_mut()
         {
@@ -451,19 +472,34 @@ async fn cmd_channel_list(
     }
 
     for ch in &channels {
-        let mut h = out.header();
-        h.id(IdKind::Channel, PeerFieldLabel::GroupId, &ch.group_id)
-            .lit("  role=")
-            .ident(PeerFieldLabel::Role, &ch.role);
-        if ch.is_to_followers {
-            h.lit("  to_followers");
+        {
+            let mut h = out.header();
+            h.id(IdKind::Channel, PeerFieldLabel::GroupId, &ch.group_id)
+                .lit("  role=")
+                .ident(PeerFieldLabel::Role, &ch.role);
+            if ch.is_to_followers {
+                h.lit("  to_followers");
+            }
+            h.lit("  created_at_ms=").u64(ch.created_at_ms).finish();
         }
-        h.lit("  created_at_ms=").u64(ch.created_at_ms).finish();
+        name_of(&ch.group_id).push_text(&mut out);
     }
     if let Some(ref cur) = next_cursor {
         out.push_cursor("More groups available: hgy group list --after ", cur);
     }
     out.print_always_wrapped("group:list")
+}
+
+/// Test builds only: create a group the way `hgy` 0.1.9 did, with no name doc, so suites can
+/// cover groups created before release 0.1.10 (design doc 16 §4).
+#[cfg(feature = "test-doubles")]
+fn skip_group_name_setup_for_tests() -> bool {
+    std::env::var("HGY_TEST_SKIP_GROUP_NAME_SETUP").is_ok_and(|v| v == "1")
+}
+
+#[cfg(not(feature = "test-doubles"))]
+const fn skip_group_name_setup_for_tests() -> bool {
+    false
 }
 
 async fn cmd_channel_create(
@@ -472,6 +508,7 @@ async fn cmd_channel_create(
 ) -> Result<(), CliError> {
     let mut members: Vec<String> = Vec::new();
     let mut all_members_edit = false;
+    let mut name: Option<String> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -481,8 +518,32 @@ async fn cmd_channel_create(
         match arg {
             Long("member") | Long("agent") => members.push(next_str(parser)?),
             Long("all-members-edit") => all_members_edit = true,
+            Long("name") => {
+                if name.is_some() {
+                    return Err(bad_input("--name specified more than once"));
+                }
+                name = Some(next_str(parser)?);
+            }
             other => return Err(crate::unexpected_arg_err("group create", other)),
         }
+    }
+    // The private name (design doc 16 §2.3) is checked before anything is created, so a bad name
+    // creates nothing.
+    let name = name
+        .as_deref()
+        .map(crate::group_name::validate_group_name)
+        .transpose()?;
+    // The owner's `[pre_send]` hook sees the name body before anything is created, so a hook
+    // refusal creates nothing either (design doc 16 §2.3).
+    if name.is_some() {
+        crate::mls_doc_rewrap::enforce_living_doc_pre_send_hook(
+            opts,
+            "(new group)",
+            crate::group_name::GROUP_NAME_DOC,
+            &crate::group_name::encode_group_name_body(name.as_deref()),
+            false,
+        )
+        .await?;
     }
     // Validate every invited `--member <agt_id|@username>` locally BEFORE touching keystore or
     // network so a typo fails fast with zero I/O.
@@ -590,6 +651,35 @@ async fn cmd_channel_create(
         Ok(())
     }
     .await;
+    // Every new group gets its locked name doc, named or not (design doc 16 §3.1), so the
+    // operator can't tell a named group from an unnamed one. A failure leaves the group standing.
+    let name_res = if skip_group_name_setup_for_tests() {
+        Ok(crate::group_name::NameWritten { version: 0 })
+    } else {
+        crate::group_name::write_group_name(
+            opts,
+            &client,
+            &mut ks,
+            pass,
+            &resp.group_id,
+            name.as_deref(),
+        )
+        .await
+    };
+    let name_status = match (&name_res, &name) {
+        (Ok(_), Some(n)) => crate::group_name::GroupNameStatus::Set(n.clone()),
+        (Ok(_), None) => crate::group_name::GroupNameStatus::None,
+        (Err(_), _) => crate::group_name::GroupNameStatus::Unknown,
+    };
+    let name_err = name_res.err().map(|err| {
+        let code = err.body.code.wire_name();
+        let reason = sanitize_single_line_warning(&err.body.message);
+        let next_command = match name {
+            Some(_) => format!("hgy group rename {} --name <name>", resp.group_id),
+            None => format!("hgy group rename {} --clear", resp.group_id),
+        };
+        (code, reason, next_command)
+    });
     let resp = frame_private_channel_dto(resp, opts.unsafe_raw)?;
     let setup_err = bootstrap_res.err().map(|err| {
         let code = err.body.code.wire_name();
@@ -598,10 +688,11 @@ async fn cmd_channel_create(
         (code, reason, next_command)
     });
     if opts.json_output {
-        if let Some((code, ref reason, ref next_command)) = setup_err {
-            let mut val = serde_json::to_value(&resp)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            if let Some(obj) = val.as_object_mut() {
+        let mut val = serde_json::to_value(&resp)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        name_status.insert_json(&mut val, &resp.group_id, opts.unsafe_raw)?;
+        if let Some(obj) = val.as_object_mut() {
+            if let Some((code, ref reason, ref next_command)) = setup_err {
                 obj.insert(
                     "mls_setup_error".to_string(),
                     json!({
@@ -611,19 +702,36 @@ async fn cmd_channel_create(
                     }),
                 );
             }
-            println!("{}", serde_json::to_string_pretty(&val).unwrap_or_default());
-        } else {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&resp).unwrap_or_default()
-            );
+            if let Some((code, ref reason, ref next_command)) = name_err {
+                obj.insert(
+                    "name_setup_error".to_string(),
+                    json!({
+                        "code": code,
+                        "message": reason,
+                        "next_command": next_command,
+                    }),
+                );
+            }
         }
+        println!("{}", serde_json::to_string_pretty(&val).unwrap_or_default());
     } else {
-        println!(
-            "Created group {} (members={}, pending_invites={})",
-            resp.group_id,
-            resp.member_agent_ids.len(),
-            resp.pending_invite_agent_ids.len()
+        let mut out = TextOutputBuilder::new(opts.unsafe_raw);
+        out.header()
+            .lit("Created group ")
+            .id(IdKind::Channel, PeerFieldLabel::GroupId, &resp.group_id)
+            .lit(" (members=")
+            .usize(resp.member_agent_ids.len())
+            .lit(", pending_invites=")
+            .usize(resp.pending_invite_agent_ids.len())
+            .lit(")")
+            .finish();
+        name_status.push_text(&mut out);
+        out.print_always_wrapped("group:create")?;
+    }
+    if let Some((code, reason, next_command)) = name_err {
+        crate::cli_eprintln!(
+            "warning: group {} created, but its private name couldn't be saved ({code}: {reason}); next: run `{next_command}`",
+            resp.group_id
         );
     }
     if let Some((code, reason, next_command)) = setup_err {
@@ -1216,6 +1324,9 @@ async fn cmd_channel_update(
         if sets_public_directory_card {
             println!(
                 "This group's card is now PUBLIC in the directory; remove it with --clear-directory"
+            );
+            println!(
+                "For a private name only members see, use `hgy group rename {confirmed_group_id} --name <name>`"
             );
         }
     }

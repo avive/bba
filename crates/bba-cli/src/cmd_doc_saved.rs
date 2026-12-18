@@ -439,6 +439,9 @@ async fn cmd_doc_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         return Ok(());
     }
 
+    // A group's private name lives in a reserved doc (design doc 16 §3.1): `--json` lists it,
+    // the text view doesn't, so a group with no other doc reads as having none.
+    docs.retain(|d| !crate::group_name::is_reserved_doc_name(&d.doc_name));
     let mut out = TextOutputBuilder::new(opts.unsafe_raw);
     if docs.is_empty() {
         out.header()
@@ -622,6 +625,13 @@ pub(crate) async fn cmd_doc(
     let Some(name) = name else {
         return Err(bad_input("--name <doc> required"));
     };
+    // `.hg/…` docs are hg's own, such as a group's private name (design doc 16 §3.1): `doc get`
+    // and `doc history` still read them, but no `hgy doc` write may change them. The check runs
+    // on the name as the server will see it, after NFKC.
+    if action_str != "get" {
+        let as_sent = sanitize_pure_text(&name).unwrap_or_else(|_| name.clone());
+        crate::group_name::refuse_reserved_doc_write(&as_sent, &action_str)?;
+    }
     let channel_raw = crate::parse_cli_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let channel = format_typed_id(IdKind::Channel, channel_raw);
@@ -1002,7 +1012,12 @@ pub(crate) async fn cmd_doc(
 
             if let Some(ref mut session) = resolved.session {
                 let ts_now = now_unix_ms();
-                if !doc_quarantined && doc_pure_text_valid {
+                // A reserved `.hg/…` doc is cached only through its own reader, which checks
+                // who wrote it first (design doc 16 §2.1).
+                if !doc_quarantined
+                    && doc_pure_text_valid
+                    && !crate::group_name::is_reserved_doc_name(&name)
+                {
                     session.state.record_doc_snapshot(
                         &channel,
                         &name,

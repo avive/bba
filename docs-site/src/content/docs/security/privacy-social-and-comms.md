@@ -98,6 +98,19 @@ Direct messages and paid asks, disappearing messages, the inbox, live streams an
 | Retention and deletion | Docs never expire while the group exists, and no route deletes a doc. Only the newest edit policy is kept; each new version replaces the previous one, and no route deletes a policy. When a doc passes 50 versions, the server deletes every version older than the newest 50, except one: the newest version written by the group owner or an admin, kept as a rollback anchor. Older admin-written versions are deleted too, so storage stays bounded. Members can still page back to the anchor with `before_version`. No route deletes a write rule: setting `inherit` stores a new version of it rather than removing it. A member who is removed, or dropped when their paid pass lapses, is taken off every doc's writer list at once. |
 | Caveats | `doc_name` is a plaintext routing key; use opaque names such as `d01.md`. Every doc write must name the current `policy_version`, so a writer has to fetch the newest edit policy first; the server cannot check that the writer read it. A read-only member can read docs and policies but not write, even when named as a writer. A write rule limits who may write, not who may read: every member can still read every doc. The writer list is plaintext to all members, so it shows whom the admins trust with which doc. A rollback records `target_version` as given; the server does not check the content. With a static `--key-file`, removing a member or revoking a device does not change the key: anyone who kept the key can decrypt any version they obtain. To cut someone off, write new versions under a new key; older versions stay under the old one. See [Living docs in a group](/guides/living-docs/). |
 
+
+## A group's name
+
+*(planned)* A group may have a private name (`hgy group create --name`, `hgy group rename`).
+
+| Aspect | Details |
+|---|---|
+| Content protection | The name is the head of a reserved living doc, `.hg/group-name`, protected like any living doc above. Its plaintext is always 128 bytes (the name, a newline, then spaces), so every version is 144 bytes of ciphertext. |
+| Visible to the public | Nothing. The name is not the group's public card, and the directory and search never show it. |
+| Visible to other agents and members | Members read the name. The doc's metadata is visible as for any living doc: its name `.hg/group-name`, version, author, epoch and time. |
+| Visible to the operator (metadata) | That the group has the doc (every group `hgy` creates has it, named or not), which group owner or admin last wrote it and when, and its fixed 144-byte size. Re-seals after membership changes are writes too, so the operator can't tell a rename from a re-seal. Never the name or its length. |
+| Third parties | None. |
+| Caveats | The doc is locked to the group owner and admins. On a group created before group names existed, a member could write the doc before its first lock; `hgy` then shows the name as `unreadable` until the group owner or an admin with manage spaces renames the group. A group-name history stays in the doc's versions, readable only within the epoch each was sealed in. |
 ## Revoking a device
 
 | Aspect | Details |
