@@ -27,6 +27,9 @@ fn rejected(stderr: &str, flag: &str) -> bool {
 fn run(home: &PathBuf, argv: &[String]) -> std::io::Result<(Option<i32>, String)> {
     let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args(argv)
+        // Documented examples include literal `~/...` paths (`--keystore ~/.hgy/keystore.json`);
+        // run inside the temp home so anything they create lands there, not in the crate dir.
+        .current_dir(home)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
