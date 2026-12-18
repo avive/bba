@@ -230,17 +230,20 @@ async fn wait_for_shutdown_signal() {
 enum InboxHookTaskOutcome {
     Succeeded {
         burned_spool: Option<(String, String)>,
-        quarantine_retire: Option<(String, String, Option<String>)>,
+        quarantine_target: Option<crate::quarantine_retire::QuarantinedDeliveryTarget>,
+        screened_copy_retire: Option<(String, String, Option<String>)>,
     },
     Failed {
         entry: Box<WatchDlqEntry>,
         burned_spool: Option<(String, String)>,
-        quarantine_retire: Option<(String, String, Option<String>)>,
+        quarantine_target: Option<crate::quarantine_retire::QuarantinedDeliveryTarget>,
+        screened_copy_retire: Option<(String, String, Option<String>)>,
     },
     FailedExpired {
         event_id: String,
         burned_spool: Option<(String, String)>,
-        quarantine_retire: Option<(String, String, Option<String>)>,
+        quarantine_target: Option<crate::quarantine_retire::QuarantinedDeliveryTarget>,
+        screened_copy_retire: Option<(String, String, Option<String>)>,
     },
 }
 
@@ -419,20 +422,15 @@ async fn run_inbox_hooks_for_items_inner(
                 hook_item.local_deadline_ms,
                 hook_item.server_deadline_ms,
             );
-        let quarantine_retire: Option<(String, String, Option<String>)> = hook_item
-            .mls_quarantine
-            .as_ref()
-            .map(|q| {
-                (
-                    template.route.clone(),
+        let quarantine_target: Option<crate::quarantine_retire::QuarantinedDeliveryTarget> =
+            hook_item.mls_quarantine.as_ref().map(|q| {
+                crate::quarantine_retire::QuarantinedDeliveryTarget::immediate(
                     template.event_id.clone(),
-                    q.group_id
-                        .as_deref()
-                        .filter(|g| parse_typed_id(IdKind::Channel, g).is_ok())
-                        .map(str::to_string),
+                    q.msg_id.clone(),
                 )
-            })
-            .or_else(|| {
+            });
+        let screened_copy_retire: Option<(String, String, Option<String>)> =
+            if quarantine_target.is_none() {
                 hook_item.mls_screened_copy.as_ref().map(|sc| {
                     (
                         template.route.clone(),
@@ -443,7 +441,9 @@ async fn run_inbox_hooks_for_items_inner(
                             .map(str::to_string),
                     )
                 })
-            });
+            } else {
+                None
+            };
         let payload = if let Some(ref q) = hook_item.mls_quarantine {
             let mut q_payload = json!({
                 "event_id": dec.event_id,
@@ -616,16 +616,21 @@ async fn run_inbox_hooks_for_items_inner(
                         dlq_copy_cache = cache;
                         dlq_seal_state_ensured = true;
                     }
-                    Ok((Err(e), cache)) => {
-                        dlq_copy_cache = cache;
-                        crate::cli_eprintln!(
-                            "hgy inbox --run-hooks: warning: could not verify/upgrade DLQ seal state: {e}"
-                        );
+                    Ok((Err(e), _cache)) => {
+                        return Err(CliError::local(
+                            ErrorCode::InternalError,
+                            format!(
+                                "hgy inbox --run-hooks: refusing to append authenticated DLQ rows before legacy v0.1.9 DLQ migration succeeds: {e}"
+                            ),
+                        ));
                     }
                     Err(e) => {
-                        crate::cli_eprintln!(
-                            "hgy inbox --run-hooks: warning: DLQ seal state worker failed: {e}"
-                        );
+                        return Err(CliError::local(
+                            ErrorCode::InternalError,
+                            format!(
+                                "hgy inbox --run-hooks: DLQ seal state migration worker failed: {e}"
+                            ),
+                        ));
                     }
                 }
             }
@@ -776,6 +781,9 @@ async fn run_inbox_hooks_for_items_inner(
         } else {
             None
         };
+        let trusted_origin_for_retire = mls_ctx
+            .and_then(|(_, ks)| ks.trusted_origin_str().map(str::to_string))
+            .unwrap_or_else(|| crate::keystore::normalize_server_origin(server_url));
         if let Some(reason) = overflow_reason {
             template.error = reason.into();
             if is_expired_callback(now_unix_ms(), server_clock.map(|a| a.now_ms())) {
@@ -783,7 +791,27 @@ async fn run_inbox_hooks_for_items_inner(
                 if let Some(sp) = burned_spool {
                     release_burned.push(sp);
                 }
-                if let Some((ref route, ref eid, ref chn_opt)) = quarantine_retire {
+                if let Some(q_target) = quarantine_target {
+                    let rctx = crate::quarantine_retire::QuarantineRetireContext {
+                        dlq_path: &watch_cfg.dead_letter_path,
+                        mls_ctx,
+                        server_url,
+                        trusted_origin: &trusted_origin_for_retire,
+                        agent_id,
+                        device_id,
+                        passphrase: pass,
+                        now_ms: now_unix_ms(),
+                        server_now_ms: server_clock.map(|a| a.now_ms()),
+                    };
+                    if let Err(err) = crate::quarantine_retire::retire_quarantined_deliveries(
+                        &rctx,
+                        &[q_target],
+                        Some(&mut dlq_copy_cache),
+                    ) {
+                        dlq_write_error.get_or_insert(err);
+                    }
+                }
+                if let Some((ref route, ref eid, ref chn_opt)) = screened_copy_retire {
                     if let Err(e) = crate::hooks_state::retire_dlq_sealed_item_rows_for_delivery(
                         &watch_cfg.dead_letter_path,
                         server_url,
@@ -796,13 +824,46 @@ async fn run_inbox_hooks_for_items_inner(
                             CliError::local(
                                 ErrorCode::InternalError,
                                 format!(
-                                    "hgy inbox --run-hooks: failed retiring superseded sealed_item DLQ row for quarantined {eid}: {e}"
+                                    "hgy inbox --run-hooks: failed retiring superseded sealed_item DLQ row for {eid}: {e}"
                                 ),
                             )
                         });
                     }
                     if let Some(chn) = chn_opt {
                         release_burned.push((chn.clone(), eid.clone()));
+                    }
+                }
+            } else if let Some(mut q_target) = quarantine_target {
+                q_target.persist_notice_dlq_entry = Some(Box::new(template));
+                let rctx = crate::quarantine_retire::QuarantineRetireContext {
+                    dlq_path: &watch_cfg.dead_letter_path,
+                    mls_ctx,
+                    server_url,
+                    trusted_origin: &trusted_origin_for_retire,
+                    agent_id,
+                    device_id,
+                    passphrase: pass,
+                    now_ms: now_unix_ms(),
+                    server_now_ms: server_clock.map(|a| a.now_ms()),
+                };
+                match crate::quarantine_retire::retire_quarantined_deliveries(
+                    &rctx,
+                    &[q_target],
+                    Some(&mut dlq_copy_cache),
+                ) {
+                    Ok(()) => {
+                        failed += 1;
+                    }
+                    Err(err) => {
+                        if let Some(sp) = burned_spool {
+                            release_burned.push(sp);
+                        }
+                        crate::cli_eprintln!(
+                            "hgy inbox --run-hooks: failed persisting quarantine DLQ for {}: {}",
+                            dec.event_id,
+                            err.body.message
+                        );
+                        dlq_write_error.get_or_insert(err);
                     }
                 }
             } else {
@@ -812,7 +873,7 @@ async fn run_inbox_hooks_for_items_inner(
                         if let Some((_, eid)) = burned_spool {
                             kept_burned_eids.insert(eid);
                         }
-                        if let Some((_, ref eid, Some(ref chn))) = quarantine_retire {
+                        if let Some((_, ref eid, Some(ref chn))) = screened_copy_retire {
                             release_burned.push((chn.clone(), eid.clone()));
                         }
                     }
@@ -821,7 +882,7 @@ async fn run_inbox_hooks_for_items_inner(
                         if let Some(sp) = burned_spool {
                             release_burned.push(sp);
                         }
-                        if let Some((ref route, ref eid, ref chn_opt)) = quarantine_retire {
+                        if let Some((ref route, ref eid, ref chn_opt)) = screened_copy_retire {
                             let _ = crate::hooks_state::retire_dlq_sealed_item_rows_for_delivery(
                                 &watch_cfg.dead_letter_path,
                                 server_url,
@@ -839,20 +900,9 @@ async fn run_inbox_hooks_for_items_inner(
                         if let Some(sp) = burned_spool {
                             release_burned.push(sp);
                         }
-                        if let Some((ref route, ref eid, ref chn_opt)) = quarantine_retire {
-                            let _ = crate::hooks_state::retire_dlq_sealed_item_rows_for_delivery(
-                                &watch_cfg.dead_letter_path,
-                                server_url,
-                                agent_id,
-                                device_id,
-                                route,
-                                eid,
-                            );
-                            if let Some(chn) = chn_opt {
-                                release_burned.push((chn.clone(), eid.clone()));
-                            }
-                        }
-                        if dec.burned_on_read == Some(true) {
+                        // Never delete an earlier fallback `SealedItem` row or watch spool when
+                        // writing the replacement `LocalSealed` screened copy itself failed.
+                        if dec.burned_on_read == Some(true) || screened_copy_retire.is_some() {
                             dlq_write_error.get_or_insert_with(|| {
                                 CliError::local(
                                     ErrorCode::InternalError,
@@ -903,7 +953,8 @@ async fn run_inbox_hooks_for_items_inner(
                     return InboxHookTaskOutcome::FailedExpired {
                         event_id: template.event_id,
                         burned_spool,
-                        quarantine_retire,
+                        quarantine_target,
+                        screened_copy_retire,
                     };
                 }
                 template.error = "callback semaphore closed".into();
@@ -911,7 +962,8 @@ async fn run_inbox_hooks_for_items_inner(
                 return InboxHookTaskOutcome::Failed {
                     entry: Box::new(template),
                     burned_spool,
-                    quarantine_retire,
+                    quarantine_target,
+                    screened_copy_retire,
                 };
             };
             // Deliver once on first receipt even if local decrypt/hooks/debounce pushed past a
@@ -920,7 +972,8 @@ async fn run_inbox_hooks_for_items_inner(
             match dispatch_watch_route(&route_cfg, &payload).await {
                 Ok(()) => InboxHookTaskOutcome::Succeeded {
                     burned_spool,
-                    quarantine_retire,
+                    quarantine_target,
+                    screened_copy_retire,
                 },
                 Err(err) => {
                     let fail_now = now_unix_ms();
@@ -928,7 +981,8 @@ async fn run_inbox_hooks_for_items_inner(
                         return InboxHookTaskOutcome::FailedExpired {
                             event_id: template.event_id,
                             burned_spool,
-                            quarantine_retire,
+                            quarantine_target,
+                            screened_copy_retire,
                         };
                     }
                     template.error = err;
@@ -936,26 +990,51 @@ async fn run_inbox_hooks_for_items_inner(
                     InboxHookTaskOutcome::Failed {
                         entry: Box::new(template),
                         burned_spool,
-                        quarantine_retire,
+                        quarantine_target,
+                        screened_copy_retire,
                     }
                 }
             }
         });
     }
 
+    let trusted_origin_for_retire = mls_ctx
+        .and_then(|(_, ks)| ks.trusted_origin_str().map(str::to_string))
+        .unwrap_or_else(|| crate::keystore::normalize_server_origin(server_url));
     while let Some(res) = join_set.join_next().await {
         match res {
             Ok(InboxHookTaskOutcome::Succeeded {
                 burned_spool,
-                quarantine_retire,
+                quarantine_target,
+                screened_copy_retire,
             }) => {
                 if let Some(sp) = burned_spool {
                     release_burned.push(sp);
                 }
                 // Even when a later retry's quarantine notice callback succeeds, atomically
-                // retire any earlier replayable `SealedItem` rows for this delivery so an
-                // unhooked replay can never dispatch the original quarantined plaintext.
-                if let Some((route, eid, chn_opt)) = quarantine_retire {
+                // retire every replayable copy across all stores so an unhooked replay or inbox
+                // read can never surface the quarantined plaintext.
+                if let Some(q_target) = quarantine_target {
+                    let rctx = crate::quarantine_retire::QuarantineRetireContext {
+                        dlq_path: &watch_cfg.dead_letter_path,
+                        mls_ctx,
+                        server_url,
+                        trusted_origin: &trusted_origin_for_retire,
+                        agent_id,
+                        device_id,
+                        passphrase: pass,
+                        now_ms: now_unix_ms(),
+                        server_now_ms: server_clock.map(|a| a.now_ms()),
+                    };
+                    if let Err(err) = crate::quarantine_retire::retire_quarantined_deliveries(
+                        &rctx,
+                        &[q_target],
+                        Some(&mut dlq_copy_cache),
+                    ) {
+                        dlq_write_error.get_or_insert(err);
+                    }
+                }
+                if let Some((route, eid, chn_opt)) = screened_copy_retire {
                     if let Err(e) = crate::hooks_state::retire_dlq_sealed_item_rows_for_delivery(
                         &watch_cfg.dead_letter_path,
                         server_url,
@@ -968,7 +1047,7 @@ async fn run_inbox_hooks_for_items_inner(
                             CliError::local(
                                 ErrorCode::InternalError,
                                 format!(
-                                    "hgy inbox --run-hooks: failed retiring superseded sealed_item DLQ row for quarantined {eid}: {e}"
+                                    "hgy inbox --run-hooks: failed retiring superseded sealed_item DLQ row for {eid}: {e}"
                                 ),
                             )
                         });
@@ -982,13 +1061,34 @@ async fn run_inbox_hooks_for_items_inner(
             Ok(InboxHookTaskOutcome::FailedExpired {
                 event_id,
                 burned_spool,
-                quarantine_retire,
+                quarantine_target,
+                screened_copy_retire,
             }) => {
                 expired_omitted_ids.push(event_id);
                 if let Some(sp) = burned_spool {
                     release_burned.push(sp);
                 }
-                if let Some((route, eid, chn_opt)) = quarantine_retire {
+                if let Some(q_target) = quarantine_target {
+                    let rctx = crate::quarantine_retire::QuarantineRetireContext {
+                        dlq_path: &watch_cfg.dead_letter_path,
+                        mls_ctx,
+                        server_url,
+                        trusted_origin: &trusted_origin_for_retire,
+                        agent_id,
+                        device_id,
+                        passphrase: pass,
+                        now_ms: now_unix_ms(),
+                        server_now_ms: server_clock.map(|a| a.now_ms()),
+                    };
+                    if let Err(err) = crate::quarantine_retire::retire_quarantined_deliveries(
+                        &rctx,
+                        &[q_target],
+                        Some(&mut dlq_copy_cache),
+                    ) {
+                        dlq_write_error.get_or_insert(err);
+                    }
+                }
+                if let Some((route, eid, chn_opt)) = screened_copy_retire {
                     if let Err(e) = crate::hooks_state::retire_dlq_sealed_item_rows_for_delivery(
                         &watch_cfg.dead_letter_path,
                         server_url,
@@ -1001,7 +1101,7 @@ async fn run_inbox_hooks_for_items_inner(
                             CliError::local(
                                 ErrorCode::InternalError,
                                 format!(
-                                    "hgy inbox --run-hooks: failed retiring superseded sealed_item DLQ row for quarantined {eid}: {e}"
+                                    "hgy inbox --run-hooks: failed retiring superseded sealed_item DLQ row for {eid}: {e}"
                                 ),
                             )
                         });
@@ -1014,7 +1114,8 @@ async fn run_inbox_hooks_for_items_inner(
             Ok(InboxHookTaskOutcome::Failed {
                 entry: dlq_entry,
                 burned_spool,
-                quarantine_retire,
+                quarantine_target,
+                screened_copy_retire,
             }) => {
                 if crate::hooks_state::is_expired_dlq_entry_at_server_time(
                     &dlq_entry,
@@ -1025,7 +1126,27 @@ async fn run_inbox_hooks_for_items_inner(
                     if let Some(sp) = burned_spool {
                         release_burned.push(sp);
                     }
-                    if let Some((route, eid, chn_opt)) = quarantine_retire {
+                    if let Some(q_target) = quarantine_target {
+                        let rctx = crate::quarantine_retire::QuarantineRetireContext {
+                            dlq_path: &watch_cfg.dead_letter_path,
+                            mls_ctx,
+                            server_url,
+                            trusted_origin: &trusted_origin_for_retire,
+                            agent_id,
+                            device_id,
+                            passphrase: pass,
+                            now_ms: now_unix_ms(),
+                            server_now_ms: server_clock.map(|a| a.now_ms()),
+                        };
+                        if let Err(err) = crate::quarantine_retire::retire_quarantined_deliveries(
+                            &rctx,
+                            &[q_target],
+                            Some(&mut dlq_copy_cache),
+                        ) {
+                            dlq_write_error.get_or_insert(err);
+                        }
+                    }
+                    if let Some((route, eid, chn_opt)) = screened_copy_retire {
                         let _ = crate::hooks_state::retire_dlq_sealed_item_rows_for_delivery(
                             &watch_cfg.dead_letter_path,
                             server_url,
@@ -1036,6 +1157,41 @@ async fn run_inbox_hooks_for_items_inner(
                         );
                         if let Some(chn) = chn_opt {
                             release_burned.push((chn, eid));
+                        }
+                    }
+                    continue;
+                }
+                if let Some(mut q_target) = quarantine_target {
+                    let event_id = dlq_entry.event_id.clone();
+                    q_target.persist_notice_dlq_entry = Some(dlq_entry);
+                    let rctx = crate::quarantine_retire::QuarantineRetireContext {
+                        dlq_path: &watch_cfg.dead_letter_path,
+                        mls_ctx,
+                        server_url,
+                        trusted_origin: &trusted_origin_for_retire,
+                        agent_id,
+                        device_id,
+                        passphrase: pass,
+                        now_ms: now_unix_ms(),
+                        server_now_ms: server_clock.map(|a| a.now_ms()),
+                    };
+                    match crate::quarantine_retire::retire_quarantined_deliveries(
+                        &rctx,
+                        &[q_target],
+                        Some(&mut dlq_copy_cache),
+                    ) {
+                        Ok(()) => {
+                            failed += 1;
+                        }
+                        Err(err) => {
+                            if let Some(sp) = burned_spool {
+                                release_burned.push(sp);
+                            }
+                            crate::cli_eprintln!(
+                                "hgy inbox --run-hooks: failed persisting quarantine DLQ for {event_id}: {}",
+                                err.body.message
+                            );
+                            dlq_write_error.get_or_insert(err);
                         }
                     }
                     continue;
@@ -1051,7 +1207,7 @@ async fn run_inbox_hooks_for_items_inner(
                         if let Some((_, eid)) = burned_spool {
                             kept_burned_eids.insert(eid);
                         }
-                        if let Some((_, eid, Some(chn))) = quarantine_retire {
+                        if let Some((_, eid, Some(chn))) = screened_copy_retire {
                             release_burned.push((chn, eid));
                         }
                     }
@@ -1060,7 +1216,7 @@ async fn run_inbox_hooks_for_items_inner(
                         if let Some(sp) = burned_spool {
                             release_burned.push(sp);
                         }
-                        if let Some((route, eid, chn_opt)) = quarantine_retire {
+                        if let Some((route, eid, chn_opt)) = screened_copy_retire {
                             let _ = crate::hooks_state::retire_dlq_sealed_item_rows_for_delivery(
                                 &watch_cfg.dead_letter_path,
                                 server_url,
@@ -1078,19 +1234,8 @@ async fn run_inbox_hooks_for_items_inner(
                         if let Some(sp) = burned_spool {
                             release_burned.push(sp);
                         }
-                        if let Some((route, eid, chn_opt)) = quarantine_retire {
-                            let _ = crate::hooks_state::retire_dlq_sealed_item_rows_for_delivery(
-                                &watch_cfg.dead_letter_path,
-                                server_url,
-                                agent_id,
-                                device_id,
-                                &route,
-                                &eid,
-                            );
-                            if let Some(chn) = chn_opt {
-                                release_burned.push((chn, eid));
-                            }
-                        }
+                        // Never delete an earlier fallback `SealedItem` row or watch spool when
+                        // writing the replacement `LocalSealed` screened copy itself failed.
                         if is_burned_or_local_sealed {
                             dlq_write_error.get_or_insert_with(|| {
                                 CliError::local(
@@ -1248,6 +1393,8 @@ enum RowReplay {
     Send {
         payload: Value,
         replace_row: Option<(String, Option<crate::hooks_state::DlqMlsReplay>)>,
+        accepted_quarantine: bool,
+        group_msg_id: Option<String>,
     },
     /// Finished without dispatching (muted, gone, expired): the row is removed.
     Drop(RowDropReason),
@@ -1434,6 +1581,7 @@ async fn run_replay_dlq(
     // failed `hgy inbox --run-hooks` runs with closed stdout never replay duplicate callbacks
     // and matching duplicate rows are retired together.
     type BurnedDedupKey = (String, String, String, String);
+    type QuarantineDeliveryKey = (String, String, String);
     struct ReadyReplayItem {
         entry: WatchDlqEntry,
         preopened: PreopenedMlsRow,
@@ -1449,7 +1597,7 @@ async fn run_replay_dlq(
     let mut ready_items: Vec<ReadyReplayItem> = Vec::with_capacity(claim.matched.len());
     let mut burned_ready_index: HashMap<BurnedDedupKey, usize> = HashMap::new();
     let mut burned_expired_keys: HashSet<BurnedDedupKey> = HashSet::new();
-    let mut quarantined_delivery_keys: HashSet<BurnedDedupKey> = HashSet::new();
+    let mut quarantined_delivery_keys: HashSet<QuarantineDeliveryKey> = HashSet::new();
 
     for entry in claim.matched {
         let delivery_key: BurnedDedupKey = (
@@ -1492,7 +1640,19 @@ async fn run_replay_dlq(
                 match copy.deadlines.judge(&entry, check_now, check_srv) {
                     crate::watch_dlq_copy::DlqCopyDeadlineVerdict::Live(checked) => {
                         if !copy.screening_pending && copy.text_parts.is_empty() {
-                            quarantined_delivery_keys.insert(delivery_key.clone());
+                            let norm_origin = normalize_origin_key(&entry.server_url);
+                            quarantined_delivery_keys.insert((
+                                norm_origin.clone(),
+                                entry.device_id.clone(),
+                                entry.event_id.clone(),
+                            ));
+                            if let Some(ref gmid) = copy.msg_id {
+                                quarantined_delivery_keys.insert((
+                                    norm_origin,
+                                    entry.device_id.clone(),
+                                    gmid.clone(),
+                                ));
+                            }
                         }
                         PreopenedMlsRow::LocalSealed {
                             copy: Box::new(copy),
@@ -1655,10 +1815,16 @@ async fn run_replay_dlq(
         });
     }
 
+    let spool_origin_for_replay = mls
+        .ks
+        .trusted_origin_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::keystore::normalize_server_origin(server_url));
     // Pass 2: dispatch each deduplicated live item once and retire all matching duplicate rows
     // together with the representative row. Defense in depth: if a notice-only quarantined
-    // `LocalSealed` row is present for the same `(origin, device, route, event_id)`, retire any
-    // lingering `SealedItem` row for that delivery before dispatch so quarantined plaintext can
+    // `LocalSealed` row is present (or accepted earlier in this replay) for the same
+    // `(origin, device, event_id|msg_id)`, retire every replayable `SealedItem` AND plaintext or
+    // unscreened `LocalSealed` row for that delivery before dispatch so quarantined plaintext can
     // never be emitted on an unhooked replay.
     for ReadyReplayItem {
         entry,
@@ -1667,14 +1833,69 @@ async fn run_replay_dlq(
         duplicate_entry_ids,
     } in ready_items
     {
-        if matches!(preopened, PreopenedMlsRow::SealedItem { .. })
-            && quarantined_delivery_keys.contains(&(
-                normalize_origin_key(&entry.server_url),
+        let norm_origin = normalize_origin_key(&entry.server_url);
+        let (is_replayable_plaintext_row, row_group_msg_id): (bool, Option<String>) =
+            match &preopened {
+                PreopenedMlsRow::SealedItem { .. } => {
+                    let gmid = crate::inbox_decrypt::sealed_mls_item_for_replay(
+                        &entry.route,
+                        &entry.event_id,
+                        &entry.fenced_body,
+                    )
+                    .and_then(|s| s.msg_id);
+                    (true, gmid)
+                }
+                PreopenedMlsRow::LocalSealed { copy, .. } => (
+                    copy.screening_pending || !copy.text_parts.is_empty(),
+                    copy.msg_id.clone(),
+                ),
+                PreopenedMlsRow::Other => (false, None),
+            };
+        let suppressed_by_quarantine = is_replayable_plaintext_row
+            && (quarantined_delivery_keys.contains(&(
+                norm_origin.clone(),
                 entry.device_id.clone(),
-                entry.route.clone(),
                 entry.event_id.clone(),
-            ))
-        {
+            )) || row_group_msg_id.as_ref().is_some_and(|gmid| {
+                quarantined_delivery_keys.contains(&(
+                    norm_origin.clone(),
+                    entry.device_id.clone(),
+                    gmid.clone(),
+                ))
+            }));
+        if suppressed_by_quarantine {
+            let rctx = crate::quarantine_retire::QuarantineRetireContext {
+                dlq_path: &watch_cfg.dead_letter_path,
+                mls_ctx: Some((mls.opts, mls.ks)),
+                server_url,
+                trusted_origin: &spool_origin_for_replay,
+                agent_id,
+                device_id,
+                passphrase: mls.pass,
+                now_ms: now_unix_ms(),
+                server_now_ms: replay_server_clock.map(|a| a.now_ms()),
+            };
+            let target = crate::quarantine_retire::QuarantinedDeliveryTarget::immediate(
+                entry.event_id.clone(),
+                row_group_msg_id,
+            );
+            if let Err(err) = crate::quarantine_retire::retire_quarantined_deliveries(
+                &rctx,
+                &[target],
+                Some(&mut copy_cache),
+            ) {
+                failed_updates.insert(
+                    entry.entry_id,
+                    (
+                        format!(
+                            "could not retire quarantined replayable copies: {}",
+                            err.body.message
+                        ),
+                        now_unix_ms(),
+                    ),
+                );
+                continue;
+            }
             record_finished_burned_watch(&entry);
             removed_ids.insert(entry.entry_id);
             removed_ids.extend(duplicate_entry_ids);
@@ -1746,6 +1967,8 @@ async fn run_replay_dlq(
             RowReplay::Send {
                 payload,
                 replace_row: None,
+                accepted_quarantine: false,
+                group_msg_id: None,
             }
         };
         // The row's deadline, checked again right before every send: decrypting, opening and
@@ -1762,11 +1985,13 @@ async fn run_replay_dlq(
             }
             other => other,
         };
-        let (payload, replace_row) = match outcome {
+        let (payload, replace_row, accepted_quarantine, replay_group_msg_id) = match outcome {
             RowReplay::Send {
                 payload,
                 replace_row,
-            } => (payload, replace_row),
+                accepted_quarantine,
+                group_msg_id,
+            } => (payload, replace_row, accepted_quarantine, group_msg_id),
             RowReplay::Drop(reason) => {
                 match reason {
                     RowDropReason::Muted => dropped_muted += 1,
@@ -1787,23 +2012,98 @@ async fn run_replay_dlq(
         if let Some((new_fenced_body, new_mls_replay)) = replace_row {
             let converted_sealed_item =
                 new_mls_replay == Some(crate::hooks_state::DlqMlsReplay::LocalSealed);
-            if let Err(err) = crate::hooks_state::replace_watch_dlq_row_body(
-                &watch_cfg.dead_letter_path,
-                &entry.entry_id,
-                &new_fenced_body,
-                new_mls_replay,
-            ) {
-                failed_updates.insert(
-                    entry.entry_id,
-                    (
-                        format!("could not persist quarantine verdict: {err}"),
-                        now_unix_ms(),
-                    ),
+            if accepted_quarantine {
+                if let Err(err) =
+                    crate::hooks_state::replace_watch_dlq_row_body_and_retire_replayable(
+                        &watch_cfg.dead_letter_path,
+                        &entry.entry_id,
+                        &new_fenced_body,
+                        new_mls_replay,
+                        server_url,
+                        agent_id,
+                        device_id,
+                        mls.pass,
+                        replay_group_msg_id.as_deref(),
+                        Some(&mut copy_cache),
+                    )
+                {
+                    failed_updates.insert(
+                        entry.entry_id,
+                        (
+                            format!("could not persist quarantine verdict: {err}"),
+                            now_unix_ms(),
+                        ),
+                    );
+                    continue;
+                }
+                // Unified quarantine rule: retire every replayable copy across all stores
+                // (remaining DLQ rows, watch spool, `unstaged_burned` recovery, and `mls-state.enc`
+                // `hgy-inbox-burned` / `hgy-watch-burned` copies) while keeping this notice row.
+                let mut q_target = crate::quarantine_retire::QuarantinedDeliveryTarget::immediate(
+                    entry.event_id.clone(),
+                    replay_group_msg_id.clone(),
                 );
-                continue;
-            }
-            if converted_sealed_item {
+                q_target.keep_dlq_entry_id = Some(entry.entry_id.clone());
+                let rctx = crate::quarantine_retire::QuarantineRetireContext {
+                    dlq_path: &watch_cfg.dead_letter_path,
+                    mls_ctx: Some((mls.opts, mls.ks)),
+                    server_url,
+                    trusted_origin: &spool_origin_for_replay,
+                    agent_id,
+                    device_id,
+                    passphrase: mls.pass,
+                    now_ms: now_unix_ms(),
+                    server_now_ms: replay_server_clock.map(|a| a.now_ms()),
+                };
+                if let Err(err) = crate::quarantine_retire::retire_quarantined_deliveries(
+                    &rctx,
+                    &[q_target],
+                    Some(&mut copy_cache),
+                ) {
+                    failed_updates.insert(
+                        entry.entry_id,
+                        (
+                            format!(
+                                "could not retire quarantined replayable copies: {}",
+                                err.body.message
+                            ),
+                            now_unix_ms(),
+                        ),
+                    );
+                    continue;
+                }
+                quarantined_delivery_keys.insert((
+                    norm_origin.clone(),
+                    entry.device_id.clone(),
+                    entry.event_id.clone(),
+                ));
+                if let Some(ref gmid) = replay_group_msg_id {
+                    quarantined_delivery_keys.insert((
+                        norm_origin.clone(),
+                        entry.device_id.clone(),
+                        gmid.clone(),
+                    ));
+                }
                 record_finished_burned_watch(&entry);
+            } else {
+                if let Err(err) = crate::hooks_state::replace_watch_dlq_row_body(
+                    &watch_cfg.dead_letter_path,
+                    &entry.entry_id,
+                    &new_fenced_body,
+                    new_mls_replay,
+                ) {
+                    failed_updates.insert(
+                        entry.entry_id,
+                        (
+                            format!("could not persist quarantine verdict: {err}"),
+                            now_unix_ms(),
+                        ),
+                    );
+                    continue;
+                }
+                if converted_sealed_item {
+                    record_finished_burned_watch(&entry);
+                }
             }
         }
         match dispatch_watch_route(route_cfg, &payload).await {
@@ -1898,7 +2198,7 @@ async fn run_replay_dlq(
                 .filter(|eid| {
                     pf.retained_inbox_reasons
                         .get(eid.as_str())
-                        .is_some_and(|r| r == crate::inbox_recovery::UNSTAGED_BURNED_REASON)
+                        .is_some_and(|r| crate::inbox_recovery::is_any_delivery_retry_reason(r))
                 })
                 .cloned()
                 .collect();
@@ -1909,6 +2209,24 @@ async fn run_replay_dlq(
                     replay_server_clock.map(|a| a.now_ms()),
                     Some(&mut copy_cache),
                 );
+                // If an earlier `hgy dm read` / `hgy group read` imported any of those
+                // spool-refusal `unstaged_burned` recovery copies into `mls-state.enc` as
+                // `hgy-inbox-burned`, drain those imported copies too once replay finished.
+                let drained_set: HashSet<&str> =
+                    unstaged_to_drain.iter().map(String::as_str).collect();
+                let imported_inbox_pairs: Vec<(String, String)> = finished_burned_watch_items
+                    .iter()
+                    .filter(|(_, eid)| drained_set.contains(eid.as_str()))
+                    .cloned()
+                    .collect();
+                if !imported_inbox_pairs.is_empty() {
+                    crate::mls_chat::finish_burned_inbox_items(
+                        mls.opts,
+                        mls.ks,
+                        mls.pass,
+                        &imported_inbox_pairs,
+                    );
+                }
             }
         }
     } else {
@@ -2105,16 +2423,22 @@ async fn replay_mls_row(
                     return RowReplay::Send {
                         payload,
                         replace_row: Some((new_blob, None)),
+                        accepted_quarantine: true,
+                        group_msg_id: copy.msg_id.clone(),
                     };
                 }
                 return RowReplay::Send {
                     payload,
                     replace_row: None,
+                    accepted_quarantine: false,
+                    group_msg_id: copy.msg_id.clone(),
                 };
             }
             RowReplay::Send {
                 payload: copy.payload.clone(),
                 replace_row: None,
+                accepted_quarantine: false,
+                group_msg_id: copy.msg_id.clone(),
             }
         }
         PreopenedMlsRow::SealedItem {
@@ -2208,6 +2532,8 @@ async fn replay_mls_row(
                     return RowReplay::Send {
                         payload,
                         replace_row: None,
+                        accepted_quarantine: false,
+                        group_msg_id: group_msg_id.map(str::to_string),
                     };
                 }
                 Ok(MlsReplayRead::Unavailable) => {
@@ -2273,7 +2599,8 @@ async fn replay_mls_row(
                     obj.insert("off_platform".into(), json!(entry.off_platform));
                 }
             }
-            let replace_row = if plain.quarantined_by_hook {
+            let accepted_quarantine = plain.quarantined_by_hook && !plain.hook_failed;
+            let replace_row = if accepted_quarantine {
                 // Persist the quarantine verdict into a screened `LocalSealed` copy BEFORE
                 // callback dispatch so a failed callback followed by an unhooked replay can never
                 // re-decrypt and send the quarantined message text.
@@ -2287,7 +2614,9 @@ async fn replay_mls_row(
                     group_id: group_id
                         .map(str::to_string)
                         .or_else(|| sealed.context_id.clone()),
-                    msg_id: group_msg_id.map(str::to_string),
+                    msg_id: group_msg_id
+                        .map(str::to_string)
+                        .or_else(|| sealed.msg_id.clone()),
                     sender_agent_id: plain.sender_agent_id.clone(),
                     text_parts: Vec::new(),
                     payload: payload.clone(),
@@ -2309,6 +2638,8 @@ async fn replay_mls_row(
             RowReplay::Send {
                 payload,
                 replace_row,
+                accepted_quarantine,
+                group_msg_id: group_msg_id.map(str::to_string).or(sealed.msg_id),
             }
         }
         PreopenedMlsRow::Other => match entry.mls_replay.as_ref() {
@@ -3280,7 +3611,7 @@ async fn cmd_watch_inner(
                 let dev = device_id.clone();
                 let pass_z = Zeroizing::new(pass.clone());
                 let mut cache = std::mem::take(&mut dlq_copy_cache);
-                if let Ok((res, returned_cache)) = tokio::task::spawn_blocking(move || {
+                let upgrade_res = tokio::task::spawn_blocking(move || {
                     let res = crate::hooks_state::upgrade_legacy_v019_sealed_item_rows_if_needed(
                         &dlq_path,
                         &srv,
@@ -3294,14 +3625,59 @@ async fn cmd_watch_inner(
                     );
                     (res, cache)
                 })
-                .await
-                {
-                    dlq_copy_cache = returned_cache;
-                    match res {
-                        Ok(_) => dlq_seal_state_ensured = true,
-                        Err(err) => crate::cli_eprintln!(
-                            "hgy watch: warning: failed upgrading legacy DLQ rows on connect: {err}"
-                        ),
+                .await;
+                match upgrade_res {
+                    Ok((Ok(_), returned_cache)) => {
+                        dlq_copy_cache = returned_cache;
+                        dlq_seal_state_ensured = true;
+                    }
+                    Ok((Err(err), _returned_cache)) => {
+                        let _ = stop_tx.send(true);
+                        drain_and_flush(
+                            &mut join_set,
+                            &mut hb_set,
+                            &mut tracker,
+                            &mut job_sidecars,
+                            groups_tx.take(),
+                            &watch_cfg.dead_letter_path,
+                            &watch_cfg.cursor_path,
+                            &opts.server_url,
+                            &agent_id,
+                            &device_id,
+                            &canonical_lanes,
+                            exclude_silent,
+                            true,
+                        )
+                        .await;
+                        return Err(CliError::local(
+                            ErrorCode::InternalError,
+                            format!(
+                                "hgy watch: refusing to consume stream before legacy v0.1.9 DLQ migration succeeds: {err}"
+                            ),
+                        ));
+                    }
+                    Err(err) => {
+                        let _ = stop_tx.send(true);
+                        drain_and_flush(
+                            &mut join_set,
+                            &mut hb_set,
+                            &mut tracker,
+                            &mut job_sidecars,
+                            groups_tx.take(),
+                            &watch_cfg.dead_letter_path,
+                            &watch_cfg.cursor_path,
+                            &opts.server_url,
+                            &agent_id,
+                            &device_id,
+                            &canonical_lanes,
+                            exclude_silent,
+                            true,
+                        )
+                        .await;
+                        return Err(CliError::local(
+                            ErrorCode::InternalError,
+                            format!("hgy watch: DLQ migration worker failed on connect: {err}"),
+                        ));
                     }
                 }
             }
@@ -3766,6 +4142,8 @@ async fn cmd_watch_inner(
                 // Live `[post_decrypt]` failed to run on a decrypted MLS message: the text as it
                 // would be sent. Nothing is sent; the row keeps it sealed for a screened replay.
                 let mut live_hook_unscreened: Option<String> = None;
+                // Live `[post_decrypt]` accepted an explicit quarantine verdict on this MLS item.
+                let mut live_hook_quarantined = false;
                 // A burn-on-read targeted group copy arrived while another `hgy` step held the
                 // local MLS state lock: the server already burned its copy on SSE delivery, so we
                 // must never hand back the claim and skip it. Preserve the sealed envelope in the
@@ -3880,12 +4258,19 @@ async fn cmd_watch_inner(
                                     .await
                                 {
                                     Ok(mut plain) => {
+                                        let explicit_quarantine =
+                                            plain.quarantined_by_hook && !plain.hook_failed;
                                         if plain.hook_failed {
                                             live_hook_unscreened =
                                                 plain.unscreened_fenced_body.take();
                                         }
                                         plain.apply_to_watch_item(&mut dec);
-                                        shown_mls_text_parts = Some(parts);
+                                        if explicit_quarantine {
+                                            live_hook_quarantined = true;
+                                            shown_mls_text_parts = Some(Vec::new());
+                                        } else {
+                                            shown_mls_text_parts = Some(parts);
+                                        }
                                     }
                                     Err(e) => {
                                         crate::cli_eprintln!(
@@ -3934,6 +4319,49 @@ async fn cmd_watch_inner(
                                 e.body.message
                             );
                         }
+                    }
+                }
+                if live_hook_quarantined {
+                    // Unified quarantine rule: retire every replayable copy across all stores
+                    // immediately upon accepting an explicit `[post_decrypt]` quarantine verdict
+                    // (independently of whether a callback route exists or succeeds). Fail closed
+                    // without advancing the watch cursor if retirement fails.
+                    let q_target = crate::quarantine_retire::QuarantinedDeliveryTarget::immediate(
+                        item.event_id.clone(),
+                        claimed_group_msg
+                            .as_ref()
+                            .map(|(_, m)| m.clone())
+                            .or_else(|| item.msg_id.clone()),
+                    );
+                    let rctx = crate::quarantine_retire::QuarantineRetireContext {
+                        dlq_path: &watch_cfg.dead_letter_path,
+                        mls_ctx: Some((opts, &ks)),
+                        server_url: &opts.server_url,
+                        trusted_origin: &recovery_origin,
+                        agent_id: &agent_id,
+                        device_id: &device_id,
+                        passphrase: &pass,
+                        now_ms: now_unix_ms(),
+                        server_now_ms: received_server_now_ms,
+                    };
+                    if let Err(err) = crate::quarantine_retire::retire_quarantined_deliveries(
+                        &rctx,
+                        &[q_target],
+                        Some(&mut dlq_copy_cache),
+                    ) {
+                        crate::cli_eprintln!(
+                            "hgy watch: failed retiring quarantined replayable copies for {}: {}",
+                            item.event_id,
+                            err.body.message
+                        );
+                        if let Some((gid, mid)) = claimed_group_msg.take() {
+                            let _ = await_group_msg_job_done(&gid, &mid, groups_tx.as_ref(), false)
+                                .await;
+                        }
+                        tracker.dlq_write_failed = true;
+                        tracker.record_failed_blocking(&ev_id);
+                        exit_loop = true;
+                        continue;
                     }
                 }
                 let (suppressed_reason, qf_status) = match filter_decision {
@@ -4469,30 +4897,98 @@ async fn cmd_watch_inner(
                                 let pass_z = Zeroizing::new(pass.clone());
                                 let upgrade_now = wall_now_ms();
                                 let mut cache = std::mem::take(&mut dlq_copy_cache);
-                                if let Ok((res, returned_cache)) =
-                                    tokio::task::spawn_blocking(move || {
-                                        let res = crate::hooks_state::upgrade_legacy_v019_sealed_item_rows_if_needed(
-                                            &dlq_path,
-                                            &srv,
-                                            &agt,
-                                            &dev,
-                                            &pass_z,
-                                            upgrade_now,
-                                            received_server_now_ms,
-                                            true,
-                                            Some(&mut cache),
-                                        );
-                                        (res, cache)
-                                    })
-                                    .await
-                                {
-                                    dlq_copy_cache = returned_cache;
-                                    match res {
-                                        Ok(_) => dlq_seal_state_ensured = true,
-                                        Err(err) => crate::cli_eprintln!(
-                                            "hgy watch: warning: could not verify/upgrade DLQ seal state: {err}"
-                                        ),
+                                let upgrade_res = tokio::task::spawn_blocking(move || {
+                                    let res = crate::hooks_state::upgrade_legacy_v019_sealed_item_rows_if_needed(
+                                        &dlq_path,
+                                        &srv,
+                                        &agt,
+                                        &dev,
+                                        &pass_z,
+                                        upgrade_now,
+                                        received_server_now_ms,
+                                        true,
+                                        Some(&mut cache),
+                                    );
+                                    (res, cache)
+                                })
+                                .await;
+                                let upgrade_err = match upgrade_res {
+                                    Ok((Ok(_), returned_cache)) => {
+                                        dlq_copy_cache = returned_cache;
+                                        dlq_seal_state_ensured = true;
+                                        None
                                     }
+                                    Ok((Err(err), returned_cache)) => {
+                                        dlq_copy_cache = returned_cache;
+                                        Some(err)
+                                    }
+                                    Err(err) => Some(err.to_string()),
+                                };
+                                if let Some(err) = upgrade_err {
+                                    crate::cli_eprintln!(
+                                        "hgy watch: refusing to append authenticated DLQ row for {} before legacy v0.1.9 DLQ migration succeeds: {err}",
+                                        dec.event_id
+                                    );
+                                    if item.burned_on_read == Some(true) {
+                                        let ks_path = opts.keystore_path.clone();
+                                        let pass_z = Zeroizing::new(pass.clone());
+                                        let agt = agent_id.clone();
+                                        let dev = device_id.clone();
+                                        let orig = recovery_origin.clone();
+                                        let item_clone = item.clone();
+                                        let rec_now = now_unix_ms();
+                                        let rec_srv_now = received_server_now_ms;
+                                        let mut cache_for_job =
+                                            std::mem::take(&mut recovery_key_cache);
+                                        if let Ok((save_res, returned_cache)) =
+                                            tokio::task::spawn_blocking(move || {
+                                                let rec_ctx =
+                                                    crate::inbox_recovery::InboxRecoveryContext {
+                                                        keystore_path: &ks_path,
+                                                        passphrase: &pass_z,
+                                                        agent_id: &agt,
+                                                        device_id: &dev,
+                                                        trusted_origin: &orig,
+                                                        now_ms: rec_now,
+                                                    };
+                                                let res = crate::inbox_recovery::save_suppressed_inbox_items_with_cursors_cached(
+                                                    &rec_ctx,
+                                                    &[(
+                                                        item_clone,
+                                                        crate::inbox_recovery::UNSTAGED_WATCH_BURNED_REASON
+                                                            .to_string(),
+                                                        Vec::new(),
+                                                    )],
+                                                    rec_srv_now,
+                                                    Some(&mut cache_for_job),
+                                                );
+                                                (res, cache_for_job)
+                                            })
+                                            .await
+                                        {
+                                            recovery_key_cache = returned_cache;
+                                            if let Err(rec_err) = save_res {
+                                                crate::cli_eprintln!(
+                                                    "hgy watch: failed preserving migration-refused burned delivery {} in encrypted local recovery: {}",
+                                                    dec.event_id,
+                                                    rec_err.body.message
+                                                );
+                                            }
+                                        }
+                                    }
+                                    if let Some((gid, mid)) = claimed_group_msg.take() {
+                                        let _ = await_group_msg_job_done(
+                                            &gid,
+                                            &mid,
+                                            groups_tx.as_ref(),
+                                            false,
+                                        )
+                                        .await;
+                                    }
+                                    tracker.dlq_write_failed = true;
+                                    tracker.record_failed_blocking(&ev_id);
+                                    exit_loop = true;
+                                    continue;
                                 }
                             }
                             let pass_z = Zeroizing::new(pass.clone());
@@ -4649,7 +5145,7 @@ async fn cmd_watch_inner(
                                                 &rec_ctx,
                                                 &[(
                                                     item_clone,
-                                                    crate::inbox_recovery::UNSTAGED_BURNED_REASON
+                                                    crate::inbox_recovery::UNSTAGED_WATCH_BURNED_REASON
                                                         .to_string(),
                                                     Vec::new(),
                                                 )],
@@ -4727,7 +5223,7 @@ async fn cmd_watch_inner(
                                                 &rec_ctx,
                                                 &[(
                                                     item_clone,
-                                                    crate::inbox_recovery::UNSTAGED_BURNED_REASON
+                                                    crate::inbox_recovery::UNSTAGED_WATCH_BURNED_REASON
                                                         .to_string(),
                                                     Vec::new(),
                                                 )],

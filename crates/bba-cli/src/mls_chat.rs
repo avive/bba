@@ -1244,7 +1244,7 @@ impl MlsReadCommitHandle {
 pub(crate) struct DeferredMlsReadCommit {
     state_path: std::path::PathBuf,
     client: BbaHttpClient,
-    ks: crate::keystore::LocalKeystoreState,
+    pub(crate) ks: crate::keystore::LocalKeystoreState,
     keystore_path: std::path::PathBuf,
     channel_id: String,
     dm_peer_raw: Option<u64>,
@@ -4505,6 +4505,31 @@ pub(crate) async fn run_mls_read(
         stdout_ok = writeln!(out_stream, "{rendered}").is_ok() && out_stream.flush().is_ok();
     }
 
+    let accepted_quarantines: Vec<crate::quarantine_retire::QuarantinedDeliveryTarget> =
+        output_items
+            .iter()
+            .filter(|item| {
+                item["quarantined"].as_bool() == Some(true)
+                    && item["hook_deferred"].as_bool() != Some(true)
+            })
+            .filter_map(|item| item["msg_id"].as_str())
+            .map(|mid| {
+                crate::quarantine_retire::QuarantinedDeliveryTarget::immediate(
+                    mid.to_string(),
+                    Some(mid.to_string()),
+                )
+            })
+            .collect();
+    let quarantine_retire_meta = (!accepted_quarantines.is_empty()).then(|| {
+        (
+            page.commit_handle.ks.clone(),
+            page.commit_handle.mls_rec_agent_id.clone(),
+            page.commit_handle.mls_rec_device_id.clone(),
+            page.commit_handle.mls_rec_origin.clone(),
+            page.server_clock.map(|a| a.now_ms()),
+        )
+    });
+
     // Steps 4 & 5: drop printed timer messages from the kept set ONLY when stdout flushed cleanly
     // (preserving them on broken pipe for the next reader), drain inspected recovered messages,
     // and settle `.budget`.
@@ -4517,6 +4542,38 @@ pub(crate) async fn run_mls_read(
             args.include_filtered || args.no_filter,
         )
         .await;
+
+    // Unified quarantine rule: once the MLS session lock is released, retire every replayable
+    // copy across all stores (DLQ, watch spool, `unstaged_burned` recovery, `mls-state.enc`) for
+    // any message explicitly quarantined by `[post_decrypt]` during this read.
+    let mut quarantine_retire_err: Option<CliError> = None;
+    if let Some((ks_retire, agt_retire, dev_retire, orig_retire, srv_now_retire)) =
+        quarantine_retire_meta
+    {
+        let dlq_path = crate::hooks_runtime::load_hooks_config_for_read_opts(opts)
+            .ok()
+            .flatten()
+            .map(|c| c.watch.dead_letter_path)
+            .unwrap_or_else(|| crate::hooks_config::WatchDaemonConfig::default().dead_letter_path);
+        let rctx = crate::quarantine_retire::QuarantineRetireContext {
+            dlq_path: &dlq_path,
+            mls_ctx: Some((opts, &ks_retire)),
+            server_url: &opts.server_url,
+            trusted_origin: &orig_retire,
+            agent_id: &agt_retire,
+            device_id: &dev_retire,
+            passphrase: pass,
+            now_ms: now_unix_ms(),
+            server_now_ms: srv_now_retire,
+        };
+        if let Err(err) = crate::quarantine_retire::retire_quarantined_deliveries(
+            &rctx,
+            &accepted_quarantines,
+            None,
+        ) {
+            quarantine_retire_err = Some(err);
+        }
+    }
 
     if let Some(err) = page.step1_failed_write_err {
         return Err(err);
@@ -4531,6 +4588,9 @@ pub(crate) async fn run_mls_read(
         return Err(err);
     }
     if let Some(err) = page.save_error {
+        return Err(err);
+    }
+    if let Some(err) = quarantine_retire_err {
         return Err(err);
     }
     if !stdout_ok {

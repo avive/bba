@@ -605,11 +605,14 @@ pub fn append_burned_watch_spool_filtered_entry(
     )
 }
 
+/// Fail-closed variant of [`remove_burned_watch_spool_entries_both`]: removes matching
+/// `watch_event_ids` from `entries` and `filtered_event_ids` from `filtered_entries`, prunes
+/// expired rows, and propagates lock, symlink/mode, decryption/ownership, and write errors.
 #[allow(
     clippy::too_many_arguments,
     reason = "verifies spool identity and origin before pruning consumed and expired entries"
 )]
-pub(crate) fn remove_burned_watch_spool_entries_both(
+pub(crate) fn remove_burned_watch_spool_entries_both_strict(
     mls_state_path: &Path,
     passphrase: &[u8],
     agent_id: &str,
@@ -619,27 +622,37 @@ pub(crate) fn remove_burned_watch_spool_entries_both(
     filtered_event_ids: &HashSet<String>,
     now_ms: u64,
     mut key_cache: Option<&mut InboxRecoveryKeyCache>,
-) {
+) -> Result<(), String> {
     let spool_path = burned_watch_spool_path(mls_state_path);
-    if matches!(
-        std::fs::symlink_metadata(&spool_path),
-        Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
-    ) {
-        return;
+    match std::fs::symlink_metadata(&spool_path) {
+        Err(ref e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Ok(m) if m.file_type().is_symlink() => {
+            return Err(format!(
+                "refusing symlink burned-watch spool {}",
+                spool_path.display()
+            ));
+        }
+        Ok(m) if !m.file_type().is_file() => {
+            return Err(format!(
+                "burned-watch spool {} must be a regular file",
+                spool_path.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(e) => return Err(format!("stat {}: {e}", spool_path.display())),
     }
     let lock_path = burned_watch_spool_lock_path(mls_state_path);
-    let Ok(_lock) = acquire_spool_lock(&lock_path) else {
-        return;
-    };
-    let Ok(Some(mut spool)) = read_spool_locked(
+    let _lock = acquire_spool_lock(&lock_path)?;
+    let Some(mut spool) = read_spool_locked(
         &spool_path,
         passphrase,
         agent_id,
         device_id,
         trusted_origin,
         key_cache.as_deref_mut(),
-    ) else {
-        return;
+    )?
+    else {
+        return Ok(());
     };
     let before = spool
         .entries
@@ -656,15 +669,44 @@ pub(crate) fn remove_burned_watch_spool_entries_both(
         .len()
         .saturating_add(spool.filtered_entries.len());
     if after != before {
-        let _ = write_spool_locked(
+        write_spool_locked(
             &spool_path,
             passphrase,
             &spool,
             MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES,
             MAX_BURNED_WATCH_SPOOL_FILE_BYTES,
             key_cache,
-        );
+        )?;
     }
+    Ok(())
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "verifies spool identity and origin before pruning consumed and expired entries"
+)]
+pub(crate) fn remove_burned_watch_spool_entries_both(
+    mls_state_path: &Path,
+    passphrase: &[u8],
+    agent_id: &str,
+    device_id: &str,
+    trusted_origin: &str,
+    watch_event_ids: &HashSet<String>,
+    filtered_event_ids: &HashSet<String>,
+    now_ms: u64,
+    key_cache: Option<&mut InboxRecoveryKeyCache>,
+) {
+    let _ = remove_burned_watch_spool_entries_both_strict(
+        mls_state_path,
+        passphrase,
+        agent_id,
+        device_id,
+        trusted_origin,
+        watch_event_ids,
+        filtered_event_ids,
+        now_ms,
+        key_cache,
+    );
 }
 
 /// Best-effort remove consumed `event_ids` from the active watch-delivery list in
@@ -1445,8 +1487,11 @@ pub(crate) fn import_live_burned_inbox_recovery_for_epoch_within_caps(
         if gid != group_id || msg_epoch != group_epoch {
             continue;
         }
-        let is_filtered = !crate::inbox_recovery::is_delivery_retry_reason(&entry.reason);
-        let domain = if is_filtered {
+        let is_watch_retry = crate::inbox_recovery::is_watch_delivery_retry_reason(&entry.reason);
+        let is_filtered = !crate::inbox_recovery::is_any_delivery_retry_reason(&entry.reason);
+        let domain = if is_watch_retry {
+            BURNED_WATCH_SIGNING_DOMAIN
+        } else if is_filtered {
             BURNED_INBOX_FILTERED_SIGNING_DOMAIN
         } else {
             BURNED_INBOX_SIGNING_DOMAIN
@@ -1455,9 +1500,14 @@ pub(crate) fn import_live_burned_inbox_recovery_for_epoch_within_caps(
             crate::inbox_recovery::inbox_entry_server_retain_until_ms(&entry);
 
         if let Some(list) = state.pending_undecrypted_messages.get_mut(canon_channel)
-            && let Some(existing) = list
-                .iter_mut()
-                .find(|m| m.msg_id == entry.item.event_id && is_burned_inbox_pending_entry(m))
+            && let Some(existing) = list.iter_mut().find(|m| {
+                m.msg_id == entry.item.event_id
+                    && if is_watch_retry {
+                        is_burned_watch_pending_entry(m)
+                    } else {
+                        is_burned_inbox_pending_entry(m)
+                    }
+            })
         {
             let tightened = existing.retain_until_ms.min(retain_until_ms);
             if tightened != existing.retain_until_ms {
@@ -1766,6 +1816,62 @@ pub(crate) fn remove_burned_watch_pending_entries(
                 let _ = state.pending_undecrypted_messages.remove(&canon);
             }
         }
+    }
+    mutated
+}
+
+/// Remove every replayable copy of quarantined delivery IDs (`event_id` / `group_msg_id`) from
+/// `state.pending_undecrypted_messages` and `state.cached_messages`:
+/// - Always removes `hgy-watch-burned` entries, non-staged kept entries, and `cached_messages`
+///   matching `target_ids`.
+/// - Removes `hgy-inbox-burned` and `hgy-inbox-burned-filtered` entries matching `target_ids`
+///   unless `keep_inbox_burned` is `true` (used strictly before stdout flushes in plain `hgy inbox`
+///   so a closed stdout can still retry displaying the quarantine notice).
+/// - Leaves all unrelated deliveries (including unrelated filtered deliveries) untouched.
+pub(crate) fn remove_quarantined_mls_entries(
+    state: &mut LocalMlsStateV2,
+    target_ids: &HashSet<String>,
+    keep_inbox_burned: bool,
+) -> bool {
+    if target_ids.is_empty() {
+        return false;
+    }
+    let mut mutated = false;
+    for id in target_ids {
+        if state.remove_cached_message(id) {
+            mutated = true;
+        }
+    }
+    let mut empty_channels = Vec::new();
+    for (chn, list) in &mut state.pending_undecrypted_messages {
+        let before = list.len();
+        list.retain(|entry| {
+            let group_mid = serde_json::from_slice::<Value>(&entry.wire_dto_json)
+                .ok()
+                .and_then(|v| {
+                    v.get(KEPT_GROUP_MSG_ID_KEY)
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                });
+            let matches_id = target_ids.contains(&entry.msg_id)
+                || group_mid.as_deref().is_some_and(|g| target_ids.contains(g));
+            if !matches_id {
+                return true;
+            }
+            if keep_inbox_burned && is_burned_inbox_pending_entry(entry) {
+                return true;
+            }
+            false
+        });
+        if list.len() != before {
+            mutated = true;
+        }
+        if list.is_empty() {
+            empty_channels.push(chn.clone());
+        }
+    }
+    for chn in empty_channels {
+        let _ = state.pending_undecrypted_messages.remove(&chn);
     }
     mutated
 }

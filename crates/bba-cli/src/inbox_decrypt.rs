@@ -1684,16 +1684,25 @@ impl InboxDecryptContext {
                         reply_to,
                         quote,
                     } => {
-                        let screened_kept_copy = (from_kept_plaintext
-                            && item.burned_on_read == Some(true))
-                        .then(|| crate::cmd_watch::InboxMlsScreenedCopy {
-                            fenced_body: fenced_body.clone(),
-                            sender_agent_id: sender_agent_str.clone(),
-                            group_id: item.context_id.clone(),
-                            msg_id: item.msg_id.clone(),
-                            pi_warnings: pi_warnings_owned,
-                            text_parts: screened_parts_owned,
-                        });
+                        let screened_kept_copy = if from_kept_plaintext
+                            && item.burned_on_read == Some(true)
+                            && !screened_parts_owned.is_empty()
+                        {
+                            Some(crate::cmd_watch::InboxMlsScreenedCopy {
+                                fenced_body: fence_combined_mls_callback_text(
+                                    &item.lane,
+                                    &item.event_id,
+                                    &screened_parts_owned,
+                                )?,
+                                sender_agent_id: sender_agent_str.clone(),
+                                group_id: item.context_id.clone(),
+                                msg_id: item.msg_id.clone(),
+                                pi_warnings: pi_warnings_owned,
+                                text_parts: screened_parts_owned,
+                            })
+                        } else {
+                            None
+                        };
                         let mut lines = vec![header, fenced_body];
                         if let Some(r) = reply_to
                             && let Some(ex) = r.fenced_excerpt
@@ -2043,6 +2052,20 @@ fn zeroize_rendered_mls_message(ren: &mut RenderedMlsMessage) {
             schema.zeroize();
         }
     }
+}
+
+/// Fence the combined Stage-0-sanitized MLS text parts (`body`, `reply_to.excerpt`,
+/// `quote.quoted_text`, joined by `\n---\n`) using the exact same framing as
+/// [`MlsInboxDecrypted::screen_and_fence`] so retained-plaintext callbacks match ordinary MLS
+/// replay callbacks.
+pub(crate) fn fence_combined_mls_callback_text(
+    lane: &str,
+    event_id: &str,
+    text_parts: &[String],
+) -> Result<String, CliError> {
+    let combined = text_parts.join("\n---\n");
+    let fence = NonceFence::generate()?;
+    Ok(fence.wrap(&format!("{lane}:{event_id}"), &combined))
 }
 
 fn collect_mls_text_parts(ren: &RenderedMlsMessage) -> Vec<&str> {

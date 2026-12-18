@@ -1744,8 +1744,8 @@ fn prune_and_bound_at_server_time(
                         {
                             existing.saved_server_now_ms = entry.saved_server_now_ms;
                         }
-                        if is_delivery_retry_reason(&existing.reason)
-                            && !is_delivery_retry_reason(&entry.reason)
+                        if is_any_delivery_retry_reason(&existing.reason)
+                            && !is_any_delivery_retry_reason(&entry.reason)
                         {
                             existing.reason = entry.reason;
                         }
@@ -1822,7 +1822,7 @@ fn prune_and_bound_at_server_time(
     let mut suppressed_per_source: HashMap<String, Vec<(Tier1Candidate, usize)>> = HashMap::new();
     for (entry, sz) in tier1_inbox_all {
         let key = inbox_source_key(&entry.item);
-        if is_delivery_retry_reason(&entry.reason) {
+        if is_any_delivery_retry_reason(&entry.reason) {
             delivery_retry_per_source
                 .entry(key)
                 .or_default()
@@ -2291,7 +2291,7 @@ pub fn preflight_inbox_recovery_cached(
             state
                 .entries
                 .iter()
-                .filter(|entry| is_delivery_retry_reason(&entry.reason))
+                .filter(|entry| is_any_delivery_retry_reason(&entry.reason))
                 .map(|entry| {
                     (
                         entry.item.event_id.clone(),
@@ -2322,6 +2322,10 @@ pub fn preflight_inbox_recovery_cached(
         state
             .entries
             .into_iter()
+            // Watch-owned mid-stream spool-refusal fallbacks (`UNSTAGED_WATCH_BURNED_REASON`)
+            // belong exclusively to `hgy watch --replay-dlq` (and `dm`/`group` read ratchet
+            // preservation via `hgy-watch-burned`): `hgy inbox` never displays or drains them.
+            .filter(|entry| !is_watch_delivery_retry_reason(&entry.reason))
             .filter(|entry| lanes_match(&entry.item.lane, lane))
             // A delivery retry (a burned item kept because it couldn't be staged) shows on every
             // read until it is shown or expires, whatever the read's `--since`; suppressed items
@@ -2527,11 +2531,30 @@ pub fn save_suppressed_inbox_items_with_cursors(
 /// 15-minute clamp passes. Not a mute: default reads show it.
 pub const UNSTAGED_BURNED_REASON: &str = "unstaged_burned";
 
-/// `true` for a recovery entry kept for delivery (not suppressed by a filter): default reads show
-/// it, and it never counts as filtered.
+/// The reason a burned MLS item is kept in encrypted recovery when `hgy watch` hits a mid-stream
+/// burned-watch spool refusal after SSE has already consumed the server's only copy: protected as
+/// a Priority-0 delivery retry for `hgy dm read` / `hgy group read` (which materialize it as
+/// `hgy-watch-burned`) and drained strictly by `hgy watch --replay-dlq` or quarantine retirement,
+/// never surfaced or stolen by `hgy inbox`.
+pub const UNSTAGED_WATCH_BURNED_REASON: &str = "unstaged_watch_burned";
+
+/// `true` for an inbox recovery entry kept for `hgy inbox` delivery (not suppressed by a filter):
+/// default inbox reads show it, and it never counts as filtered.
 #[must_use]
 pub fn is_delivery_retry_reason(reason: &str) -> bool {
     reason == UNSTAGED_BURNED_REASON
+}
+
+/// `true` for a watch-owned mid-stream spool-refusal fallback entry (never surfaced to `hgy inbox`).
+#[must_use]
+pub fn is_watch_delivery_retry_reason(reason: &str) -> bool {
+    reason == UNSTAGED_WATCH_BURNED_REASON
+}
+
+/// `true` for any unmuted delivery-retry recovery entry (inbox or watch spool-refusal fallback).
+#[must_use]
+pub fn is_any_delivery_retry_reason(reason: &str) -> bool {
+    is_delivery_retry_reason(reason) || is_watch_delivery_retry_reason(reason)
 }
 
 /// translation) and an optional per-process [`InboxRecoveryKeyCache`].

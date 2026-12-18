@@ -1512,6 +1512,7 @@ async fn process_one_group_attempt(
                 continue;
             }
 
+            let is_quarantined = val["quarantined"].as_bool() == Some(true);
             let pi_warnings: Vec<String> = val["pi_warnings"]
                 .as_array()
                 .map(|arr| {
@@ -1532,6 +1533,48 @@ async fn process_one_group_attempt(
                 "fenced_body": fenced_body,
                 "message": val,
             });
+            if is_quarantined {
+                // Unified quarantine rule: retire every replayable copy of this group message
+                // across all stores immediately upon accepting the explicit `[post_decrypt]`
+                // quarantine verdict (independently of whether a callback route exists or succeeds).
+                let trusted_origin = deferred_commit
+                    .ks
+                    .trusted_origin_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        crate::keystore::normalize_server_origin(&cfg.opts.server_url)
+                    });
+                let q_target = crate::quarantine_retire::QuarantinedDeliveryTarget::immediate(
+                    mid.clone(),
+                    Some(mid.clone()),
+                );
+                let rctx = crate::quarantine_retire::QuarantineRetireContext {
+                    dlq_path: &cfg.watch_cfg.dead_letter_path,
+                    mls_ctx: Some((&cfg.opts, &deferred_commit.ks)),
+                    server_url: &cfg.opts.server_url,
+                    trusted_origin: &trusted_origin,
+                    agent_id: &cfg.agent_id,
+                    device_id: &cfg.device_id,
+                    passphrase: &cfg.pass,
+                    now_ms: now_unix_ms(),
+                    server_now_ms: page
+                        .server_clock
+                        .map(|a| a.now_ms())
+                        .or(timer_meta.server_now_at_fetch_ms),
+                };
+                if let Err(err) = crate::quarantine_retire::retire_quarantined_deliveries(
+                    &rctx,
+                    &[q_target],
+                    Some(&mut st.dlq_copy_cache),
+                ) {
+                    crate::cli_eprintln!(
+                        "hgy watch: failed retiring quarantined replayable copies for group message {mid}: {}",
+                        err.body.message
+                    );
+                    stopped_early = true;
+                    break;
+                }
+            }
 
             let matched_route = cfg
                 .watch_cfg
@@ -1632,14 +1675,18 @@ async fn process_one_group_attempt(
                                 sender_agent_id: val["sender_agent_id"]
                                     .as_str()
                                     .map(str::to_string),
-                                text_parts: [
-                                    field(&val["body"]),
-                                    field(&val["reply_to"]["excerpt"]),
-                                    field(&val["quote"]["quoted_text"]),
-                                ]
-                                .into_iter()
-                                .flatten()
-                                .collect(),
+                                text_parts: if is_quarantined {
+                                    Vec::new()
+                                } else {
+                                    [
+                                        field(&val["body"]),
+                                        field(&val["reply_to"]["excerpt"]),
+                                        field(&val["quote"]["quoted_text"]),
+                                    ]
+                                    .into_iter()
+                                    .flatten()
+                                    .collect()
+                                },
                                 payload: payload.clone(),
                                 deadlines: crate::watch_dlq_copy::DlqCopyDeadlines {
                                     retain_until_ms,

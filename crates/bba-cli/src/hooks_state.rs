@@ -1627,18 +1627,12 @@ fn derive_legacy_v019_sealed_item_deadlines(
     let short_ttl = has_exp
         && sealed.expires_at_ms.saturating_sub(sealed.created_at_ms)
             < bba_proto::InboxRetentionTier::Hours24.retention_ms();
-    // Classify strictly from original receipt/failure conditions (NEVER against upgrade-time
-    // `current_server_now_ms`) so a genuinely untimed ordinary 24-hour 0.1.9 failure upgraded
-    // hours later when its inbox lifetime approaches expiry is preserved rather than reclassified
-    // as timed and immediately pruned at `failed_at_ms + 15 min`.
-    let expires_soon_local = has_exp
-        && sealed.expires_at_ms
-            <= entry
-                .failed_at_ms
-                .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS);
+    // Preserve the untimed classification of genuine ordinary 24-hour 0.1.9 rows that carry no
+    // stored deadlines and no disappearing/short-TTL metadata — even when `v0.1.9` rewrote
+    // `failed_at_ms` during a later failed replay near or past `sealed.expires_at_ms`.
     let had_plain_deadline =
         entry.retain_until_ms.is_some() || entry.server_retain_until_ms.is_some();
-    if is_disappearing || short_ttl || expires_soon_local || had_plain_deadline {
+    if is_disappearing || short_ttl || had_plain_deadline {
         let translated_exp = has_exp.then(|| match current_server_now_ms {
             Some(s) => crate::inbox_recovery::translate_server_deadline_to_local(
                 sealed.expires_at_ms,
@@ -1937,6 +1931,64 @@ pub fn append_watch_dlq_entries(
     with_private_file_lock(path, || {
         let now_ms = dlq_now_unix_ms();
         let existing_raw = read_watch_dlq_unlocked(path)?;
+        // Fail closed before appending any authenticated 0.1.10+ `SealedItem` row when the file
+        // still contains unmigrated legacy v0.1.9 `SealedItem { deadlines_seal: None }` rows for
+        // the same `(origin, agent_id, device_id)` without a `.seal-state` watermark or prior
+        // 0.1.10+ sealed row: appending a 0.1.10+ row would flip
+        // `has_any_v0110_sealed_for_device` and permanently strand every remaining legacy row.
+        let mut seal_state_loaded: Option<Option<WatchDlqSealStateFile>> = None;
+        for entry in new_entries {
+            if is_expired_dlq_entry(entry, now_ms)
+                || entry.entry_kind != WatchDlqEntryKind::CallbackFailure
+                || !matches!(
+                    entry.mls_replay,
+                    Some(DlqMlsReplay::SealedItem {
+                        deadlines_seal: Some(_)
+                    })
+                )
+            {
+                continue;
+            }
+            let norm_origin = normalize_origin_key(&entry.server_url);
+            let mut has_legacy_unsealed = false;
+            let mut has_v0110_sealed = false;
+            for prev in &existing_raw {
+                if prev.entry_kind != WatchDlqEntryKind::CallbackFailure
+                    || normalize_origin_key(&prev.server_url) != norm_origin
+                    || prev.agent_id != entry.agent_id
+                    || prev.device_id != entry.device_id
+                {
+                    continue;
+                }
+                match &prev.mls_replay {
+                    Some(DlqMlsReplay::SealedItem {
+                        deadlines_seal: Some(_),
+                    }) => has_v0110_sealed = true,
+                    Some(DlqMlsReplay::SealedItem {
+                        deadlines_seal: None,
+                    }) => has_legacy_unsealed = true,
+                    _ => {}
+                }
+            }
+            if has_legacy_unsealed && !has_v0110_sealed {
+                let seal_state = match &seal_state_loaded {
+                    Some(cached) => cached.as_ref(),
+                    None => {
+                        let loaded = read_watch_dlq_seal_state_unlocked(path)?;
+                        seal_state_loaded = Some(loaded);
+                        seal_state_loaded.as_ref().and_then(|opt| opt.as_ref())
+                    }
+                };
+                let device_key =
+                    watch_dlq_seal_state_key(&norm_origin, &entry.agent_id, &entry.device_id);
+                if seal_state.is_none_or(|st| !st.entries.contains_key(&device_key)) {
+                    return Err(format!(
+                        "refusing to append an authenticated sealed_item row into unmigrated legacy v0.1.9 DLQ {}; migrate or replay legacy rows first",
+                        path.display()
+                    ));
+                }
+            }
+        }
         let before_existing = existing_raw.len();
         let mut existing: Vec<WatchDlqEntry> = existing_raw
             .into_iter()
@@ -2284,6 +2336,254 @@ pub fn mark_watch_dlq_clock_step_withheld(
             return Ok(());
         }
         write_watch_dlq_bounded_unlocked(path, existing, &[])
+    })
+}
+
+/// One delivery target whose replayable DLQ copies (`SealedItem` and plaintext/unscreened
+/// `LocalSealed` rows) must be retired when an explicit `[post_decrypt]` quarantine verdict is
+/// accepted.
+#[derive(Debug, Clone)]
+pub struct QuarantinedDlqTarget {
+    pub event_id: String,
+    pub group_msg_id: Option<String>,
+    pub keep_entry_id: Option<String>,
+    pub persist_notice_entry: Option<Box<WatchDlqEntry>>,
+}
+
+/// Evaluate whether an existing DLQ row `entry` is a replayable copy of any target in `targets`
+/// (across all routes for the same `(origin, agent_id, device_id)`), preserving `keep_entry_id`
+/// and any notice-only `LocalSealed` copy (`!screening_pending && text_parts.is_empty()`).
+///
+/// Fails closed with `Err(...)` if a direct `event_id` match is a `LocalSealed` row that cannot
+/// be authenticated/opened with `passphrase`, so quarantine retirement never silently leaves an
+/// uninspectable copy behind.
+fn should_retire_dlq_row_for_quarantine(
+    entry: &WatchDlqEntry,
+    norm_origin: &str,
+    agent_id: &str,
+    device_id: &str,
+    passphrase: &[u8],
+    targets: &[QuarantinedDlqTarget],
+    cache: &mut Option<&mut bba_crypto::InboxRecoveryKeyCache>,
+) -> Result<bool, String> {
+    if entry.entry_kind != WatchDlqEntryKind::CallbackFailure
+        || normalize_origin_key(&entry.server_url) != norm_origin
+        || entry.agent_id != agent_id
+        || entry.device_id != device_id
+    {
+        return Ok(false);
+    }
+    let Some(mls_replay) = entry.mls_replay.as_ref() else {
+        return Ok(false);
+    };
+    if targets
+        .iter()
+        .any(|t| t.keep_entry_id.as_deref() == Some(entry.entry_id.as_str()))
+    {
+        return Ok(false);
+    }
+    let direct_target = targets.iter().find(|t| {
+        t.event_id == entry.event_id || t.group_msg_id.as_deref() == Some(entry.event_id.as_str())
+    });
+    match mls_replay {
+        DlqMlsReplay::SealedItem { .. } => {
+            if direct_target.is_some() {
+                return Ok(true);
+            }
+            if targets.iter().any(|t| t.group_msg_id.is_some())
+                && let Some(sealed) = crate::inbox_decrypt::sealed_mls_item_for_replay(
+                    &entry.route,
+                    &entry.event_id,
+                    &entry.fenced_body,
+                )
+                && let Some(ref smid) = sealed.msg_id
+                && targets.iter().any(|t| {
+                    t.group_msg_id.as_deref() == Some(smid.as_str()) || t.event_id == *smid
+                })
+            {
+                return Ok(true);
+            }
+            Ok(false)
+        }
+        DlqMlsReplay::GroupCache { .. } => Ok(direct_target.is_some()),
+        DlqMlsReplay::LocalSealed => {
+            if let Some(target) = direct_target {
+                let copy = crate::watch_dlq_copy::DlqMlsCopy::open_for(
+                    entry,
+                    passphrase,
+                    cache.as_deref_mut(),
+                )
+                .map_err(|err| {
+                    format!(
+                        "could not verify matching local_sealed DLQ row {} during quarantine retirement: {err}",
+                        entry.entry_id
+                    )
+                })?;
+                if !copy.screening_pending && copy.text_parts.is_empty() {
+                    // Already a notice-only quarantine copy: keep it unless a fresh notice row is
+                    // atomically replacing it on the same route.
+                    let replaced_same_route = target
+                        .persist_notice_entry
+                        .as_deref()
+                        .is_some_and(|n| n.route == entry.route);
+                    return Ok(replaced_same_route);
+                }
+                return Ok(true);
+            }
+            if targets.iter().any(|t| t.group_msg_id.is_some())
+                && let Ok(copy) = crate::watch_dlq_copy::DlqMlsCopy::open_for(
+                    entry,
+                    passphrase,
+                    cache.as_deref_mut(),
+                )
+                && let Some(ref cmid) = copy.msg_id
+                && let Some(target) = targets.iter().find(|t| {
+                    t.group_msg_id.as_deref() == Some(cmid.as_str()) || t.event_id == *cmid
+                })
+            {
+                if !copy.screening_pending && copy.text_parts.is_empty() {
+                    let replaced_same_route = target
+                        .persist_notice_entry
+                        .as_deref()
+                        .is_some_and(|n| n.route == entry.route);
+                    return Ok(replaced_same_route);
+                }
+                return Ok(true);
+            }
+            Ok(false)
+        }
+    }
+}
+
+/// Atomically retire every replayable DLQ copy (`SealedItem`, `GroupCache`, and plaintext or
+/// unscreened `LocalSealed`) matching `targets` across all routes for `(server_url, agent_id,
+/// device_id)` under one interprocess DLQ lock, optionally persisting any non-expired notice-only
+/// `LocalSealed` replacement row(s) in the same atomic write while preserving notice-only rows
+/// and unrelated deliveries.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "needs DLQ path, full device identity, passphrase, quarantine targets, wall/server clocks, and key cache"
+)]
+pub fn retire_replayable_dlq_rows_for_quarantine(
+    path: &Path,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+    passphrase: &[u8],
+    targets: &[QuarantinedDlqTarget],
+    now_ms: u64,
+    server_now_ms: Option<u64>,
+    mut cache: Option<&mut bba_crypto::InboxRecoveryKeyCache>,
+) -> Result<usize, String> {
+    if targets.is_empty() {
+        return Ok(0);
+    }
+    let has_persist = targets.iter().any(|t| t.persist_notice_entry.is_some());
+    if !has_persist
+        && matches!(fs::symlink_metadata(path), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(0);
+    }
+    let norm_origin = normalize_origin_key(server_url);
+    with_private_file_lock(path, || {
+        let existing_raw = read_watch_dlq_unlocked(path)?;
+        let mut kept = Vec::with_capacity(existing_raw.len() + targets.len());
+        let mut removed = 0usize;
+        for entry in existing_raw {
+            if should_retire_dlq_row_for_quarantine(
+                &entry,
+                &norm_origin,
+                agent_id,
+                device_id,
+                passphrase,
+                targets,
+                &mut cache,
+            )? {
+                removed += 1;
+            } else {
+                kept.push(entry);
+            }
+        }
+        let mut required_ids = Vec::new();
+        for target in targets {
+            let Some(ref notice) = target.persist_notice_entry else {
+                continue;
+            };
+            if is_expired_dlq_entry_at_server_time(notice, now_ms, server_now_ms) {
+                continue;
+            }
+            let mut item = (**notice).clone();
+            if item.entry_id.trim().is_empty() {
+                item.entry_id = generate_dlq_entry_id();
+            }
+            required_ids.push(item.entry_id.clone());
+            kept.push(item);
+        }
+        if removed > 0 || !required_ids.is_empty() {
+            write_watch_dlq_bounded_unlocked(path, kept, &required_ids)?;
+        }
+        Ok(removed)
+    })
+}
+
+/// Atomically replace one DLQ row's `fenced_body` / `mls_replay` with its notice-only
+/// `LocalSealed` quarantine copy AND retire every other replayable row (`SealedItem`,
+/// `GroupCache`, or plaintext/unscreened `LocalSealed`) for the same delivery in one locked
+/// write.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "needs DLQ path, replacement row details, device identity, passphrase, optional group_msg_id, and key cache"
+)]
+pub fn replace_watch_dlq_row_body_and_retire_replayable(
+    path: &Path,
+    entry_id: &str,
+    new_fenced_body: &str,
+    new_mls_replay: Option<DlqMlsReplay>,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+    passphrase: &[u8],
+    group_msg_id: Option<&str>,
+    mut cache: Option<&mut bba_crypto::InboxRecoveryKeyCache>,
+) -> Result<usize, String> {
+    let norm_origin = normalize_origin_key(server_url);
+    with_private_file_lock(path, || {
+        let mut existing = read_watch_dlq_unlocked(path)?;
+        let Some(pos) = existing.iter().position(|e| e.entry_id == entry_id) else {
+            return Err(format!("DLQ entry `{entry_id}` is no longer present"));
+        };
+        let target_event_id = existing[pos].event_id.clone();
+        existing[pos].fenced_body = new_fenced_body.to_string();
+        if let Some(replay) = new_mls_replay {
+            existing[pos].mls_replay = Some(replay);
+        }
+        existing[pos].prompt_injection_warnings.clear();
+        let target = QuarantinedDlqTarget {
+            event_id: target_event_id,
+            group_msg_id: group_msg_id.map(str::to_string),
+            keep_entry_id: Some(entry_id.to_string()),
+            persist_notice_entry: None,
+        };
+        let targets = [target];
+        let mut kept = Vec::with_capacity(existing.len());
+        let mut removed = 0usize;
+        for entry in existing {
+            if should_retire_dlq_row_for_quarantine(
+                &entry,
+                &norm_origin,
+                agent_id,
+                device_id,
+                passphrase,
+                &targets,
+                &mut cache,
+            )? {
+                removed += 1;
+            } else {
+                kept.push(entry);
+            }
+        }
+        write_watch_dlq_bounded_unlocked(path, kept, &[entry_id.to_string()])?;
+        Ok(removed)
     })
 }
 

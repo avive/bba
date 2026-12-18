@@ -94,6 +94,7 @@ mod mls_sync;
 mod mls_sync_commits;
 mod off_platform_notice;
 pub mod pay_quotes;
+pub(crate) mod quarantine_retire;
 pub(crate) mod stderr_out;
 mod text_fence;
 mod untrusted_fields;
