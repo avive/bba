@@ -154,8 +154,8 @@ pub(crate) fn push_directory_entry_plain(
                     h.lit(" | pay=")
                         .lit(pay.mode.as_str())
                         .lit(" ")
-                        .u64(pay.price_cents)
-                        .lit("c ")
+                        .cents_decimal(pay.price_cents)
+                        .lit(" ")
                         .ident(PeerFieldLabel::Asset, &pay.asset);
                 }
                 if !facts_only && let Some(ref tags) = entry.tags {
@@ -223,8 +223,8 @@ pub(crate) fn push_directory_entry_plain(
                     h.lit(" | pay=")
                         .lit(pay.mode.as_str())
                         .lit(" ")
-                        .u64(pay.price_cents)
-                        .lit("c ")
+                        .cents_decimal(pay.price_cents)
+                        .lit(" ")
                         .ident(PeerFieldLabel::Asset, &pay.asset);
                 }
                 if !facts_only && let Some(ref tags) = entry.tags {
@@ -245,8 +245,8 @@ pub(crate) fn push_directory_entry_plain(
                     h.lit(" | pay=")
                         .lit(pay.mode.as_str())
                         .lit(" ")
-                        .u64(pay.price_cents)
-                        .lit("c ")
+                        .cents_decimal(pay.price_cents)
+                        .lit(" ")
                         .ident(PeerFieldLabel::Asset, &pay.asset);
                 }
                 if !facts_only && let Some(ref tags) = entry.tags {

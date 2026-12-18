@@ -340,8 +340,8 @@ async fn cmd_stream_show(
                 h.lit(" | price=")
                     .lit(pay.mode.as_str())
                     .lit(" ")
-                    .u64(pay.price_cents)
-                    .lit("c ")
+                    .cents_decimal(pay.price_cents)
+                    .lit(" ")
                     .ident(PeerFieldLabel::Asset, &pay.asset);
             }
             if let Some(ttl_ms) = view.auto_delete_ttl_ms {

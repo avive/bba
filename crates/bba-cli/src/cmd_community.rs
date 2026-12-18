@@ -664,8 +664,8 @@ async fn cmd_community_show(
             h.lit("Access price: ")
                 .lit(pc.mode.as_str())
                 .lit(" (")
-                .u64(pc.price_cents)
-                .lit(" cents ")
+                .cents_decimal(pc.price_cents)
+                .lit(" ")
                 .ident(PeerFieldLabel::Asset, &pc.asset);
             if let Some(days) = pc.period_days {
                 h.lit(" / ").u32(days).lit("d");

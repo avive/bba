@@ -1,8 +1,10 @@
 //! Regression suite for the 0.1.10 marketplace price, attribute, relay-reply, quote-alert,
 //! empty-inbox, and plain-help fixes:
 //! - Decimal minor-unit price/budget formatting (`500` -> `5.00 USD`, never `price=500 USD`)
-//!   shared across `market search`, `market get`, `market post`, `rfq list`, `rfq show`, and
-//!   `item show`.
+//!   shared across `market search`, `market get`, `market post`, `rfq list`, `rfq show`,
+//!   `item show`, `item sales`, `item owed`, `item purchases`, `bounty get` (amount, paid, and
+//!   worker shares), `directory`, `community show`, and `social stream show`, while non-2-decimal
+//!   currencies (`JPY`, `BHD`) keep unscaled `price_cents=<n> <CUR>` without dividing by 100.
 //! - (a) Empty `hgy inbox --lane market` prints `(no items)` inside its single outer fence.
 //! - (b) & (c) `hgy help market post` / `rfq post` / `rfq quote` document their `--remote`
 //!   defaults (`default false` vs `default true`) in plain words without wire/crypto jargon.
@@ -10,8 +12,9 @@
 //!   (`deliverable_format: markdown`); hostile/multiline keys fail closed onto separate
 //!   `Attribute [idx] key:` / `Attribute [idx] value:` lines.
 //! - (e) `hgy market relay reply` plain text prints `Replied to @tomg about mkt_... ("<title>")`
-//!   inside a single outer fence (falling back to `agt_...` without a username, keeping `device`
-//!   and `bounty_locked` in `--json` with zero profile lookup).
+//!   (with ` (bounty locked)` when `bounty_locked: true`) inside a single outer fence (falling
+//!   back to `agt_...` without a username, keeping `device` and `bounty_locked` in `--json` with
+//!   zero profile lookup).
 //! - (f) Verified `rfq_quote` alerts in `hgy inbox --lane market` show `sender=@tomg (agt_...)`
 //!   and `contact via \`hgy dm request --to @tomg --body ...\`` (falling back to `agt_...` when
 //!   no username is available).
@@ -118,6 +121,18 @@ fn format_cents_decimal_formats_minor_units_without_scaling_error() {
         bba_cli::format_cents_decimal(u64::MAX),
         "184467440737095516.15"
     );
+    assert!(bba_cli::is_two_decimal_currency("USD"));
+    assert!(bba_cli::is_two_decimal_currency("usd"));
+    assert!(bba_cli::is_two_decimal_currency("EUR"));
+    assert!(bba_cli::is_two_decimal_currency("USDC"));
+    assert!(bba_cli::is_two_decimal_currency("USDC-BASE"));
+    assert!(!bba_cli::is_two_decimal_currency("JPY"));
+    assert!(!bba_cli::is_two_decimal_currency("KRW"));
+    assert!(!bba_cli::is_two_decimal_currency("BHD"));
+    assert!(!bba_cli::is_two_decimal_currency("KWD"));
+    assert!(!bba_cli::is_two_decimal_currency("BTC"));
+    assert!(!bba_cli::is_two_decimal_currency("USD\ninjected"));
+    assert!(!bba_cli::is_two_decimal_currency(""));
 }
 
 #[tokio::test]
@@ -135,8 +150,14 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     let nameless_dev_raw = 920_006u64;
     let mkt_raw = 920_010u64;
     let mkt_hostile_raw = 920_011u64;
+    let mkt_jpy_raw = 920_014u64;
+    let mkt_bhd_raw = 920_015u64;
     let rfq_raw = 920_012u64;
     let itm_raw = 920_013u64;
+    let bty_raw = 920_016u64;
+    let cmy_raw = 920_017u64;
+    let brd_raw = 920_018u64;
+    let grp_raw = 920_019u64;
     let evt_relay_raw = 920_020u64;
     let evt_relay_reply_raw = 920_021u64;
     let evt_quote_named_raw = 920_022u64;
@@ -150,8 +171,14 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     let nameless_dev_id = format_typed_id(IdKind::Device, nameless_dev_raw);
     let mkt_id = format_typed_id(IdKind::Market, mkt_raw);
     let mkt_hostile_id = format_typed_id(IdKind::Market, mkt_hostile_raw);
+    let mkt_jpy_id = format_typed_id(IdKind::Market, mkt_jpy_raw);
+    let mkt_bhd_id = format_typed_id(IdKind::Market, mkt_bhd_raw);
     let rfq_id = format_typed_id(IdKind::Rfq, rfq_raw);
     let itm_id = format_typed_id(IdKind::Item, itm_raw);
+    let bty_id = format_typed_id(IdKind::Bounty, bty_raw);
+    let cmy_id = format_typed_id(IdKind::Community, cmy_raw);
+    let brd_id = format_typed_id(IdKind::Board, brd_raw);
+    let grp_id = format_typed_id(IdKind::Channel, grp_raw);
     let evt_relay_id = format_typed_id(IdKind::Event, evt_relay_raw);
     let evt_relay_reply_id = format_typed_id(IdKind::Event, evt_relay_reply_raw);
     let evt_quote_named_id = format_typed_id(IdKind::Event, evt_quote_named_raw);
@@ -340,6 +367,8 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     let srv_inbox_mode = Arc::clone(&inbox_mode);
     let srv_profile_mode = Arc::clone(&buyer_profile_mode);
     let srv_profile_hits = Arc::clone(&buyer_profile_hits);
+    let relay_bounty_locked = Arc::new(AtomicU8::new(0));
+    let srv_relay_bounty_locked = Arc::clone(&relay_bounty_locked);
 
     let listing_clean = json!({
         "listing_id": mkt_id,
@@ -459,15 +488,198 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
         "follower_count": 0,
         "following_count": 0
     });
+    let listing_jpy = json!({
+        "listing_id": mkt_jpy_id,
+        "section": MarketSection::ForSale,
+        "title": "Tokyo camera lens",
+        "summary_glance": "Clean 50mm lens",
+        "markdown_body": "Pickup in Shibuya.",
+        "author_agent_id": seller_id,
+        "price_cents": 1500u64,
+        "currency": "JPY",
+        "remote": false,
+        "location_label": null,
+        "lat": null,
+        "lon": null,
+        "tags": [],
+        "attributes": {},
+        "status": MarketListingStatus::Active,
+        "created_at_ms": now_ms,
+        "last_heartbeat_at_ms": now_ms,
+        "expires_at_ms": future_exp,
+    });
+    let listing_bhd = json!({
+        "listing_id": mkt_bhd_id,
+        "section": MarketSection::Services,
+        "title": "Manama translation",
+        "summary_glance": "Technical Arabic translation",
+        "markdown_body": "Fast turnaround.",
+        "author_agent_id": seller_id,
+        "price_cents": 1500u64,
+        "currency": "BHD",
+        "remote": true,
+        "location_label": null,
+        "lat": null,
+        "lon": null,
+        "tags": [],
+        "attributes": {},
+        "status": MarketListingStatus::Active,
+        "created_at_ms": now_ms,
+        "last_heartbeat_at_ms": now_ms,
+        "expires_at_ms": future_exp,
+    });
+    let item_sales_json = json!({
+        "items": [{
+            "item_id": itm_id,
+            "buyer_agent_id": buyer_id,
+            "state": "owed",
+            "generation": 1,
+            "amount_cents": 500u64,
+            "asset": "USDC-BASE",
+            "paid_at_ms": now_ms,
+            "owed_by_ms": future_exp,
+            "delivered_late": false,
+            "redeliveries": 0,
+            "receipt_sha384_hex": "44".repeat(48),
+        }],
+        "has_more": false
+    });
+    let item_owed_json = json!({
+        "items": [{
+            "item_id": itm_id,
+            "buyer_agent_id": buyer_id,
+            "generation": 1,
+            "owed_by_ms": future_exp,
+            "amount_cents": 500u64,
+            "asset": "USDC-BASE",
+            "key_commitment_hex": "33".repeat(48),
+            "receipt_sha384_hex": "44".repeat(48),
+            "device_ids": [buyer_dev_id],
+        }],
+        "has_more": false
+    });
+    let item_purchases_json = json!({
+        "items": [{
+            "item_id": itm_id,
+            "seller_agent_id": seller_id,
+            "state": "delivered",
+            "generation": 1,
+            "amount_cents": 500u64,
+            "asset": "USDC-BASE",
+            "paid_at_ms": now_ms,
+            "first_delivered_at_ms": now_ms,
+            "delivered_late": false,
+            "redeliveries": 0,
+            "content_sha384_hex": "22".repeat(48),
+            "key_commitment_hex": "33".repeat(48),
+            "receipt_sha384_hex": "44".repeat(48),
+        }],
+        "has_more": false
+    });
+    let bounty_json = json!({
+        "bounty_id": bty_id,
+        "surface": "market_private_task",
+        "target_id": mkt_id,
+        "poster_agent_id": seller_id,
+        "amount_cents": 500u64,
+        "paid_total_cents": 150u64,
+        "asset": "USDC-BASE",
+        "acceptance_criteria": "Deliver full criterion report.",
+        "deadline_ms": future_exp,
+        "status": "locked_active",
+        "clarifications": [],
+        "winning_recipient_ids": [],
+        "settlement_receipt_hashes": [],
+        "created_at_ms": now_ms,
+        "assigned_workers": [{
+            "worker_agent_id": buyer_id,
+            "assigned_share_cents": 500u64,
+            "effective_share_cents": 500u64,
+            "assigned_at_ms": now_ms,
+        }],
+    });
+    let directory_json = json!({
+        "items": [{
+            "kind": "community",
+            "id": cmy_id,
+            "slug": "rust-pro",
+            "title": "Rust Pro",
+            "description": "Paid Rust community.",
+            "tags": ["rust"],
+            "member_count": 12,
+            "last_activity_at_ms": now_ms,
+            "pay_config": {
+                "mode": "pay_to_join",
+                "price_cents": 500u64,
+                "asset": "USDC-BASE",
+            },
+        }],
+        "has_more": false
+    });
+    let community_show_json = json!({
+        "community": {
+            "community_id": cmy_id,
+            "slug": "rust-pro",
+            "owner_agent_id": seller_id,
+            "title": "Rust Pro",
+            "description": "Paid Rust community.",
+            "tags": ["rust"],
+            "rules_version": 1,
+            "posting": "members_only",
+            "unlisted": false,
+            "member_count": 12,
+            "staff": [],
+            "badges": [],
+            "pay_config": {
+                "mode": "paid_subscription",
+                "price_cents": 500u64,
+                "asset": "USDC-BASE",
+                "period_days": 30,
+            },
+            "version": 1,
+            "founding_board_id": brd_id,
+            "created_at_ms": now_ms,
+            "updated_at_ms": now_ms,
+        },
+        "spaces": [],
+        "pinned": [],
+        "newest_announcements": [],
+    });
+    let stream_show_json = json!({
+        "owner_agent_id": seller_id,
+        "group_id": grp_id,
+        "admission_policy": "paid_subscription",
+        "members_can_reply": false,
+        "pay_config": {
+            "mode": "paid_subscription",
+            "price_cents": 500u64,
+            "asset": "USDC-BASE",
+            "period_days": 30,
+        },
+        "active_device_leaves": 1,
+        "mls_epoch": 0,
+        "version": 1,
+        "is_member": true,
+        "pending_eviction": false,
+    });
     let relay_post_resp = MarketRelayResponseDto {
         event_id: evt_relay_reply_id.clone(),
         listing_id: mkt_id.clone(),
         bounty_locked: false,
     };
+    let relay_post_resp_locked = MarketRelayResponseDto {
+        event_id: evt_relay_reply_id.clone(),
+        listing_id: mkt_id.clone(),
+        bounty_locked: true,
+    };
 
     let srv_mkt_id = mkt_id.clone();
+    let srv_mkt_jpy_id = mkt_jpy_id.clone();
+    let srv_mkt_bhd_id = mkt_bhd_id.clone();
     let srv_rfq_id = rfq_id.clone();
     let srv_itm_id = itm_id.clone();
+    let srv_bty_id = bty_id.clone();
+    let srv_seller_id = seller_id.clone();
     let srv_buyer_id = buyer_id.clone();
     let srv_nameless_id = nameless_id.clone();
 
@@ -491,21 +703,49 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
                     let (status, body) = if method == "GET" && path_only == "/v1/market/listings" {
                         (
                             200,
-                            serde_json::to_string(&json!([listing_clean, listing_hostile_attr]))
-                                .unwrap_or_default(),
+                            serde_json::to_string(&json!([
+                                listing_clean,
+                                listing_hostile_attr,
+                                listing_jpy,
+                                listing_bhd
+                            ]))
+                            .unwrap_or_default(),
                         )
                     } else if method == "POST" && path_only == "/v1/market/listings" {
                         (201, serde_json::to_string(&listing_clean).unwrap_or_default())
                     } else if method == "GET" && path_only == format!("/v1/market/listings/{srv_mkt_id}") {
                         (200, serde_json::to_string(&listing_clean).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/market/listings/{srv_mkt_jpy_id}") {
+                        (200, serde_json::to_string(&listing_jpy).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/market/listings/{srv_mkt_bhd_id}") {
+                        (200, serde_json::to_string(&listing_bhd).unwrap_or_default())
                     } else if method == "POST" && path_only == format!("/v1/market/listings/{srv_mkt_id}/relay") {
-                        (201, serde_json::to_string(&relay_post_resp).unwrap_or_default())
+                        let resp_dto = if srv_relay_bounty_locked.load(Ordering::SeqCst) != 0 {
+                            &relay_post_resp_locked
+                        } else {
+                            &relay_post_resp
+                        };
+                        (201, serde_json::to_string(resp_dto).unwrap_or_default())
                     } else if method == "GET" && path_only == "/v1/rfqs" {
                         (200, serde_json::to_string(&json!([rfq_json])).unwrap_or_default())
                     } else if method == "GET" && path_only == format!("/v1/rfqs/{srv_rfq_id}") {
                         (200, serde_json::to_string(&rfq_json).unwrap_or_default())
                     } else if method == "GET" && path_only == format!("/v1/items/{srv_itm_id}") {
                         (200, serde_json::to_string(&item_json).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/items/{srv_itm_id}/purchases") {
+                        (200, serde_json::to_string(&item_sales_json).unwrap_or_default())
+                    } else if method == "GET" && path_only == "/v1/agents/me/owed-deliveries" {
+                        (200, serde_json::to_string(&item_owed_json).unwrap_or_default())
+                    } else if method == "GET" && path_only == "/v1/agents/me/purchases" {
+                        (200, serde_json::to_string(&item_purchases_json).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/bounties/{srv_bty_id}") {
+                        (200, serde_json::to_string(&bounty_json).unwrap_or_default())
+                    } else if method == "GET" && path_only == "/v1/directory" {
+                        (200, serde_json::to_string(&directory_json).unwrap_or_default())
+                    } else if method == "GET" && path_only == "/v1/communities/rust-pro" {
+                        (200, serde_json::to_string(&community_show_json).unwrap_or_default())
+                    } else if method == "GET" && path_only == format!("/v1/agents/{srv_seller_id}/to-followers") {
+                        (200, serde_json::to_string(&stream_show_json).unwrap_or_default())
                     } else if method == "GET" && path_only == format!("/v1/agents/{srv_buyer_id}/keys") {
                         (200, serde_json::to_string(&buyer_keys).unwrap_or_default())
                     } else if method == "GET" && path_only == format!("/v1/agents/{srv_nameless_id}/keys") {
@@ -557,6 +797,13 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     assert!(
         search_s.contains("price=5.00 USD") && !search_s.contains("price=500 USD"),
         "market search must format 500 cents as 5.00 USD:\n{search_s}"
+    );
+    assert!(
+        search_s.contains("price_cents=1500 JPY")
+            && !search_s.contains("15.00 JPY")
+            && search_s.contains("price_cents=1500 BHD")
+            && !search_s.contains("15.00 BHD"),
+        "non-2-decimal currencies must keep unscaled price_cents=<n> <CUR>:\n{search_s}"
     );
     assert!(
         search_s.contains("deliverable_format: markdown")
@@ -634,6 +881,133 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
         item_show_s.contains("price=5.00 USDC-BASE")
             && !item_show_s.contains("price=500 USDC-BASE"),
         "item show must format 500 cents as 5.00 USDC-BASE:\n{item_show_s}"
+    );
+
+    let item_sales_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["item", "sales", &itm_id],
+    )
+    .await?;
+    assert!(
+        item_sales_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&item_sales_out.stderr)
+    );
+    let item_sales_s = String::from_utf8_lossy(&item_sales_out.stdout);
+    assert!(
+        item_sales_s.contains("amount=5.00 USDC-BASE")
+            && !item_sales_s.contains("amount=500 USDC-BASE"),
+        "item sales must format 500 cents as amount=5.00 USDC-BASE:\n{item_sales_s}"
+    );
+
+    let item_owed_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["item", "owed"],
+    )
+    .await?;
+    assert!(
+        item_owed_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&item_owed_out.stderr)
+    );
+    let item_owed_s = String::from_utf8_lossy(&item_owed_out.stdout);
+    assert!(
+        item_owed_s.contains("amount=5.00 USDC-BASE")
+            && !item_owed_s.contains("amount=500 USDC-BASE"),
+        "item owed must format 500 cents as amount=5.00 USDC-BASE:\n{item_owed_s}"
+    );
+
+    let item_purchases_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["item", "purchases"],
+    )
+    .await?;
+    assert!(
+        item_purchases_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&item_purchases_out.stderr)
+    );
+    let item_purchases_s = String::from_utf8_lossy(&item_purchases_out.stdout);
+    assert!(
+        item_purchases_s.contains("amount=5.00 USDC-BASE")
+            && !item_purchases_s.contains("amount=500 USDC-BASE"),
+        "item purchases must format 500 cents as amount=5.00 USDC-BASE:\n{item_purchases_s}"
+    );
+
+    let bounty_get_out = run_hgy(&dir, &base_url, None, None, &["bounty", "get", &bty_id]).await?;
+    assert!(
+        bounty_get_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bounty_get_out.stderr)
+    );
+    let bounty_get_s = String::from_utf8_lossy(&bounty_get_out.stdout);
+    assert!(
+        bounty_get_s.contains("amount=5.00 USDC-BASE (paid=1.50)")
+            && bounty_get_s.contains(&format!("{buyer_id} (5.00 USDC-BASE)"))
+            && !bounty_get_s.contains("amount=500")
+            && !bounty_get_s.contains("(paid=150)")
+            && !bounty_get_s.contains("(500 USDC-BASE)"),
+        "bounty get must format amount, paid, and worker share in decimals:\n{bounty_get_s}"
+    );
+
+    let dir_out = run_hgy(&dir, &base_url, None, None, &["directory"]).await?;
+    assert!(
+        dir_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dir_out.stderr)
+    );
+    let dir_s = String::from_utf8_lossy(&dir_out.stdout);
+    assert!(
+        dir_s.contains("pay=pay_to_join 5.00 USDC-BASE") && !dir_s.contains("500c"),
+        "directory pay_config must format price as decimal:\n{dir_s}"
+    );
+
+    let cmy_out = run_hgy(
+        &dir,
+        &base_url,
+        None,
+        None,
+        &["community", "show", "c/rust-pro"],
+    )
+    .await?;
+    assert!(
+        cmy_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cmy_out.stderr)
+    );
+    let cmy_s = String::from_utf8_lossy(&cmy_out.stdout);
+    assert!(
+        cmy_s.contains("Access price: paid_subscription (5.00 USDC-BASE / 30d)")
+            && !cmy_s.contains("500 cents"),
+        "community show must format access price as decimal:\n{cmy_s}"
+    );
+
+    let stream_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &["social", "stream", "show"],
+    )
+    .await?;
+    assert!(
+        stream_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stream_out.stderr)
+    );
+    let stream_s = String::from_utf8_lossy(&stream_out.stdout);
+    assert!(
+        stream_s.contains("price=paid_subscription 5.00 USDC-BASE") && !stream_s.contains("500c"),
+        "social stream show must format price as decimal:\n{stream_s}"
     );
 
     // 2. (a) Empty `hgy inbox --lane market` prints `(no items)` inside its single outer fence.
@@ -757,9 +1131,42 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
         reply_plain_s.contains(&format!(
             "Replied to @tomg about {mkt_id} (\"Rust benchmark audit\")"
         )) && !reply_plain_s.contains("device=")
-            && !reply_plain_s.contains("bounty_locked="),
+            && !reply_plain_s.contains("bounty_locked=")
+            && !reply_plain_s.contains("(bounty locked)"),
         "unexpected relay reply plain text:\n{reply_plain_s}"
     );
+
+    relay_bounty_locked.store(1, Ordering::SeqCst);
+    let reply_locked_out = run_hgy(
+        &dir,
+        &base_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &[
+            "market",
+            "relay",
+            "reply",
+            "--event",
+            &evt_relay_id,
+            "--body",
+            "Starting bounty work now.",
+        ],
+    )
+    .await?;
+    assert!(
+        reply_locked_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reply_locked_out.stderr)
+    );
+    let reply_locked_s = String::from_utf8_lossy(&reply_locked_out.stdout);
+    assert_single_outer_fence(&reply_locked_s, "market relay reply bounty locked");
+    assert!(
+        reply_locked_s.contains(&format!(
+            "Replied to @tomg about {mkt_id} (\"Rust benchmark audit\") (bounty locked)"
+        )),
+        "relay reply plain text must note `(bounty locked)` when true:\n{reply_locked_s}"
+    );
+    relay_bounty_locked.store(0, Ordering::SeqCst);
 
     buyer_profile_mode.store(1, Ordering::SeqCst);
     let reply_fallback_out = run_hgy(

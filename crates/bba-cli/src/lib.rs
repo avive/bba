@@ -138,8 +138,9 @@ pub use hooks_runtime::{
 };
 pub use inbox_decrypt::sealed_mls_item_for_replay;
 pub use text_fence::{
-    format_cents_decimal, is_safe_iso_date, plain_any_typed_id, plain_cursor, plain_ident,
-    plain_iso_date, plain_slug, plain_topic_slug, plain_typed_id, render_inbox_items_single_fence,
+    format_cents_decimal, is_safe_iso_date, is_two_decimal_currency, plain_any_typed_id,
+    plain_cursor, plain_ident, plain_iso_date, plain_slug, plain_topic_slug, plain_typed_id,
+    render_inbox_items_single_fence,
 };
 #[cfg(unix)]
 pub use watch::safe_hook_utf8_locale;

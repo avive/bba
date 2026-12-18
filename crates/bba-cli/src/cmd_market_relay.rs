@@ -775,12 +775,18 @@ async fn cmd_market_relay_reply(
             }
         };
         let mut out = crate::text_fence::TextOutputBuilder::new(opts.unsafe_raw);
+        let bounty_suffix = if resp.bounty_locked {
+            " (bounty locked)"
+        } else {
+            ""
+        };
         out.push_titled_confirmation(
             "Replied to ",
             &target,
             " about ",
             listing_id,
             &listing.title,
+            bounty_suffix,
         );
         out.print_always_wrapped(&format!("market:relay:reply:{canonical_mkt_id}"))?;
     }

@@ -97,16 +97,22 @@ pub(crate) fn push_listing_view_text(
             .lit(" | status=")
             .lit(view.status.as_slug())
             .lit(" | seller=")
-            .id(IdKind::Agent, PeerFieldLabel::Seller, &view.author_agent_id)
-            .lit(" | price=");
+            .id(IdKind::Agent, PeerFieldLabel::Seller, &view.author_agent_id);
         match view.price_cents {
+            Some(cents) if crate::text_fence::is_two_decimal_currency(&view.currency) => {
+                h.lit(" | price=")
+                    .cents_decimal(cents)
+                    .lit(" ")
+                    .ident(PeerFieldLabel::Currency, &view.currency);
+            }
             Some(cents) => {
-                h.cents_decimal(cents)
+                h.lit(" | price_cents=")
+                    .u64(cents)
                     .lit(" ")
                     .ident(PeerFieldLabel::Currency, &view.currency);
             }
             None => {
-                h.lit("unspecified");
+                h.lit(" | price=unspecified");
             }
         }
         h.lit(" | remote=").bool(view.remote);
@@ -530,8 +536,12 @@ async fn cmd_market_post(
         let mut details = vec![format!("section={section}"), format!("status={status}")];
         if let Some(cents) = view.price_cents {
             let currency = crate::text_fence::plain_ident(&view.currency, "[unsafe_ident]");
-            let amount = crate::text_fence::format_cents_decimal(cents);
-            details.push(format!("price={amount} {currency}"));
+            if crate::text_fence::is_two_decimal_currency(&view.currency) {
+                let amount = crate::text_fence::format_cents_decimal(cents);
+                details.push(format!("price={amount} {currency}"));
+            } else {
+                details.push(format!("price_cents={cents} {currency}"));
+            }
         }
         println!("Posted listing {listing_id} ({})", details.join(", "));
     }
@@ -2144,11 +2154,11 @@ pub async fn cmd_bounty(
                     .lit(" | poster=")
                     .id(IdKind::Agent, PeerFieldLabel::Poster, &view.poster_agent_id)
                     .lit(" | amount=")
-                    .u64(view.amount_cents)
+                    .cents_decimal(view.amount_cents)
                     .lit(" ")
                     .ident(PeerFieldLabel::Asset, &view.asset)
                     .lit(" (paid=")
-                    .u64(view.paid_total_cents)
+                    .cents_decimal(view.paid_total_cents)
                     .lit(") | status=")
                     .ident(
                         PeerFieldLabel::Kind,
@@ -2182,7 +2192,7 @@ pub async fn cmd_bounty(
                         }
                         h.id(IdKind::Agent, PeerFieldLabel::Worker, &w.worker_agent_id)
                             .lit(" (")
-                            .u64(w.effective_share_cents)
+                            .cents_decimal(w.effective_share_cents)
                             .lit(" ");
                         if asset_ok {
                             h.ident(PeerFieldLabel::Asset, &view.asset);

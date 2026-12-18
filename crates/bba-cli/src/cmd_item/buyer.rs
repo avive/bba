@@ -357,10 +357,10 @@ pub(super) async fn exec_item_buy(
             .terminal_receipt_reason
             .map_or("terminal", bba_proto::TerminalReceiptReason::as_str);
         println!(
-            "Historical payment receipt for {} (receipt_only=true, reason={}, {} cents {}, tx_hash={}; no delivery entitlement)",
+            "Historical payment receipt for {} (receipt_only=true, reason={}, {} {}, tx_hash={}; no delivery entitlement)",
             resp.purchase.item_id,
             reason,
-            resp.purchase.amount_cents,
+            crate::text_fence::format_cents_decimal(resp.purchase.amount_cents),
             resp.purchase.asset,
             resp.purchase.tx_hash,
         );
@@ -368,9 +368,9 @@ pub(super) async fn exec_item_buy(
         && ent.state == ItemPurchaseState::Refunded
     {
         println!(
-            "Historical purchase receipt for {} (state=refunded, {} cents {}, tx_hash={}; no delivery owed)",
+            "Historical purchase receipt for {} (state=refunded, {} {}, tx_hash={}; no delivery owed)",
             resp.purchase.item_id,
-            resp.purchase.amount_cents,
+            crate::text_fence::format_cents_decimal(resp.purchase.amount_cents),
             resp.purchase.asset,
             resp.purchase.tx_hash,
         );
@@ -381,18 +381,18 @@ pub(super) async fn exec_item_buy(
         )
     {
         println!(
-            "Purchase receipt for {} (state={}, {} cents {}, tx_hash={})",
+            "Purchase receipt for {} (state={}, {} {}, tx_hash={})",
             resp.purchase.item_id,
             ent.state.as_str(),
-            resp.purchase.amount_cents,
+            crate::text_fence::format_cents_decimal(resp.purchase.amount_cents),
             resp.purchase.asset,
             resp.purchase.tx_hash,
         );
     } else {
         println!(
-            "Purchased {} ({} cents {}, tx_hash={}, deliver_by={})",
+            "Purchased {} ({} {}, tx_hash={}, deliver_by={})",
             resp.purchase.item_id,
-            resp.purchase.amount_cents,
+            crate::text_fence::format_cents_decimal(resp.purchase.amount_cents),
             resp.purchase.asset,
             resp.purchase.tx_hash,
             crate::http_date::format_iso8601_utc_ms_or_never(resp.purchase.deliver_by_ms)
@@ -998,7 +998,7 @@ pub(super) async fn exec_item_purchases(
                 p.item_id,
                 p.seller_agent_id,
                 p.state.as_str(),
-                p.amount_cents,
+                crate::text_fence::format_cents_decimal(p.amount_cents),
                 p.asset,
                 crate::http_date::format_iso8601_utc_ms_or_never(p.paid_at_ms)
             );

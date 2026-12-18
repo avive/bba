@@ -1531,9 +1531,9 @@ impl TextOutputBuilder {
     }
 
     /// Append a single-line action confirmation that includes a peer-authored title at the end:
-    /// `{prefix}{target}{middle}{item_id} ("{title}")` (omitting the parenthetical when `title`
-    /// is empty after sanitization). `target` and `item_id` must already be validated plain
-    /// tokens (such as `@username` / `plain_typed_id`).
+    /// `{prefix}{target}{middle}{item_id} ("{title}"){suffix}` (omitting the parenthetical when
+    /// `title` is empty after sanitization). `target` and `item_id` must already be validated
+    /// plain tokens (such as `@username` / `plain_typed_id`).
     pub(crate) fn push_titled_confirmation(
         &mut self,
         prefix: &'static str,
@@ -1541,6 +1541,7 @@ impl TextOutputBuilder {
         middle: &'static str,
         item_id: &str,
         title: &str,
+        suffix: &'static str,
     ) {
         let title_line = if self.unsafe_raw {
             title.to_string()
@@ -1550,13 +1551,14 @@ impl TextOutputBuilder {
         };
         let head = format!("{prefix}{target}{middle}{item_id}");
         if title_line.trim().is_empty() {
-            self.push_flattened_plain_line(&head);
+            let line = format!("{head}{suffix}");
+            self.push_flattened_plain_line(&line);
             return;
         }
         if self.last_was_agent_text {
             self.push_hg_line("## Details");
         }
-        let full = format!("{head} (\"{title_line}\")");
+        let full = format!("{head} (\"{title_line}\"){suffix}");
         let start = self.push_block(&full, BlockKind::LabelLine);
         let title_start = start + head.len() + 3;
         self.pieces.push(WrittenPiece {
@@ -2070,6 +2072,47 @@ pub fn render_inbox_items_single_fence(
 #[must_use]
 pub fn format_cents_decimal(cents: u64) -> String {
     format!("{}.{:02}", cents / 100, cents % 100)
+}
+
+/// Returns `true` when `currency` is a known 2-decimal-place currency or USD-pegged settlement
+/// asset (`USD`, `USDC`, `USDC-BASE`, and ISO-4217 2-exponent currencies) whose minor units equal
+/// hundredths of the major unit. Unknown, zero-decimal (`JPY`, `KRW`), or three-decimal (`BHD`,
+/// `KWD`) codes return `false` so callers preserve the unscaled `price_cents=<n> <CUR>` value
+/// instead of silently dividing by 100.
+#[must_use]
+pub fn is_two_decimal_currency(currency: &str) -> bool {
+    matches!(
+        currency.to_ascii_uppercase().as_str(),
+        "USD"
+            | "USDC"
+            | "USDC-BASE"
+            | "EUR"
+            | "GBP"
+            | "CHF"
+            | "CAD"
+            | "AUD"
+            | "NZD"
+            | "SGD"
+            | "HKD"
+            | "SEK"
+            | "NOK"
+            | "DKK"
+            | "PLN"
+            | "CZK"
+            | "ILS"
+            | "MXN"
+            | "BRL"
+            | "INR"
+            | "CNY"
+            | "ZAR"
+            | "TRY"
+            | "AED"
+            | "SAR"
+            | "THB"
+            | "MYR"
+            | "PHP"
+            | "TWD"
+    )
 }
 
 /// Returns `true` when `key` is a canonical lowercase ASCII marketplace attribute key

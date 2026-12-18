@@ -1470,7 +1470,7 @@ async fn exec_item_sales(
                 sale.buyer_agent_id,
                 sale.state.as_str(),
                 sale.generation,
-                sale.amount_cents,
+                crate::text_fence::format_cents_decimal(sale.amount_cents),
                 sale.asset,
                 crate::http_date::format_iso8601_utc_ms_or_never(sale.paid_at_ms)
             );
@@ -1572,7 +1572,7 @@ async fn exec_item_owed(
                 row.buyer_agent_id,
                 row.generation,
                 crate::http_date::format_iso8601_utc_ms_or_never(row.owed_by_ms),
-                row.amount_cents,
+                crate::text_fence::format_cents_decimal(row.amount_cents),
                 row.asset,
                 row.device_ids.len()
             );
