@@ -854,8 +854,13 @@ async fn exec_item_create(
         }
     };
 
-    // Record `item_id` into `item_keys` slot and remove the staging record.
-    let _ = merge_item_key_into_slot(
+    // Record `item_id` into the encrypted `item_keys` slot BEFORE removing the staging record.
+    // If the slot write fails (for example a transient network/5xx error, CAS exhaustion, or
+    // after a concurrent prune dropped the pre-create entry), keep the staging record on disk
+    // (annotating `item_id` when possible) and propagate the error so `K_item` is never lost
+    // while the item is live on the server; the next `hgy item` command recovers via
+    // `?commitment=`.
+    if let Err(err) = merge_item_key_into_slot(
         client,
         ks,
         &opts.keystore_path,
@@ -864,11 +869,41 @@ async fn exec_item_create(
         &item_key_b64,
         Some(&created.item_id),
     )
-    .await;
-    staging
+    .await
+    {
+        let mut latest_staging = load_items_staging(
+            &mls_state_path,
+            pass,
+            &agent_id,
+            &device_id,
+            &opts.server_url,
+        )
+        .ok()
+        .flatten()
+        .unwrap_or(staging);
+        if let Some(rec) = latest_staging
+            .pending_creates
+            .iter_mut()
+            .find(|r| r.key_commitment_hex == key_commitment_hex)
+            && rec.item_id.as_deref() != Some(created.item_id.as_str())
+        {
+            rec.item_id = Some(created.item_id.clone());
+            let _ = save_items_staging(&mls_state_path, pass, &latest_staging);
+        }
+        return Err(err);
+    }
+    let mut latest_staging = load_items_staging(
+        &mls_state_path,
+        pass,
+        &agent_id,
+        &device_id,
+        &opts.server_url,
+    )?
+    .unwrap_or(staging);
+    latest_staging
         .pending_creates
         .retain(|r| r.key_commitment_hex != key_commitment_hex);
-    save_items_staging(&mls_state_path, pass, &staging)?;
+    save_items_staging(&mls_state_path, pass, &latest_staging)?;
 
     finish_item_create_output(opts, &created)
 }

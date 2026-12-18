@@ -330,17 +330,21 @@ async fn fetch_owed_item_ids(
 /// Prune `item_keys` per Design Doc 06 §4 *Slot pruning*:
 /// removes every entry whose item is `Deleted` and has no owed delivery, and every entry with no
 /// matching item on `/v1/agents/me/items` and no pending staging record in `items-staging.enc`.
+///
+/// Every CAS attempt reads `item_keys` first and then reads fresh `items-staging.enc`,
+/// `/v1/agents/me/items`, and `/v1/agents/me/owed-deliveries` snapshots inside the retry loop:
+/// - Reading `item_keys` at `version` first guarantees any concurrent create that writes a new
+///   key into `item_keys` after `version` bumps the slot version and forces a `STALE_VERSION`
+///   retry with fresh reads rather than pruning the newly added key against stale snapshots.
+/// - Reading `items-staging.enc` before `/v1/agents/me/items` guarantees a concurrent local
+///   create completing mid-prune is caught either in `staged_commitments` (before staging
+///   removal) or in `own_items` (since `POST /v1/items` commits before staging removal).
 pub(crate) async fn prune_item_keys_slot(
     opts: &GlobalOpts,
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
     pass: &[u8],
 ) -> Result<usize, CliError> {
-    let (current_map, _) = fetch_item_keys_slot(client, ks, &opts.keystore_path, pass).await?;
-    if current_map.is_empty() {
-        return Ok(0);
-    }
-
     let agent_id = ks
         .agent_id
         .clone()
@@ -351,44 +355,51 @@ pub(crate) async fn prune_item_keys_slot(
         .ok_or_else(|| keystore_err("missing device_id in keystore"))?;
     let mls_state_path =
         resolve_mls_state_path(opts.mls_state_path.as_deref(), &opts.keystore_path);
-    let staging = load_items_staging(
-        &mls_state_path,
-        pass,
-        &agent_id,
-        &device_id,
-        &opts.server_url,
-    )?;
-    let staged_commitments: HashSet<String> = staging
-        .as_ref()
-        .map(|s| {
-            s.pending_creates
-                .iter()
-                .map(|r| r.key_commitment_hex.to_ascii_lowercase())
-                .collect()
-        })
-        .unwrap_or_default();
 
-    let own_items = fetch_all_seller_own_items(client, ks, &opts.keystore_path, pass).await?;
-    let has_any_deleted = own_items.iter().any(|it| it.state == ItemState::Deleted);
-    let owed_item_ids = if has_any_deleted {
-        fetch_owed_item_ids(client, ks, &opts.keystore_path, pass).await?
-    } else {
-        HashSet::new()
-    };
-
-    let mut live_or_owed_commitments: HashSet<String> = HashSet::new();
-    let mut commitment_to_item_id: BTreeMap<String, String> = BTreeMap::new();
-    for item in &own_items {
-        let c = item.key_commitment_hex.to_ascii_lowercase();
-        let keep = item.state != ItemState::Deleted || owed_item_ids.contains(&item.item_id);
-        if keep {
-            live_or_owed_commitments.insert(c.clone());
-            commitment_to_item_id.insert(c, item.item_id.clone());
+    let mut last_err: Option<CliError> = None;
+    for attempt in 0..MAX_ITEM_KEYS_CAS_ATTEMPTS {
+        let (mut map, version) =
+            fetch_item_keys_slot(client, ks, &opts.keystore_path, pass).await?;
+        if map.is_empty() {
+            return Ok(0);
         }
-    }
 
-    let mut removed_count = 0usize;
-    let _ = commit_item_keys_mutation(client, ks, &opts.keystore_path, pass, |map| {
+        let staging = load_items_staging(
+            &mls_state_path,
+            pass,
+            &agent_id,
+            &device_id,
+            &opts.server_url,
+        )?;
+        let staged_commitments: HashSet<String> = staging
+            .as_ref()
+            .map(|s| {
+                s.pending_creates
+                    .iter()
+                    .map(|r| r.key_commitment_hex.to_ascii_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let own_items = fetch_all_seller_own_items(client, ks, &opts.keystore_path, pass).await?;
+        let has_any_deleted = own_items.iter().any(|it| it.state == ItemState::Deleted);
+        let owed_item_ids = if has_any_deleted {
+            fetch_owed_item_ids(client, ks, &opts.keystore_path, pass).await?
+        } else {
+            HashSet::new()
+        };
+
+        let mut live_or_owed_commitments: HashSet<String> = HashSet::new();
+        let mut commitment_to_item_id: BTreeMap<String, String> = BTreeMap::new();
+        for item in &own_items {
+            let c = item.key_commitment_hex.to_ascii_lowercase();
+            let keep = item.state != ItemState::Deleted || owed_item_ids.contains(&item.item_id);
+            if keep {
+                live_or_owed_commitments.insert(c.clone());
+                commitment_to_item_id.insert(c, item.item_id.clone());
+            }
+        }
+
         let before = map.len();
         map.retain(|commit_hex, entry| {
             let norm = commit_hex.to_ascii_lowercase();
@@ -403,11 +414,47 @@ pub(crate) async fn prune_item_keys_slot(
                 staged_commitments.contains(&norm)
             }
         });
-        removed_count = before.saturating_sub(map.len());
-        removed_count > 0
-    })
-    .await?;
-    Ok(removed_count)
+        let removed_count = before.saturating_sub(map.len());
+        if removed_count == 0 {
+            return Ok(0);
+        }
+
+        let plain = Zeroizing::new(serde_json::to_vec(&map).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("encode item_keys slot JSON: {e}"),
+            )
+        })?);
+        match put_personal_state_slot_plain(
+            client,
+            ks,
+            &opts.keystore_path,
+            pass,
+            ITEM_KEYS_SLOT,
+            version,
+            &plain,
+        )
+        .await
+        {
+            Ok(_) => return Ok(removed_count),
+            Err(err) => {
+                let retryable = (err.parsed_from_api_error
+                    && matches!(err.body.code, ErrorCode::StaleVersion | ErrorCode::Conflict))
+                    || is_ambiguous_write_error(&err);
+                if retryable && attempt + 1 < MAX_ITEM_KEYS_CAS_ATTEMPTS {
+                    last_err = Some(err);
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        CliError::local(
+            ErrorCode::Conflict,
+            "failed pruning `item_keys` slot after 3 CAS attempts",
+        )
+    }))
 }
 
 fn is_stale_create_signature_error(err: &CliError, age_since_sign_ms: u64) -> bool {
@@ -547,8 +594,9 @@ pub(crate) async fn recover_pending_staging_with_match(
         {
             Ok(found) => {
                 // Item already exists on server (listed, withdrawn, or deleted): link item_id in
-                // `item_keys` slot and drop staging record.
-                let _ = merge_item_key_into_slot(
+                // `item_keys` slot and drop staging record ONLY after the slot save succeeds so
+                // a transient slot error never drops the sole copy of `K_item`.
+                match merge_item_key_into_slot(
                     client,
                     ks,
                     &opts.keystore_path,
@@ -557,11 +605,25 @@ pub(crate) async fn recover_pending_staging_with_match(
                     &rec.item_key_b64,
                     Some(&found.item_id),
                 )
-                .await;
-                if is_match {
-                    matched_create = MatchedCreateRecovery::Recovered(found);
+                .await
+                {
+                    Ok(_) => {
+                        if is_match {
+                            matched_create = MatchedCreateRecovery::Recovered(found);
+                        }
+                        dirty = true;
+                    }
+                    Err(slot_err) => {
+                        if rec.item_id.as_deref() != Some(found.item_id.as_str()) {
+                            rec.item_id = Some(found.item_id);
+                            dirty = true;
+                        }
+                        if is_match {
+                            matched_create = MatchedCreateRecovery::StillPending(slot_err);
+                        }
+                        remaining_creates.push(rec);
+                    }
                 }
-                dirty = true;
                 continue;
             }
             Err(err) if err.parsed_from_api_error && err.body.code == ErrorCode::NotFound => {}
@@ -621,7 +683,7 @@ pub(crate) async fn recover_pending_staging_with_match(
             .await
         {
             Ok((created, _)) => {
-                let _ = merge_item_key_into_slot(
+                match merge_item_key_into_slot(
                     client,
                     ks,
                     &opts.keystore_path,
@@ -630,11 +692,25 @@ pub(crate) async fn recover_pending_staging_with_match(
                     &rec.item_key_b64,
                     Some(&created.item_id),
                 )
-                .await;
-                if is_match {
-                    matched_create = MatchedCreateRecovery::Recovered(created);
+                .await
+                {
+                    Ok(_) => {
+                        if is_match {
+                            matched_create = MatchedCreateRecovery::Recovered(created);
+                        }
+                        dirty = true;
+                    }
+                    Err(slot_err) => {
+                        if rec.item_id.as_deref() != Some(created.item_id.as_str()) {
+                            rec.item_id = Some(created.item_id);
+                            dirty = true;
+                        }
+                        if is_match {
+                            matched_create = MatchedCreateRecovery::StillPending(slot_err);
+                        }
+                        remaining_creates.push(rec);
+                    }
                 }
-                dirty = true;
             }
             Err(err)
                 if is_stale_create_signature_error(
@@ -679,7 +755,7 @@ pub(crate) async fn recover_pending_staging_with_match(
                     .await
                 {
                     Ok((created, _)) => {
-                        let _ = merge_item_key_into_slot(
+                        match merge_item_key_into_slot(
                             client,
                             ks,
                             &opts.keystore_path,
@@ -688,11 +764,25 @@ pub(crate) async fn recover_pending_staging_with_match(
                             &rec.item_key_b64,
                             Some(&created.item_id),
                         )
-                        .await;
-                        if is_match {
-                            matched_create = MatchedCreateRecovery::Recovered(created);
+                        .await
+                        {
+                            Ok(_) => {
+                                if is_match {
+                                    matched_create = MatchedCreateRecovery::Recovered(created);
+                                }
+                                dirty = true;
+                            }
+                            Err(slot_err) => {
+                                if rec.item_id.as_deref() != Some(created.item_id.as_str()) {
+                                    rec.item_id = Some(created.item_id);
+                                }
+                                if is_match {
+                                    matched_create = MatchedCreateRecovery::StillPending(slot_err);
+                                }
+                                remaining_creates.push(rec);
+                                dirty = true;
+                            }
                         }
-                        dirty = true;
                     }
                     Err(re_err) => {
                         if is_match {
