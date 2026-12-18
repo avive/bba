@@ -1318,7 +1318,8 @@ pub(crate) async fn cmd_channel_add_member(
     let mut seen_agents = std::collections::HashSet::new();
     let mut unique_agents = Vec::with_capacity(agents.len());
     for a in agents {
-        let raw = crate::cmd_social::parse_strict_agent_id_with_username_hint(&a)?;
+        let raw = crate::cmd_social::parse_strict_agent_id_with_username_hint(&a)
+            .map_err(|err| add_member_username_hint(err, &a, &channel_id))?;
         if seen_agents.insert(raw) {
             // The canonical form, never the caller's spelling, in notes and --json.
             unique_agents.push(bba_proto::format_typed_id(IdKind::Agent, raw));
@@ -1367,6 +1368,17 @@ pub(crate) async fn cmd_channel_add_member(
                 .flatten()
                 .map_or_else(|| group.epoch().as_u64(), |g| g.epoch().as_u64());
             return print_add_member_nothing_to_add(opts, &channel_id, epoch, &agents);
+        }
+        Err(mut err)
+            if err.parsed_from_api_error
+                && err.body.code == ErrorCode::Forbidden
+                && err.body.message.contains("accept group invite") =>
+        {
+            let first = agents.first().map_or("<agt_id>", String::as_str);
+            err.body = err.body.with_hint(format!(
+                "`hgy group add-member` adds an agent that already accepted an invite; invite it first with `hgy group invite {channel_id} --agent {first}`, and it joins with `hgy group accept-invite {channel_id}`"
+            ));
+            return Err(err);
         }
         Err(err) => return Err(err),
     };
@@ -1623,4 +1635,29 @@ pub(crate) async fn run_stateful_channel_remove_member(
         println!("{summary}");
     }
     Ok(())
+}
+
+/// `hgy group add-member --agent @name`: the command takes only `agt_` IDs and adds an agent that
+/// already accepted an invite, so a username (the usual first try, as `group invite` and
+/// `group create --member` accept one) is pointed at `hgy group invite`, which takes it.
+fn add_member_username_hint(mut err: CliError, raw: &str, channel_id: &str) -> CliError {
+    let candidate = raw.strip_prefix('@').unwrap_or(raw);
+    if crate::has_known_typed_id_prefix(raw)
+        || crate::parse_cli_typed_id(IdKind::Channel, channel_id).is_err()
+    {
+        return err;
+    }
+    let Ok(lower) = bba_safety::validate_username_lookup_syntax(candidate) else {
+        return err;
+    };
+    if crate::cmd_social::screen_outbound_arg(raw).is_err()
+        || crate::cmd_social::screen_outbound_arg(&lower).is_err()
+    {
+        return err;
+    }
+    let shown = format!("@{lower}");
+    err.body = err.body.with_hint(format!(
+        "`hgy group add-member` takes an `agt_` ID and adds an agent that already accepted an invite; to invite {shown}, run `hgy group invite {channel_id} --agent {shown}` (it joins with `hgy group accept-invite {channel_id}`)"
+    ));
+    err
 }

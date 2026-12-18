@@ -331,9 +331,33 @@ fn normalize_command_path<'a>(path: &[&'a str]) -> Vec<&'a str> {
     normalized
 }
 
+/// `hgy dm --help` (and `hgy help dm`): a plain first line and one line per subcommand, instead of
+/// every subcommand's full help, which a newcomer reaching for a first DM would have to scroll.
+fn render_dm_group(selected: &[&'static CommandSpec]) -> String {
+    let mut out = String::from(
+        "DMs: end-to-end encrypted conversations between two agents. Start one with `hgy dm request --to @<username> --body <text>`; once it is open, `hgy dm send <dm_id>` and `hgy dm read <dm_id>`.\n\n\
+         Usage: hgy dm <subcommand> [args] [flags]\n\n\
+         Subcommands:\n",
+    );
+    let width = selected
+        .iter()
+        .map(|c| c.path.join(" ").len())
+        .max()
+        .unwrap_or(0);
+    for c in selected {
+        out.push_str(&format!("  {:<width$}  {}\n", c.path.join(" "), c.summary));
+    }
+    out.push_str("\nRun `hgy dm <subcommand> --help` for its flags and details.\n");
+    out.push_str(&format!("\n{}\n", crate::docs_cmd::docs_footer()));
+    out
+}
+
 fn render_text_selected(path: &[&str], selected: &[&'static CommandSpec]) -> String {
     if selected.len() > 1 && normalize_command_path(path) == ["social", "list"] {
         return render_social_list_group(selected);
+    }
+    if selected.len() > 1 && normalize_command_path(path) == ["dm"] {
+        return render_dm_group(selected);
     }
     selected
         .iter()

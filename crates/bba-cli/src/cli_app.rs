@@ -206,7 +206,7 @@ impl GlobalOpts {
             let hooks_url = bba_proto::docs::docs_url("/guides/hooks/");
             Some((
                 format!(
-                    "hgy hooks: note: no owner hooks floor is set — nothing is blocked; your owner can add one later (hgy docs hooks · {hooks_url})."
+                    "hgy hooks: note: no owner hooks floor is set — no owner rules apply, and `hgy device add|revoke|recover` stay off until your owner adds one (hgy docs hooks · {hooks_url})."
                 ),
                 format!(
                     "your owner can add a hooks floor later; run `hgy docs hooks` or see {hooks_url}"
@@ -655,11 +655,50 @@ pub(crate) fn unexpected_arg_err(command_path: &str, arg: lexopt::Arg<'_>) -> Cl
     } else {
         format!("hgy {command_path} --help")
     };
+    let id_flag = match &arg {
+        lexopt::Arg::Value(v) => v
+            .to_str()
+            .and_then(|raw| typed_id_flag_for(command_path, raw).map(|flag| (flag, raw))),
+        _ => None,
+    };
     let mut err = bad_input(message);
-    err.body = err.body.with_hint(format!(
-        "run `{help_cmd}` to see accepted flags and arguments"
-    ));
+    err.body = err.body.with_hint(match id_flag {
+        Some((flag, id)) => format!(
+            "`hgy {command_path}` takes this ID as `{flag} {id}`; run `{help_cmd}` to see accepted flags and arguments"
+        ),
+        None => format!("run `{help_cmd}` to see accepted flags and arguments"),
+    });
     err
+}
+
+/// The flag of `command_path` that takes an ID like `raw` (a well-formed typed ID such as
+/// `pst_6h8msa7sm0000`), found from the flag's value placeholder (`<pst_id>`), so a positional ID
+/// the command doesn't take positionally is pointed at its flag. `None` unless `raw` is a
+/// canonical-looking typed ID (safe to echo) and exactly one flag of the command takes its kind.
+fn typed_id_flag_for(command_path: &str, raw: &str) -> Option<&'static str> {
+    let (prefix, rest) = raw.split_once('_')?;
+    if !crate::has_known_typed_id_prefix(raw)
+        || !prefix.bytes().all(|b| b.is_ascii_lowercase())
+        || rest.is_empty()
+        || rest.len() > 32
+        || !rest
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    {
+        return None;
+    }
+    let path: Vec<&str> = command_path.split(' ').filter(|s| !s.is_empty()).collect();
+    let spec = crate::commands::find(&path)?;
+    let placeholder = format!("{prefix}_id");
+    let mut matching = spec.flags.iter().filter(|f| {
+        f.value.is_some_and(|v| {
+            v.trim_matches(|c| c == '<' || c == '>')
+                .split('|')
+                .any(|alt| alt == placeholder)
+        })
+    });
+    let first = matching.next()?;
+    matching.next().is_none().then_some(first.name)
 }
 
 /// Parse the next subcommand token for a command group, applying any intervening global flags

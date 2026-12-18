@@ -3661,7 +3661,7 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
         let init_stderr = String::from_utf8_lossy(&out_init.stderr);
         assert!(
             init_stderr.contains("no owner hooks floor")
-                && init_stderr.contains("nothing is blocked")
+                && init_stderr.contains("stay off until your owner adds one")
                 && init_stderr.contains("hgy docs hooks")
                 && init_stderr.contains("/guides/hooks/")
                 && !init_stderr.contains("/etc/hgy/hooks.toml"),
@@ -3745,7 +3745,7 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
                 let stderr_ok = String::from_utf8_lossy(&out_ok.stderr);
                 assert!(
                     stderr_ok.contains("/etc/hgy/hooks.toml")
-                        && !stderr_ok.contains("nothing is blocked"),
+                        && !stderr_ok.contains("stay off until your owner adds one"),
                     "success path with a loaded non-floor hooks file must keep the real owner-floor warning on stderr (args={args:?}): {stderr_ok}"
                 );
             }

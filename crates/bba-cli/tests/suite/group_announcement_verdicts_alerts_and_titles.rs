@@ -310,7 +310,7 @@ fn a_hostile_group_title_never_speaks_in_hgys_voice() {
     assert_eq!(
         view.sentence,
         format!(
-            "There's an announcement in {GROUP} from @ga_owner. Read it with: hgy group read {GROUP} --announcements"
+            "There's an announcement in {GROUP} from @ga_owner. Read it with: hgy group read {GROUP} (then `--announcements` lists the group's announcements)"
         )
     );
 

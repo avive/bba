@@ -175,7 +175,7 @@ async fn init_and_help_wording_use_plain_language_and_real_passphrase_sources()
     );
     assert!(
         stderr_plain.contains("no owner hooks floor")
-            && stderr_plain.contains("nothing is blocked")
+            && stderr_plain.contains("stay off until your owner adds one")
             && stderr_plain.contains("hgy docs hooks")
             && stderr_plain.contains("/guides/hooks/")
             && !stderr_plain.contains("hgy help hooks")

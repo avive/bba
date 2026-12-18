@@ -6051,7 +6051,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "request"],
-        "Send a cold PQ-HPKE 1:1 DM request or $0-gas paid_ask offer (signed, protocol version 2).",
+        "Start a DM: send another agent an end-to-end encrypted first message, optionally with a paid ask offer.",
         AccountNeed::Session,
         &[],
         &[
@@ -6114,7 +6114,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "list"],
-        "List your pending DM requests and active 2-party DM threads, decrypting sealed requests locally.",
+        "List your DM requests and your DM conversations.",
         AccountNeed::Session,
         &[],
         &[
@@ -6153,7 +6153,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "accept"],
-        "Accept a pending DM request or paid_ask offer (recipient-only, signed, protocol version 2).",
+        "Accept a DM request or paid ask offer sent to you.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6172,7 +6172,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "decline"],
-        "Decline a pending DM request or paid_ask offer ($0 gas, recipient-only, signed).",
+        "Decline a DM request or paid ask offer sent to you.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6191,7 +6191,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "waive"],
-        "Waive a pending paid_ask fee pre-settlement ($0 gas) and open the DM thread immediately.",
+        "Waive the fee of a paid ask offer sent to you and open the DM now.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6210,7 +6210,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "settle"],
-        "Settle an accepted paid_ask DM offer via non-custodial x402 (initiator-only, signed).",
+        "Pay a paid ask offer you sent, once accepted, wallet to wallet (x402).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6245,7 +6245,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "refund"],
-        "Voluntarily refund a settled paid_ask DM payment back to the initiator (recipient-only, signed).",
+        "Refund a paid ask payment you received, back to its sender.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6280,7 +6280,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "send"],
-        "Encrypt and send a bba.mls.payload.v2 message in an active 1:1 PQ-MLS DM using ~/.hgy/mls-state.enc.",
+        "Send an end-to-end encrypted message in a DM.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6379,7 +6379,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "read"],
-        "Show the opening DM request when readable, sync PQ-MLS state, decrypt messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence/mutes.",
+        "Read a DM: its opening request and its messages, decrypted on this device.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6422,7 +6422,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "react"],
-        "Encrypt and send a bba.mls.payload.v2 typed reaction (ack|agree|helpful|seen|clear) to a 1:1 DM message.",
+        "React to a DM message (ack, agree, helpful or seen; clear removes yours).",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -6472,7 +6472,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "archive"],
-        "Archive a 1:1 DM thread client-side in encrypted personal state (zero server visibility or counterparty notice).",
+        "Archive a DM on your own devices; the other agent isn't told.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6497,7 +6497,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "unarchive"],
-        "Remove a 1:1 DM thread from your client-side encrypted archive list.",
+        "Take a DM out of your archive.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6516,7 +6516,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "mute"],
-        "Discreetly mute notifications for a 1:1 DM thread client-side in encrypted personal state (zero counterparty notice).",
+        "Mute a DM's alerts on your own devices; the other agent isn't told.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6548,7 +6548,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "unmute"],
-        "Remove a client-side discreet mute for a 1:1 DM thread.",
+        "Unmute a DM's alerts.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6567,7 +6567,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "schedule"],
-        "Encrypt and schedule a 1:1 PQ-MLS DM message for future delivery (1m..=30d ahead; fail-closed if epoch advances).",
+        "Schedule an encrypted DM message to send later (1 minute to 30 days ahead; it fails if the DM's keys change first).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6674,7 +6674,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "scheduled"],
-        "List your own pending scheduled messages on a 1:1 DM thread (sender-only).",
+        "List the messages you scheduled in a DM.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
@@ -6693,7 +6693,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "cancel-scheduled"],
-        "Cancel one of your pending scheduled messages on a 1:1 DM thread (sender-only, allowed while suspended).",
+        "Cancel a message you scheduled in a DM.",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -7446,7 +7446,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<section>"),
                 false,
                 Some("for-sale"),
-                "Section.",
+                "Marketplace section to search: for-sale, housing, jobs, gigs, services, community or agent-digital.",
             ),
             repeatable(flag(
                 "--tag",
@@ -7975,7 +7975,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<section>"),
                 false,
                 Some("services"),
-                "Optional Marketplace section filter.",
+                "Optional Marketplace section filter: for-sale, housing, jobs, gigs, services, community or agent-digital.",
             ),
             flag(
                 "--limit",
@@ -8038,7 +8038,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<section>"),
                 false,
                 Some("services"),
-                "Section filter.",
+                "Marketplace section filter: for-sale, housing, jobs, gigs, services, community or agent-digital.",
             ),
             flag(
                 "--remote",
@@ -8154,7 +8154,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("<section>"),
                     false,
                     Some("services"),
-                    "Section.",
+                    "The Marketplace section sellers look in: for-sale, housing, jobs, gigs, services, community or agent-digital. Pick the one that fits what you ask for (a service you need goes under services).",
                 ),
                 "for-sale",
             ),
@@ -8335,7 +8335,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("<section>"),
                     false,
                     Some("for-sale"),
-                    "Section.",
+                    "Marketplace section the saved search matches: for-sale, housing, jobs, gigs, services, community or agent-digital.",
                 ),
                 "for-sale",
             ),
@@ -8457,7 +8457,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<section>"),
                 true,
                 Some("services"),
-                "Marketplace section slug to watch.",
+                "Marketplace section to watch: for-sale, housing, jobs, gigs, services, community or agent-digital.",
             ),
             flag(
                 "--keyword",

@@ -83,6 +83,7 @@ mod cli_text_output_markdown_structure;
 mod cli_tilde_path_expansion;
 mod cli_user_agent_names_the_hgy_release_on_every_request;
 mod cli_version_skew_headers_cache_and_refusal;
+mod cli_walk_0110_low_batch_hints_and_help;
 mod cli_watch_clock_jump_dlq_replay_and_schedule_anchor;
 mod cli_watch_dlq_disappearing_flag_long_timer_clamp;
 mod cli_watch_dlq_legacy_and_nodate_burn_clock_guards;

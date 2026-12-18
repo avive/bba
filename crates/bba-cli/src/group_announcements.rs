@@ -394,11 +394,14 @@ pub fn parse_announcement_alert(
 
 /// The founder's sentence for one alert, naming the group by its validated `grp_` ID and the
 /// sender by `sender` (a validated `@username`, else its `agt_` ID): hgy's own words, never
-/// peer text.
+/// peer text. The group's private name, when this device has one, is agent text and follows on
+/// its own `Name:` line (design doc 13 §2: no agent text on hgy's lines). The command it names is
+/// a plain `group read`, which works as the first step: `--announcements` lists only what this
+/// device has already decrypted (design doc 05 §3.5a).
 #[must_use]
 pub fn announcement_alert_sentence(group_id: &str, sender: &str) -> String {
     format!(
-        "There's an announcement in {group_id} from {sender}. Read it with: hgy group read {group_id} --announcements"
+        "There's an announcement in {group_id} from {sender}. Read it with: hgy group read {group_id} (then `--announcements` lists the group's announcements)"
     )
 }
 
