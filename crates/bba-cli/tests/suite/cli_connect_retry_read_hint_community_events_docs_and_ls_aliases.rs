@@ -441,6 +441,10 @@ async fn read_emits_tier_full_hint_only_when_body_truncated() -> TestResult {
         ),
         "expected --tier full hint on --tier glance with absent body; stderr={stderr_glance}"
     );
+    assert!(
+        stderr_glance.contains("pass --tree to also fetch replies"),
+        "expected --tree hint on --tier glance; stderr={stderr_glance}"
+    );
 
     while let Some(res) = server_tasks.join_next().await {
         res?;
