@@ -997,12 +997,39 @@ fn cleanup_temp_spool_files(mls_state_path: &Path) {
     }
 }
 
+/// Conservative post-materialization byte footprint of one `PersistedPendingUndecryptedMessage`.
+///
+/// When `decrypted_plaintext` is already populated (or the row is not a staged burned entry),
+/// returns exact [`crate::mls_read_budget::pending_entry_kept_bytes`]. When a staged burned row
+/// (`hgy-inbox-burned*` or `hgy-watch-burned`) is still ciphertext-only (`decrypted_plaintext` is
+/// `None`), adds the decoded MLS ciphertext length (`ciphertext_b64.len() * 3 / 4`, which strictly
+/// upper-bounds the plaintext bytes that `materialize_staged_burned_rows_from_snapshot` will
+/// attach) so cumulative batch reservations across spool absorption, inbox-recovery import, and
+/// pre-existing ciphertext-only rows never exceed the 8 MiB per-channel or 24 MiB global caps
+/// after materialization.
+fn materialized_kept_bytes_estimate(entry: &PersistedPendingUndecryptedMessage) -> usize {
+    let base = crate::mls_read_budget::pending_entry_kept_bytes(entry);
+    if entry.decrypted_plaintext.is_some() || !is_staged_burned_pending_entry(entry) {
+        return base;
+    }
+    let est_plain = serde_json::from_slice::<Value>(&entry.wire_dto_json)
+        .ok()
+        .and_then(|v| {
+            v.get("ciphertext_b64")
+                .and_then(Value::as_str)
+                .map(|s| s.len() * 3 / 4)
+        })
+        .unwrap_or(0);
+    base.saturating_add(est_plain)
+}
+
 /// Push a staged burned entry into `state.pending_undecrypted_messages[canon]` ONLY when it fits
 /// strictly inside `MAX_PENDING_UNDECRYPTED_PER_CHANNEL` (256),
 /// `MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES` (8 MiB), and
 /// `MAX_PENDING_UNDECRYPTED_TOTAL_BYTES` (24 MiB) — reserving `estimated_extra_plaintext_bytes`
-/// for imminent pre-advance materialization so later `prune_pending_undecrypted_messages` calls
-/// can never evict an older live irreplaceable row.
+/// cumulatively alongside every already-present ciphertext-only staged burned row for imminent
+/// pre-advance materialization so later `prune_pending_undecrypted_messages` calls can never evict
+/// an older live irreplaceable row.
 ///
 /// May evict ONLY disposable non-irreplaceable entries (`!state.is_irreplaceable_pending(m)` —
 /// `--topic` forward-distance deferrals and refetchable ordinary rows); NEVER evicts live timed
@@ -1026,10 +1053,7 @@ fn try_push_staged_burned_entry_within_caps(
         st.pending_undecrypted_messages
             .get(canon)
             .map(|list| {
-                let bytes = list
-                    .iter()
-                    .map(crate::mls_read_budget::pending_entry_kept_bytes)
-                    .sum();
+                let bytes = list.iter().map(materialized_kept_bytes_estimate).sum();
                 (list.len(), bytes)
             })
             .unwrap_or((0, 0))
@@ -1038,7 +1062,7 @@ fn try_push_staged_burned_entry_within_caps(
         st.pending_undecrypted_messages
             .values()
             .flat_map(|v| v.iter())
-            .map(crate::mls_read_budget::pending_entry_kept_bytes)
+            .map(materialized_kept_bytes_estimate)
             .sum()
     };
 

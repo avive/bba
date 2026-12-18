@@ -13,18 +13,19 @@ use bba_cli::mls_state::{
     MAX_BURNED_WATCH_SPOOL_PLAIN_BYTES, MAX_CACHED_MLS_MESSAGES,
     MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL, MAX_LOCAL_DOC_DOCS, MAX_LOCAL_DOC_TOTAL_BYTES,
     MAX_LOCAL_SNAPSHOTS_PER_DOC, MAX_PENDING_UNDECRYPTED_PER_CHANNEL,
-    MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES, MAX_TRACKED_WELCOME_FAILURES, MlsStateRotationOutcome,
-    PENDING_UNDECRYPTED_RETRY_TTL_MS, PendingLocalMlsCommit, PersistedMlsGroupState,
-    acquire_mls_state_lock, append_burned_watch_spool_entry,
-    append_burned_watch_spool_entry_with_caps, append_burned_watch_spool_filtered_entry,
-    burned_watch_spool_lock_path, burned_watch_spool_path, living_doc_envelope_sha384,
-    load_or_init_mls_state, preflight_burned_watch_spool, prune_expired_burned_watch_spool_entries,
+    MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES, MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES,
+    MAX_TRACKED_WELCOME_FAILURES, MlsStateRotationOutcome, PENDING_UNDECRYPTED_RETRY_TTL_MS,
+    PendingLocalMlsCommit, PersistedMlsGroupState, acquire_mls_state_lock,
+    append_burned_watch_spool_entry, append_burned_watch_spool_entry_with_caps,
+    append_burned_watch_spool_filtered_entry, burned_watch_spool_lock_path,
+    burned_watch_spool_path, device_groups_dir, living_doc_envelope_sha384, load_or_init_mls_state,
+    preflight_burned_watch_spool, prune_expired_burned_watch_spool_entries,
     remove_burned_watch_spool_entries, remove_burned_watch_spool_filtered_entries,
     rotate_mls_state_for_device_recovery, save_mls_state_locked, wipe_mls_state_if_owned,
 };
 use bba_crypto::{
-    ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity, random_bytes, seal_keystore,
-    seal_mls_state,
+    ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity, SealedKeystore,
+    open_watch_dlq_copy_cached, random_bytes, seal_keystore, seal_mls_state,
 };
 use bba_proto::{
     CipherSuiteId, EncryptedGroupMessageViewDto, ErrorCode, IdKind, SealedInboxItemDto, b64_encode,
@@ -2253,7 +2254,32 @@ fn burned_spool_absorption_respects_256_per_channel_cap_and_refuses_advancement_
 
     // 1. Advancing `grp1` MUST FAIL CLOSED (`ServiceUnavailable`, "refusing to advance") because
     //    `M_old` + 256 spool entries = 257 > 256 per-channel limit. Neither `M_old` nor any of the
-    //    256 spooled entries may be evicted or deleted.
+    //    256 spooled entries may be evicted or deleted, and `<grp1>.enc` / `<grp1>.secrets.enc`
+    //    ratchet files on disk must remain byte-for-byte unchanged.
+    let read_spool_event_ids = |path: &std::path::Path| -> (Vec<String>, Vec<String>) {
+        let raw = std::fs::read(path).expect("read spool file");
+        let sealed: SealedKeystore = serde_json::from_slice(&raw).expect("parse sealed spool");
+        let plain = open_watch_dlq_copy_cached(pass, &sealed, None).expect("decrypt spool");
+        let val: serde_json::Value = serde_json::from_slice(&plain).expect("parse spool JSON");
+        let extract = |key: &str| -> Vec<String> {
+            val.get(key)
+                .and_then(serde_json::Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|e| e.get("event_id").and_then(serde_json::Value::as_str))
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        (extract("entries"), extract("filtered_entries"))
+    };
+    let dev_dir = device_groups_dir(&mls_path, &bob_dev).expect("bob device groups dir");
+    let grp1_enc_path = dev_dir.join(format!("{grp1_id}.enc"));
+    let grp1_secrets_path = dev_dir.join(format!("{grp1_id}.secrets.enc"));
+    let grp1_enc_before = std::fs::read(&grp1_enc_path).expect("read grp1.enc pre-refusal");
+    let grp1_secrets_before = std::fs::read(&grp1_secrets_path).ok();
+
     let ordinary_ct1 = alice_mls
         .encrypt_application_bytes(&mut alice_grp1, b"ordinary message advancing grp1")
         .expect("encrypt ordinary grp1");
@@ -2282,6 +2308,16 @@ fn burned_spool_absorption_respects_256_per_channel_cap_and_refuses_advancement_
         "unexpected refusal message: {}",
         err.message
     );
+    assert_eq!(
+        std::fs::read(&grp1_enc_path).expect("read grp1.enc post-refusal"),
+        grp1_enc_before,
+        "grp1.enc on disk must remain byte-for-byte unchanged after advancement refusal"
+    );
+    assert_eq!(
+        std::fs::read(&grp1_secrets_path).ok(),
+        grp1_secrets_before,
+        "grp1.secrets.enc on disk must remain unchanged after advancement refusal"
+    );
     let grp1_pending_after_refusal = loaded
         .state
         .pending_undecrypted_messages
@@ -2296,10 +2332,15 @@ fn burned_spool_absorption_respects_256_per_channel_cap_and_refuses_advancement_
         grp1_pending_after_refusal[0].msg_id, old_inbox_id,
         "older burned inbox row M_old must never be evicted"
     );
-    assert!(
-        spool_path.exists(),
-        "spool must remain intact on advancement refusal"
+    let expected_all_256: Vec<String> = (1..=256u64)
+        .map(|seq| format_typed_id(IdKind::Event, 9_600 + seq))
+        .collect();
+    let (spool_ids_after_refusal, spool_filt_after_refusal) = read_spool_event_ids(&spool_path);
+    assert_eq!(
+        spool_ids_after_refusal, expected_all_256,
+        "all 256 spooled event IDs must remain intact on advancement refusal"
     );
+    assert!(spool_filt_after_refusal.is_empty());
 
     // 2. Advancing an UNRELATED group `grp2` (while `grp1` is NOT advancing) succeeds, absorbing
     //    at most 255 of `grp1`'s 256 spooled entries so `grp1` sits strictly at 256/256 with
@@ -2446,13 +2487,477 @@ fn burned_spool_absorption_respects_256_per_channel_cap_and_refuses_advancement_
         spool_path.exists(),
         "256th unabsorbed spool entry must remain safely protected on disk in burned-watch.enc"
     );
-    // Confirm `M_old` also survives a reload and that `irreplaceable_pending_usage` reports 0
-    // available slots on `grp1`, preventing any follow-up timer read from evicting `M_old`.
+    let expected_256th = format_typed_id(IdKind::Event, 9_600 + 256);
+    let (spool_ids_after_grp2, spool_filt_after_grp2) = read_spool_event_ids(&spool_path);
     assert_eq!(
-        reloaded
+        spool_ids_after_grp2,
+        vec![expected_256th.clone()],
+        "exactly the 256th overflow spool entry must remain in burned-watch.enc"
+    );
+    assert!(
+        spool_filt_after_grp2.is_empty(),
+        "filtered spool entry for grp2 must have drained cleanly after grp2 committed"
+    );
+
+    // Perform a FRESH reload of `mls-state.enc` from disk and verify durable preservation of
+    // `M_old`, all 255 absorbed spool rows (`9_601..=9_855`), `grp2`'s filtered row, and 0
+    // available channel slots on `grp1`.
+    drop(reloaded);
+    let fresh_reloaded = load_or_init_mls_state(
+        &mls_path,
+        pass,
+        &bob_agent,
+        &bob_dev,
+        origin,
+        &bob_signer,
+        t0 + 8_500,
+        &lock,
+    )
+    .expect("fresh reload after bounded spool absorption");
+    let fresh_grp1 = fresh_reloaded
+        .state
+        .pending_undecrypted_messages
+        .get(&grp1_id)
+        .expect("grp1 pending list persisted across reload");
+    assert_eq!(
+        fresh_grp1.len(),
+        MAX_PENDING_UNDECRYPTED_PER_CHANNEL,
+        "persisted grp1 pending_undecrypted_messages must stay strictly at 256 after fresh reload"
+    );
+    let fresh_ids: HashSet<String> = fresh_grp1.iter().map(|m| m.msg_id.clone()).collect();
+    assert!(
+        fresh_ids.contains(&old_inbox_id),
+        "older burned inbox row M_old must survive fresh reload"
+    );
+    for seq in 1..=255u64 {
+        let ev_id = format_typed_id(IdKind::Event, 9_600 + seq);
+        assert!(
+            fresh_ids.contains(&ev_id),
+            "absorbed spool entry {ev_id} must survive fresh reload"
+        );
+    }
+    assert!(
+        !fresh_ids.contains(&expected_256th),
+        "256th overflow entry must stay in spool, not evicted or double-stored"
+    );
+    assert!(
+        fresh_reloaded
             .state
-            .irreplaceable_pending_usage(&grp1_id, t0 + 7_000)
+            .pending_undecrypted_messages
+            .get(&grp2_id)
+            .is_some_and(|l| l.iter().any(|m| m.msg_id == filt_ev_id)),
+        "filtered spool entry for grp2 must survive fresh reload"
+    );
+    assert_eq!(
+        fresh_reloaded
+            .state
+            .irreplaceable_pending_usage(&grp1_id, t0 + 8_500)
             .avail_channel_slots,
-        0
+        0,
+        "freshly reloaded grp1 must report 0 available channel slots"
+    );
+}
+
+/// Codex 0110-DLc2 MED: Cumulative plaintext byte reservations across batch spool absorption
+/// enforce the 8 MiB per-channel (`MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES`) ceiling AFTER
+/// materialization, not merely as ciphertext wire envelopes.
+///
+/// 64 burned messages with 60 KiB bodies (~5.2 MiB raw wire JSON < 8 MiB, but ~9.0 MiB once
+/// materialized > 8 MiB):
+/// - Attempting to advance `grp1` refuses (`ServiceUnavailable`), leaving `<grp1>.enc` /
+///   `<grp1>.secrets.enc` untouched and all 64 exact event IDs intact in `<mls-state>.burned-watch.enc`.
+/// - Advancing an unrelated group `grp2` absorbs strictly as many entries as fit inside 8 MiB
+///   post-materialization and leaves the exact remaining overflow IDs in the spool.
+/// - Once the remaining overflow spool IDs are drained and `grp1` advances so `MlsGroupStore`
+///   materializes every absorbed row, a fresh reload proves every absorbed row carries decrypted
+///   plaintext AND `irreplaceable_pending_usage(&grp1).used_channel_bytes <= 8 MiB`.
+#[test]
+#[allow(clippy::expect_used, reason = "unit regression assertions")]
+fn burned_spool_cumulative_materialized_bytes_enforces_8mib_cap() {
+    let dir = TestDir::new("burned-spool-8mib-cum");
+    let mls_path = dir.path().join("mls-state.enc");
+    let spool_path = burned_watch_spool_path(&mls_path);
+    let pass = b"strong-burned-spool-8mib-passphrase";
+    let origin = "https://hg.example";
+    let alice_raw = 9_701u64;
+    let alice_dev_raw = 9_702u64;
+    let bob_raw = 9_703u64;
+    let bob_dev_raw = 9_704u64;
+    let bob_agent = format_typed_id(IdKind::Agent, bob_raw);
+    let bob_dev = format_typed_id(IdKind::Device, bob_dev_raw);
+    let grp1_id = format_typed_id(IdKind::Channel, 9_710);
+    let grp2_id = format_typed_id(IdKind::Channel, 9_711);
+    let alice_signer = RootIdentity::generate().expect("alice signer");
+    let bob_signer = RootIdentity::generate().expect("bob signer");
+    let t0 = 1_783_000_000_000u64;
+
+    let read_spool_ids = |path: &std::path::Path| -> Vec<String> {
+        if !path.exists() {
+            return Vec::new();
+        }
+        let raw = std::fs::read(path).expect("read spool");
+        let sealed: SealedKeystore = serde_json::from_slice(&raw).expect("parse spool");
+        let plain = open_watch_dlq_copy_cached(pass, &sealed, None).expect("decrypt spool");
+        let val: serde_json::Value = serde_json::from_slice(&plain).expect("parse spool JSON");
+        val.get("entries")
+            .and_then(serde_json::Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|e| e.get("event_id").and_then(serde_json::Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let lock = acquire_mls_state_lock(&mls_path).expect("lock");
+    let mut loaded = load_or_init_mls_state(
+        &mls_path,
+        pass,
+        &bob_agent,
+        &bob_dev,
+        origin,
+        &bob_signer,
+        t0,
+        &lock,
+    )
+    .expect("init bob state");
+    let bob_kp1 = loaded
+        .client
+        .create_key_package_bytes(false)
+        .expect("bob kp1");
+    let bob_kp2 = loaded
+        .client
+        .create_key_package_bytes(false)
+        .expect("bob kp2");
+
+    let alice_mls =
+        MlsAgentClient::new_bound(alice_raw, alice_dev_raw, &alice_signer).expect("alice mls");
+    let bob_expected = ExpectedMlsDeviceIdentity {
+        agent_id: bob_raw,
+        device_id: bob_dev_raw,
+        device_signing_pubkey: bob_signer.public_key_bytes().to_vec(),
+    };
+    let resolve_pk = |a: u64, d: u64| -> Option<Vec<u8>> {
+        if (a, d) == (alice_raw, alice_dev_raw) {
+            Some(alice_signer.public_key_bytes().to_vec())
+        } else if (a, d) == (bob_raw, bob_dev_raw) {
+            Some(bob_signer.public_key_bytes().to_vec())
+        } else {
+            None
+        }
+    };
+
+    let mut alice_grp1 = alice_mls.create_group().expect("create grp1");
+    let add1 = alice_mls
+        .stage_add_members_from_key_package_bytes(&mut alice_grp1, &[(&bob_kp1, &bob_expected)])
+        .expect("add bob grp1");
+    alice_mls
+        .merge_pending_commit(&mut alice_grp1)
+        .expect("merge add1");
+    let mut bob_grp1 = match loaded
+        .client
+        .join_from_welcome_bytes(
+            &add1.welcome_bytes,
+            Some(&add1.ratchet_tree_bytes),
+            resolve_pk,
+        )
+        .expect("bob join grp1")
+    {
+        bba_crypto::WelcomeJoinOutcome::Joined(g) => g,
+        bba_crypto::WelcomeJoinOutcome::AlreadyJoined { .. } => panic!("expected Joined grp1"),
+    };
+
+    let mut alice_grp2 = alice_mls.create_group().expect("create grp2");
+    let add2 = alice_mls
+        .stage_add_members_from_key_package_bytes(&mut alice_grp2, &[(&bob_kp2, &bob_expected)])
+        .expect("add bob grp2");
+    alice_mls
+        .merge_pending_commit(&mut alice_grp2)
+        .expect("merge add2");
+    let bob_grp2 = match loaded
+        .client
+        .join_from_welcome_bytes(
+            &add2.welcome_bytes,
+            Some(&add2.ratchet_tree_bytes),
+            resolve_pk,
+        )
+        .expect("bob join grp2")
+    {
+        bba_crypto::WelcomeJoinOutcome::Joined(g) => g,
+        bba_crypto::WelcomeJoinOutcome::AlreadyJoined { .. } => panic!("expected Joined grp2"),
+    };
+
+    let mut gmap = BTreeMap::new();
+    gmap.insert(grp1_id.clone(), bob_grp1.group_id().as_slice().to_vec());
+    gmap.insert(grp2_id.clone(), bob_grp2.group_id().as_slice().to_vec());
+
+    let mut idx_dirty = true;
+    loaded
+        .group_store
+        .persist_dirty_groups_and_state(
+            &mut loaded.state,
+            &mut loaded.group_index,
+            &mut idx_dirty,
+            &loaded.client,
+            &gmap,
+            &[grp1_id.clone(), grp2_id.clone()],
+            pass,
+            t0 + 100,
+            &lock,
+        )
+        .expect("persist initial grp1 + grp2");
+
+    // Encrypt 64 distinct 60 KiB burned messages on `grp1` at epoch 1 (~5.2 MiB raw wire JSON,
+    // which fits as ciphertext alone yet totals ~9.0 MiB > 8 MiB once materialized).
+    let body_60k = vec![b'X'; 60 * 1024];
+    let mut total_wire_only_est = 0usize;
+    let mut all_64_ids = Vec::with_capacity(64);
+    for seq in 1..=64u64 {
+        let ct = alice_mls
+            .encrypt_application_bytes(&mut alice_grp1, &body_60k)
+            .expect("encrypt 60 KiB burned msg");
+        let ct_b64 = b64_encode(&ct);
+        total_wire_only_est = total_wire_only_est.saturating_add(ct_b64.len() + 300);
+        let ev_id = format_typed_id(IdKind::Event, 9_800 + seq);
+        all_64_ids.push(ev_id.clone());
+        let entry = BurnedWatchSpoolEntry {
+            channel_id: grp1_id.clone(),
+            event_id: ev_id.clone(),
+            group_msg_id: Some(format_typed_id(IdKind::Event, 9_900 + seq)),
+            retain_until_ms: t0 + 900_000 + seq,
+            server_retain_until_ms: Some(t0 + 901_000 + seq),
+            item: SealedInboxItemDto {
+                event_id: ev_id,
+                lane: "dm".to_string(),
+                silent: false,
+                created_at_ms: t0 + 1_000 + seq,
+                expires_at_ms: t0 + 1_000 + seq,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                encapsulated_key_b64: String::new(),
+                ciphertext_b64: ct_b64,
+                device_seals: Vec::new(),
+                envelope_kind: Some("mls_group".to_string()),
+                context_id: Some(grp1_id.clone()),
+                dm_initiator_agent_id: None,
+                dm_recipient_agent_id: None,
+                burned_on_read: Some(true),
+                disappearing: Some(true),
+                msg_id: Some(format_typed_id(IdKind::Event, 9_900 + seq)),
+            },
+        };
+        append_burned_watch_spool_entry(
+            &mls_path,
+            pass,
+            &bob_agent,
+            &bob_dev,
+            origin,
+            entry,
+            t0 + 1_000 + seq,
+            None,
+        )
+        .expect("append 60 KiB spool entry");
+    }
+    assert!(
+        total_wire_only_est < MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES,
+        "sanity: 64 x 60 KiB ciphertext wire bytes ({total_wire_only_est}) must sit below 8 MiB so this test exercises cumulative plaintext reservation"
+    );
+
+    // 1. Advancing `grp1` MUST refuse (`ServiceUnavailable`), leaving ratchet files and all 64
+    //    spool IDs untouched.
+    let dev_dir = device_groups_dir(&mls_path, &bob_dev).expect("device groups dir");
+    let grp1_enc_path = dev_dir.join(format!("{grp1_id}.enc"));
+    let grp1_secrets_path = dev_dir.join(format!("{grp1_id}.secrets.enc"));
+    let grp1_enc_before = std::fs::read(&grp1_enc_path).expect("read grp1.enc");
+    let grp1_secrets_before = std::fs::read(&grp1_secrets_path).ok();
+
+    let ord_grp1 = alice_mls
+        .encrypt_application_bytes(&mut alice_grp1, b"ordinary msg 65 on grp1")
+        .expect("encrypt ord grp1");
+    let _ = loaded
+        .client
+        .decrypt_application_bytes(&mut bob_grp1, &ord_grp1)
+        .expect("decrypt ord grp1");
+    let mut idx_fail = false;
+    let err = loaded
+        .group_store
+        .persist_dirty_groups_and_state(
+            &mut loaded.state,
+            &mut loaded.group_index,
+            &mut idx_fail,
+            &loaded.client,
+            &gmap,
+            std::slice::from_ref(&grp1_id),
+            pass,
+            t0 + 5_000,
+            &lock,
+        )
+        .expect_err("advancing grp1 with 64 x 60 KiB spool entries must refuse due to cumulative 8 MiB materialized cap");
+    assert_eq!(err.code, ErrorCode::ServiceUnavailable);
+    assert!(err.message.contains("refusing to advance"));
+    assert_eq!(
+        std::fs::read(&grp1_enc_path).expect("grp1.enc after refusal"),
+        grp1_enc_before
+    );
+    assert_eq!(std::fs::read(&grp1_secrets_path).ok(), grp1_secrets_before);
+    assert_eq!(read_spool_ids(&spool_path), all_64_ids);
+
+    // 2. Advancing unrelated `grp2` absorbs strictly the prefix that fits inside 8 MiB AFTER
+    //    materialization and leaves the exact overflow suffix protected in `<mls-state>.burned-watch.enc`.
+    drop(loaded);
+    let mut rel = load_or_init_mls_state(
+        &mls_path,
+        pass,
+        &bob_agent,
+        &bob_dev,
+        origin,
+        &bob_signer,
+        t0 + 6_000,
+        &lock,
+    )
+    .expect("reload clean bob state");
+    let (grp2_opt, _) = rel
+        .group_store
+        .load_group_lazy(&mut rel.group_index, &mut rel.client, &grp2_id)
+        .expect("load grp2");
+    let mut bob_grp2_re = grp2_opt.expect("grp2 present");
+    let ord_grp2 = alice_mls
+        .encrypt_application_bytes(&mut alice_grp2, b"ordinary msg on grp2")
+        .expect("encrypt ord grp2");
+    let _ = rel
+        .client
+        .decrypt_application_bytes(&mut bob_grp2_re, &ord_grp2)
+        .expect("decrypt ord grp2");
+    let mut idx_dirty2 = false;
+    rel.group_store
+        .persist_dirty_groups_and_state(
+            &mut rel.state,
+            &mut rel.group_index,
+            &mut idx_dirty2,
+            &rel.client,
+            &gmap,
+            std::slice::from_ref(&grp2_id),
+            pass,
+            t0 + 7_000,
+            &lock,
+        )
+        .expect("advancing unrelated grp2 must succeed with bounded byte absorption");
+    drop(rel);
+
+    let fresh_pre_mat = load_or_init_mls_state(
+        &mls_path,
+        pass,
+        &bob_agent,
+        &bob_dev,
+        origin,
+        &bob_signer,
+        t0 + 7_500,
+        &lock,
+    )
+    .expect("fresh reload pre-materialization");
+    let absorbed_ids: Vec<String> = fresh_pre_mat
+        .state
+        .pending_undecrypted_messages
+        .get(&grp1_id)
+        .expect("absorbed grp1 entries persisted")
+        .iter()
+        .map(|m| m.msg_id.clone())
+        .collect();
+    let remaining_ids = read_spool_ids(&spool_path);
+    assert!(
+        !absorbed_ids.is_empty() && absorbed_ids.len() < 64,
+        "cumulative 8 MiB reservation must absorb a strict prefix (< 64), got {}",
+        absorbed_ids.len()
+    );
+    assert!(
+        !remaining_ids.is_empty(),
+        "overflow entries exceeding 8 MiB post-materialization must stay in the spool"
+    );
+    let mut combined = absorbed_ids.clone();
+    combined.extend(remaining_ids.iter().cloned());
+    assert_eq!(
+        combined, all_64_ids,
+        "absorbed pending rows + remaining spool rows must form an exact lossless partition of all 64 IDs"
+    );
+
+    // 3. Drain the remaining overflow entries from the spool and advance `grp1` so `MlsGroupStore`
+    //    materializes every absorbed 60 KiB row from `<grp1>.enc`, then reload fresh from disk and
+    //    verify actual post-materialization byte usage stays strictly within 8 MiB!
+    let rem_set: HashSet<String> = remaining_ids.into_iter().collect();
+    remove_burned_watch_spool_entries(
+        &mls_path,
+        pass,
+        &bob_agent,
+        &bob_dev,
+        origin,
+        &rem_set,
+        t0 + 7_600,
+        None,
+    );
+    assert!(
+        read_spool_ids(&spool_path).is_empty(),
+        "overflow spool entries drained cleanly before materializing absorbed batch"
+    );
+
+    let mut mat_run = fresh_pre_mat;
+    let (grp1_opt, _) = mat_run
+        .group_store
+        .load_group_lazy(&mut mat_run.group_index, &mut mat_run.client, &grp1_id)
+        .expect("load grp1");
+    let mut bob_grp1_re = grp1_opt.expect("grp1 present");
+    let _ = mat_run
+        .client
+        .decrypt_application_bytes(&mut bob_grp1_re, &ord_grp1)
+        .expect("decrypt ord grp1 on reloaded handle");
+    let mut idx_mat = false;
+    mat_run
+        .group_store
+        .persist_dirty_groups_and_state(
+            &mut mat_run.state,
+            &mut mat_run.group_index,
+            &mut idx_mat,
+            &mat_run.client,
+            &gmap,
+            std::slice::from_ref(&grp1_id),
+            pass,
+            t0 + 8_000,
+            &lock,
+        )
+        .expect(
+            "advancing grp1 after draining overflow must materialize every absorbed 60 KiB row",
+        );
+    drop(mat_run);
+
+    let fresh_after_mat = load_or_init_mls_state(
+        &mls_path,
+        pass,
+        &bob_agent,
+        &bob_dev,
+        origin,
+        &bob_signer,
+        t0 + 8_500,
+        &lock,
+    )
+    .expect("fresh reload after materialization");
+    let mat_list = fresh_after_mat
+        .state
+        .pending_undecrypted_messages
+        .get(&grp1_id)
+        .expect("materialized grp1 entries persisted");
+    assert_eq!(mat_list.len(), absorbed_ids.len());
+    for entry in mat_list {
+        assert_eq!(
+            entry.decrypted_plaintext.as_deref(),
+            Some(body_60k.as_slice()),
+            "every absorbed 60 KiB burned row must be durably materialized on disk"
+        );
+    }
+    let post_mat_usage = fresh_after_mat
+        .state
+        .irreplaceable_pending_usage(&grp1_id, t0 + 8_500);
+    assert!(
+        post_mat_usage.used_channel_bytes <= MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES,
+        "post-materialization byte usage ({}) must stay strictly within 8 MiB ({MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES})",
+        post_mat_usage.used_channel_bytes
     );
 }
