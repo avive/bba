@@ -41,6 +41,13 @@ pub(super) struct PrivateReadContext<'a> {
     pub(super) deferred_commits: &'a mut Vec<DeferredMlsReadCommit>,
     /// `(catchup_key, newly_printed_timer_ids, settled_pos)` persisted ONLY after stdout flushes.
     pub(super) catchup_printed_updates: &'a mut Vec<(String, Vec<u64>, u64)>,
+    /// Synced per-source (`sid` -> event IDs strictly above `pos_before`) timed message IDs
+    /// already shown by another device and read from `NamedFeedsDocV1::shown_timers`.
+    pub(super) synced_shown_timers: &'a std::collections::HashMap<String, BTreeSet<u64>>,
+    /// Event IDs suppressed on this read because they were already in `prior_catchup_printed`
+    /// (local or synced from another device), so Step 4 cleans up any previously `hook_deferred`
+    /// kept copy for them after stdout flushes.
+    pub(super) suppressed_shown_timers: &'a mut HashSet<u64>,
     /// `[post_decrypt]` inputs for messages rendered from the local cache, keyed by event ID.
     /// Only the items actually selected for output are screened, once, before output.
     pub(super) pending_screens: &'a mut std::collections::HashMap<String, PendingDisplayScreen>,
@@ -661,9 +668,12 @@ pub(super) async fn read_private_feed_sources(
                     .oldest_set_aside_msg_id(chn_id, ctx.now_ms)
                     .and_then(|id| parse_typed_id(IdKind::Event, &id).ok());
                 let catchup_key = format!("{chn_id}|{}|{}", ctx.feed_id, src.sid);
-                let prior_catchup_printed = session
+                let mut prior_catchup_printed = session
                     .state
                     .feed_catchup_printed_timer_ids_for(&catchup_key);
+                if let Some(synced) = ctx.synced_shown_timers.get(&src.sid) {
+                    prior_catchup_printed.extend(synced.iter().copied());
+                }
                 let (mut entries, sanitized_bodies) = load_cached_channel_entries(
                     &session.state,
                     chn_id,
@@ -788,7 +798,7 @@ pub(super) async fn read_private_feed_sources(
             initial_frontier,
             mut oldest_set_aside_raw,
             mut ready_kept_timers,
-            prior_catchup_printed,
+            mut prior_catchup_printed,
         ) = match MlsSession::open_if_exists(ctx.opts, ctx.ks, ctx.pass) {
             Ok(Some(session)) => {
                 let f = session
@@ -823,6 +833,9 @@ pub(super) async fn read_private_feed_sources(
                 continue;
             }
         };
+        if let Some(synced) = ctx.synced_shown_timers.get(&src.sid) {
+            prior_catchup_printed.extend(synced.iter().copied());
+        }
 
         let mut new_pos = pos_before;
         // The first row this source holds below this read, whatever phase found it: a cached
@@ -931,8 +944,16 @@ pub(super) async fn read_private_feed_sources(
                                 // closed pipe) can leave a kept timer above `initial_frontier`
                                 // while messages between `initial_frontier` and `evt_raw` are
                                 // still unread on the server.
-                                if evt_raw <= pos_before || prior_catchup_printed.contains(&evt_raw)
-                                {
+                                if evt_raw <= pos_before {
+                                    continue;
+                                }
+                                if prior_catchup_printed.contains(&evt_raw) {
+                                    ctx.suppressed_shown_timers.insert(evt_raw);
+                                    if oldest_set_aside_raw.is_none_or(|sa| evt_raw < sa)
+                                        && evt_raw <= initial_frontier
+                                    {
+                                        drained_timer_raws.push(evt_raw);
+                                    }
                                     continue;
                                 }
                                 let is_timer = timer_id_set.contains(mid);
@@ -1361,17 +1382,31 @@ pub(super) async fn read_private_feed_sources(
                                     is_timer,
                                     must_print_now,
                                 } => {
-                                    if evt_raw <= pos_before
-                                        || prior_catchup_printed.contains(&evt_raw)
-                                    {
-                                        // Already read on another device (`pos` >= `evt_raw`) or
-                                        // already printed during catch-up: ingest without replaying
-                                        // to stdout (Step 4 still cleans up kept timers; Doc 07
-                                        // §1.5.3).
+                                    if evt_raw <= pos_before {
+                                        // Already read on another device (`pos` >= `evt_raw`):
+                                        // ingest without replaying to stdout (Step 4 still cleans
+                                        // up kept timers; Doc 07 §1.5.3).
                                         continue;
                                     }
                                     let blocked_by_set_aside =
                                         oldest_set_aside_raw.is_some_and(|sa| evt_raw >= sa);
+                                    let within_page_frontier =
+                                        page.server_page_empty || evt_raw <= page_frontier_cap;
+                                    if prior_catchup_printed.contains(&evt_raw) {
+                                        // Already printed during catch-up (on this device or
+                                        // synced from another device via `feeds.shown_timers`):
+                                        // ingest without replaying to stdout (Step 4 still cleans
+                                        // up kept timers), and advance `new_pos` once no earlier
+                                        // item is held so the source and `shown_timers` settle.
+                                        ctx.suppressed_shown_timers.insert(evt_raw);
+                                        if first_unprinted_raw.is_none()
+                                            && !blocked_by_set_aside
+                                            && within_page_frontier
+                                        {
+                                            new_pos = new_pos.max(evt_raw);
+                                        }
+                                        continue;
+                                    }
                                     // Always print newly unread (`evt_raw > pos_before`) timer
                                     // messages even behind a set-aside so Step 4 never deletes an
                                     // unprinted timer message; never advance `pos` past
@@ -1379,8 +1414,6 @@ pub(super) async fn read_private_feed_sources(
                                     if !is_timer && blocked_by_set_aside {
                                         continue;
                                     }
-                                    let within_page_frontier =
-                                        page.server_page_empty || evt_raw <= page_frontier_cap;
                                     // Shown already, or decrypted on this device before (a
                                     // contiguous page after a `--since` skip): consumed.
                                     if seen_event_ids.contains(&mid)
@@ -1530,6 +1563,7 @@ pub(super) async fn read_private_feed_sources(
             let mut reached_end = false;
             let mut timer_items_emitted: Vec<(u64, String, Option<u64>, Value)> = Vec::new();
             let mut timer_ids_emitted_set: BTreeSet<String> = BTreeSet::new();
+            let mut max_suppressed_catchup_timer: u64 = 0;
 
             while pages_fetched_this_source < MAX_PAGES_PER_SOURCE
                 && pages_used < MAX_PRIVATE_SOURCE_PAGES
@@ -1619,18 +1653,21 @@ pub(super) async fn read_private_feed_sources(
                             {
                                 // Every fetched timer message must print in this read, even while
                                 // catching up (Doc 07 §1.5.3), unless already printed in an earlier
-                                // catch-up pass on this device.
-                                if timer_id_set.contains(mid)
-                                    && !prior_catchup_printed.contains(&evt_raw)
-                                    && timer_ids_emitted_set.insert(mid.to_string())
-                                {
-                                    timer_items_emitted.push((
-                                        evt_raw,
-                                        mid.to_string(),
-                                        deadline_opt,
-                                        val,
-                                    ));
-                                    items_selected += 1;
+                                // catch-up pass on this device or synced from another device.
+                                if timer_id_set.contains(mid) {
+                                    if prior_catchup_printed.contains(&evt_raw) {
+                                        ctx.suppressed_shown_timers.insert(evt_raw);
+                                        max_suppressed_catchup_timer =
+                                            max_suppressed_catchup_timer.max(evt_raw);
+                                    } else if timer_ids_emitted_set.insert(mid.to_string()) {
+                                        timer_items_emitted.push((
+                                            evt_raw,
+                                            mid.to_string(),
+                                            deadline_opt,
+                                            val,
+                                        ));
+                                        items_selected += 1;
+                                    }
                                 }
                             }
                         }
@@ -1694,7 +1731,7 @@ pub(super) async fn read_private_feed_sources(
                         });
                     }
                 }
-                if !newly_printed_timers.is_empty() {
+                if !newly_printed_timers.is_empty() || !prior_catchup_printed.is_empty() {
                     ctx.catchup_printed_updates
                         .push((catchup_key, newly_printed_timers, 0));
                 }
@@ -1722,7 +1759,6 @@ pub(super) async fn read_private_feed_sources(
                 newly_printed_timers.push(evt_raw);
                 combined.insert(evt_raw, StartRow::Timer(mid, exp_ms, val));
             }
-            let mut max_suppressed_catchup_timer: u64 = 0;
             let mut start_selection = CachedSelection::empty();
             match MlsSession::open_if_exists(ctx.opts, ctx.ks, ctx.pass) {
                 Ok(Some(mut session)) => {

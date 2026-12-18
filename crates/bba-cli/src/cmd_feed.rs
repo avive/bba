@@ -1007,6 +1007,7 @@ async fn cmd_feed_mark_read(
     let op = FeedMutationOp::UpdatePositions {
         feed_id: feed_id.clone(),
         updates,
+        shown_timers: std::collections::BTreeMap::new(),
     };
     let write = commit_feed_mutation_after_pre_send(
         opts,

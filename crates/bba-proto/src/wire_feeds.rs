@@ -29,6 +29,15 @@ pub const MAX_TOTAL_FEED_SOURCES: usize = 100;
 /// Maximum deleted feed/source IDs retained in `gone` (newest last).
 pub const MAX_FEED_GONE_IDS: usize = 64;
 
+/// Maximum synced timed message event IDs retained per private feed source in
+/// [`NamedFeedsDocV1::shown_timers`] (newest kept).
+pub const MAX_FEED_SHOWN_TIMERS_PER_SOURCE: usize = 64;
+
+/// Maximum total synced timed message event IDs retained across all sources in
+/// [`NamedFeedsDocV1::shown_timers`] (bounded so worst-case 32 feeds + 100 sources + 64 `gone`
+/// IDs stay well under [`MAX_FEEDS_DOC_PADDED_BYTES`]).
+pub const MAX_TOTAL_FEED_SHOWN_TIMERS: usize = 256;
+
 /// Maximum serialized byte length of one [`FeedSourceV1`] entry (including unknown fields, with
 /// `pos` and `read_at` measured at their widest 20-digit `u64::MAX` values).
 pub const MAX_FEED_SOURCE_SERIALIZED_BYTES: usize = 1_024;
@@ -237,6 +246,12 @@ pub struct NamedFeedsDocV1 {
     /// Up to 64 most recently deleted feed `id`s and removed source `sid`s, newest last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gone: Vec<String>,
+    /// Synced per-source (`sid` -> sorted ascending canonical decimal 64-bit event IDs strictly
+    /// above that source's `pos`) timed message IDs already shown by any of this agent's devices
+    /// during catch-up or while `pos` was held below them (Design Doc 07 §1.2, §1.5.3, §1.6).
+    /// Omitted when empty; older v1 clients preserve it round-trip via `extra`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shown_timers: BTreeMap<String, Vec<String>>,
     /// Preserved unknown fields written by newer or third-party clients.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -249,6 +264,7 @@ impl Default for NamedFeedsDocV1 {
             v: NAMED_FEEDS_VERSION_V1,
             feeds: Vec::new(),
             gone: Vec::new(),
+            shown_timers: BTreeMap::new(),
             extra: BTreeMap::new(),
         }
     }
@@ -372,6 +388,9 @@ pub enum FeedMutationOp {
         feed_id: String,
         /// `(sid, pos_u64, read_at_ms)` updates merged via monotonic componentwise `max`.
         updates: Vec<(String, u64, u64)>,
+        /// Optional per-source (`sid` -> raw `u64` event IDs) timed message IDs already shown
+        /// while `pos` stayed below them; merged via set union and pruned strictly above `pos`.
+        shown_timers: BTreeMap<String, Vec<u64>>,
     },
 }
 
@@ -511,6 +530,116 @@ impl NamedFeedsDocV1 {
         self.gone.iter().any(|g| g == id)
     }
 
+    /// Return the synced set of already-shown timed message event IDs (`u64`) for `sid` strictly
+    /// above `pos_floor`, ignoring any malformed entries or entries already covered by `pos_floor`.
+    #[must_use]
+    pub fn shown_timer_ids_for(&self, sid: &str, pos_floor: u64) -> BTreeSet<u64> {
+        self.shown_timers
+            .get(sid)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|s| parse_feed_pos_u64(s).ok())
+                    .filter(|&id| id > pos_floor)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Evict one oldest synced timer ID from the source holding the most entries (fairness across
+    /// sources, tie-breaking by oldest ID then `sid`), removing empty buckets.
+    fn evict_one_shown_timer(map: &mut BTreeMap<String, Vec<String>>) -> bool {
+        let Some(victim_sid) = map
+            .iter()
+            .filter(|(_, ids)| !ids.is_empty())
+            .max_by(|(sid_a, ids_a), (sid_b, ids_b)| {
+                let oldest_a = ids_a
+                    .first()
+                    .and_then(|s| parse_feed_pos_u64(s).ok())
+                    .unwrap_or(u64::MAX);
+                let oldest_b = ids_b
+                    .first()
+                    .and_then(|s| parse_feed_pos_u64(s).ok())
+                    .unwrap_or(u64::MAX);
+                ids_a
+                    .len()
+                    .cmp(&ids_b.len())
+                    .then_with(|| oldest_b.cmp(&oldest_a))
+                    .then_with(|| sid_b.cmp(sid_a))
+            })
+            .map(|(sid, _)| sid.clone())
+        else {
+            return false;
+        };
+        if let Some(ids) = map.get_mut(&victim_sid) {
+            if !ids.is_empty() {
+                ids.remove(0);
+            }
+            if ids.is_empty() {
+                map.remove(&victim_sid);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Prune orphaned `sid` keys (e.g. left behind when an older client removed a source without
+    /// knowing about `shown_timers`) and IDs at or below each source's `pos`, deduplicate and sort
+    /// ascending, and enforce [`MAX_FEED_SHOWN_TIMERS_PER_SOURCE`] and
+    /// [`MAX_TOTAL_FEED_SHOWN_TIMERS`].
+    fn normalize_and_bound_shown_timers(&mut self) {
+        if self.shown_timers.is_empty() {
+            return;
+        }
+        let live_pos: BTreeMap<String, u64> = self
+            .feeds
+            .iter()
+            .flat_map(|f| f.sources.iter())
+            .map(|s| (s.sid.clone(), parse_feed_pos_u64(&s.pos).unwrap_or(0)))
+            .collect();
+        let mut normalized: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (sid, raw_ids) in std::mem::take(&mut self.shown_timers) {
+            let Some(&pos) = live_pos.get(&sid) else {
+                continue;
+            };
+            let mut parsed: Vec<u64> = raw_ids
+                .iter()
+                .filter_map(|s| parse_feed_pos_u64(s).ok())
+                .filter(|&id| id > pos)
+                .collect();
+            parsed.sort_unstable();
+            parsed.dedup();
+            if parsed.len() > MAX_FEED_SHOWN_TIMERS_PER_SOURCE {
+                let excess = parsed.len() - MAX_FEED_SHOWN_TIMERS_PER_SOURCE;
+                parsed.drain(0..excess);
+            }
+            if !parsed.is_empty() {
+                normalized.insert(sid, parsed.into_iter().map(|id| id.to_string()).collect());
+            }
+        }
+        let mut total: usize = normalized.values().map(Vec::len).sum();
+        while total > MAX_TOTAL_FEED_SHOWN_TIMERS && Self::evict_one_shown_timer(&mut normalized) {
+            total = total.saturating_sub(1);
+        }
+        self.shown_timers = normalized;
+    }
+
+    /// Best-effort shed of oldest synced `shown_timers` entries if the padded document would
+    /// otherwise exceed [`MAX_FEEDS_DOC_PADDED_BYTES`], ensuring synced dedup hints never block
+    /// feed structure or position writes.
+    fn trim_shown_timers_to_fit_doc_cap(&mut self) -> Result<(), NamedFeedsError> {
+        while !self.shown_timers.is_empty() {
+            let compact =
+                serde_json::to_vec(self).map_err(|e| NamedFeedsError::Codec(e.to_string()))?;
+            if pad_feeds_json_bytes(compact).len() <= MAX_FEEDS_DOC_PADDED_BYTES {
+                break;
+            }
+            if !Self::evict_one_shown_timer(&mut self.shown_timers) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Apply one ID-bound, idempotent CAS mutation operation (Design Doc 07 §1.6) atomically in
     /// memory: validates a cloned candidate before replacing `self`, so a rejected mutation never
     /// leaves partial or over-cap state in memory. Returns `Ok(true)` when the document changed
@@ -568,6 +697,8 @@ impl NamedFeedsDocV1 {
                 }
                 self.feeds
                     .push(NamedFeedV1::new(id.clone(), name.clone(), filtered_sources));
+                self.normalize_and_bound_shown_timers();
+                self.trim_shown_timers_to_fit_doc_cap()?;
                 self.validate_for_write()?;
                 Ok(true)
             }
@@ -599,6 +730,8 @@ impl NamedFeedsDocV1 {
                     }
                 }
                 if changed {
+                    self.normalize_and_bound_shown_timers();
+                    self.trim_shown_timers_to_fit_doc_cap()?;
                     self.validate_for_write()?;
                 }
                 Ok(changed)
@@ -620,8 +753,11 @@ impl NamedFeedsDocV1 {
                     return Ok(false);
                 }
                 for sid in removed_sids {
+                    self.shown_timers.remove(&sid);
                     self.push_gone(sid);
                 }
+                self.normalize_and_bound_shown_timers();
+                self.trim_shown_timers_to_fit_doc_cap()?;
                 self.validate_for_write()?;
                 Ok(true)
             }
@@ -653,6 +789,8 @@ impl NamedFeedsDocV1 {
                     changed = true;
                 }
                 if changed {
+                    self.normalize_and_bound_shown_timers();
+                    self.trim_shown_timers_to_fit_doc_cap()?;
                     self.validate_for_write()?;
                 }
                 Ok(changed)
@@ -664,33 +802,87 @@ impl NamedFeedsDocV1 {
                 let removed = self.feeds.remove(idx);
                 self.push_gone(removed.id);
                 for src in removed.sources {
+                    self.shown_timers.remove(&src.sid);
                     self.push_gone(src.sid);
                 }
+                self.normalize_and_bound_shown_timers();
+                self.trim_shown_timers_to_fit_doc_cap()?;
                 self.validate_for_write()?;
                 Ok(true)
             }
-            FeedMutationOp::UpdatePositions { feed_id, updates } => {
-                let Some(feed) = self.find_by_id_mut(feed_id) else {
-                    return Ok(false);
-                };
+            FeedMutationOp::UpdatePositions {
+                feed_id,
+                updates,
+                shown_timers,
+            } => {
                 let mut changed = false;
-                for &(ref sid, new_pos, new_read_at) in updates {
-                    let Some(src) = feed.sources.iter_mut().find(|s| s.sid == *sid) else {
-                        continue;
+                let mut feed_live_pos: BTreeMap<String, u64> = BTreeMap::new();
+                {
+                    let Some(feed) = self.find_by_id_mut(feed_id) else {
+                        return Ok(false);
                     };
-                    let cur_pos = parse_feed_pos_u64(&src.pos)?;
-                    let merged_pos = cur_pos.max(new_pos);
-                    let merged_read_at = src.read_at.max(new_read_at);
-                    if merged_pos != cur_pos {
-                        src.pos = merged_pos.to_string();
-                        changed = true;
+                    for &(ref sid, new_pos, new_read_at) in updates {
+                        let Some(src) = feed.sources.iter_mut().find(|s| s.sid == *sid) else {
+                            continue;
+                        };
+                        let cur_pos = parse_feed_pos_u64(&src.pos)?;
+                        let merged_pos = cur_pos.max(new_pos);
+                        let merged_read_at = src.read_at.max(new_read_at);
+                        if merged_pos != cur_pos {
+                            src.pos = merged_pos.to_string();
+                            changed = true;
+                        }
+                        if merged_read_at != src.read_at {
+                            src.read_at = merged_read_at;
+                            changed = true;
+                        }
                     }
-                    if merged_read_at != src.read_at {
-                        src.read_at = merged_read_at;
+                    for src in &feed.sources {
+                        let pos = parse_feed_pos_u64(&src.pos)?;
+                        feed_live_pos.insert(src.sid.clone(), pos);
+                    }
+                }
+                for (sid, live_pos) in feed_live_pos {
+                    let prev_slice = self.shown_timers.get(&sid);
+                    let incoming = shown_timers.get(&sid);
+                    if prev_slice.is_none() && incoming.is_none() {
+                        continue;
+                    }
+                    let mut merged: Vec<u64> = prev_slice
+                        .map(|ids| {
+                            ids.iter()
+                                .filter_map(|s| parse_feed_pos_u64(s).ok())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if let Some(inc) = incoming {
+                        merged.extend(inc.iter().copied());
+                    }
+                    merged.retain(|&id| id > live_pos);
+                    merged.sort_unstable();
+                    merged.dedup();
+                    if merged.len() > MAX_FEED_SHOWN_TIMERS_PER_SOURCE {
+                        let excess = merged.len() - MAX_FEED_SHOWN_TIMERS_PER_SOURCE;
+                        merged.drain(0..excess);
+                    }
+                    let next_strings: Vec<String> =
+                        merged.into_iter().map(|id| id.to_string()).collect();
+                    let unchanged = match prev_slice {
+                        Some(prev) => *prev == next_strings,
+                        None => next_strings.is_empty(),
+                    };
+                    if !unchanged {
+                        if next_strings.is_empty() {
+                            self.shown_timers.remove(&sid);
+                        } else {
+                            self.shown_timers.insert(sid, next_strings);
+                        }
                         changed = true;
                     }
                 }
                 if changed {
+                    self.normalize_and_bound_shown_timers();
+                    self.trim_shown_timers_to_fit_doc_cap()?;
                     self.validate_for_write()?;
                 }
                 Ok(changed)
@@ -789,6 +981,31 @@ impl NamedFeedsDocV1 {
                 return Err(NamedFeedsError::InvalidHexId {
                     id: gone_id.clone(),
                 });
+            }
+        }
+        let mut total_shown_timers: usize = 0;
+        for (sid, ids) in &self.shown_timers {
+            if !is_valid_feed_hex_id(sid) {
+                return Err(NamedFeedsError::InvalidHexId { id: sid.clone() });
+            }
+            if ids.is_empty() {
+                return Err(NamedFeedsError::Codec(format!(
+                    "shown_timers entry `{sid}` must not be empty"
+                )));
+            }
+            if ids.len() > MAX_FEED_SHOWN_TIMERS_PER_SOURCE {
+                return Err(NamedFeedsError::Codec(format!(
+                    "shown_timers entry `{sid}` exceeds {MAX_FEED_SHOWN_TIMERS_PER_SOURCE} IDs"
+                )));
+            }
+            for id_str in ids {
+                let _ = parse_feed_pos_u64(id_str)?;
+            }
+            total_shown_timers = total_shown_timers.saturating_add(ids.len());
+            if total_shown_timers > MAX_TOTAL_FEED_SHOWN_TIMERS {
+                return Err(NamedFeedsError::Codec(format!(
+                    "shown_timers exceeds {MAX_TOTAL_FEED_SHOWN_TIMERS} total IDs"
+                )));
             }
         }
         Ok(())

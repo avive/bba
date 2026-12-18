@@ -4,12 +4,14 @@
 
 use bba_proto::{
     ErrorCode, FEED_DOC_PAD_BLOCK_BYTES, FeedMutationOp, FeedSourceKind, FeedSourceV1, IdKind,
-    MAX_FEED_GONE_IDS, MAX_FEEDS_PER_AGENT, MAX_SOURCES_PER_FEED, MAX_TOTAL_FEED_SOURCES,
+    MAX_FEED_GONE_IDS, MAX_FEED_SHOWN_TIMERS_PER_SOURCE, MAX_FEEDS_DOC_PADDED_BYTES,
+    MAX_FEEDS_PER_AGENT, MAX_SOURCES_PER_FEED, MAX_TOTAL_FEED_SHOWN_TIMERS, MAX_TOTAL_FEED_SOURCES,
     NAMED_FEEDS_FORMAT, NAMED_FEEDS_VERSION_V1, NamedFeedV1, NamedFeedsDocV1, NamedFeedsError,
     format_feed_hex_id, format_typed_id, is_valid_feed_hex_id, is_valid_feed_name,
     parse_feed_pos_u64,
 };
 use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -390,12 +392,14 @@ fn cas_merge_ops_are_idempotent_monotonic_and_respect_gone_tombstones() -> TestR
     assert!(doc.apply_op(&FeedMutationOp::UpdatePositions {
         feed_id: f1.clone(),
         updates: vec![(s1.clone(), 500, 10_000), (s2.clone(), 999, 20_000)],
+        shown_timers: BTreeMap::new(),
     })?);
     assert_eq!(doc.feeds[0].sources[0].pos, "500");
     assert_eq!(doc.feeds[0].sources[0].read_at, 10_000);
     assert!(doc.apply_op(&FeedMutationOp::UpdatePositions {
         feed_id: f1.clone(),
         updates: vec![(s1.clone(), 300, 12_000)],
+        shown_timers: BTreeMap::new(),
     })?);
     assert_eq!(doc.feeds[0].sources[0].pos, "500");
     assert_eq!(doc.feeds[0].sources[0].read_at, 12_000);
@@ -427,5 +431,156 @@ fn cas_merge_ops_are_idempotent_monotonic_and_respect_gone_tombstones() -> TestR
         Some("000000000000004f")
     );
     assert!(!doc.is_gone("0000000000000000"));
+    Ok(())
+}
+
+#[test]
+fn shown_timers_sync_merge_prune_caps_and_doc_cap_shedding() -> TestResult {
+    let mut doc = NamedFeedsDocV1::default();
+    let f1 = "aaaa000000000001".to_string();
+    let s1 = "bbbb000000000001".to_string();
+    let s2 = "bbbb000000000002".to_string();
+    let grp1 = format_typed_id(IdKind::Channel, 91_001);
+    let grp2 = format_typed_id(IdKind::Channel, 91_002);
+
+    assert!(doc.apply_op(&FeedMutationOp::CreateFeed {
+        id: f1.clone(),
+        name: "timers".into(),
+        initial_sources: vec![
+            FeedSourceV1::new(s1.clone(), FeedSourceKind::Group, grp1, None),
+            FeedSourceV1::new(s2.clone(), FeedSourceKind::Group, grp2, None),
+        ],
+    })?);
+
+    // Empty `shown_timers` is omitted from serialized JSON (zero wire change for idle docs).
+    let idle_json = String::from_utf8(doc.encode_padded_bytes()?)?;
+    assert!(!idle_json.contains("shown_timers"));
+
+    // Device A records shown timers 402 and 405 while `pos` is still 0 (catching up).
+    assert!(doc.apply_op(&FeedMutationOp::UpdatePositions {
+        feed_id: f1.clone(),
+        updates: vec![(s1.clone(), 0, 1_000)],
+        shown_timers: BTreeMap::from([(s1.clone(), vec![405, 402])]),
+    })?);
+    assert_eq!(
+        doc.shown_timers.get(&s1).map(Vec::as_slice),
+        Some(&["402".to_string(), "405".to_string()][..])
+    );
+    assert_eq!(doc.shown_timer_ids_for(&s1, 0), BTreeSet::from([402, 405]));
+
+    // Concurrent Device B records 408 and advances `pos` to 403 -> set union keeps 405, 408 and
+    // prunes 402 (`<= 403`).
+    assert!(doc.apply_op(&FeedMutationOp::UpdatePositions {
+        feed_id: f1.clone(),
+        updates: vec![(s1.clone(), 403, 1_100)],
+        shown_timers: BTreeMap::from([(s1.clone(), vec![408, 402])]),
+    })?);
+    assert_eq!(
+        doc.shown_timers.get(&s1).map(Vec::as_slice),
+        Some(&["405".to_string(), "408".to_string()][..])
+    );
+
+    // Re-applying identical op is an idempotent no-op.
+    assert!(!doc.apply_op(&FeedMutationOp::UpdatePositions {
+        feed_id: f1.clone(),
+        updates: vec![(s1.clone(), 403, 1_100)],
+        shown_timers: BTreeMap::from([(s1.clone(), vec![408, 405])]),
+    })?);
+
+    // Advancing `pos` past 408 prunes `s1` completely and omits `shown_timers` again.
+    assert!(doc.apply_op(&FeedMutationOp::UpdatePositions {
+        feed_id: f1.clone(),
+        updates: vec![(s1.clone(), 408, 1_200)],
+        shown_timers: BTreeMap::new(),
+    })?);
+    assert!(doc.shown_timers.is_empty());
+
+    // Per-source cap keeps newest 64 IDs; RemoveSources cleans its `shown_timers` entry; orphan
+    // keys left by older clients are pruned on the next mutation.
+    let many_ids: Vec<u64> = (1_000..1_080).collect();
+    assert!(doc.apply_op(&FeedMutationOp::UpdatePositions {
+        feed_id: f1.clone(),
+        updates: vec![(s2.clone(), 0, 1_300)],
+        shown_timers: BTreeMap::from([(s2.clone(), many_ids)]),
+    })?);
+    let kept_s2 = doc.shown_timers.get(&s2).ok_or("missing s2 shown_timers")?;
+    assert_eq!(kept_s2.len(), MAX_FEED_SHOWN_TIMERS_PER_SOURCE);
+    assert_eq!(kept_s2.first().map(String::as_str), Some("1016"));
+    assert_eq!(kept_s2.last().map(String::as_str), Some("1079"));
+
+    doc.shown_timers
+        .insert("deadbeef00000099".into(), vec!["9999".into()]);
+    assert!(doc.apply_op(&FeedMutationOp::RemoveSources {
+        feed_id: f1.clone(),
+        sids: vec![s2.clone()],
+    })?);
+    assert!(
+        doc.shown_timers.is_empty(),
+        "RemoveSources must drop removed source AND orphan shown_timers keys"
+    );
+
+    // Global cap (256 across sources) evicts oldest from the largest source bucket first.
+    let mut cap_doc = NamedFeedsDocV1::default();
+    let mut init_sources = Vec::new();
+    for i in 0..5u64 {
+        init_sources.push(FeedSourceV1::new(
+            format!("cccc0000000000{i:02}"),
+            FeedSourceKind::Group,
+            format_typed_id(IdKind::Channel, 92_000 + i),
+            None,
+        ));
+    }
+    assert!(cap_doc.apply_op(&FeedMutationOp::CreateFeed {
+        id: "aaaa000000000002".into(),
+        name: "captest".into(),
+        initial_sources: init_sources,
+    })?);
+    let mut big_timers = BTreeMap::new();
+    for i in 0..5u64 {
+        let sid = format!("cccc0000000000{i:02}");
+        // 5 sources * 60 timers = 300 > MAX_TOTAL_FEED_SHOWN_TIMERS (256).
+        let ids: Vec<u64> = (1..=60u64).map(|k| i * 1_000 + k).collect();
+        big_timers.insert(sid, ids);
+    }
+    assert!(cap_doc.apply_op(&FeedMutationOp::UpdatePositions {
+        feed_id: "aaaa000000000002".into(),
+        updates: vec![("cccc000000000000".into(), 0, 2_000)],
+        shown_timers: big_timers,
+    })?);
+    let total_kept: usize = cap_doc.shown_timers.values().map(Vec::len).sum();
+    assert_eq!(total_kept, MAX_TOTAL_FEED_SHOWN_TIMERS);
+    for ids in cap_doc.shown_timers.values() {
+        // Fair largest-bucket-first eviction leaves 51..=52 per source instead of starving one.
+        assert!(
+            ids.len() >= 51 && ids.len() <= 52,
+            "unfair eviction: {}",
+            ids.len()
+        );
+    }
+
+    // 128 KiB doc ceiling safety: even when top-level `extra` leaves almost no room below 128 KiB,
+    // `shown_timers` sheds oldest entries instead of failing `UpdatePositions` with DocumentTooLarge.
+    let mut tight_doc = NamedFeedsDocV1::default();
+    let s_tight = "dddd000000000001".to_string();
+    assert!(tight_doc.apply_op(&FeedMutationOp::CreateFeed {
+        id: "aaaa000000000003".into(),
+        name: "tight".into(),
+        initial_sources: vec![FeedSourceV1::new(
+            s_tight.clone(),
+            FeedSourceKind::Group,
+            format_typed_id(IdKind::Channel, 93_001),
+            None,
+        )],
+    })?);
+    tight_doc
+        .extra
+        .insert("large_third_party".into(), json!("x".repeat(130_500)));
+    assert!(tight_doc.apply_op(&FeedMutationOp::UpdatePositions {
+        feed_id: "aaaa000000000003".into(),
+        updates: vec![(s_tight.clone(), 0, 3_000)],
+        shown_timers: BTreeMap::from([(s_tight.clone(), (500..560).collect())]),
+    })?);
+    let tight_padded = tight_doc.encode_padded_bytes()?;
+    assert!(tight_padded.len() <= MAX_FEEDS_DOC_PADDED_BYTES);
     Ok(())
 }

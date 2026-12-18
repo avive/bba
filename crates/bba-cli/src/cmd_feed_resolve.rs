@@ -145,17 +145,29 @@ fn op_converged_after_ambiguous_write(doc: &NamedFeedsDocV1, op: &FeedMutationOp
         FeedMutationOp::DeleteFeed { feed_id } => {
             doc.find_by_id(feed_id).is_none() && doc.gone.iter().any(|g| g == feed_id)
         }
-        FeedMutationOp::UpdatePositions { feed_id, updates } => {
-            doc.find_by_id(feed_id).is_some_and(|f| {
-                updates.iter().any(|(sid, pos_raw, _)| {
+        FeedMutationOp::UpdatePositions {
+            feed_id,
+            updates,
+            shown_timers,
+        } => doc.find_by_id(feed_id).is_some_and(|f| {
+            let pos_ok = updates.is_empty()
+                || updates.iter().any(|(sid, pos_raw, _)| {
                     f.sources
                         .iter()
                         .find(|s| s.sid == *sid)
                         .and_then(|s| s.pos.parse::<u64>().ok())
                         .is_some_and(|cur| cur >= *pos_raw)
-                })
-            })
-        }
+                });
+            let timers_ok = shown_timers.iter().all(|(sid, ids)| {
+                let Some(src) = f.sources.iter().find(|s| s.sid == *sid) else {
+                    return true;
+                };
+                let cur_pos = src.pos.parse::<u64>().unwrap_or(0);
+                let synced = doc.shown_timer_ids_for(sid, cur_pos);
+                ids.iter().all(|&id| id <= cur_pos || synced.contains(&id))
+            });
+            pos_ok && timers_ok
+        }),
     }
 }
 

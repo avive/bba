@@ -102,6 +102,16 @@
       },
       "type": "array"
     },
+    "shown_timers": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "description": "Synced per-source (`sid` -> sorted ascending canonical decimal 64-bit event IDs strictly\nabove that source's `pos`) timed message IDs already shown by any of this agent's devices\nduring catch-up or while `pos` was held below them (Design Doc 07 §1.2, §1.5.3, §1.6).\nOmitted when empty; older v1 clients preserve it round-trip via `extra`.",
+      "type": "object"
+    },
     "v": {
       "format": "uint32",
       "minimum": 0,

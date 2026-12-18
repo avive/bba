@@ -332,6 +332,7 @@ fn hold_positions_below_pins(
 struct ReadRecord<'a> {
     failed: &'a [FailedCachedScreen],
     emitted_event_ids: &'a HashSet<u64>,
+    synced_shown_timers: &'a HashMap<String, std::collections::BTreeSet<u64>>,
     reports: &'a [FeedSourceReport],
     mutes: &'a bba_proto::PersonalMutesStateV1,
     unsafe_raw: bool,
@@ -353,6 +354,15 @@ impl ReadRecord<'_> {
         !self.failed.iter().any(|f| f.event_id == id)
             && parse_typed_id(IdKind::Event, id)
                 .is_ok_and(|raw| self.emitted_event_ids.contains(&raw))
+    }
+
+    /// Whether `id` was already shown on another device and synced via `feeds.shown_timers`.
+    fn is_synced_shown_timer(&self, sid: &str, id: &str) -> bool {
+        parse_typed_id(IdKind::Event, id).is_ok_and(|raw| {
+            self.synced_shown_timers
+                .get(sid)
+                .is_some_and(|set| set.contains(&raw))
+        })
     }
 }
 
@@ -395,7 +405,10 @@ fn release_and_cap_private_positions(
             let caps: Vec<(&FeedSourcePins, Option<u64>)> = feed_pins
                 .iter()
                 .map(|pins| {
-                    let unshown = pins.all.iter().filter(|id| !read.shown(id));
+                    let unshown = pins
+                        .all
+                        .iter()
+                        .filter(|id| !read.shown(id) && !read.is_synced_shown_timer(&pins.sid, id));
                     (
                         pins,
                         oldest_event_above(unshown, read.pos_before(&pins.sid)),
@@ -408,11 +421,19 @@ fn release_and_cap_private_positions(
     };
     let mut changed = false;
     for pins in feed_pins {
+        let local_printed = session
+            .state
+            .feed_catchup_printed_timer_ids_for(&pins.source_key);
         let shown: Vec<String> = session
             .state
             .feed_pins_for(&pins.source_key)
             .into_iter()
-            .filter(|id| read.shown(id))
+            .filter(|id| {
+                read.shown(id)
+                    || read.is_synced_shown_timer(&pins.sid, id)
+                    || parse_typed_id(IdKind::Event, id)
+                        .is_ok_and(|raw| local_printed.contains(&raw))
+            })
             .collect();
         if !shown.is_empty() {
             changed |= session.state.release_feed_pins(&pins.source_key, &shown);
@@ -471,7 +492,10 @@ fn oldest_unshown_cached_message(
         return None;
     }
     let channel_id = pins.source_key.split('|').next()?;
-    let printed = state.feed_catchup_printed_timer_ids_for(&pins.source_key);
+    let mut printed = state.feed_catchup_printed_timer_ids_for(&pins.source_key);
+    if let Some(synced) = read.synced_shown_timers.get(&pins.sid) {
+        printed.extend(synced.iter().copied());
+    }
     let (entries, bodies) = private::load_cached_channel_entries(
         state,
         channel_id,
@@ -919,6 +943,17 @@ pub(crate) async fn cmd_feed_read(
     let mut hook_channels: Vec<(String, String)> = Vec::new();
     let mut feed_pins: Vec<FeedSourcePins> = Vec::new();
 
+    let synced_shown_timers: HashMap<String, std::collections::BTreeSet<u64>> = feed
+        .sources
+        .iter()
+        .filter(|s| s.kind.is_private())
+        .map(|s| {
+            let pos_before = parse_feed_pos_u64(&s.pos).unwrap_or(0);
+            (s.sid.clone(), doc.shown_timer_ids_for(&s.sid, pos_before))
+        })
+        .collect();
+    let mut suppressed_shown_timers: HashSet<u64> = HashSet::new();
+
     // Step 2a: Private sources (groups & DMs) run FIRST (Doc 07 §1.5.3).
     let private_out = read_private_feed_sources(
         &mut PrivateReadContext {
@@ -936,6 +971,8 @@ pub(crate) async fn cmd_feed_read(
             position_updates: &mut position_updates,
             deferred_commits: &mut deferred_commits,
             catchup_printed_updates: &mut catchup_printed_updates,
+            synced_shown_timers: &synced_shown_timers,
+            suppressed_shown_timers: &mut suppressed_shown_timers,
             pending_screens: &mut pending_screens,
             hook_channels: &mut hook_channels,
             feed_pins: &mut feed_pins,
@@ -1330,10 +1367,15 @@ pub(crate) async fn cmd_feed_read(
                 .map(|pos| (channel.as_str(), pos))
         })
         .collect();
+    let emitted_or_already_shown: HashSet<u64> = emitted_event_ids
+        .iter()
+        .chain(suppressed_shown_timers.iter())
+        .copied()
+        .collect();
     for mut dc in deferred_commits {
         if stdout_ok {
             let floor = consumed_up_to.get(dc.channel_id()).copied();
-            dc.retain_emitted(&emitted_event_ids, floor);
+            dc.retain_emitted(&emitted_or_already_shown, floor);
         }
         dc.finish(opts, pass, stdout_ok, &[], false).await;
     }
@@ -1357,6 +1399,7 @@ pub(crate) async fn cmd_feed_read(
         let read = ReadRecord {
             failed: &failed_screens,
             emitted_event_ids: &emitted_event_ids,
+            synced_shown_timers: &synced_shown_timers,
             reports: &reports,
             mutes: &mutes_state,
             unsafe_raw: opts.unsafe_raw,
@@ -1373,37 +1416,69 @@ pub(crate) async fn cmd_feed_read(
         );
     }
 
-    // Persist single-device catch-up printed timer tracking ONLY after stdout flushed cleanly so
-    // non-zero-delay timed messages printed during catch-up never replay on the next read while a
-    // broken pipe still preserves them.
-    if !peek
-        && !catchup_printed_updates.is_empty()
-        && let Ok(Some(mut session)) = crate::mls_sync::MlsSession::open_if_exists(opts, &ks, pass)
-    {
-        let mut changed = false;
+    // Persist catch-up / held printed timer tracking ONLY after stdout flushed cleanly so
+    // non-zero-delay and multi-device timed messages never replay on this device OR on a second
+    // device (synced via `NamedFeedsDocV1::shown_timers` in the `feeds` personal-state slot),
+    // while a broken pipe still preserves them.
+    let mut synced_timer_updates: std::collections::BTreeMap<String, Vec<u64>> =
+        std::collections::BTreeMap::new();
+    if !peek && !catchup_printed_updates.is_empty() {
+        let mut session_opt = crate::mls_sync::MlsSession::open_if_exists(opts, &ks, pass)
+            .ok()
+            .flatten();
+        let mut local_changed = false;
         for (catchup_key, newly_printed, settled_pos) in catchup_printed_updates {
-            let printed_only: Vec<u64> = newly_printed
+            let sid_opt = catchup_key.rsplit('|').next().map(str::to_string);
+            let mut printed_only: Vec<u64> = newly_printed
                 .into_iter()
                 .filter(|id| emitted_event_ids.contains(id))
                 .collect();
-            if session.state.update_feed_catchup_printed_timer_ids(
-                &catchup_key,
-                &printed_only,
-                settled_pos,
-            ) {
-                changed = true;
+            if let Some(ref sid) = sid_opt
+                && let Some(synced) = synced_shown_timers.get(sid)
+            {
+                printed_only.extend(synced.iter().copied().filter(|&id| id > settled_pos));
+            }
+            let surviving_above_pos: Vec<u64> = if let Some(ref mut session) = session_opt {
+                if session.state.update_feed_catchup_printed_timer_ids(
+                    &catchup_key,
+                    &printed_only,
+                    settled_pos,
+                ) {
+                    local_changed = true;
+                }
+                session
+                    .state
+                    .feed_catchup_printed_timer_ids_for(&catchup_key)
+                    .into_iter()
+                    .filter(|&id| id > settled_pos)
+                    .collect()
+            } else {
+                printed_only
+                    .into_iter()
+                    .filter(|&id| id > settled_pos)
+                    .collect()
+            };
+            if let Some(sid) = sid_opt
+                && !surviving_above_pos.is_empty()
+            {
+                synced_timer_updates
+                    .entry(sid)
+                    .or_default()
+                    .extend(surviving_above_pos);
             }
         }
-        if changed {
+        if local_changed && let Some(mut session) = session_opt {
             let _ = session.save(pass);
         }
     }
 
-    // Step 5: Unless `--peek`, write all updated positions in one batched CAS commit (Doc 07 §1.6).
-    if !peek && !position_updates.is_empty() {
+    // Step 5: Unless `--peek`, write all updated positions and synced shown-timer IDs in one
+    // batched CAS commit (Doc 07 §1.6).
+    if !peek && (!position_updates.is_empty() || !synced_timer_updates.is_empty()) {
         let op = FeedMutationOp::UpdatePositions {
             feed_id: feed.id.clone(),
             updates: position_updates,
+            shown_timers: synced_timer_updates,
         };
         let (committed_doc, _, _) = commit_feed_mutation_after_pre_send(
             opts,

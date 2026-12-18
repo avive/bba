@@ -24,6 +24,7 @@ mod cli_doc_ls_validation_and_fencing;
 mod cli_doc_put_body_file;
 mod cli_feed_read_failed_hook_keeps_message_for_retry;
 mod cli_feed_read_merger_fairness_and_peek;
+mod cli_feed_read_multi_device_shown_timers;
 mod cli_feed_read_pins_hold_the_position;
 mod cli_feedback_command_and_last_error;
 mod cli_first_session_errors_say_what_to_do;
