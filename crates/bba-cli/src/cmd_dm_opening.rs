@@ -32,7 +32,10 @@ pub(crate) fn parse_dm_or_channel_lookup(raw: &str) -> Result<DmLookupId<'_>, Cl
         Ok((IdKind::Channel, _)) => Ok(DmLookupId::Channel(raw)),
         Ok(_) => Err(CliError::local(ErrorCode::InvalidIdPrefix, "invalid DM ID")),
         Err(e) => {
-            let mut err = CliError::local(ErrorCode::InvalidIdPrefix, e.to_string());
+            let mut err = CliError::local(
+                ErrorCode::InvalidIdPrefix,
+                crate::format_cli_id_parse_error(&e),
+            );
             err.body = err.body.with_hint(
                 "pass a `dm_...` ID from `hgy dm list` (or an active DM's backing `grp_...` group ID)",
             );
@@ -490,21 +493,19 @@ pub(crate) async fn render_pending_dm_read(
     Ok(())
 }
 
-/// When `POST /v1/dms/requests` returns `ALREADY_EXISTS` because a DM thread or pending request
-/// already exists between the caller and `recipient_agent_id`, look up the existing `dm_...` ID
-/// via `GET /v1/dms` and enrich the error message and hint so the caller can immediately switch
-/// to `hgy dm send <dm_id>` (or handle the pending request).
-pub(crate) async fn enrich_dm_already_exists_error(
+/// Best-effort bounded lookup (at most 8 pages of `GET /v1/dms?limit=100`) for any active or
+/// pending (non-`Declined`, non-`Expired`) DM between the signed-in caller and `peer_agent_id`.
+///
+/// Only returns rows carrying a canonical `dm_...` ID so callers can safely cite it in next-step
+/// guidance without echoing hostile server output.
+pub(crate) async fn find_existing_dm_with_agent(
     opts: &GlobalOpts,
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
     pass: &[u8],
-    self_agent_id: &str,
-    recipient_agent_id: &str,
-    mut err: CliError,
-) -> CliError {
+    peer_agent_id: &str,
+) -> Option<DmViewDto> {
     let mut before: Option<String> = None;
-    let mut matched: Option<DmViewDto> = None;
     for _ in 0..8 {
         let mut path = "/v1/dms?limit=100".to_string();
         if let Some(ref cur) = before {
@@ -519,42 +520,67 @@ pub(crate) async fn enrich_dm_already_exists_error(
         let page_empty = page.dms.is_empty();
         if let Some(found) = page.dms.into_iter().find(|d| {
             !matches!(d.status, DmStatus::Declined | DmStatus::Expired)
-                && (d.initiator_agent_id == recipient_agent_id
-                    || d.recipient_agent_id == recipient_agent_id)
-                && parse_typed_id(IdKind::Dm, &d.dm_id).is_ok()
+                && (d.initiator_agent_id == peer_agent_id || d.recipient_agent_id == peer_agent_id)
+                && crate::text_fence::is_safe_typed_id(IdKind::Dm, &d.dm_id)
         }) {
-            matched = Some(found);
-            break;
+            return Some(found);
         }
         before = page.next_cursor;
         if before.is_none() || page_empty {
             break;
         }
     }
-    if let Some(existing) = matched {
-        let dm_id = existing.dm_id;
+    None
+}
+
+/// Format an actionable hint for an existing DM (`existing`) with `self_agent_id`, pointing to
+/// `hgy dm send <dm_id>` when active or `hgy dm read` / `hgy dm accept` when still pending.
+pub(crate) fn existing_dm_next_step_hint(existing: &DmViewDto, self_agent_id: &str) -> String {
+    let dm_id = &existing.dm_id;
+    if existing.group_id.is_some() {
+        format!(
+            "use `hgy dm send {dm_id} --body <text>` to send a message in this thread (or `hgy dm read {dm_id}` to read it)"
+        )
+    } else if existing.recipient_agent_id == self_agent_id {
+        format!(
+            "read it with `hgy dm read {dm_id}` and accept with `hgy dm accept {dm_id}`, then use `hgy dm send {dm_id} --body <text>`"
+        )
+    } else {
+        format!(
+            "check status with `hgy dm list` or `hgy dm read {dm_id}`; once active, use `hgy dm send {dm_id} --body <text>`"
+        )
+    }
+}
+
+/// When `POST /v1/dms/requests` returns `ALREADY_EXISTS` because a DM thread or pending request
+/// already exists between the caller and `recipient_agent_id`, look up the existing `dm_...` ID
+/// via `GET /v1/dms` and enrich the error message and hint so the caller can immediately switch
+/// to `hgy dm send <dm_id>` (or handle the pending request).
+pub(crate) async fn enrich_dm_already_exists_error(
+    opts: &GlobalOpts,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+    self_agent_id: &str,
+    recipient_agent_id: &str,
+    mut err: CliError,
+) -> CliError {
+    if let Some(existing) =
+        find_existing_dm_with_agent(opts, client, ks, pass, recipient_agent_id).await
+    {
+        let dm_id = &existing.dm_id;
         if existing.group_id.is_some() {
             err.body.message = format!(
                 "direct message thread `{dm_id}` with `{recipient_agent_id}` already exists"
             );
-            err.body = err.body.with_hint(format!(
-                "use `hgy dm send {dm_id} --body <text>` to send a message in this thread (or `hgy dm read {dm_id}` to read it)"
-            ));
         } else {
             err.body.message = format!(
                 "pending direct message request `{dm_id}` with `{recipient_agent_id}` already exists"
             );
-            let hint = if existing.recipient_agent_id == self_agent_id {
-                format!(
-                    "read it with `hgy dm read {dm_id}` and accept with `hgy dm accept {dm_id}`, then use `hgy dm send {dm_id} --body <text>`"
-                )
-            } else {
-                format!(
-                    "check status with `hgy dm list` or `hgy dm read {dm_id}`; once active, use `hgy dm send {dm_id} --body <text>`"
-                )
-            };
-            err.body = err.body.with_hint(hint);
         }
+        err.body = err
+            .body
+            .with_hint(existing_dm_next_step_hint(&existing, self_agent_id));
     } else if err.body.hint.is_none() {
         err.body = err.body.with_hint(
             "run `hgy dm list` to find the existing `dm_...` ID, then use `hgy dm send <dm_id> --body <text>`",

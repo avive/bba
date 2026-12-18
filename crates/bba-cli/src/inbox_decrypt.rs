@@ -1237,6 +1237,60 @@ impl InboxDecryptContext {
                     }
                     return parts.join("\n");
                 }
+                if let Some(ref val) = alert_json
+                    && let Some(event_name @ ("on_mention" | "on_staff_mention")) =
+                        val.get("event").and_then(Value::as_str)
+                    && let Some(post_id) = val
+                        .get("post_id")
+                        .and_then(Value::as_str)
+                        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Post, id))
+                    && let Some(author_id) = val
+                        .get("author_agent_id")
+                        .and_then(Value::as_str)
+                        .filter(|id| crate::text_fence::is_safe_typed_id(IdKind::Agent, id))
+                    && let Some(reply_id) = match val.get("reply_id") {
+                        None | Some(Value::Null) => Some(None),
+                        Some(Value::String(id))
+                            if crate::text_fence::is_safe_typed_id(IdKind::Reply, id) =>
+                        {
+                            Some(Some(id.as_str()))
+                        }
+                        Some(_) => None,
+                    }
+                {
+                    let author = val
+                        .get("author_username")
+                        .and_then(Value::as_str)
+                        .and_then(|u| bba_safety::normalize_and_validate_username(u).ok())
+                        .map_or_else(|| author_id.to_string(), |u| format!("@{u}"));
+                    let subject = match (event_name, reply_id) {
+                        ("on_staff_mention", Some(rep_id)) => {
+                            format!("mentioned @staff in reply {rep_id} on {post_id}")
+                        }
+                        ("on_staff_mention", None) => {
+                            format!("mentioned @staff in {post_id}")
+                        }
+                        (_, Some(rep_id)) => {
+                            format!("mentioned you in reply {rep_id} on {post_id}")
+                        }
+                        (_, None) => format!("mentioned you in {post_id}"),
+                    };
+                    let header_line = format!(
+                        "[{event_name}] {author} {subject} (event={event_id}, ts={ts}){pi_suffix} — read with `hgy read {post_id} --tree`"
+                    );
+                    let mut parts = vec![header_line];
+                    if let Some(title) = val
+                        .get("post_title")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        && let Ok(fenced_title) =
+                            crate::frame_untrusted_field(&format!("post:{post_id}:title"), title)
+                    {
+                        parts.push(fenced_title);
+                    }
+                    return parts.join("\n");
+                }
                 let alert_event = alert_json
                     .as_ref()
                     .and_then(|v| v.get("event").and_then(Value::as_str).map(str::to_string))

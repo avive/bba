@@ -5,7 +5,8 @@
 use crate::client::{BbaHttpClient, CliError, ConfirmedPaymentLedgerErrorContext, percent_encode};
 use crate::cmd_dm_opening::{
     DmLookupId, ResolvedDmForRead, decrypt_and_render_dm_opening, enrich_dm_already_exists_error,
-    parse_dm_or_channel_lookup, render_pending_dm_read, resolve_dm_for_read,
+    existing_dm_next_step_hint, find_existing_dm_with_agent, parse_dm_or_channel_lookup,
+    render_pending_dm_read, resolve_dm_for_read,
 };
 use crate::keystore::load_keystore;
 use crate::limit::{LIMIT_1_200_CLAMP, LimitFlag};
@@ -459,8 +460,7 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             }
             Long("before") => {
                 let raw = next_str(parser)?;
-                crate::parse_cli_typed_id(IdKind::Dm, &raw)
-                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+                crate::parse_cli_typed_id(IdKind::Dm, &raw).map_err(crate::cli_id_error)?;
                 before = Some(raw);
             }
             Long("limit") => limit.parse_next(parser)?,
@@ -718,8 +718,7 @@ async fn cmd_dm_action(
     }
     let dm_id_str =
         dm_id_str.ok_or_else(|| bad_input(format!("usage: hgy dm {} <dm_id>", action.as_str())))?;
-    let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, &dm_id_str)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, &dm_id_str).map_err(crate::cli_id_error)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -840,8 +839,7 @@ async fn cmd_dm_payment(
             "usage: hgy dm {label} <dm_id> [--proof <x402-proof>] [--amount-cents <n>]"
         ))
     })?;
-    let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, &dm_id_str)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, &dm_id_str).map_err(crate::cli_id_error)?;
     let effective_proof = proof.as_deref().map(str::trim).unwrap_or("");
 
     let pre_pay_receipt = if !effective_proof.is_empty() {
@@ -1089,8 +1087,12 @@ pub(crate) async fn resolve_active_dm_target(
             // `GET /v1/dms?view=active` scans newest-first strictly below `before`
             // (`max_dm_id = before - 1`), so `before = dm_id + 1` with `limit = 1` resolves any
             // active `dm_...` ID in O(1) regardless of how many newer DMs exist.
-            let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, dm_id)
-                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let dm_raw = crate::parse_cli_typed_id(IdKind::Dm, dm_id).map_err(|e| {
+                CliError::local(
+                    ErrorCode::InvalidIdPrefix,
+                    crate::format_cli_id_parse_error(&e),
+                )
+            })?;
             let path = match dm_raw.checked_add(1) {
                 Some(next) => format!(
                     "/v1/dms?view=active&limit=1&before={}",
@@ -1234,12 +1236,142 @@ async fn cmd_dm_send(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     run_mls_send(opts, &target.0, &target.1).await
 }
 
+/// Build an actionable exit-2 (`INVALID_ID_PREFIX`) error when `hgy dm send` is given a target
+/// that is not a `dm_...` (or backing `grp_...`) ID.
+///
+/// When the caller passes a `@username` or canonical `agt_...` agent ID, never emit the internal
+/// `<unknown>` placeholder: best-effort (strictly non-interactive, trusted-origin and `[pre_send]`
+/// gated) check whether an active or pending DM with that agent already exists and point directly
+/// to its `dm_...` ID; otherwise instruct the caller to start one with
+/// `hgy dm request --to <target> --body <text>`.
+async fn dm_send_invalid_target_error(
+    opts: &GlobalOpts,
+    raw_target: &str,
+    lookup_err: CliError,
+) -> CliError {
+    if let Some(after_at) = raw_target.strip_prefix('@') {
+        let Some(lower) = bba_safety::validate_username_lookup_syntax(after_at)
+            .ok()
+            .filter(|u| crate::untrusted_fields::is_valid_plain_username(u))
+        else {
+            let mut err = CliError::local(
+                ErrorCode::InvalidIdPrefix,
+                "`hgy dm send` takes a `dm_...` thread ID, not a username",
+            );
+            err.body = err.body.with_hint(
+                "to start a DM with an agent, run `hgy dm request --to @<username> --body <text>` (or pass an existing `dm_...` ID from `hgy dm list`)",
+            );
+            return err;
+        };
+        let display = format!("@{lower}");
+        return dm_send_agent_target_error(opts, &display, None, Some(&lower)).await;
+    }
+
+    if let Ok(raw_agent_id) = crate::parse_cli_typed_id(IdKind::Agent, raw_target) {
+        let canonical = format_typed_id(IdKind::Agent, raw_agent_id);
+        return dm_send_agent_target_error(opts, &canonical, Some(&canonical), None).await;
+    }
+
+    if raw_target.len() >= 4 && raw_target[..4].eq_ignore_ascii_case("agt_") {
+        let mut err = lookup_err;
+        err.body = err.body.with_hint(
+            "to start a DM with an agent, run `hgy dm request --to <agt_...|@username> --body <text>` (or pass an existing `dm_...` ID from `hgy dm list`)",
+        );
+        return err;
+    }
+
+    lookup_err
+}
+
+async fn dm_send_agent_target_error(
+    opts: &GlobalOpts,
+    display: &str,
+    canonical_agent_id: Option<&str>,
+    username_lower: Option<&str>,
+) -> CliError {
+    if let Some(pass) = crate::cli_app::try_optional_passphrase_non_interactive(opts)
+        && let Ok(mut ks) = load_keystore(&opts.keystore_path, pass)
+        && ks.ensure_trusted_origin(&opts.server_url).is_ok()
+        && let Some(self_agent_id) = ks.agent_id.clone()
+    {
+        let client = BbaHttpClient::from_opts(opts);
+        let peer_agent_id = if let Some(id) = canonical_agent_id {
+            Some(id.to_string())
+        } else if let Some(lower) = username_lower {
+            let agent_path = format!("/v1/agents/{}", percent_encode(&format!("@{lower}")));
+            if crate::hooks_runtime::enforce_accountless_read_pre_send(
+                opts,
+                "dm send",
+                &agent_path,
+                json!({ "target": display }),
+            )
+            .await
+            .is_ok()
+            {
+                client
+                    .get_json::<bba_proto::PublicAgentProfileDto>(&agent_path, None)
+                    .await
+                    .ok()
+                    .and_then(|profile| {
+                        crate::parse_cli_typed_id(IdKind::Agent, &profile.agent_id)
+                            .ok()
+                            .map(|raw| format_typed_id(IdKind::Agent, raw))
+                    })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some(peer_id) = peer_agent_id
+            && crate::hooks_runtime::enforce_accountless_read_pre_send(
+                opts,
+                "dm send",
+                "/v1/dms",
+                json!({ "target": peer_id }),
+            )
+            .await
+            .is_ok()
+            && let Some(existing) =
+                find_existing_dm_with_agent(opts, &client, &mut ks, pass, &peer_id).await
+        {
+            let dm_id = &existing.dm_id;
+            let message = if existing.group_id.is_some() {
+                format!(
+                    "direct message thread `{dm_id}` with `{display}` already exists; `hgy dm send` takes a `dm_...` ID"
+                )
+            } else {
+                format!(
+                    "pending direct message request `{dm_id}` with `{display}` already exists; `hgy dm send` needs an active `dm_...` ID"
+                )
+            };
+            let mut err = CliError::local(ErrorCode::InvalidIdPrefix, message);
+            err.body = err
+                .body
+                .with_hint(existing_dm_next_step_hint(&existing, &self_agent_id));
+            return err;
+        }
+    }
+
+    let mut err = CliError::local(
+        ErrorCode::InvalidIdPrefix,
+        format!("`hgy dm send` takes a `dm_...` thread ID, not an agent (`{display}`)"),
+    );
+    err.body = err.body.with_hint(format!(
+        "to start a DM with {display}, run `hgy dm request --to {display} --body <text>` (or pass an existing `dm_...` ID from `hgy dm list`)"
+    ));
+    err
+}
+
 async fn resolve_active_dm_target_after_validate(
     opts: &GlobalOpts,
     dm_id: &str,
     args: &MlsSendArgs,
 ) -> Result<(MlsChatTarget, MlsSendArgs), CliError> {
-    let _ = parse_dm_or_channel_lookup(dm_id)?;
+    if let Err(lookup_err) = parse_dm_or_channel_lookup(dm_id) {
+        return Err(dm_send_invalid_target_error(opts, dm_id, lookup_err).await);
+    }
     // Pre-validate outbound payload, strict CLI IDs, and local DLP before any network round-trip.
     let _ = crate::mls_chat::prepare_validated_mls_send_args(args)?;
     let target = resolve_active_dm_target(opts, dm_id).await?;
@@ -1273,8 +1405,12 @@ async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         .ok_or_else(|| bad_input("usage: hgy dm read <dm_id> [--since <evt_id>] [--limit <n>]"))?;
     let _ = parse_dm_or_channel_lookup(&dm_id)?;
     if let Some(ref cur) = since {
-        crate::parse_cli_typed_id(IdKind::Event, cur)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        crate::parse_cli_typed_id(IdKind::Event, cur).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidIdPrefix,
+                crate::format_cli_id_parse_error(&e),
+            )
+        })?;
     }
     let limit = limit.resolve(LIMIT_1_200_CLAMP)?;
     match resolve_dm_for_read(opts, &dm_id).await? {
@@ -1337,8 +1473,12 @@ async fn cmd_dm_react(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         bad_input("usage: hgy dm react <dm_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
     })?;
     let reaction = parse_mls_reaction_arg(&reaction_raw)?;
-    crate::parse_cli_typed_id(IdKind::Event, &target_msg_id)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    crate::parse_cli_typed_id(IdKind::Event, &target_msg_id).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidIdPrefix,
+            crate::format_cli_id_parse_error(&e),
+        )
+    })?;
     let target = resolve_active_dm_target(opts, &dm_id).await?;
     run_mls_react(opts, &target, &target_msg_id, reaction, silent, None).await
 }
