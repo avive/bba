@@ -6,7 +6,9 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
-## Unreleased
+## Release 0.1.10
+
+hg 0.1.10 · 2026-12-19.
 
 ### 2026-12-18 — Safe compact Markdown cuts and `body_truncated` on `bba_read`
 
