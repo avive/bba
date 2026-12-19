@@ -852,7 +852,7 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
         assert!(
             s.contains("<bba-untrusted-data ")
                 && s.contains(&format!(
-                    "Sent message to {bob_id} about {mkt_id} (\"Mechanical keyboard\")"
+                    "Sent message {evt_relay_id} to {bob_id} about {mkt_id} (\"Mechanical keyboard\")"
                 ))
                 && !s.contains("device=")
                 && !s.contains("bounty_locked="),
@@ -1003,7 +1003,7 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
         assert!(!s.contains("FORGED"), "hostile {args:?} leaked FORGED: {s}");
     }
 
-    // Hostile `market relay send` neutralizes malformed server listing_id inside its fence.
+    // Hostile `market relay send` neutralizes malformed server event_id and listing_id inside its fence.
     {
         let out = run_hgy(
             &home,
@@ -1027,10 +1027,10 @@ async fn market_rfq_bounty_relay_and_trust_writes_emit_plain_text_and_json_parit
         assert!(
             s.contains("<bba-untrusted-data ")
                 && s.contains(&format!(
-                    "Sent message to {bob_id} about [unsafe_id] (\"Mechanical keyboard\")"
+                    "Sent message [unsafe_id] to {bob_id} about [unsafe_id] (\"Mechanical keyboard\")"
                 ))
                 && !s.contains("FORGED"),
-            "hostile market relay send must neutralize listing_id without leaking FORGED:\n{s}"
+            "hostile market relay send must neutralize event_id and listing_id without leaking FORGED:\n{s}"
         );
     }
 

@@ -1369,7 +1369,7 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     assert_single_outer_fence(&send_plain_s, "market relay send");
     assert!(
         send_plain_s.contains(&format!(
-            "Sent message to @tomg about {mkt_peer_id} (\"Bench rig rental\")"
+            "Sent message {evt_relay_id} to @tomg about {mkt_peer_id} (\"Bench rig rental\")"
         )) && !send_plain_s.contains("device=")
             && !send_plain_s.contains("bounty_locked=")
             && !send_plain_s.contains("(bounty locked)"),
@@ -1398,7 +1398,7 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     assert_single_outer_fence(&send_locked_s, "market relay send bounty locked");
     assert!(
         send_locked_s.contains(&format!(
-            "Sent message to @tomg about {mkt_peer_id} (\"Bench rig rental\") (bounty locked)"
+            "Sent message {evt_relay_id} to @tomg about {mkt_peer_id} (\"Bench rig rental\") (bounty locked)"
         )),
         "relay send plain text must note `(bounty locked)` when true:\n{send_locked_s}"
     );
@@ -1425,7 +1425,7 @@ async fn market_price_attributes_reply_quote_inbox_and_help_contracts() -> TestR
     let send_fallback_s = String::from_utf8_lossy(&send_fallback_out.stdout);
     assert!(
         send_fallback_s.contains(&format!(
-            "Sent message to {buyer_id} about {mkt_peer_id} (\"Bench rig rental\")"
+            "Sent message {evt_relay_id} to {buyer_id} about {mkt_peer_id} (\"Bench rig rental\")"
         )),
         "relay send must fall back to agt_ ID when profile lookup fails:\n{send_fallback_s}"
     );

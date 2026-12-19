@@ -427,6 +427,7 @@ async fn cmd_market_relay_send(
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
+        let event_id = crate::text_fence::plain_typed_id(IdKind::Event, &resp.event_id);
         let listing_id = crate::text_fence::plain_typed_id(IdKind::Market, &resp.listing_id);
         let target = resolve_relay_target_display(
             &client,
@@ -442,8 +443,9 @@ async fn cmd_market_relay_send(
         } else {
             ""
         };
+        let prefix = format!("Sent message {event_id} to ");
         out.push_titled_confirmation(
-            "Sent message to ",
+            &prefix,
             &target,
             " about ",
             listing_id,

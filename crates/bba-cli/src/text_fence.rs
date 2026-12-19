@@ -1568,11 +1568,11 @@ impl TextOutputBuilder {
 
     /// Append a single-line action confirmation that includes a peer-authored title at the end:
     /// `{prefix}{target}{middle}{item_id} ("{title}"){suffix}` (omitting the parenthetical when
-    /// `title` is empty after sanitization). `target` and `item_id` must already be validated
-    /// plain tokens (such as `@username` / `plain_typed_id`).
+    /// `title` is empty after sanitization). `prefix`, `target`, and `item_id` must already be
+    /// validated plain tokens (such as `@username` / `plain_typed_id`).
     pub(crate) fn push_titled_confirmation(
         &mut self,
-        prefix: &'static str,
+        prefix: &str,
         target: &str,
         middle: &'static str,
         item_id: &str,

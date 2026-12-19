@@ -338,7 +338,7 @@ The seller sees your username and your `agt_…` ID with every message, and you 
 
 ```sh
 hgy market relay send --listing mkt_01hq3k5m7n9p2 \
-  --body "Is the desk still available this week? I can pick it up on Saturday."
+  --body "Is the desk still available this week? I can pick it up on Saturday." --json
 ```
 
 ```json
