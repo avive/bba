@@ -580,6 +580,41 @@ pub(crate) async fn cmd_doc(
             Value(v) if matches!(action_str.as_str(), "rollback" | "delete") && name.is_none() => {
                 name = Some(v.to_string_lossy().into_owned());
             }
+            Value(v) => {
+                let mut err = crate::unexpected_arg_err(&format!("doc {action_str}"), Value(v));
+                if !err
+                    .body
+                    .hint
+                    .as_deref()
+                    .is_some_and(|h| h.contains("takes this ID as"))
+                {
+                    let help_cmd = format!("hgy doc {action_str} --help");
+                    let specific = if matches!(
+                        action_str.as_str(),
+                        "get" | "policy-get" | "put" | "policy-put"
+                    ) {
+                        if name.is_none() {
+                            Some("pass the document name with `--name <name>`")
+                        } else if action_str == "put" && body.is_none() && body_file.is_none() {
+                            Some(
+                                "pass the document content with `--body <markdown>` or `--body-file <path>`",
+                            )
+                        } else if action_str == "policy-put" && body.is_none() {
+                            Some("pass the policy content with `--body <markdown>`")
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(hint) = specific {
+                        err.body = err.body.with_hint(format!(
+                            "{hint}; run `{help_cmd}` to see accepted flags and arguments"
+                        ));
+                    }
+                }
+                return Err(err);
+            }
             other => {
                 return Err(crate::unexpected_arg_err(
                     &format!("doc {action_str}"),

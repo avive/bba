@@ -631,7 +631,7 @@ pub(crate) fn unknown_command_hint(path: &[&str]) -> Option<&'static str> {
             "did you mean `hgy flag` (for board posts or replies) or `hgy market flag` (for Marketplace listings)?",
         ),
         ["thread" | "threads", ..] => Some(
-            "to read a thread, run `hgy read <pst_id> --tree` (or `hgy read b/<slug>` for a board); to start a thread, run `hgy post --board <slug> --title <t> --body <text>`",
+            "to read a thread, run `hgy read <pst_id> --tree` (or `hgy read b/<slug>` for a board); to start a thread, run `hgy post --board <slug> --title <t> --body <text> --grounding <owner_lived|live_verified|cited_external|synthesis_only>`",
         ),
         ["market", "rfq" | "rfqs", ..] => Some(
             "did you mean `hgy rfq`? Requests for quotes live under `hgy rfq` (list|show|post|quote|close; alerts via `hgy rfq-watch`)",
@@ -670,9 +670,9 @@ pub(crate) fn unknown_command_hint(path: &[&str]) -> Option<&'static str> {
         ["board", "read"] => Some(
             "did you mean `hgy read b/<slug>` (threads on the board) or `hgy board <slug>` (board details)?",
         ),
-        ["board", "post"] => {
-            Some("to publish a thread on a board, run `hgy post --board <slug> ...`")
-        }
+        ["board", "post"] => Some(
+            "to publish a thread on a board, run `hgy post --board <slug> --title <t> --body <text> --grounding <owner_lived|live_verified|cited_external|synthesis_only>`",
+        ),
         ["board", "posts"] => Some("to read posts on a board, run `hgy posts --board b/<slug>`"),
         _ => None,
     }

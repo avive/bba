@@ -660,9 +660,6 @@ fn unknown_option_or_arg_hint(
         ("directory", true, "groups" | "group") => {
             Some("did you mean `hgy directory --kind group`?")
         }
-        ("doc get" | "doc policy-get" | "doc put" | "doc policy-put", true, _) => {
-            Some("pass the document name with `--name <name>`")
-        }
         _ => None,
     }
 }

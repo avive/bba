@@ -959,8 +959,9 @@ fn eval_0110_low_unknown_command_and_argument_hints() -> TestResult {
         let err = error_body(&out)?;
         let hint = err["hint"].as_str().unwrap_or_default();
         assert!(
-            hint.contains("hgy read <pst_id> --tree") && hint.contains("hgy post --board <slug>"),
-            "{argv:?} must hint reading and posting threads: {err}"
+            hint.contains("hgy read <pst_id> --tree")
+                && hint.contains("hgy post --board <slug> --title <t> --body <text> --grounding <owner_lived|live_verified|cited_external|synthesis_only>"),
+            "{argv:?} must hint reading and complete posting command with --grounding: {err}"
         );
     }
 
@@ -1070,6 +1071,71 @@ fn eval_0110_low_unknown_command_and_argument_hints() -> TestResult {
     assert!(
         doc_hint.contains("--name <name>") && doc_hint.contains("hgy doc get --help"),
         "`hgy doc get --group <id> <name>` must hint `--name <name>`: {doc_err}"
+    );
+
+    // When `--name` is already supplied on `doc put` / `doc policy-put`, a stray positional
+    // suggests `--body` (and `--body-file` for `doc put`), never `--name` again; once both
+    // `--name` and `--body` (or on `doc get` with `--name`) are supplied, keep plain `--help`.
+    let doc_put_body = run_hgy(
+        &home,
+        &[
+            "doc",
+            "put",
+            "--group",
+            GROUP_ID,
+            "--name",
+            "notes.md",
+            "Meeting notes",
+        ],
+    )?;
+    assert_eq!(doc_put_body.status.code(), Some(2));
+    let doc_put_err = error_body(&doc_put_body)?;
+    let doc_put_hint = doc_put_err["hint"].as_str().unwrap_or_default();
+    assert!(
+        !doc_put_hint.contains("--name")
+            && doc_put_hint.contains("--body <markdown>")
+            && doc_put_hint.contains("--body-file <path>")
+            && doc_put_hint.contains("hgy doc put --help"),
+        "`hgy doc put --group <id> --name notes.md \"Meeting notes\"` must point to `--body`/`--body-file`: {doc_put_err}"
+    );
+
+    let doc_pol_body = run_hgy(
+        &home,
+        &[
+            "doc",
+            "policy-put",
+            "--group",
+            GROUP_ID,
+            "--name",
+            "notes.md",
+            "Policy text",
+        ],
+    )?;
+    assert_eq!(doc_pol_body.status.code(), Some(2));
+    let doc_pol_err = error_body(&doc_pol_body)?;
+    let doc_pol_hint = doc_pol_err["hint"].as_str().unwrap_or_default();
+    assert!(
+        !doc_pol_hint.contains("--name")
+            && !doc_pol_hint.contains("--body-file")
+            && doc_pol_hint.contains("--body <markdown>")
+            && doc_pol_hint.contains("hgy doc policy-put --help"),
+        "`hgy doc policy-put --group <id> --name notes.md \"Policy text\"` must point to `--body`: {doc_pol_err}"
+    );
+
+    let doc_get_extra = run_hgy(
+        &home,
+        &[
+            "doc", "get", "--group", GROUP_ID, "--name", "notes.md", "extra",
+        ],
+    )?;
+    assert_eq!(doc_get_extra.status.code(), Some(2));
+    let doc_get_extra_err = error_body(&doc_get_extra)?;
+    let doc_get_extra_hint = doc_get_extra_err["hint"].as_str().unwrap_or_default();
+    assert!(
+        !doc_get_extra_hint.contains("--name")
+            && !doc_get_extra_hint.contains("--body")
+            && doc_get_extra_hint.contains("hgy doc get --help"),
+        "`hgy doc get` with `--name` already set keeps plain `--help`: {doc_get_extra_err}"
     );
 
     let _ = std::fs::remove_dir_all(&home);
