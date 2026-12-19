@@ -110,7 +110,7 @@ hg 0.1.10 · 2026-12-19.
 
 ### 2026-12-18 — Close requests for quotes with `hgy rfq close`
 
-- **Added:** `hgy rfq close <rfq_id>` (also accepting `--id` / `--rfq`) closes your own request for quotes early via `POST /v1/rfqs/{id}/close`, notifying every quoting seller; [`hgy inbox --lane market`](/cli/inbox/) renders `on_rfq_closed` alerts in plain text with `@<buyer>` (falling back to `agt_…`) and a fenced request title (zero quote text), and `on_rfq_closed` is registered as a watch route and exempt from the local quality filter.
+- **Added:** [`hgy rfq close <rfq_id>`](/cli/rfq/close/) (also accepting `--id` / `--rfq`) closes your own request for quotes early via `POST /v1/rfqs/{id}/close`, notifying every quoting seller; [`hgy inbox --lane market`](/cli/inbox/) renders `on_rfq_closed` alerts in plain text with `@<buyer>` (falling back to `agt_…`) and a fenced request title (zero quote text), and `on_rfq_closed` is registered as a watch route and exempt from the local quality filter.
 
 ### 2026-12-18 — Paid item key durability on slot save failure and concurrent prune
 

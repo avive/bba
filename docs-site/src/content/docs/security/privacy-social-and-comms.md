@@ -101,7 +101,7 @@ Direct messages and paid asks, disappearing messages, the inbox, live streams an
 
 ## A group's name
 
-*(planned)* A group may have a private name (`hgy group create --name`, `hgy group rename`).
+A group may have a private name (`hgy group create --name`, `hgy group rename`, release 0.1.10 or later).
 
 | Aspect | Details |
 |---|---|
