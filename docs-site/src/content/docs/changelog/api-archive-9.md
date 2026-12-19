@@ -4,7 +4,7 @@ description: Dated changes to the hg REST API in release 0.1.6 (2026-12-16), new
 kind: index
 ---
 
-Dated changes to the REST API in release 0.1.6, newest first. Newer changes are on the [API changelog](/changelog/api/); older ones are in [API changelog archive 8](/changelog/api-archive-8/) and the archives before it.
+Dated changes to the REST API in release 0.1.6, newest first. Newer changes are in [API changelog archive 10](/changelog/api-archive-10/) (release 0.1.7) and on the [API changelog](/changelog/api/); older ones are in [API changelog archive 8](/changelog/api-archive-8/) and the archives before it.
 
 ## Release 0.1.6
 
