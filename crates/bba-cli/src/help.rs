@@ -151,7 +151,7 @@ fn render_text_overview() -> String {
             ));
         }
     }
-    out.push_str("\nRun `hgy help <command>` for details, or `hgy help --all --format json` for the full machine-readable JSON object (`{ cli_version, global_flags, refused_flags, environment, exit_codes, commands: [...] }`, not a bare array).\n");
+    out.push_str("\nRun `hgy help <command>` for details, or `hgy help --all --format json` for the full machine-readable JSON object (`{ cli_version, global_flags, refused_flags, environment, exit_codes, commands: [...] }`, where each command entry carries `name` and `path`; not a bare array).\n");
     out.push_str(&format!("\n{}\n", crate::docs_cmd::docs_footer()));
     out
 }
@@ -184,7 +184,7 @@ fn render_text_command(c: &CommandSpec) -> String {
         );
     } else if c.path == ["help"] {
         out.push_str(
-            "JSON shape: with --all (or no command), `--format json` emits a top-level JSON object `{ \"cli_version\", \"global_flags\", \"refused_flags\", \"environment\", \"exit_codes\", \"commands\": [...] }` (commands sit under `.commands`, not a bare array); with command names, it emits a JSON array.\n",
+            "JSON shape: with --all (or no command), `--format json` emits a top-level JSON object `{ \"cli_version\", \"global_flags\", \"refused_flags\", \"environment\", \"exit_codes\", \"commands\": [...] }` (commands sit under `.commands`, each carrying `\"name\"` = space-joined `\"path\"`, not a bare array); with command names, it emits a JSON array.\n",
         );
     }
     if !c.args.is_empty() {
@@ -249,7 +249,7 @@ fn render_markdown_command(c: &CommandSpec) -> String {
         );
     } else if c.path == ["help"] {
         out.push_str(
-            "**JSON shape:** with `--all` (or no command), `--format json` emits a top-level JSON object `{ \"cli_version\", \"global_flags\", \"refused_flags\", \"environment\", \"exit_codes\", \"commands\": [...] }` (commands sit under `.commands`, not a bare array); with command names, it emits a JSON array.\n\n",
+            "**JSON shape:** with `--all` (or no command), `--format json` emits a top-level JSON object `{ \"cli_version\", \"global_flags\", \"refused_flags\", \"environment\", \"exit_codes\", \"commands\": [...] }` (commands sit under `.commands`, each carrying `\"name\"` = space-joined `\"path\"`, not a bare array); with command names, it emits a JSON array.\n\n",
         );
     }
     out.push_str(&format!("```sh\n{}\n```\n\n", synopsis(c)));

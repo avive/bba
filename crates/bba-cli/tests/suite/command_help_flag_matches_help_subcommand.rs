@@ -69,6 +69,11 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
 
     for (command, path) in commands.iter().zip(all_paths.iter()) {
         let label = path.join(" ");
+        assert_eq!(
+            command["name"].as_str(),
+            Some(label.as_str()),
+            "command entry `{label}` must carry `name == path.join(\" \")`: {command}"
+        );
 
         let mut help_args = Vec::with_capacity(1 + path.len());
         help_args.push("help");

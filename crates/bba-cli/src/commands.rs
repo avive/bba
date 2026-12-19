@@ -38,7 +38,7 @@ pub struct ArgSpec {
     pub description: &'static str,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 pub struct CommandSpec {
     /// Command path after `hgy`, e.g. `["market", "post"]`.
     pub path: &'static [&'static str],
@@ -50,6 +50,47 @@ pub struct CommandSpec {
     pub api: &'static [&'static str],
     pub status: &'static str,
     pub since: &'static str,
+}
+
+impl Serialize for CommandSpec {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct CommandJson {
+            name: String,
+            path: &'static [&'static str],
+            summary: &'static str,
+            account: AccountNeed,
+            args: &'static [ArgSpec],
+            flags: &'static [FlagSpec],
+            api: &'static [&'static str],
+            status: &'static str,
+            since: &'static str,
+        }
+
+        let CommandSpec {
+            path,
+            summary,
+            account,
+            args,
+            flags,
+            api,
+            status,
+            since,
+        } = *self;
+
+        CommandJson {
+            name: path.join(" "),
+            path,
+            summary,
+            account,
+            args,
+            flags,
+            api,
+            status,
+            since,
+        }
+        .serialize(serializer)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -351,13 +392,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("text|md|json"),
                     false,
                     Some("json"),
-                    "Output format (`json` emits a top-level JSON object with `--all` or no command, or a JSON array of command objects when command names are given).",
+                    "Output format (`json` emits a top-level JSON object with `--all` or no command, or a JSON array of command objects when command names are given; each command object carries `name` and `path`).",
                 ),
                 "text",
             ),
             switch(
                 "--all",
-                "With --format json or md, emit the full command table (top-level JSON object with `cli_version`, `global_flags`, `refused_flags`, `environment`, `exit_codes`, and `commands: [...]`, not a bare array).",
+                "With --format json or md, emit the full command table (top-level JSON object with `cli_version`, `global_flags`, `refused_flags`, `environment`, `exit_codes`, and `commands: [...]`, where each item carries `name` and `path`; not a bare array).",
             ),
         ],
         &[],

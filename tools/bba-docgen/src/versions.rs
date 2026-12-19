@@ -80,6 +80,12 @@ pub const CHANGED: &[Change] = &[
         item: Item::Command("help"),
         version: "0.1.10",
         release: "0.1.10",
+        line: "`hgy help --format json` (both in `.commands[]` from `--all` / no command and in per-command arrays) adds an additive `\"name\"` string to every command entry (`path.join(\" \")` without `hgy`, such as `\"market relay read\"`), keeping `\"path\"` and all other fields unchanged.",
+    },
+    Change {
+        item: Item::Command("help"),
+        version: "0.1.10",
+        release: "0.1.10",
         line: "`hgy help --help` and `--all` / `--format` help name the top-level JSON object shape (`cli_version`, `global_flags`, `refused_flags`, `environment`, `exit_codes`, and `commands: [...]`, vs a JSON array when command names are passed), and when neither single-command nor multi-command lookup resolves a query `hgy help` attaches hints for common mistakes such as `hgy help report` (`hgy flag`) and `hgy help following mentions` (`hgy inbox --lane social`).",
     },
     Change {

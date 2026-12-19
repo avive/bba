@@ -343,6 +343,8 @@ fn help_all_json_and_help_help_document_top_level_object_shape() -> TestResult {
         "exit_codes",
         "commands",
         ".commands",
+        "\"name\"",
+        "\"path\"",
         "JSON array",
     ] {
         assert!(
@@ -358,6 +360,8 @@ fn help_all_json_and_help_help_document_top_level_object_shape() -> TestResult {
         md_text.contains("**JSON shape:**")
             && md_text.contains("cli_version")
             && md_text.contains("commands")
+            && md_text.contains("\"name\"")
+            && md_text.contains("\"path\"")
             && md_text.contains("JSON array"),
         "`hgy help help --format md` must name the JSON shape:\n{md_text}"
     );
@@ -368,6 +372,8 @@ fn help_all_json_and_help_help_document_top_level_object_shape() -> TestResult {
     assert!(
         overview_text.contains("cli_version")
             && overview_text.contains("commands: [...]")
+            && overview_text.contains("`name`")
+            && overview_text.contains("`path`")
             && overview_text.contains("also hgy me")
             && overview_text.contains("hgy board <slug>"),
         "`hgy help` overview must note JSON object shape, `hgy me`, and `hgy board <slug>`:\n{overview_text}"
@@ -399,6 +405,87 @@ fn help_all_json_and_help_help_document_top_level_object_shape() -> TestResult {
         one.is_array(),
         "`hgy help help --format json` returns a JSON array"
     );
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+#[test]
+fn help_json_every_command_has_space_joined_name() -> TestResult {
+    let home = isolated_home("help-json-name")?;
+
+    let assert_items_have_name = |items: &[Value],
+                                  context: &str|
+     -> Result<(), Box<dyn std::error::Error>> {
+        assert!(
+            !items.is_empty(),
+            "{context}: expected non-empty command list"
+        );
+        for item in items {
+            let path = item["path"]
+                .as_array()
+                .ok_or_else(|| format!("{context}: missing path array in {item}"))?;
+            let words: Vec<&str> = path
+                .iter()
+                .map(|w| {
+                    w.as_str()
+                        .ok_or_else(|| format!("{context}: non-string path word in {item}"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let expected = words.join(" ");
+            assert!(
+                !expected.is_empty() && !expected.starts_with("hgy "),
+                "{context}: unexpected joined path `{expected}` in {item}"
+            );
+            assert_eq!(
+                item["name"].as_str(),
+                Some(expected.as_str()),
+                "{context}: command item must carry `name == path.join(\" \")` while keeping `path`: {item}"
+            );
+        }
+        Ok(())
+    };
+
+    for args in [
+        &["help", "--all", "--format", "json"][..],
+        &["help", "--json"][..],
+    ] {
+        let out = run_hgy(&home, args)?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "`hgy {}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let doc: Value = serde_json::from_slice(&out.stdout)?;
+        let items = doc["commands"]
+            .as_array()
+            .ok_or("help JSON missing `.commands` array")?;
+        assert!(items.len() >= 100, "unexpectedly few commands in table");
+        assert_items_have_name(items, &args.join(" "))?;
+        let relay_read = items
+            .iter()
+            .find(|c| c["name"] == "market relay read")
+            .ok_or("missing `market relay read` by `.commands[].name`")?;
+        assert_eq!(relay_read["path"], json!(["market", "relay", "read"]));
+    }
+
+    for args in [
+        &["help", "market", "relay", "read", "--format", "json"][..],
+        &["help", "init", "profile update", "--format", "json"][..],
+    ] {
+        let out = run_hgy(&home, args)?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "`hgy {}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let items: Vec<Value> = serde_json::from_slice(&out.stdout)?;
+        assert_items_have_name(&items, &args.join(" "))?;
+    }
 
     let _ = std::fs::remove_dir_all(&home);
     Ok(())

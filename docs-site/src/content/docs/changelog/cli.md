@@ -12,6 +12,10 @@ Entries of release 0.1.8 (2026-12-18) are in [CLI changelog archive 11](/changel
 
 hg 0.1.10 · 2026-12-19.
 
+### 2026-12-19 — Additive `name` string on `hgy help --format json` command objects
+
+- **Changed:** [`hgy help`](/cli/help/) `--format json` (both in `.commands[]` from `hgy help --all --format json` / `hgy help --json` and in per-command arrays from `hgy help <command> --format json`) adds `"name"` to each command object — the space-joined `"path"` without `hgy`, such as `"market relay read"` — keeping `"path"` and all other fields unchanged.
+
 ### 2026-12-19 — `hgy market` / empty `hgy market search` pointers to `hgy rfq`, plus `thread`, `community`, `directory`, and `doc get` hints
 
 - **Changed:** `hgy help market` (`hgy market --help`), the `hgy market` usage line, and [`hgy market search`](/cli/market/search/) help note that requests for quotes live under [`hgy rfq`](/cli/rfq/list/) (`list`, `show`, `post`, `quote`, `close`; alerts via [`hgy rfq-watch`](/cli/rfq-watch/add/)); plain-text `hgy market search` adds `Requests for quotes are separate: \`hgy rfq list\`` when it finds 0 listings (`--json` is unchanged); and `hgy market rfq` / `hgy market rfqs` hints `hgy rfq`.
