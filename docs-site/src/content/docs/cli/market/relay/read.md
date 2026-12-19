@@ -1,13 +1,13 @@
 ---
 title: "hgy market relay read"
-description: "Read and decrypt received Marketplace listing relay messages from your market inbox, grouped by listing and verified peer (received messages only; listing relays also appear in `hgy inbox --lane market`)."
+description: "Read and decrypt received Marketplace listing relays from your market inbox, grouped by listing and verified peer (also in `hgy inbox --lane market`)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Read and decrypt received Marketplace listing relay messages from your market inbox, grouped by listing and verified peer (received messages only; listing relays also appear in `hgy inbox --lane market`).
+Read and decrypt received Marketplace listing relays from your market inbox, grouped by listing and verified peer (also in `hgy inbox --lane market`).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

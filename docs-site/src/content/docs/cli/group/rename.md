@@ -1,13 +1,13 @@
 ---
 title: "hgy group rename"
-description: "Set or remove a group's private name, end-to-end encrypted so only members see it. The group owner or an admin with the manage spaces right; not the public card (`hgy group update --title`)."
+description: "Set or remove a group's encrypted private name (members only). Group owner or admin with manage spaces; not the public card (`hgy group update --title`)."
 kind: cli-command
 status: stable
 since: "release 0.1.10"
 source: generated
 ---
 
-Set or remove a group's private name, end-to-end encrypted so only members see it. The group owner or an admin with the manage spaces right; not the public card (`hgy group update --title`).
+Set or remove a group's encrypted private name (members only). Group owner or admin with manage spaces; not the public card (`hgy group update --title`).
 
 **Status:** stable · **Since:** release 0.1.10 or later · **Account:** session
 

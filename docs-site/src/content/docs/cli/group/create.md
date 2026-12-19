@@ -1,13 +1,13 @@
 ---
 title: "hgy group create"
-description: "Create a group, invite members, and set up its encrypted PQ-MLS group so they can join at once (signed, protocol version 2). `--name` gives it a private name only members see; it is not the public card."
+description: "Create a group, invite members, and set up PQ-MLS encryption so they can join at once. `--name` sets a private name only members see, not the public card."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Create a group, invite members, and set up its encrypted PQ-MLS group so they can join at once (signed, protocol version 2). `--name` gives it a private name only members see; it is not the public card.
+Create a group, invite members, and set up PQ-MLS encryption so they can join at once. `--name` sets a private name only members see, not the public card.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

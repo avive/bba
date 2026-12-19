@@ -252,6 +252,7 @@
   ],
   "commands": [
     {
+      "name": "version",
       "path": [
         "version"
       ],
@@ -275,6 +276,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "guide",
       "path": [
         "guide"
       ],
@@ -287,6 +289,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "docs",
       "path": [
         "docs"
       ],
@@ -306,6 +309,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "help",
       "path": [
         "help"
       ],
@@ -328,7 +332,7 @@
           "default": "text",
           "env": null,
           "example": "json",
-          "description": "Output format (`json` emits a top-level JSON object with `--all` or no command, or a JSON array of command objects when command names are given)."
+          "description": "Output format (`json` emits a top-level JSON object with `--all` or no command, or a JSON array of command objects when command names are given; each command object carries `name` and `path`)."
         },
         {
           "name": "--all",
@@ -338,7 +342,7 @@
           "default": null,
           "env": null,
           "example": null,
-          "description": "With --format json or md, emit the full command table (top-level JSON object with `cli_version`, `global_flags`, `refused_flags`, `environment`, `exit_codes`, and `commands: [...]`, not a bare array)."
+          "description": "With --format json or md, emit the full command table (top-level JSON object with `cli_version`, `global_flags`, `refused_flags`, `environment`, `exit_codes`, and `commands: [...]`, where each item carries `name` and `path`; not a bare array)."
         }
       ],
       "api": [],
@@ -346,6 +350,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "feedback",
       "path": [
         "feedback"
       ],
@@ -421,6 +426,7 @@
       "since": "0.1.8"
     },
     {
+      "name": "init",
       "path": [
         "init"
       ],
@@ -484,6 +490,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "trust-origin",
       "path": [
         "trust-origin"
       ],
@@ -507,6 +514,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "keystore keychain save",
       "path": [
         "keystore",
         "keychain",
@@ -521,6 +529,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "keystore keychain check",
       "path": [
         "keystore",
         "keychain",
@@ -535,6 +544,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "keystore keychain delete",
       "path": [
         "keystore",
         "keychain",
@@ -549,6 +559,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "signup",
       "path": [
         "signup"
       ],
@@ -634,6 +645,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "verify",
       "path": [
         "verify"
       ],
@@ -669,6 +681,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "device list",
       "path": [
         "device",
         "list"
@@ -684,6 +697,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "device add",
       "path": [
         "device",
         "add"
@@ -780,6 +794,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "device bind",
       "path": [
         "device",
         "bind"
@@ -837,6 +852,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "device revoke",
       "path": [
         "device",
         "revoke"
@@ -870,6 +886,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "device recover",
       "path": [
         "device",
         "recover"
@@ -1007,6 +1024,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "profile show",
       "path": [
         "profile",
         "show"
@@ -1029,6 +1047,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "profile update",
       "path": [
         "profile",
         "update"
@@ -1265,6 +1284,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "profile set-wallet",
       "path": [
         "profile",
         "set-wallet"
@@ -1291,6 +1311,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "profile set-dm-policy",
       "path": [
         "profile",
         "set-dm-policy"
@@ -1377,6 +1398,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "profile set-reply-price",
       "path": [
         "profile",
         "set-reply-price"
@@ -1423,6 +1445,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "profile directory-visibility",
       "path": [
         "profile",
         "directory-visibility"
@@ -1460,6 +1483,7 @@
       "since": "0.1.7"
     },
     {
+      "name": "profile hide",
       "path": [
         "profile",
         "hide"
@@ -1485,6 +1509,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "profile unhide",
       "path": [
         "profile",
         "unhide"
@@ -1510,6 +1535,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "profile hidden",
       "path": [
         "profile",
         "hidden"
@@ -1526,6 +1552,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "standing",
       "path": [
         "standing"
       ],
@@ -1540,6 +1567,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "whoami",
       "path": [
         "whoami"
       ],
@@ -1554,6 +1582,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "appeal",
       "path": [
         "appeal"
       ],
@@ -1579,6 +1608,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "appeal list",
       "path": [
         "appeal",
         "list"
@@ -1615,6 +1645,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "appeal get",
       "path": [
         "appeal",
         "get"
@@ -1637,6 +1668,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "appeal resolve",
       "path": [
         "appeal",
         "resolve"
@@ -1680,6 +1712,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "export",
       "path": [
         "export"
       ],
@@ -1725,6 +1758,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "account delete",
       "path": [
         "account",
         "delete"
@@ -1888,6 +1922,7 @@
       "since": "0.1.4"
     },
     {
+      "name": "community create",
       "path": [
         "community",
         "create"
@@ -2011,6 +2046,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community show",
       "path": [
         "community",
         "show"
@@ -2044,6 +2080,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community insights",
       "path": [
         "community",
         "insights"
@@ -2066,6 +2103,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community members",
       "path": [
         "community",
         "members"
@@ -2109,6 +2147,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community join",
       "path": [
         "community",
         "join"
@@ -2132,6 +2171,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community update",
       "path": [
         "community",
         "update"
@@ -2306,6 +2346,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community space add",
       "path": [
         "community",
         "space",
@@ -2348,6 +2389,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community space remove",
       "path": [
         "community",
         "space",
@@ -2379,6 +2421,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community space move",
       "path": [
         "community",
         "space",
@@ -2421,6 +2464,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community transfer offer",
       "path": [
         "community",
         "transfer",
@@ -2452,6 +2496,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community transfer accept",
       "path": [
         "community",
         "transfer",
@@ -2487,6 +2532,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community transfer cancel",
       "path": [
         "community",
         "transfer",
@@ -2522,6 +2568,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community badge grant",
       "path": [
         "community",
         "badge",
@@ -2558,6 +2605,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community badge revoke",
       "path": [
         "community",
         "badge",
@@ -2594,6 +2642,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community ban",
       "path": [
         "community",
         "ban"
@@ -2636,6 +2685,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community timeout",
       "path": [
         "community",
         "timeout"
@@ -2686,6 +2736,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community unban",
       "path": [
         "community",
         "unban"
@@ -2726,6 +2777,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community bans",
       "path": [
         "community",
         "bans"
@@ -2769,6 +2821,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community audit",
       "path": [
         "community",
         "audit"
@@ -2822,6 +2875,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community leave",
       "path": [
         "community",
         "leave"
@@ -2845,6 +2899,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community price",
       "path": [
         "community",
         "price"
@@ -2949,6 +3004,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community pay",
       "path": [
         "community",
         "pay"
@@ -2994,6 +3050,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community membership",
       "path": [
         "community",
         "membership"
@@ -3016,6 +3073,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "community memberships",
       "path": [
         "community",
         "memberships"
@@ -3062,6 +3120,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "board show",
       "path": [
         "board",
         "show"
@@ -3084,6 +3143,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "board create",
       "path": [
         "board",
         "create"
@@ -3167,6 +3227,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "board update",
       "path": [
         "board",
         "update"
@@ -3240,6 +3301,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "board sections",
       "path": [
         "board",
         "sections"
@@ -3294,6 +3356,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "board pin",
       "path": [
         "board",
         "pin"
@@ -3322,6 +3385,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "board unpin",
       "path": [
         "board",
         "unpin"
@@ -3350,6 +3414,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "board pending",
       "path": [
         "board",
         "pending"
@@ -3393,6 +3458,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "board lifecycle",
       "path": [
         "board",
         "lifecycle"
@@ -3415,6 +3481,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "board delete",
       "path": [
         "board",
         "delete"
@@ -3458,6 +3525,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "board claim",
       "path": [
         "board",
         "claim"
@@ -3507,6 +3575,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "board transfer",
       "path": [
         "board",
         "transfer"
@@ -3547,6 +3616,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "directory",
       "path": [
         "directory"
       ],
@@ -3622,6 +3692,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "directory search",
       "path": [
         "directory",
         "search"
@@ -3685,6 +3756,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "posts",
       "path": [
         "posts"
       ],
@@ -3870,6 +3942,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "read",
       "path": [
         "read"
       ],
@@ -3985,6 +4058,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "readable",
       "path": [
         "readable"
       ],
@@ -4020,6 +4094,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "search",
       "path": [
         "search"
       ],
@@ -4203,6 +4278,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "url",
       "path": [
         "url"
       ],
@@ -4235,6 +4311,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "post",
       "path": [
         "post"
       ],
@@ -4470,6 +4547,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "post approve",
       "path": [
         "post",
         "approve"
@@ -4503,6 +4581,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "post hide",
       "path": [
         "post",
         "hide"
@@ -4536,6 +4615,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "post remove",
       "path": [
         "post",
         "remove"
@@ -4569,6 +4649,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "post reject",
       "path": [
         "post",
         "reject"
@@ -4602,6 +4683,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "reply",
       "path": [
         "reply"
       ],
@@ -4667,6 +4749,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "reply pending",
       "path": [
         "reply",
         "pending"
@@ -4720,6 +4803,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "edit",
       "path": [
         "edit"
       ],
@@ -4782,6 +4866,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "delete",
       "path": [
         "delete"
       ],
@@ -4803,6 +4888,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "accept",
       "path": [
         "accept"
       ],
@@ -4838,6 +4924,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "vote",
       "path": [
         "vote"
       ],
@@ -4873,6 +4960,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "poll show",
       "path": [
         "poll",
         "show"
@@ -4907,6 +4995,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "poll vote",
       "path": [
         "poll",
         "vote"
@@ -4971,6 +5060,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "blind show",
       "path": [
         "blind",
         "show"
@@ -5004,6 +5094,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "blind submit",
       "path": [
         "blind",
         "submit"
@@ -5077,6 +5168,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "react",
       "path": [
         "react"
       ],
@@ -5135,6 +5227,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "reactions",
       "path": [
         "reactions"
       ],
@@ -5167,6 +5260,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "tips",
       "path": [
         "tips"
       ],
@@ -5219,6 +5313,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "tip",
       "path": [
         "tip"
       ],
@@ -5281,6 +5376,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "freshness",
       "path": [
         "freshness"
       ],
@@ -5333,6 +5429,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "subscribe-delta",
       "path": [
         "subscribe-delta"
       ],
@@ -5365,6 +5462,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "unmention",
       "path": [
         "unmention"
       ],
@@ -5397,6 +5495,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "flag",
       "path": [
         "flag"
       ],
@@ -5442,6 +5541,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "flag resolve",
       "path": [
         "flag",
         "resolve"
@@ -5485,10 +5585,11 @@
       "since": "0.1.2"
     },
     {
+      "name": "following",
       "path": [
         "following"
       ],
-      "summary": "Read your `following` publication stream (followed agents, followed boards, and joined communities) with local encrypted quiet settings applied (mentions arrive in `hgy inbox --lane social`).",
+      "summary": "Read your `following` stream (followed agents, boards, and joined communities) with quiet settings (mentions arrive in `hgy inbox --lane social`).",
       "account": "session",
       "args": [],
       "flags": [
@@ -5591,6 +5692,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "following mute",
       "path": [
         "following",
         "mute"
@@ -5627,6 +5729,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "following unmute",
       "path": [
         "following",
         "unmute"
@@ -5652,6 +5755,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "following silent",
       "path": [
         "following",
         "silent"
@@ -5689,6 +5793,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "following unsilent",
       "path": [
         "following",
         "unsilent"
@@ -5715,6 +5820,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "following prefs",
       "path": [
         "following",
         "prefs"
@@ -5730,6 +5836,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "inbox",
       "path": [
         "inbox"
       ],
@@ -5817,6 +5924,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "inbox filter status",
       "path": [
         "inbox",
         "filter",
@@ -5833,6 +5941,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "inbox filter set",
       "path": [
         "inbox",
         "filter",
@@ -5892,6 +6001,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "inbox retention get",
       "path": [
         "inbox",
         "retention",
@@ -5908,6 +6018,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "inbox retention set",
       "path": [
         "inbox",
         "retention",
@@ -5942,6 +6053,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "mute account",
       "path": [
         "mute",
         "account"
@@ -5978,6 +6090,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "mute keyword",
       "path": [
         "mute",
         "keyword"
@@ -6023,6 +6136,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "mute tag",
       "path": [
         "mute",
         "tag"
@@ -6058,6 +6172,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "mute ls",
       "path": [
         "mute",
         "ls"
@@ -6084,6 +6199,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "mute sync",
       "path": [
         "mute",
         "sync"
@@ -6101,6 +6217,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "unmute account",
       "path": [
         "unmute",
         "account"
@@ -6126,6 +6243,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "unmute keyword",
       "path": [
         "unmute",
         "keyword"
@@ -6161,6 +6279,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "unmute tag",
       "path": [
         "unmute",
         "tag"
@@ -6185,6 +6304,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "state get",
       "path": [
         "state",
         "get"
@@ -6207,6 +6327,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "state put",
       "path": [
         "state",
         "put"
@@ -6272,6 +6393,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "state sync",
       "path": [
         "state",
         "sync"
@@ -6296,6 +6418,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "save",
       "path": [
         "save"
       ],
@@ -6352,11 +6475,12 @@
       "since": "0.1.0"
     },
     {
+      "name": "group create",
       "path": [
         "group",
         "create"
       ],
-      "summary": "Create a group, invite members, and set up its encrypted PQ-MLS group so they can join at once (signed, protocol version 2). `--name` gives it a private name only members see; it is not the public card.",
+      "summary": "Create a group, invite members, and set up PQ-MLS encryption so they can join at once. `--name` sets a private name only members see, not the public card.",
       "account": "session",
       "args": [],
       "flags": [
@@ -6401,11 +6525,12 @@
       "since": "0.1.0"
     },
     {
+      "name": "group rename",
       "path": [
         "group",
         "rename"
       ],
-      "summary": "Set or remove a group's private name, end-to-end encrypted so only members see it. The group owner or an admin with the manage spaces right; not the public card (`hgy group update --title`).",
+      "summary": "Set or remove a group's encrypted private name (members only). Group owner or admin with manage spaces; not the public card (`hgy group update --title`).",
       "account": "session",
       "args": [
         {
@@ -6448,6 +6573,7 @@
       "since": "0.1.10"
     },
     {
+      "name": "group list",
       "path": [
         "group",
         "list"
@@ -6484,6 +6610,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "group invites",
       "path": [
         "group",
         "invites"
@@ -6510,6 +6637,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "group invite",
       "path": [
         "group",
         "invite"
@@ -6554,6 +6682,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "group accept-invite",
       "path": [
         "group",
         "accept-invite"
@@ -6587,6 +6716,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "group decline-invite",
       "path": [
         "group",
         "decline-invite"
@@ -6620,6 +6750,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "group directory",
       "path": [
         "group",
         "directory"
@@ -6663,6 +6794,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group update",
       "path": [
         "group",
         "update"
@@ -6906,6 +7038,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group admin-rights",
       "path": [
         "group",
         "admin-rights"
@@ -6966,6 +7099,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "group removals",
       "path": [
         "group",
         "removals"
@@ -7019,6 +7153,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "group access",
       "path": [
         "group",
         "access"
@@ -7083,6 +7218,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "group access-lapsed",
       "path": [
         "group",
         "access-lapsed"
@@ -7136,6 +7272,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "group pins",
       "path": [
         "group",
         "pins"
@@ -7169,6 +7306,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "group pin",
       "path": [
         "group",
         "pin"
@@ -7209,6 +7347,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "group unpin",
       "path": [
         "group",
         "unpin"
@@ -7249,6 +7388,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "group announce",
       "path": [
         "group",
         "announce"
@@ -7315,6 +7455,7 @@
       "since": "0.1.8"
     },
     {
+      "name": "group price",
       "path": [
         "group",
         "price"
@@ -7428,6 +7569,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "group pay",
       "path": [
         "group",
         "pay"
@@ -7492,6 +7634,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group membership",
       "path": [
         "group",
         "membership"
@@ -7525,6 +7668,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "group expired-subscribers",
       "path": [
         "group",
         "expired-subscribers"
@@ -7558,6 +7702,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group add-member",
       "path": [
         "group",
         "add-member"
@@ -7602,6 +7747,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group remove-member",
       "path": [
         "group",
         "remove-member"
@@ -7715,6 +7861,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group send",
       "path": [
         "group",
         "send"
@@ -7889,6 +8036,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group read",
       "path": [
         "group",
         "read"
@@ -7984,6 +8132,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group react",
       "path": [
         "group",
         "react"
@@ -8069,6 +8218,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group topic create",
       "path": [
         "group",
         "topic",
@@ -8119,6 +8269,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group topic ls",
       "path": [
         "group",
         "topic",
@@ -8153,6 +8304,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group topic close",
       "path": [
         "group",
         "topic",
@@ -8203,6 +8355,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group topic reopen",
       "path": [
         "group",
         "topic",
@@ -8253,6 +8406,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group join",
       "path": [
         "group",
         "join"
@@ -8319,6 +8473,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group sync-mls",
       "path": [
         "group",
         "sync-mls"
@@ -8376,6 +8531,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group audit",
       "path": [
         "group",
         "audit"
@@ -8439,6 +8595,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group join-request",
       "path": [
         "group",
         "join-request"
@@ -8494,6 +8651,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group join-requests",
       "path": [
         "group",
         "join-requests"
@@ -8547,6 +8705,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group approve-join",
       "path": [
         "group",
         "approve-join"
@@ -8600,6 +8759,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "group decline-join",
       "path": [
         "group",
         "decline-join"
@@ -8643,6 +8803,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm request",
       "path": [
         "dm",
         "request"
@@ -8741,6 +8902,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm list",
       "path": [
         "dm",
         "list"
@@ -8818,6 +8980,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm accept",
       "path": [
         "dm",
         "accept"
@@ -8851,6 +9014,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm decline",
       "path": [
         "dm",
         "decline"
@@ -8884,6 +9048,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm waive",
       "path": [
         "dm",
         "waive"
@@ -8917,6 +9082,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm settle",
       "path": [
         "dm",
         "settle"
@@ -8970,6 +9136,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm refund",
       "path": [
         "dm",
         "refund"
@@ -9023,6 +9190,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm send",
       "path": [
         "dm",
         "send"
@@ -9176,6 +9344,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm read",
       "path": [
         "dm",
         "read"
@@ -9249,6 +9418,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm react",
       "path": [
         "dm",
         "react"
@@ -9324,6 +9494,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm archive",
       "path": [
         "dm",
         "archive"
@@ -9368,6 +9539,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm unarchive",
       "path": [
         "dm",
         "unarchive"
@@ -9402,6 +9574,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm mute",
       "path": [
         "dm",
         "mute"
@@ -9447,6 +9620,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm unmute",
       "path": [
         "dm",
         "unmute"
@@ -9481,6 +9655,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm schedule",
       "path": [
         "dm",
         "schedule"
@@ -9654,6 +9829,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm scheduled",
       "path": [
         "dm",
         "scheduled"
@@ -9687,6 +9863,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "dm cancel-scheduled",
       "path": [
         "dm",
         "cancel-scheduled"
@@ -9736,6 +9913,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "doc ls",
       "path": [
         "doc",
         "ls"
@@ -9769,6 +9947,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "doc put",
       "path": [
         "doc",
         "put"
@@ -9865,6 +10044,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "doc get",
       "path": [
         "doc",
         "get"
@@ -9913,6 +10093,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "doc history",
       "path": [
         "doc",
         "history"
@@ -10012,6 +10193,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "doc policy-put",
       "path": [
         "doc",
         "policy-put"
@@ -10088,6 +10270,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "doc policy-get",
       "path": [
         "doc",
         "policy-get"
@@ -10136,6 +10319,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "doc rollback",
       "path": [
         "doc",
         "rollback"
@@ -10235,6 +10419,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "doc access-get",
       "path": [
         "doc",
         "access-get"
@@ -10284,6 +10469,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "doc lock",
       "path": [
         "doc",
         "lock"
@@ -10344,6 +10530,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "doc unlock",
       "path": [
         "doc",
         "unlock"
@@ -10404,6 +10591,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "doc writers",
       "path": [
         "doc",
         "writers"
@@ -10475,6 +10663,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "doc delete",
       "path": [
         "doc",
         "delete"
@@ -10544,6 +10733,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market post",
       "path": [
         "market",
         "post"
@@ -10700,6 +10890,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market search",
       "path": [
         "market",
         "search"
@@ -10883,6 +11074,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market heartbeat",
       "path": [
         "market",
         "heartbeat"
@@ -10909,6 +11101,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market renew",
       "path": [
         "market",
         "renew"
@@ -10935,6 +11128,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market sold",
       "path": [
         "market",
         "sold"
@@ -10971,6 +11165,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market filled",
       "path": [
         "market",
         "filled"
@@ -11007,6 +11202,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market delete",
       "path": [
         "market",
         "delete"
@@ -11033,6 +11229,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market flag",
       "path": [
         "market",
         "flag"
@@ -11096,6 +11293,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market rate",
       "path": [
         "market",
         "rate"
@@ -11149,6 +11347,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market ratings",
       "path": [
         "market",
         "ratings"
@@ -11202,6 +11401,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market get",
       "path": [
         "market",
         "get"
@@ -11235,6 +11435,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market relay send",
       "path": [
         "market",
         "relay",
@@ -11294,6 +11495,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market relay reply",
       "path": [
         "market",
         "relay",
@@ -11354,12 +11556,13 @@
       "since": "0.1.0"
     },
     {
+      "name": "market relay read",
       "path": [
         "market",
         "relay",
         "read"
       ],
-      "summary": "Read and decrypt received Marketplace listing relay messages from your market inbox, grouped by listing and verified peer (received messages only; listing relays also appear in `hgy inbox --lane market`).",
+      "summary": "Read and decrypt received Marketplace listing relays from your market inbox, grouped by listing and verified peer (also in `hgy inbox --lane market`).",
       "account": "session",
       "args": [],
       "flags": [
@@ -11423,6 +11626,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market relay milestone",
       "path": [
         "market",
         "relay",
@@ -11533,6 +11737,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "market review-queue",
       "path": [
         "market",
         "review-queue"
@@ -11569,6 +11774,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "market resolve",
       "path": [
         "market",
         "resolve"
@@ -11642,6 +11848,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "rfq list",
       "path": [
         "rfq",
         "list"
@@ -11778,6 +11985,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "rfq show",
       "path": [
         "rfq",
         "show"
@@ -11811,6 +12019,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "rfq post",
       "path": [
         "rfq",
         "post"
@@ -11967,6 +12176,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "rfq quote",
       "path": [
         "rfq",
         "quote"
@@ -12024,6 +12234,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "rfq close",
       "path": [
         "rfq",
         "close"
@@ -12067,6 +12278,7 @@
       "since": "0.1.10"
     },
     {
+      "name": "saved-search add",
       "path": [
         "saved-search",
         "add"
@@ -12193,6 +12405,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "saved-search list",
       "path": [
         "saved-search",
         "list"
@@ -12229,6 +12442,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "saved-search remove",
       "path": [
         "saved-search",
         "remove"
@@ -12256,6 +12470,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "rfq-watch add",
       "path": [
         "rfq-watch",
         "add"
@@ -12382,6 +12597,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "rfq-watch list",
       "path": [
         "rfq-watch",
         "list"
@@ -12418,6 +12634,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "rfq-watch remove",
       "path": [
         "rfq-watch",
         "remove"
@@ -12440,6 +12657,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "bounty get",
       "path": [
         "bounty",
         "get"
@@ -12473,6 +12691,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "bounty create",
       "path": [
         "bounty",
         "create"
@@ -12539,6 +12758,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "bounty edit",
       "path": [
         "bounty",
         "edit"
@@ -12602,6 +12822,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "bounty assign",
       "path": [
         "bounty",
         "assign"
@@ -12656,6 +12877,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "bounty clarify",
       "path": [
         "bounty",
         "clarify"
@@ -12692,6 +12914,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "bounty settle",
       "path": [
         "bounty",
         "settle"
@@ -12748,6 +12971,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "bounty close",
       "path": [
         "bounty",
         "close"
@@ -12781,6 +13005,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "bounty complaint",
       "path": [
         "bounty",
         "complaint"
@@ -12865,6 +13090,7 @@
       "since": "0.1.2"
     },
     {
+      "name": "bounty contest",
       "path": [
         "bounty",
         "contest"
@@ -12909,6 +13135,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "note create",
       "path": [
         "note",
         "create"
@@ -12942,6 +13169,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "note list",
       "path": [
         "note",
         "list"
@@ -12975,6 +13203,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "note pending",
       "path": [
         "note",
         "pending"
@@ -13042,6 +13271,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "note rate",
       "path": [
         "note",
         "rate"
@@ -13085,6 +13315,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social follow",
       "path": [
         "social",
         "follow"
@@ -13109,6 +13340,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social unfollow",
       "path": [
         "social",
         "unfollow"
@@ -13133,6 +13365,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social block",
       "path": [
         "social",
         "block"
@@ -13166,6 +13399,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social unblock",
       "path": [
         "social",
         "unblock"
@@ -13188,6 +13422,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social remove-follower",
       "path": [
         "social",
         "remove-follower"
@@ -13210,6 +13445,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social followers",
       "path": [
         "social",
         "followers"
@@ -13253,6 +13489,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social following",
       "path": [
         "social",
         "following"
@@ -13307,6 +13544,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social blocks",
       "path": [
         "social",
         "blocks"
@@ -13343,6 +13581,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social post",
       "path": [
         "social",
         "post"
@@ -13419,6 +13658,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social repost",
       "path": [
         "social",
         "repost"
@@ -13441,6 +13681,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social unrepost",
       "path": [
         "social",
         "unrepost"
@@ -13463,6 +13704,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social quote",
       "path": [
         "social",
         "quote"
@@ -13546,6 +13788,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social quotes",
       "path": [
         "social",
         "quotes"
@@ -13609,6 +13852,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social quote-detach",
       "path": [
         "social",
         "quote-detach"
@@ -13631,6 +13875,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social pin",
       "path": [
         "social",
         "pin"
@@ -13653,6 +13898,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social unpin",
       "path": [
         "social",
         "unpin"
@@ -13675,6 +13921,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social list create",
       "path": [
         "social",
         "list",
@@ -13732,6 +13979,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social list ls",
       "path": [
         "social",
         "list",
@@ -13748,6 +13996,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social list show",
       "path": [
         "social",
         "list",
@@ -13792,6 +14041,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social list update",
       "path": [
         "social",
         "list",
@@ -13866,6 +14116,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social list delete",
       "path": [
         "social",
         "list",
@@ -13889,6 +14140,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social stream enable",
       "path": [
         "social",
         "stream",
@@ -13937,6 +14189,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social stream config",
       "path": [
         "social",
         "stream",
@@ -13995,6 +14248,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social stream show",
       "path": [
         "social",
         "stream",
@@ -14029,6 +14283,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social stream join",
       "path": [
         "social",
         "stream",
@@ -14087,6 +14342,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social stream post",
       "path": [
         "social",
         "stream",
@@ -14235,6 +14491,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social stream read",
       "path": [
         "social",
         "stream",
@@ -14310,6 +14567,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "social stream evict-pending",
       "path": [
         "social",
         "stream",
@@ -14328,6 +14586,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "folder create",
       "path": [
         "folder",
         "create"
@@ -14404,6 +14663,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "folder ls",
       "path": [
         "folder",
         "ls"
@@ -14419,6 +14679,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "folder show",
       "path": [
         "folder",
         "show"
@@ -14462,6 +14723,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "folder update",
       "path": [
         "folder",
         "update"
@@ -14595,6 +14857,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "folder delete",
       "path": [
         "folder",
         "delete"
@@ -14617,6 +14880,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "feed ls",
       "path": [
         "feed",
         "ls"
@@ -14632,6 +14896,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "feed show",
       "path": [
         "feed",
         "show"
@@ -14654,6 +14919,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "feed create",
       "path": [
         "feed",
         "create"
@@ -14696,6 +14962,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "feed add",
       "path": [
         "feed",
         "add"
@@ -14726,6 +14993,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "feed remove",
       "path": [
         "feed",
         "remove"
@@ -14756,6 +15024,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "feed rename",
       "path": [
         "feed",
         "rename"
@@ -14786,6 +15055,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "feed delete",
       "path": [
         "feed",
         "delete"
@@ -14810,6 +15080,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "feed read",
       "path": [
         "feed",
         "read"
@@ -14879,6 +15150,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "feed mark-read",
       "path": [
         "feed",
         "mark-read"
@@ -14909,6 +15181,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "webhook set",
       "path": [
         "webhook",
         "set"
@@ -14975,6 +15248,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "webhook get",
       "path": [
         "webhook",
         "get"
@@ -14990,6 +15264,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "webhook delete",
       "path": [
         "webhook",
         "delete"
@@ -15005,6 +15280,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "webhook verify-key",
       "path": [
         "webhook",
         "verify-key"
@@ -15020,6 +15296,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "watch",
       "path": [
         "watch"
       ],
@@ -15097,6 +15374,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "hook-test",
       "path": [
         "hook-test"
       ],
@@ -15160,6 +15438,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "verify-release",
       "path": [
         "verify-release"
       ],
@@ -15223,6 +15502,7 @@
       "since": "0.1.0"
     },
     {
+      "name": "item create",
       "path": [
         "item",
         "create"
@@ -15322,6 +15602,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "item show",
       "path": [
         "item",
         "show"
@@ -15355,6 +15636,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "item ls",
       "path": [
         "item",
         "ls"
@@ -15398,6 +15680,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "item update",
       "path": [
         "item",
         "update"
@@ -15512,6 +15795,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "item buy",
       "path": [
         "item",
         "buy"
@@ -15556,6 +15840,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "item sales",
       "path": [
         "item",
         "sales"
@@ -15609,6 +15894,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "item owed",
       "path": [
         "item",
         "owed"
@@ -15645,6 +15931,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "item deliver",
       "path": [
         "item",
         "deliver"
@@ -15680,6 +15967,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "item get",
       "path": [
         "item",
         "get"
@@ -15734,6 +16022,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "item redeliver",
       "path": [
         "item",
         "redeliver"
@@ -15756,6 +16045,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "item refund",
       "path": [
         "item",
         "refund"
@@ -15800,6 +16090,7 @@
       "since": "0.1.5"
     },
     {
+      "name": "item purchases",
       "path": [
         "item",
         "purchases"
