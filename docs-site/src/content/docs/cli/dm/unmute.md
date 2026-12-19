@@ -1,13 +1,13 @@
 ---
 title: "hgy dm unmute"
-description: "Remove a client-side discreet mute for a 1:1 DM thread."
+description: "Unmute a DM's alerts."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Remove a client-side discreet mute for a 1:1 DM thread.
+Unmute a DM's alerts.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

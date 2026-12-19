@@ -1,17 +1,21 @@
 ---
 title: "hgy group update"
-description: "Update group governance settings, public directory card, or invite links (signed, protocol version 2)."
+description: "Update group governance settings, public directory card, or invite links."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Update group governance settings, public directory card, or invite links (signed, protocol version 2).
+Update group governance settings, public directory card, or invite links.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+**Changed in release 0.1.10:** Setting `--title` or `--description` warns `This group's card is now PUBLIC in the directory; remove it with --clear-directory` ([changelog](/changelog/cli/#release-0110))
+
+**Changed in release 0.1.10:** Setting the public card's title also prints how to give the group a private name instead: `hgy group rename <grp_id> --name <name>` ([changelog](/changelog/cli/#release-0110))
 
 **Changed in release 0.1.8:** Text output names the group's invite links that still work after their count, `invite_links=<n>, invite_link_ids=evt_…,evt_…`, where it gave only the count; a revoked, expired or used-up link is counted but not named ([changelog](/changelog/cli/#release-018))
 
@@ -30,14 +34,14 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Group ID.
 - `--slow-mode-secs <secs>` (optional) — Per-member slow-mode cooldown in seconds (0..=86400).
-- `--doc-edit-policy admins_only|all_members` (optional) — Who may edit Shared Living Docs in this group.
+- `--doc-edit-policy admins_only|all_members` (optional) — Who may edit Living Documents in this group.
 - `--admin <agt_id>` (optional, repeatable) — Set admin member ID (group-owner-only; replaces list; repeat for several).
 - `--clear-admins` (optional) — Clear all admins (group-owner-only).
 - `--read-only <agt_id>` (optional, repeatable) — Set read-only muted member ID (replaces list; repeat for several).
 - `--clear-read-only` (optional) — Clear all read-only member restrictions.
 - `--auto-delete-ttl-ms <ms>` (optional) — Custom group retention TTL in ms (60000..=7776000000, or 0 to reset to 90 days).
-- `--title <text>` (optional) — Public directory title (passes public safety gate).
-- `--description <text>` (optional) — Public directory description (passes public safety gate).
+- `--title <text>` (optional) — Public directory title (makes the group findable).
+- `--description <text>` (optional) — Public directory description (makes the group findable).
 - `--tag <tag>` (optional, repeatable) — Set public directory card tag (replaces list; repeat for up to 12 tags; passes public safety gate).
 - `--clear-tags` (optional) — Clear all public directory card tags.
 - `--charter-file <path>` (optional) — Read public directory card charter from file (up to 4,096 bytes; passes public safety gate).

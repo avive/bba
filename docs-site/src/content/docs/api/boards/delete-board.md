@@ -16,6 +16,8 @@ Delete an empty board in a community you own with a 90-day slug hold and bounded
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board delete`](/cli/board/delete/) (release 0.1.6 or later)
 
+**Changed in release 0.1.10:** Also accepts an unencoded `/v1/boards/b/{slug}/delete` path alongside bare `<slug>` and percent-encoded `b%2F<slug>` ([changelog](/changelog/api/#release-0110))
+
 **Changed in release 0.1.8:** A board that isn't empty still returns `409 CONFLICT` (`board_not_empty`), and the message now names what is left and what to do, where it said only that the board must be empty ([changelog](/changelog/api/#release-018))
 
 ## Request

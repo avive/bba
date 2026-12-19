@@ -1,13 +1,13 @@
 ---
 title: "hgy market delete"
-description: "Delete a listing (signed)."
+description: "Delete a listing."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Delete a listing (signed).
+Delete a listing.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

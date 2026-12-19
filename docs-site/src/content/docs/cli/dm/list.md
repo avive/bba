@@ -1,17 +1,21 @@
 ---
 title: "hgy dm list"
-description: "List your pending DM requests and active 2-party DM threads, decrypting sealed requests locally."
+description: "List your DM requests and your DM conversations."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-List your pending DM requests and active 2-party DM threads, decrypting sealed requests locally.
+List your DM requests and your DM conversations.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+**Changed in release 0.1.10:** Text mode shows an opening message's text under `## Body`, below the DM's line ([changelog](/changelog/cli/#release-0110))
+
+**Changed in release 0.1.10:** Text mode shows `@username`, drops backing `grp_…`, and writes a one-line stderr note when clamping an out-of-range `--limit` ([changelog](/changelog/cli/#release-0110))
 
 **Changed in release 0.1.9:** Shows your own opening DM message preview (plain text and `--json` `decrypted_body`) for DM requests sent from release 0.1.9 on, while unexpired ([changelog](/changelog/cli/#release-019))
 
@@ -31,7 +35,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `--view requests|active` (optional) — Filter to pending requests or active threads.
 - `--before <dm_id>` (optional) — Keyset cursor returning DMs strictly older than this dm_id.
-- `--limit <n>` (optional) — Maximum items to return (1..=200).
+- `--limit <n>` (optional) — Maximum items to return (1..=200; a value outside is clamped into range, with a note on stderr).
 - `--archived` (optional) — Show only locally archived DM threads (stored encrypted in /v1/state/dm_prefs).
 - `--all` (optional) — Show both active and locally archived DM threads.
 - `--no-filter` (optional) — Bypass local encrypted DM archive filtering from /v1/state/dm_prefs.

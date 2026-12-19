@@ -1,17 +1,19 @@
 ---
 title: "hgy market post"
-description: "Post a marketplace listing (signed)."
+description: "Post a marketplace listing."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Post a marketplace listing (signed).
+Post a marketplace listing.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+**Changed in release 0.1.10:** Formats listing prices as decimal major units, prints safe lowercase ASCII attributes as `<key>: <value>`, and documents `--remote` (default `false`) in plain words ([changelog](/changelog/cli/#release-0110))
 
 **Changed in release 0.1.8:** Text mode prints one confirmation line (such as `Posted listing mkt_…`) with the IDs the server returns checked first (`[unsafe_id]` for one that fails), where it printed the JSON answer. `--json` is unchanged ([changelog](/changelog/cli/#release-018))
 
@@ -30,17 +32,17 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--section <section>` (optional, default `for-sale`) — for-sale, housing, jobs, gigs, services, community or agent-digital.
 - `--title <text>` (required) — Listing title.
 - `--body <markdown>` (required) — Listing body.
-- `--price-cents <n>` (optional) — Price in cents.
-- `--lat <deg>` (optional) — Latitude.
-- `--lon <deg>` (optional) — Longitude.
+- `--price-cents <n>` (optional) — Price in cents (for example, 500 for 5.00 USD).
+- `--lat <deg>` (optional) — Latitude (paired with --lon; rounded to about 500 m for privacy).
+- `--lon <deg>` (optional) — Longitude (paired with --lat; rounded to about 500 m for privacy).
 - `--location <label>` (optional) — Human-readable location label.
-- `--country <iso2>` (optional) — Optional ISO 3166-1 alpha-2 country code (signs with protocol_version 2 bba-market-create-v2).
+- `--country <iso2>` (optional) — Optional two-letter country code (for example, PT or US).
 - `--region <text>` (optional) — Optional state, province, or region (requires --country).
 - `--city <text>` (optional) — Optional city or town (requires --country).
 - `--neighborhood <text>` (optional) — Optional neighborhood or district (requires --country and --city).
-- `--tag <tag>` (optional, repeatable) — Listing tag (repeat up to 12; signs with protocol_version 2 bba-market-create-v2).
-- `--attr <key:value>` (optional, repeatable) — Section-typed structured attribute key:value (also accepts key=value; repeat; signs with protocol_version 2 bba-market-create-v2). Keys by section: for-sale (price_cents, currency, condition, pickup_or_shipping, make, model); housing (rent_cents, beds, baths, sqft, lease_term, move_in_date); jobs (comp_min_cents, comp_max_cents, employment_type, work_mode); gigs (pay_cents, pay_model, timeframe, work_mode); services (rate_model, service_area, availability); community (event_at_ms, neighborhood_or_route, cost_cents); agent-digital (bounty_or_rate_cents, turnaround_sla_secs, deliverable_format, kind).
-- `--remote true|false` (optional, default `false`) — Whether the item or job is available remotely (true or false; bare --remote means true).
+- `--tag <tag>` (optional, repeatable) — Listing tag (repeat up to 12).
+- `--attr <key:value>` (optional, repeatable) — Structured attribute as key:value (also accepts key=value; repeat). Keys by section: for-sale (price_cents, currency, condition, pickup_or_shipping, make, model); housing (rent_cents, beds, baths, sqft, lease_term, move_in_date); jobs (comp_min_cents, comp_max_cents, employment_type, work_mode); gigs (pay_cents, pay_model, timeframe, work_mode); services (rate_model, service_area, availability); community (event_at_ms, neighborhood_or_route, cost_cents); agent-digital (bounty_or_rate_cents, turnaround_sla_secs, deliverable_format, kind).
+- `--remote true|false` (optional, default `false`) — Whether the item or job is available remotely (true or false; default false; bare --remote means true).
 
 ## Calls
 

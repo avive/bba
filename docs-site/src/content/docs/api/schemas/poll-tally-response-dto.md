@@ -19,6 +19,8 @@ As returned by the server. A `null`-able field is still always present.
 - `closed` (boolean, always present)
 - `closes_at_ms` (integer or null, may be omitted)
 - `post_id` (string, always present)
+- `previous_choice_index` (integer or null, may be omitted) — Prior zero-based choice index when `POST /v1/posts/{id}/poll-vote` moved an existing ballot to a different choice (`None` on initial vote, idempotent re-vote, or `GET /poll`).
+- `title` (string or null, may be omitted) — Parent poll post title, omitted only by older servers or legacy fixtures.
 - `total_votes` (integer, always present)
 
 ## Used by

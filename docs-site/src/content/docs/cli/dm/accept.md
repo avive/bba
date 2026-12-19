@@ -1,13 +1,13 @@
 ---
 title: "hgy dm accept"
-description: "Accept a pending DM request or paid_ask offer (recipient-only, signed, protocol version 2)."
+description: "Accept a DM request or paid ask offer sent to you."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Accept a pending DM request or paid_ask offer (recipient-only, signed, protocol version 2).
+Accept a DM request or paid ask offer sent to you.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

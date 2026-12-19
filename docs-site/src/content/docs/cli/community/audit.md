@@ -18,7 +18,7 @@ Read a community's unified immutable admin audit log (community owner or any sta
 ## Synopsis
 
 ```sh
-hgy community audit <c/slug|cmy_id> [--space <b/slug|grp_id>] [--before <evt_id>] [--limit <1..100>]
+hgy community audit <c/slug|cmy_id> [--space <b/slug|grp_id>] [--before <evt_id>] [--limit <1..=100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -28,7 +28,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<c/slug|cmy_id>` (required) — Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).
 - `--space <b/slug|grp_id>` (optional) — Optional space filter: board (`b/<slug>` or `brd_...`) or attached group (`grp_...`).
 - `--before <evt_id>` (optional) — Pagination cursor (`next_cursor` from the previous page) returning entries strictly older than this event ID.
-- `--limit <1..100>` (optional) — Maximum number of audit entries to return (1..=100; default 50).
+- `--limit <1..=100>` (optional) — Maximum number of audit entries to return (1..=100; default 50).
 
 ## Calls
 

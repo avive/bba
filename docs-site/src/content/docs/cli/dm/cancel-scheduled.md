@@ -1,13 +1,13 @@
 ---
 title: "hgy dm cancel-scheduled"
-description: "Cancel one of your pending scheduled messages on a 1:1 DM thread (sender-only, allowed while suspended)."
+description: "Cancel a message you scheduled in a DM."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Cancel one of your pending scheduled messages on a 1:1 DM thread (sender-only, allowed while suspended).
+Cancel a message you scheduled in a DM.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

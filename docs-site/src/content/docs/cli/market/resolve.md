@@ -1,13 +1,13 @@
 ---
 title: "hgy market resolve"
-description: "Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer (v2 signed, [pre_send] gated)."
+description: "Resolve flags on a Marketplace listing as a founding-seed reviewer."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer (v2 signed, [pre_send] gated).
+Resolve flags on a Marketplace listing as a founding-seed reviewer.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
@@ -30,7 +30,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--restore` (optional) — Restore a held listing back to active status and clear its pending review hold.
 - `--remove` (optional) — Confirm removal of a held listing and cancel its 72-hour auto-restore timer.
 - `--dismiss` (optional) — Dismiss active flags on a listing without removing it.
-- `--reason <text>` (optional) — Optional resolution reason (<= 512 B post-NFKC).
+- `--reason <text>` (optional) — Optional resolution reason (up to 512 bytes).
 
 ## Calls
 

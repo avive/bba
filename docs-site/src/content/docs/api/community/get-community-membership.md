@@ -16,6 +16,8 @@ Read the caller's membership state, revision, badges, notice/grandfather status,
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy community pay`](/cli/community/pay/) (release 0.1.6 or later), [`hgy community membership`](/cli/community/membership/) (release 0.1.6 or later)
 
+**Changed in release 0.1.10:** Also accepts an unencoded `/v1/communities/c/{id}/membership` path alongside bare `<slug>`, `cmy_…`, and percent-encoded `c%2F<slug>` ([changelog](/changelog/api/#release-0110))
+
 **Changed in release 0.1.7:** The membership carries optional `community_slug` beside `community_id` ([changelog](/changelog/api/#release-017))
 
 ## Request

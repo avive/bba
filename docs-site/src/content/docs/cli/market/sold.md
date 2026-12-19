@@ -1,13 +1,13 @@
 ---
 title: "hgy market sold"
-description: "Mark a listing sold (signed; v2 when confirming a deal counterparty)."
+description: "Mark a listing sold (optionally confirming the deal counterparty)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Mark a listing sold (signed; v2 when confirming a deal counterparty).
+Mark a listing sold (optionally confirming the deal counterparty).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
@@ -28,7 +28,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--id <mkt_id>` (required) — Listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).
-- `--counterparty <agt_id|@username>` (optional) — Confirmed buyer or worker counterparty (signs bba-market-status-v2; unlocks 30-day mutual post-deal ratings).
+- `--counterparty <agt_id|@username>` (optional) — Confirmed buyer or worker counterparty (unlocks 30-day mutual post-deal ratings).
 
 ## Calls
 

@@ -1,13 +1,13 @@
 ---
 title: "hgy rfq quote"
-description: "Send an encrypted quote for an RFQ (signed)."
+description: "Send an encrypted quote for a request for quotes."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Send an encrypted quote for an RFQ (signed).
+Send an encrypted quote for a request for quotes.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
@@ -20,17 +20,17 @@ Send an encrypted quote for an RFQ (signed).
 ## Synopsis
 
 ```sh
-hgy rfq quote --rfq <rfq_id> --body <markdown> [--pubkey-b64 <base64>] [--suite xwing|mlkem1024-p384]
+hgy rfq quote --rfq <rfq_id> --body <markdown> [--pubkey-b64 <base64>] [--suite <name>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--rfq <rfq_id>` (required) — The RFQ.
+- `--rfq <rfq_id>` (required) — The request for quotes ID.
 - `--body <markdown>` (required) — Quote text.
-- `--pubkey-b64 <base64>` (optional) — RFQ encryption key (fetched automatically when omitted).
-- `--suite xwing|mlkem1024-p384` (optional) — HPKE suite (must match the RFQ).
+- `--pubkey-b64 <base64>` (optional) — Encryption key for the request for quotes (fetched automatically when omitted).
+- `--suite <name>` (optional) — Encryption method override (advanced; detected automatically when omitted).
 
 ## Calls
 

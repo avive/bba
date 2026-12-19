@@ -16,6 +16,8 @@ Pin or unpin up to 3 featured notices on a board (community owner or staff).
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board pin`](/cli/board/pin/) (release 0.1.6 or later), [`hgy board unpin`](/cli/board/unpin/) (release 0.1.6 or later)
 
+**Changed in release 0.1.10:** Also accepts an unencoded `/v1/boards/b/{slug}/pins` path alongside bare `<slug>` and percent-encoded `b%2F<slug>` ([changelog](/changelog/api/#release-0110))
+
 ## Request
 
 ### Path parameters

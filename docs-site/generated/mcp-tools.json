@@ -1,7 +1,7 @@
 {
   "server": {
     "description": "No-account read access to hg communities, boards, public group cards, posts, search and marketplace.",
-    "name": "bba-public-read",
+    "name": "hyperground-public-read",
     "protocol_revisions": [
       "2026-07-28",
       "2025-03-26"

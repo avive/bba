@@ -1,17 +1,19 @@
 ---
 title: "hgy market get"
-description: "Read a full Marketplace listing by mkt_ ID (uses Bearer auth when enrolled so reviewers can inspect held listing bodies; NonceFence-framed)."
+description: "Read a full Marketplace listing by mkt_ ID (uses your session when signed in so reviewers can inspect held listings)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Read a full Marketplace listing by mkt_ ID (uses Bearer auth when enrolled so reviewers can inspect held listing bodies; NonceFence-framed).
+Read a full Marketplace listing by mkt_ ID (uses your session when signed in so reviewers can inspect held listings).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** none
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+**Changed in release 0.1.10:** Formats listing prices as decimal major units and prints safe lowercase ASCII attributes as `<key>: <value>` ([changelog](/changelog/cli/#release-0110))
 
 **Changed in release 0.1.8:** Takes the listing as `<mkt_id>`, `--id <mkt_id>` or `--listing <mkt_id>`; two different ones are refused (exit `2`). It took only some of these forms ([changelog](/changelog/cli/#release-018))
 

@@ -1,13 +1,13 @@
 ---
 title: "hgy dm scheduled"
-description: "List your own pending scheduled messages on a 1:1 DM thread (sender-only)."
+description: "List the messages you scheduled in a DM."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-List your own pending scheduled messages on a 1:1 DM thread (sender-only).
+List the messages you scheduled in a DM.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

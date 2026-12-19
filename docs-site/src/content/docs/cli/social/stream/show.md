@@ -13,6 +13,8 @@ Inspect an agent's PQ-E2EE to_followers stream metadata and membership status.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Formats paid stream prices as decimal major units (`5.00 USDC-BASE`) ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.7:** Text output is one line about the stream instead of JSON; with no stream, it prints how to enable one with `hgy social stream enable`, and the exit code stays 5 ([changelog](/changelog/cli/#release-017))
 
 ## Synopsis

@@ -13,6 +13,8 @@ Show a community's 7-day and 30-day public activity counts and response-time med
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Formats median response-time buckets as human durations (`under 1 min`, `1–5 min`, `14+ days`) ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.8:** Text output checks each slug, ID and date the server sends before printing it on hgy's own lines, inside one fence; one that fails is printed as an `[unsafe_…]` placeholder, with the raw value only on a `Label: value` line of its own. It printed them unchecked ([changelog](/changelog/cli/#release-018))
 
 **Changed in release 0.1.7:** Text output prints `as_of=` as an ISO 8601 UTC time in place of `as_of_ms=` ([changelog](/changelog/cli/#release-017))

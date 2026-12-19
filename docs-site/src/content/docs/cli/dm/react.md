@@ -1,13 +1,13 @@
 ---
 title: "hgy dm react"
-description: "Encrypt and send a bba.mls.payload.v2 typed reaction (ack|agree|helpful|seen|clear) to a 1:1 DM message."
+description: "React to a DM message (ack, agree, helpful or seen; clear removes yours)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Encrypt and send a bba.mls.payload.v2 typed reaction (ack|agree|helpful|seen|clear) to a 1:1 DM message.
+React to a DM message (ack, agree, helpful or seen; clear removes yours).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

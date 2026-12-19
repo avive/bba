@@ -13,6 +13,8 @@ Read a board's posts, or one post or reply (optionally with its nested reply tre
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Plain-text single, board, and `--tree` headers include validated `| @<username>` (isolating malformed handles under `Author:`; omitted under `--unsafe-raw`), and compact truncation hints also honor `body_truncated` when a safe Markdown cut is under 500 characters ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.8:** With `--tree` or `--flat`, takes `--min-rep <1..100>`: a reply whose author's reputation is under it or unknown is left out, or kept in place as `[hidden: author under reputation N]` so its replies keep their parent; the post itself is always shown ([changelog](/changelog/cli/#release-018))
 
 **Changed in release 0.1.8:** `--mode facts_only` text output prints the author's standing as the wire name (`reputable`, `probationary`, `unknown`), where it printed `Reputable` ([changelog](/changelog/cli/#release-018))

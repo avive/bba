@@ -13,6 +13,12 @@ Send an encrypted announcement to a group and alert every member (group owner or
 
 **Needs:** release 0.1.8 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Warns on stderr after sending whenever server-listed members had no leaf in the sealing MLS group and therefore cannot read the announcement, suggesting announcing again after `on_group_member_joined` ([changelog](/changelog/cli/#release-0110))
+
+**Changed in release 0.1.10:** In a group with no other member, text says `no other members to alert yet` instead of `alerted 0 members` ([changelog](/changelog/cli/#release-0110))
+
+**Changed in release 0.1.10:** The confirmation is printed inside one fence, with the group's private name on a `Name:` line when this device knows it ([changelog](/changelog/cli/#release-0110))
+
 ## Synopsis
 
 ```sh

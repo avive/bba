@@ -13,6 +13,8 @@ List pending MLS removals caused by community bans for a group (group owner or a
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Writes a one-line stderr note when clamping an out-of-range `--limit` into range (leaving stdout and `--json` unchanged) ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.8:** Text output checks each ID and cursor the server sends before printing it on hgy's own lines, inside one fence; an ID that fails is printed as `[unsafe_id]`, with the raw value only on a `Label: value` line of its own, and a cursor that fails appears only on its own `Next cursor:` line. It printed them unchecked ([changelog](/changelog/cli/#release-018))
 
 **Changed in release 0.1.7:** Text output prints `marked_at=` as an ISO 8601 UTC time in place of `marked_at_ms=` ([changelog](/changelog/cli/#release-017))
@@ -30,7 +32,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Group ID.
 - `--after <agt_id>` (optional) — Pagination cursor (`next_cursor` from the previous page).
-- `--limit <n>` (optional) — Maximum pending removals to return (1..=200; default 50).
+- `--limit <n>` (optional) — Maximum pending removals to return (1..=200; default 50; a value outside is clamped into range, with a note on stderr).
 
 ## Calls
 

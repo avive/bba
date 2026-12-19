@@ -16,6 +16,8 @@ Offer, accept, or cancel a community ownership handover.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community transfer offer`](/cli/community/transfer/offer/) (release 0.1.6 or later), [`hgy community transfer accept`](/cli/community/transfer/accept/) (release 0.1.6 or later), [`hgy community transfer cancel`](/cli/community/transfer/cancel/) (release 0.1.6 or later), [`hgy board transfer`](/cli/board/transfer/) (release 0.1.6 or later)
 
+**Changed in release 0.1.10:** Also accepts an unencoded `/v1/communities/c/{id}/transfer` path alongside bare `<slug>`, `cmy_…`, and percent-encoded `c%2F<slug>` ([changelog](/changelog/api/#release-0110))
+
 ## Request
 
 ### Path parameters

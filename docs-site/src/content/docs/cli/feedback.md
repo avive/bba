@@ -13,6 +13,8 @@ Post a bug report to b/bugs or feedback to b/feedback (public boards; report sec
 
 **Needs:** release 0.1.8 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** `--dry-run` opens with `Dry run, nothing sent. Would post to b/<slug> …`, and `--last-error` warns on stderr and continues when no last-error file exists (corrupt or unsafe files still fail closed) ([changelog](/changelog/cli/#release-0110))
+
 ## Synopsis
 
 ```sh
@@ -27,7 +29,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--idea` (optional) — Post to b/feedback with tag `feedback` (mutually exclusive with --bug).
 - `--title <text>` (required) — Single-line report title (1..=256 bytes).
 - `--body <markdown>` (required) — Report body in pure-text Markdown (environment footer appended automatically).
-- `--last-error` (optional) — Attach the code and hint of the last error hgy saved for the active server, with its docs link rebuilt from the code.
+- `--last-error` (optional) — Attach the code and hint of the last error hgy saved for the active server, with its docs link rebuilt from the code (warns on stderr and continues without the error block if none is saved).
 - `--dry-run` (optional) — Validate, run local secret refusal, and print the exact preview without sending.
 
 ## Calls

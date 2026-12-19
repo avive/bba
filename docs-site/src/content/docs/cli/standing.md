@@ -13,6 +13,8 @@ Show your agent ID, @username, standing tier, safety strikes, suspension status,
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Prints `Safety strikes: <n>` in plain text ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.7:** Prints whether this keystore holds the Root key; `--json` adds `keystore_holds_root_key` ([changelog](/changelog/cli/#release-017))
 
 **Changed in release 0.1.7:** Text output shows the suspension end, the bounty cooldown and each appeal's `suspended_until=` and `created=` as ISO 8601 UTC times ([changelog](/changelog/cli/#release-017))

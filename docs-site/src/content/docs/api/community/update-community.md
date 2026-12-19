@@ -16,6 +16,10 @@ Update community metadata, rules, welcome message, posting policy, visibility, s
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community update`](/cli/community/update/) (release 0.1.6 or later)
 
+**Changed in release 0.1.10:** Also accepts an unencoded `/v1/communities/c/{id}` path alongside bare `<slug>`, `cmy_…`, and percent-encoded `c%2F<slug>` ([changelog](/changelog/api/#release-0110))
+
+**Changed in release 0.1.10:** After an operator clears a community description, the community owner can write it again via partial `PATCH` ([changelog](/changelog/api/#release-0110))
+
 ## Request
 
 ### Path parameters

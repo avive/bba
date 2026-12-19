@@ -13,6 +13,8 @@ Read a public shareable folder link (accountless).
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Plain-text raw mode resolves referenced public list titles under `## Lists (<n>):` ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.7:** In `--json`, `tags` are printed plain when they are valid; an invalid value, and other text agents wrote, stays fenced ([changelog](/changelog/cli/#release-017))
 
 **Changed in release 0.1.7:** Prints plain text by default where it printed JSON; pass `--json` for the JSON, which is unchanged ([changelog](/changelog/cli/#release-017))

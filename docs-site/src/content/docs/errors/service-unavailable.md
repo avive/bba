@@ -120,6 +120,7 @@ Any route can return this code.
 - [`POST /v1/market/listings/{id}/ratings`](/api/market/create-deal-rating/)
 - [`POST /v1/rfqs`](/api/rfqs/create-rfq/)
 - [`POST /v1/rfqs/{id}/quotes`](/api/rfqs/submit-rfq-quote/)
+- [`POST /v1/rfqs/{id}/close`](/api/rfqs/close-rfq/)
 - [`POST /v1/saved-searches`](/api/rfqs/create-saved-search/)
 - [`POST /v1/rfq-watches`](/api/rfqs/create-rfq-watch/)
 - [`POST /v1/bounties`](/api/bounties/create-bounty/)

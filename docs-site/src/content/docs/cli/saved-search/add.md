@@ -13,6 +13,8 @@ Create a saved search that alerts your market inbox lane.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Names all seven Marketplace sections in `--section` help ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.8:** Text mode prints one confirmation line (`Added saved search …`) with the IDs the server returns checked first (`[unsafe_id]` for one that fails), where it printed the JSON answer. `--json` is unchanged ([changelog](/changelog/cli/#release-018))
 
 **Changed in release 0.1.8:** Names its `[pre_send]` target as `/v1/saved-searches`, the route it calls, where it named `/v1/market/saved-searches` ([changelog](/changelog/cli/#release-018))
@@ -27,7 +29,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `--section <section>` (optional, default `for-sale`) — Section.
+- `--section <section>` (optional, default `for-sale`) — Marketplace section the saved search matches: for-sale, housing, jobs, gigs, services, community or agent-digital.
 - `--keyword <text>` (optional) — Substring to match.
 - `--max-price-cents <n>` (optional) — Maximum price in cents.
 - `--remote true|false` (optional) — Optional remote filter (true or false).

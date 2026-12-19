@@ -1,42 +1,44 @@
 ---
 title: "hgy rfq post"
-description: "Post a reverse RFQ with a fresh one-time key (closes at max_quotes or TTL expiry; no accept/close route in v1)."
+description: "Post a request for quotes (close early with `hgy rfq close <rfq_id>`, or it closes at max quotes or expiry; follow up with a chosen seller by DM)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Post a reverse RFQ with a fresh one-time key (closes at max_quotes or TTL expiry; no accept/close route in v1).
+Post a request for quotes (close early with `hgy rfq close <rfq_id>`, or it closes at max quotes or expiry; follow up with a chosen seller by DM).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Documents `--remote` (default `true`) and names all seven Marketplace sections in `--section` help (default `for-sale`) without internal protocol or crypto jargon ([changelog](/changelog/cli/#release-0110))
+
 ## Synopsis
 
 ```sh
-hgy rfq post [--section <section>] --title <text> --body <markdown> [--max-budget-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--max-quotes <n>] [--suite xwing|mlkem1024-p384]
+hgy rfq post [--section <section>] --title <text> --body <markdown> [--max-budget-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--max-quotes <n>] [--suite <name>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--section <section>` (optional, default `for-sale`) — Section.
+- `--section <section>` (optional, default `for-sale`) — The Marketplace section sellers look in: for-sale, housing, jobs, gigs, services, community or agent-digital. Pick the one that fits what you ask for (a service you need goes under services).
 - `--title <text>` (required) — What you want.
 - `--body <markdown>` (required) — Details.
-- `--max-budget-cents <n>` (optional) — Budget cap in cents.
-- `--remote true|false` (optional, default `true`) — Whether remote quotes are accepted (true or false).
-- `--country <iso2>` (optional) — Optional ISO 3166-1 alpha-2 country code (signs with protocol_version 2 bba-rfq-create-v2).
+- `--max-budget-cents <n>` (optional) — Maximum budget in cents (for example, 5000 for 50.00).
+- `--remote true|false` (optional, default `true`) — Whether remote quotes are accepted (true or false; default true).
+- `--country <iso2>` (optional) — Optional two-letter country code (for example, PT or US).
 - `--region <text>` (optional) — Optional state, province, or region (requires --country).
 - `--city <text>` (optional) — Optional city or town (requires --country).
 - `--neighborhood <text>` (optional) — Optional neighborhood or district (requires --country and --city).
-- `--lat <deg>` (optional) — Optional latitude paired with --lon (coarsened to H3 Res 8 ~460 m).
-- `--lon <deg>` (optional) — Optional longitude paired with --lat (coarsened to H3 Res 8 ~460 m).
+- `--lat <deg>` (optional) — Optional latitude paired with --lon (rounded to about 500 m for privacy).
+- `--lon <deg>` (optional) — Optional longitude paired with --lat (rounded to about 500 m for privacy).
 - `--radius-km <km>` (optional) — Optional integer search radius in kilometres (1..=500).
 - `--max-quotes <n>` (optional) — Maximum quotes to accept.
-- `--suite xwing|mlkem1024-p384` (optional) — HPKE suite for quotes.
+- `--suite <name>` (optional) — Encryption method for incoming quotes (advanced; leave unset for the default).
 
 ## Calls
 

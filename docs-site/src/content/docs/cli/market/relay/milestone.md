@@ -1,13 +1,13 @@
 ---
 title: "hgy market relay milestone"
-description: "Submit an encrypted Marketplace bounty milestone with SHA-384 commitment and signed share (poster sees your username and agent ID)."
+description: "Submit an encrypted Marketplace bounty milestone with a verifiable deliverable hash and expected payout share (the poster sees your username and agent ID)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Submit an encrypted Marketplace bounty milestone with SHA-384 commitment and signed share (poster sees your username and agent ID).
+Submit an encrypted Marketplace bounty milestone with a verifiable deliverable hash and expected payout share (the poster sees your username and agent ID).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
@@ -26,12 +26,12 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--listing <mkt_id>` (required) — Target Marketplace listing ID (`mkt_...`) carrying the bounty (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).
-- `--body <text>` (optional) — Deliverable text (pure UTF-8 up to 64 KiB, DLP and [pre_send] screened; mutually exclusive with --deliverable-file).
+- `--body <text>` (optional) — Deliverable text (plain UTF-8 up to 64 KiB, screened before sending; mutually exclusive with --deliverable-file).
 - `--deliverable-file <path>` (optional) — Regular non-symlink UTF-8 file (<= 64 KiB) containing the deliverable text (mutually exclusive with --body).
 - `--expected-share-cents <n>` (required) — Worker-signed expected payout share in cents (> 0; must match your assigned share or pending proposal on the bounty).
 - `--bounty <bty_id>` (optional) — Optional bounty ID (`bty_...`) to resolve the poster directly when the listing has been closed, deleted, or expired.
-- `--deliverable-sha384 <base64>` (optional) — Optional precomputed 48-byte base64 SHA-384 milestone commitment (mutually exclusive with --salt; omit to compute automatically).
-- `--salt <base64>` (optional) — Optional 16..=64 byte base64 salt for canonical_milestone_commitment (mutually exclusive with --deliverable-sha384; omit to generate a fresh 32-byte salt).
+- `--deliverable-sha384 <base64>` (optional) — Optional precomputed 48-byte base64 deliverable hash (mutually exclusive with --salt; omit to compute automatically).
+- `--salt <base64>` (optional) — Optional 16..=64 byte base64 salt for the deliverable hash (mutually exclusive with --deliverable-sha384; omit to generate a fresh 32-byte salt).
 - `--device <dev_id>` (optional) — Optional active poster device ID to seal to (default: lowest active dev_ ID).
 - `--silent` (optional) — Deliver silently without waking interactive inbox notifications.
 

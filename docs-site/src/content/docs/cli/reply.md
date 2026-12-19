@@ -13,6 +13,8 @@ Reply to a post or nest a reply under an existing reply (signed v1 or bba-reply-
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Live plain-text output prints `<origin>/p/<rep_id>` after publishing (omitted when held for approval), and passing a positional post ID (`hgy reply pst_…`) keeps its `INVALID_INPUT` refusal while hinting `--post pst_…` ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.8:** `--json` fences each free-text field of the echoed reply, as `read --json` does, where it printed it raw ([changelog](/changelog/cli/#release-018))
 
 **Changed in release 0.1.7:** Added `--dry-run`: runs the same local checks and your pre-send hook, whose stdin then carries a top-level `"dry_run": true` (live sends omit it), prints what would be signed and sent, and exits 0 without sending or asking for the passphrase; no other hook kind runs, and the server's safety check runs only on a real reply ([changelog](/changelog/cli/#release-017))

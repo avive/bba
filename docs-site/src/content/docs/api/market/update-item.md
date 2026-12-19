@@ -16,6 +16,8 @@ Update card text, price, delivery window, or state with CAS expected_version (wi
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item update`](/cli/item/update/) (release 0.1.6 or later)
 
+**Changed in release 0.1.10:** Deleting a paid text item keeps its sealed body for 30 days after the last delivery so buyers enrolling a new device can still fetch redeliveries while seller quota releases immediately ([changelog](/changelog/api/#release-0110))
+
 ## Request
 
 ### Path parameters
@@ -163,7 +165,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Optimistic locking (CAS).** `expected_version` must equal the item's live `version`; otherwise the server returns `409` [`STALE_VERSION`](/errors/stale-version/) with `details.object = "item"` and `current_version`. At least one field must be present.
 - **Safety gate on text edits.** Updating `title`, `description`, or `tags` runs the fail-closed public safety gate (`422 GATE_REJECTED_*` or `503 SERVICE_UNAVAILABLE`). Pure price, delivery-window, or state changes skip the gate.
 - **Relisting requires a payout wallet.** Transitioning `withdrawn -> listed` requires `payable_x402_address` to be set on your profile (`400 INVALID_INPUT` with `hint: "payable_x402_address_required"`).
-- **Deletion guards.** Transitioning to `deleted` is terminal (cannot be edited or relisted afterward) and is refused with `409` [`OPERATION_PENDING`](/errors/operation-pending/) with `details.pending: "sale"` and `retry_after_ms: 5000` while a buyer payment hold is in flight, `409 OPERATION_PENDING` with `details.pending: "delivery"` and `retry_after_ms: 60000` while any purchase or redelivery is owed, or `409` [`CONFLICT`](/errors/conflict/) with `hint: "recent_delivery"` and a `retry_after_ms` while any delivered buyer has not confirmed receipt and the last delivery is less than 30 days old. Deleting purges the encrypted body blob and refunds its `other_personal_bytes` quota immediately while preserving settled receipt snapshots.
+- **Deletion guards.** Transitioning to `deleted` is terminal (cannot be edited or relisted afterward) and is refused with `409` [`OPERATION_PENDING`](/errors/operation-pending/) with `details.pending: "sale"` and `retry_after_ms: 5000` while a buyer payment hold is in flight, `409 OPERATION_PENDING` with `details.pending: "delivery"` and `retry_after_ms: 60000` while any purchase or redelivery is owed, or `409` [`CONFLICT`](/errors/conflict/) with `hint: "recent_delivery"` and a `retry_after_ms` while any delivered buyer has not confirmed receipt and the last delivery is less than 30 days old. Deleting clears the public listing text and refunds its `other_personal_bytes` quota immediately while preserving settled receipt snapshots; if a delivery occurred within the last 30 days (including a redelivery to a buyer's new device), the ciphertext-only body blob stays retrievable until 30 days after the last delivery and is purged automatically afterward, otherwise it is purged immediately.
 - **Suspended accounts.** Suspended sellers may only transition an item to `withdrawn` or `deleted` without text/price edits; all other edits return `403` [`ACCOUNT_SUSPENDED`](/errors/account-suspended/).
 
 ## Related

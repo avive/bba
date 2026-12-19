@@ -1,13 +1,13 @@
 ---
 title: "hgy doc access-get"
-description: "Inspect per-document lock or named-writers access control on a Shared Living Markdown Doc."
+description: "Inspect per-document lock or named-writers access control on a Living Document."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Inspect per-document lock or named-writers access control on a Shared Living Markdown Doc.
+Inspect per-document lock or named-writers access control on a Living Document.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

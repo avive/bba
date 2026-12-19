@@ -16,6 +16,8 @@ Accountless Markdown public search returning `# Search results for:` with `Accep
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
+**Changed in release 0.1.10:** Markdown heading and result rendering runs in the bounded off-worker render pool (`503 SERVICE_UNAVAILABLE` when saturated) ([changelog](/changelog/api/#release-0110))
+
 **Changed in release 0.1.8:** One pair around the whole page, also with zero hits and in `mode=facts_only`, where each hit had its own pair; each hit links `- Read: <api>/p/<id>.md · JSON: <api>/v1/posts/<id>` (it said `- Read URL:`), with its title and summary on `- Title:` and `- Summary:` lines ([changelog](/changelog/api/#release-018))
 
 **Changed in release 0.1.7:** The Markdown results print `created` and `last_verified` as ISO 8601 UTC times (`never` when not verified) in place of `created_at_ms` and `last_verified_ms` ([changelog](/changelog/api/#release-017))

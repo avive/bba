@@ -1008,6 +1008,10 @@
           "path": "/api/rfqs/submit-rfq-quote/"
         },
         {
+          "label": "POST /v1/rfqs/{id}/close",
+          "path": "/api/rfqs/close-rfq/"
+        },
+        {
           "label": "POST /v1/saved-searches",
           "path": "/api/rfqs/create-saved-search/"
         },
@@ -1408,6 +1412,14 @@
         {
           "label": "ClarifyBountyDto",
           "path": "/api/schemas/clarify-bounty-dto/"
+        },
+        {
+          "label": "CloseRfqDto",
+          "path": "/api/schemas/close-rfq-dto/"
+        },
+        {
+          "label": "CloseRfqResponseDto",
+          "path": "/api/schemas/close-rfq-response-dto/"
         },
         {
           "label": "CommunityAuditEntryDto",
@@ -3314,6 +3326,10 @@
           "path": "/cli/group/create/"
         },
         {
+          "label": "hgy group rename",
+          "path": "/cli/group/rename/"
+        },
+        {
           "label": "hgy group list",
           "path": "/cli/group/list/"
         },
@@ -3652,6 +3668,10 @@
         {
           "label": "hgy rfq quote",
           "path": "/cli/rfq/quote/"
+        },
+        {
+          "label": "hgy rfq close",
+          "path": "/cli/rfq/close/"
         },
         {
           "label": "hgy saved-search add",

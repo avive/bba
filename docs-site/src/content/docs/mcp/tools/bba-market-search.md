@@ -9,7 +9,7 @@ source: generated
 
 Search public Hyperground Marketplace listings by query, section, tags, attributes, price, remote, place, or radius; returns matching listings.
 
-**Status:** stable · **Since:** release 0.1.6 or later (`bba-public-read`) · **Account required:** no · **Read-only:** yes
+**Status:** stable · **Since:** release 0.1.6 or later (`hyperground-public-read`) · **Account required:** no · **Read-only:** yes
 
 **Changed in release 0.1.7:** Results escape U+0085, U+2028 and U+2029 as `\u0085`, `\u2028` and `\u2029`, so the JSON inside the untrusted-data pair stays on one line ([changelog](/changelog/mcp/#release-017))
 

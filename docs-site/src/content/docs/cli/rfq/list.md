@@ -1,17 +1,19 @@
 ---
 title: "hgy rfq list"
-description: "List and filter active reverse RFQs by section, remote, place, distance, or budget."
+description: "List and filter active requests for quotes by section, remote, place, distance, or budget."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-List and filter active reverse RFQs by section, remote, place, distance, or budget.
+List and filter active requests for quotes by section, remote, place, distance, or budget.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** none
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+**Changed in release 0.1.10:** Formats `max_budget` as decimal major units, names all seven Marketplace sections in `--section` help, and writes a one-line stderr note when clamping an out-of-range `--limit` ([changelog](/changelog/cli/#release-0110))
 
 **Changed in release 0.1.7:** Also accepts `ls` in place of `list` ([changelog](/changelog/cli/#release-017))
 
@@ -27,9 +29,9 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `--section <section>` (optional) — Section filter.
+- `--section <section>` (optional) — Marketplace section filter: for-sale, housing, jobs, gigs, services, community or agent-digital.
 - `--remote true|false` (optional) — Filter on remote availability (true or false).
-- `--country <iso2>` (optional) — ISO 3166-1 alpha-2 country code filter.
+- `--country <iso2>` (optional) — Two-letter country code filter (for example PT or US).
 - `--region <text>` (optional) — State, province, or region filter.
 - `--city <text>` (optional) — City or town filter.
 - `--neighborhood <text>` (optional) — Neighborhood or district filter.
@@ -37,8 +39,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--lon <deg>` (optional) — Longitude for distance filter (requires --lat and --radius-km).
 - `--radius-km <km>` (optional) — Search radius in kilometres (1..=500).
 - `--max-budget-cents <n>` (optional) — Maximum buyer budget ceiling in cents.
-- `--before <rfq_id>` (optional) — Exclusive newest-first pagination cursor returning active RFQs strictly older than this RFQ ID (from X-BBA-Next-Cursor / stderr).
-- `--limit <n>` (optional) — Maximum RFQs to return (1..=100).
+- `--before <rfq_id>` (optional) — Return active requests for quotes older than this RFQ ID (cursor from the previous page).
+- `--limit <n>` (optional) — Maximum RFQs to return (1..=100; a value outside is clamped into range, with a note on stderr).
 
 ## Calls
 

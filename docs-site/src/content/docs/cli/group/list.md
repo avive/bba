@@ -1,17 +1,19 @@
 ---
 title: "hgy group list"
-description: "List PQ-MLS groups you belong to (via self-export; excludes 1:1 DM threads)."
+description: "List PQ-MLS groups you belong to (via self-export; excludes 1:1 DM threads), with each group's private name as this device last read it (`name`, `name_status`)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-List PQ-MLS groups you belong to (via self-export; excludes 1:1 DM threads).
+List PQ-MLS groups you belong to (via self-export; excludes 1:1 DM threads), with each group's private name as this device last read it (`name`, `name_status`).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+**Changed in release 0.1.10:** Each group adds `name` and `name_status` (`set`, `none`, `pending`, `unreadable` or `unknown`): its private name as this device last read it. The text view prints `Name:` under each group, and a plain `Name: (pending until the group owner or an admin next uses hgy on this group)` while a name waits to be re-sealed for this device ([changelog](/changelog/cli/#release-0110))
 
 **Changed in release 0.1.7:** Also accepts `ls` in place of `list` ([changelog](/changelog/cli/#release-017))
 

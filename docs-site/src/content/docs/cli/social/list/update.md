@@ -1,13 +1,13 @@
 ---
 title: "hgy social list update"
-description: "Update a named list's metadata or membership (signed, protocol version 2)."
+description: "Update a named list's metadata or membership (signed, protocol version 2; alias: hgy list update)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Update a named list's metadata or membership (signed, protocol version 2).
+Update a named list's metadata or membership (signed, protocol version 2; alias: hgy list update).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

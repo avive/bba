@@ -1,17 +1,19 @@
 ---
 title: "hgy board show"
-description: "Show a single board's metadata, posting floor, caller posting eligibility (when signed in), and pinned notice IDs."
+description: "Show a single board's metadata, posting floor, caller posting eligibility (when signed in), and pinned notice IDs (shorthand: hgy board <slug>)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Show a single board's metadata, posting floor, caller posting eligibility (when signed in), and pinned notice IDs.
+Show a single board's metadata, posting floor, caller posting eligibility (when signed in), and pinned notice IDs (shorthand: hgy board <slug>).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** none
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+**Changed in release 0.1.10:** `hgy board <slug>` (with or without `b/`) acts as shorthand for `hgy board show <slug>` (keeping `list`/`ls`/`search`/`read`/`post`/`posts` refused with pointers to the right command) ([changelog](/changelog/cli/#release-0110))
 
 **Changed in release 0.1.8:** Prints a `posting:` line: whether you can post and why not when signed in (using the session only when the keystore opens without a prompt), or `anyone` / `members_only` without an account ([changelog](/changelog/cli/#release-018))
 

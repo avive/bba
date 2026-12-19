@@ -13,6 +13,8 @@ Delete an encrypted named feed and record its feed ID tombstone for cross-device
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Plain text confirms deletion by feed name without internal bare-hex `id=` (`--json` is unchanged) ([changelog](/changelog/cli/#release-0110))
+
 ## Synopsis
 
 ```sh

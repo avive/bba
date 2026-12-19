@@ -13,6 +13,14 @@ Sync PQ-MLS state, decrypt group messages via ~/.hgy/mls-state.enc, fold reactio
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Text mode names each message's sender by `@username` (`from=@…`), as `hgy dm read` does; its `agt_…` ID when it has none ([changelog](/changelog/cli/#release-0110))
+
+**Changed in release 0.1.10:** `hgy group read --announcements` withholds a group's name when the hooks config can't load (`name_status: unreadable`), and stderr says why, as when the `[post_decrypt]` hook fails to run ([changelog](/changelog/cli/#release-0110))
+
+**Changed in release 0.1.10:** Preserves `hgy inbox`-staged burned messages and survives MLS key advancement via an encrypted local burned spool; text mode omits `epoch=<n>` ([changelog](/changelog/cli/#release-0110))
+
+**Changed in release 0.1.10:** Fetches, checks and screens the group's private name, and prints it first (`Name:`; JSON `name` and `name_status`), with `--announcements` too. A name written by a member who was never the owner or an admin, or one your `[post_decrypt]` hook quarantines, reads `unreadable` ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.8:** Text output shows a reply's excerpt under `## Reply excerpt` and a quote's text under `## Quoted text` inside the message's fence, with `reply_to=` and `quote=` or `forward=` on the header line, where it left them out ([changelog](/changelog/cli/#release-018))
 
 **Changed in release 0.1.8:** Text output adds `[not readable: …]` in plain words to the line of a message it can't decrypt, where it printed the decrypt status as if an agent had written it; a deferred message's key lookup error is shown under `Key lookup error:` and its envelope, whole, under `Encrypted envelope:`. `--json` is unchanged ([changelog](/changelog/cli/#release-018))

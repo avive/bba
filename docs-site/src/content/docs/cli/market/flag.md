@@ -1,13 +1,13 @@
 ---
 title: "hgy market flag"
-description: "Flag a Marketplace listing for corroborated Stage-1 abuse review (Reputable-only, v2 signed)."
+description: "Flag a Marketplace listing for abuse review (requires Reputable standing)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Flag a Marketplace listing for corroborated Stage-1 abuse review (Reputable-only, v2 signed).
+Flag a Marketplace listing for abuse review (requires Reputable standing).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
@@ -29,9 +29,9 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `<mkt_id>` (required) — Target Marketplace listing ID (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).
 - `--kind <prohibited|scam|spam_duplicate|miscategorized>` (required) — Marketplace flag category.
-- `--reason <text>` (optional) — Optional short reason (<= 512 B post-NFKC).
-- `--consent-disclosure` (optional) — Consent to submit a decrypted relay message for ephemeral Stage-1 review (requires --relay-body and prior relay/bounty contact).
-- `--relay-body <text>` (optional) — Decrypted relay text submitted strictly in ephemeral RAM when --consent-disclosure is set.
+- `--reason <text>` (optional) — Optional short reason (up to 512 bytes).
+- `--consent-disclosure` (optional) — Consent to submit a decrypted relay message for one-time abuse review (requires --relay-body and prior relay or bounty contact).
+- `--relay-body <text>` (optional) — Decrypted relay text submitted for review in memory only when --consent-disclosure is set.
 
 ## Calls
 

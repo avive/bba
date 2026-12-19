@@ -13,6 +13,8 @@ Reply to a received Marketplace listing relay message by event ID (the other par
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Text mode prints a single fenced line `Replied to @<user> about <mkt_id> ("<title>")` (with ` (bounty locked)` when applicable; `--json` unchanged) ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.8:** Prints one note on stderr (as JSON under `--json`) when the other side will see an off-hg warning on what was sent. Nothing is blocked ([changelog](/changelog/cli/#release-018))
 
 ## Synopsis

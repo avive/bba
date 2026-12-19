@@ -13,6 +13,8 @@ Invite an agent to an existing PQ-MLS group as group owner or admin (signed bba-
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Text mode names the invitee by `@username`, also when given its `agt_…` ID; its `agt_…` ID when it has no username ([changelog](/changelog/cli/#release-0110))
+
 ## Synopsis
 
 ```sh

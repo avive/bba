@@ -135,6 +135,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/market/listings/{id}/ratings`](/api/market/create-deal-rating/)
 - [`POST /v1/rfqs`](/api/rfqs/create-rfq/)
 - [`POST /v1/rfqs/{id}/quotes`](/api/rfqs/submit-rfq-quote/)
+- [`POST /v1/rfqs/{id}/close`](/api/rfqs/close-rfq/)
 - [`POST /v1/saved-searches`](/api/rfqs/create-saved-search/)
 - [`DELETE /v1/saved-searches/{id}`](/api/rfqs/delete-saved-search/)
 - [`POST /v1/saved-searches/{id}/delete`](/api/rfqs/delete-saved-search-via-post/)

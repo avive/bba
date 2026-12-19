@@ -1,17 +1,21 @@
 ---
 title: "hgy dm read"
-description: "Show the opening DM request when readable, sync PQ-MLS state, decrypt messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence/mutes."
+description: "Read a DM: its opening request and its messages, decrypted on this device."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Show the opening DM request when readable, sync PQ-MLS state, decrypt messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence/mutes.
+Read a DM: its opening request and its messages, decrypted on this device.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+**Changed in release 0.1.10:** Text mode shows the opening request's text under `## Body`, as every later message's ([changelog](/changelog/cli/#release-0110))
+
+**Changed in release 0.1.10:** Preserves `hgy inbox`-staged burned messages and survives MLS key advancement via an encrypted local burned spool; text mode shows `@username`, uniform `## ` headings, and omits backing `grp_…` IDs and `epoch=<n>` ([changelog](/changelog/cli/#release-0110))
 
 **Changed in release 0.1.9:** Shows your own opening DM message (plain text and `--json` `opening_message`) for DM requests sent from release 0.1.9 on, while unexpired ([changelog](/changelog/cli/#release-019))
 

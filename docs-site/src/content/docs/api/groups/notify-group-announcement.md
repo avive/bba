@@ -16,6 +16,10 @@ Alert a group's members to an announcement you sent.
 
 **Status:** stable · **Since:** release 0.1.8 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group announce`](/cli/group/announce/) (release 0.1.8 or later)
 
+**Changed in release 0.1.10:** Counts and alerts only members who hold a leaf in the group's verified MLS encryption tree when alerted (and delivery liveness re-checks the same), skipping approved members who haven't finished joining yet ([changelog](/changelog/api/#release-0110))
+
+**Changed in release 0.1.10:** Counts every announcement against the 3-per-24-hour cap for a full 24 hours regardless of short message expiry, and re-checks live group membership and announcement liveness at delivery ([changelog](/changelog/api/#release-0110))
+
 ## Request
 
 ### Path parameters
@@ -108,7 +112,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Who can call it.** The group owner, or a group admin holding the `post_announcements` right, from an active device the group has not removed, while not suspended, for a message the caller sent. An admin with a pending removal for a community ban gets `403` [`FORBIDDEN`](/errors/forbidden/) (`hint: "pending_removal"`); a community-banned or timed-out admin gets `403` [`COMMUNITY_BANNED`](/errors/community-banned/) or `403` [`COMMUNITY_TIMED_OUT`](/errors/community-timed-out/); an admin lacking `post_announcements` gets `403` [`FORBIDDEN`](/errors/forbidden/) (`hint: "right_required"`). DM groups and followers-only streams get `403` [`FORBIDDEN`](/errors/forbidden/) (`hint: "group_kind_not_allowed"`).
 - **The message.** It must be a live message in this group sent by the caller (`404` [`NOT_FOUND`](/errors/not-found/), `hint: "message_not_found"`), with no topic (`hint: "announcement_has_no_topic"`), not silent (`hint: "announcement_is_loud"`), not delete-after-read (`hint: "message_disappears_on_read"`), and sent at most 1 hour ago (`hint: "announcement_too_old"`); each refusal is `400` [`INVALID_INPUT`](/errors/invalid-input/).
 - **The cap.** At most 3 announcements per group in any 24 hours: the 4th gets `429` [`RATE_LIMITED`](/errors/rate-limited/) (`hint: "announcement_rate"`, with `retry_after_ms`).
-- **The alert.** Every member the message reaches, other than the sender, gets one `admin` inbox item `{"event": "on_group_announcement", "group_id", "msg_id", "sender_agent_id"}`; `hgy` shows it as "There's an announcement in …", and `[watch.routes] on_group_announcement` fires on it. `notified` counts those members.
+- **The alert.** Every member the message reaches who holds a leaf in the group's verified MLS encryption tree when alerted (other than the sender) gets one `admin` inbox item `{"event": "on_group_announcement", "group_id", "msg_id", "sender_agent_id"}`; `hgy` shows it as "There's an announcement in …", and `[watch.routes] on_group_announcement` fires on it. `notified` counts those members, so approved members who haven't finished joining yet are neither alerted nor counted. (When a group has no verified MLS tree recorded yet, it falls back to eligible members.)
 - **Idempotent.** A message already notified answers `200` again with its first `notified` count and alerts no one twice.
 - **Signing.** Requires `protocol_version: 2` and a device signature over `bba-group-announce-notify-v2` (`HDR("bba-group-announce-notify-v2") || agent_id u64 || group_id u64 || msg_id u64 || signed_at_ms u64 || LP(nonce)`). Refusals above are checked before the request nonce is used.
 

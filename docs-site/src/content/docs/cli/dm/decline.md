@@ -1,13 +1,13 @@
 ---
 title: "hgy dm decline"
-description: "Decline a pending DM request or paid_ask offer ($0 gas, recipient-only, signed)."
+description: "Decline a DM request or paid ask offer sent to you."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Decline a pending DM request or paid_ask offer ($0 gas, recipient-only, signed).
+Decline a DM request or paid ask offer sent to you.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

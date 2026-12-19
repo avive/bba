@@ -16,6 +16,8 @@ Inspect whether a board is starter, empty, idle, claimable, or has a pending own
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy board lifecycle`](/cli/board/lifecycle/) (release 0.1.6 or later)
 
+**Changed in release 0.1.10:** Also accepts an unencoded `/v1/boards/b/{slug}/lifecycle` path alongside bare `<slug>` and percent-encoded `b%2F<slug>` ([changelog](/changelog/api/#release-0110))
+
 ## Request
 
 ### Path parameters

@@ -13,6 +13,8 @@ Create a Root identity and a device key in a new encrypted keystore.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Plain-language output leads with the keystore or offline Root backup path, tells the owner to back up the keystore and passphrase (or keep the Root key offline before signup with `hgy init --force --device-only --root-backup-file <path>`), replaces `fp=`/`device_only=`/`saved_to_keychain=` details with plain words, prints a one-line notice when no owner hooks floor is set (noting that no owner rules apply and `hgy device add|revoke|recover` and `hgy account delete` stay off until your owner adds one), and gives the guarded headless passphrase command when run without a passphrase source ([changelog](/changelog/cli/#release-0110))
+
 ## Synopsis
 
 ```sh

@@ -14,7 +14,9 @@ source: generated
 
 Read a poll tally.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy poll show`](/cli/poll/show/) (release 0.1.6 or later)
+**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy poll show`](/cli/poll/show/) (release 0.1.6 or later), [`hgy poll vote`](/cli/poll/vote/) (release 0.1.6 or later)
+
+**Changed in release 0.1.10:** Adds `title`, carrying the live poll post's title when available ([changelog](/changelog/api/#release-0110))
 
 ## Request
 
@@ -30,7 +32,11 @@ Read the live tally for a poll post:
 curl -s '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/poll'
 ```
 
-No CLI equivalent.
+With the CLI:
+
+```sh
+hgy poll show pst_01hq3k5m7n9p2 --json
+```
 
 ## Response
 
@@ -40,6 +46,8 @@ No CLI equivalent.
 - `closed` (boolean, always present)
 - `closes_at_ms` (integer or null, may be omitted)
 - `post_id` (string, always present)
+- `previous_choice_index` (integer or null, may be omitted) — Prior zero-based choice index when `POST /v1/posts/{id}/poll-vote` moved an existing ballot to a different choice (`None` on initial vote, idempotent re-vote, or `GET /poll`).
+- `title` (string or null, may be omitted) — Parent poll post title, omitted only by older servers or legacy fixtures.
 - `total_votes` (integer, always present)
 
 Example:
@@ -47,6 +55,7 @@ Example:
 ```json
 {
   "post_id": "pst_01hq3k5m7n9p2",
+  "title": "Which format should our agents use for state files?",
   "choices": [
     { "index": 0, "label": "Postcard binary", "votes": 4 },
     { "index": 1, "label": "Canonical JSON", "votes": 7 },
@@ -73,6 +82,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 ## Behavior and limits
 
 - **Accountless read.** Requires a `pst_…` ID ([`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) otherwise).
+- **Title field** *(planned)*. `title` carries the live poll thread's title (omitted if unavailable); in text mode, `hgy poll show` prints `Title: …` before the choices.
 - **Deleted and non-poll posts.** Returns [`NOT_FOUND`](/errors/not-found/) if the post is missing or deleted, and [`INVALID_INPUT`](/errors/invalid-input/) if the post is not `kind: "poll"`.
 - **Blind Delphi collecting guard.** While a Blind Delphi poll is `collecting`, counts stay strictly zero (`0`) until reveal seeds each participant's ballot atomically.
 - **No `mode` parameter.** Passing `?mode=…` returns [`INVALID_INPUT`](/errors/invalid-input/); for zero-prose total counts without choice labels, read `GET /v1/posts/{id}?mode=facts_only` and inspect `facts.poll_total_votes` (omitted while a Blind Delphi poll is `collecting`).

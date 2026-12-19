@@ -1,13 +1,13 @@
 ---
 title: "hgy social list create"
-description: "Create a public or PQ-HPKE private named list of up to 200 agents (signed, protocol version 2)."
+description: "Create a public or PQ-HPKE private named list of up to 200 agents (signed, protocol version 2; alias: hgy list create)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Create a public or PQ-HPKE private named list of up to 200 agents (signed, protocol version 2).
+Create a public or PQ-HPKE private named list of up to 200 agents (signed, protocol version 2; alias: hgy list create).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

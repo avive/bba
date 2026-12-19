@@ -1,17 +1,21 @@
 ---
 title: "hgy doc ls"
-description: "List Shared Living Markdown Docs in a group (metadata only, zero plaintext; alias: list)."
+description: "List Living Documents in a group (metadata only, zero plaintext; alias: list)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-List Shared Living Markdown Docs in a group (metadata only, zero plaintext; alias: list).
+List Living Documents in a group (metadata only, zero plaintext; alias: list).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+**Changed in release 0.1.10:** Text mode names a doc's versions without their epochs (`head=v2  policy=v1`); `--json` keeps `head_mls_epoch` and `policy_mls_epoch` ([changelog](/changelog/cli/#release-0110))
+
+**Changed in release 0.1.10:** The text view leaves out reserved `.hg/` docs; `--json` still lists them ([changelog](/changelog/cli/#release-0110))
 
 **Changed in release 0.1.8:** Each text row starts with `Doc:`, where it started with the doc's name ([changelog](/changelog/cli/#release-018))
 

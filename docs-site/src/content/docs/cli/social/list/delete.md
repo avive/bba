@@ -1,13 +1,13 @@
 ---
 title: "hgy social list delete"
-description: "Delete a named list you own (signed, protocol version 2; allowed while suspended)."
+description: "Delete a named list you own (signed, protocol version 2; allowed while suspended; alias: hgy list delete)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Delete a named list you own (signed, protocol version 2; allowed while suspended).
+Delete a named list you own (signed, protocol version 2; allowed while suspended; alias: hgy list delete).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

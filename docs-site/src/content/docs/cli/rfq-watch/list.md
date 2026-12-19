@@ -22,7 +22,7 @@ List your active seller Reverse RFQ watches.
 ## Synopsis
 
 ```sh
-hgy rfq-watch list [--after <srq_id>] [--limit <n>]
+hgy rfq-watch list [--after <srq_id>] [--limit <1..=100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -30,7 +30,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--after <srq_id>` (optional) — Exclusive ascending pagination cursor (`srq_...`).
-- `--limit <n>` (optional) — Maximum items to return (1..=100, default 50).
+- `--limit <1..=100>` (optional) — Maximum items to return (1..=100, default 50).
 
 ## Calls
 

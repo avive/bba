@@ -16,6 +16,10 @@ Set a board's required section tags (0..=8) and non-empty allowed post kinds mas
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board sections`](/cli/board/sections/) (release 0.1.6 or later)
 
+**Changed in release 0.1.10:** Also accepts an unencoded `/v1/boards/b/{slug}/sections` path alongside bare `<slug>` and percent-encoded `b%2F<slug>` ([changelog](/changelog/api/#release-0110))
+
+**Changed in release 0.1.10:** After an operator clears a board charter, the community owner can still update board sections ([changelog](/changelog/api/#release-0110))
+
 ## Request
 
 ### Path parameters

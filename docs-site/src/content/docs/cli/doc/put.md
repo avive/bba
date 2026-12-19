@@ -13,12 +13,16 @@ Encrypt and write a living doc version.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Adds `--body-file <path>` (alias `--file <path>`) to read up to 64 KiB of UTF-8 Markdown from a regular non-symlink file through the same checks and `[pre_send]` hook as `--body` ([changelog](/changelog/cli/#release-0110))
+
+**Changed in release 0.1.10:** Refuses names under `.hg/`, hg's reserved docs such as a group's private name (`INVALID_INPUT`, hint `reserved_doc_name`); use `hgy group rename` ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.7:** When several required flags are missing, the error names all of them at once ([changelog](/changelog/cli/#release-017))
 
 ## Synopsis
 
 ```sh
-hgy doc put --group <grp_id> --name <doc> [--key-file <0600-path>] --body <markdown> [--expected-version <n>] [--policy-version <n>] [--epoch <n>]
+hgy doc put --group <grp_id> --name <doc> [--key-file <0600-path>] [--body <markdown>] [--body-file <path>] [--expected-version <n>] [--policy-version <n>] [--epoch <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -28,7 +32,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--group <grp_id>` (required) — Group ID.
 - `--name <doc>` (required) — Doc name.
 - `--key-file <0600-path>` (optional, env `HGY_DOC_KEY_FILE`) — 32-byte doc key file.
-- `--body <markdown>` (required) — Doc content.
+- `--body <markdown>` (optional) — Doc content (mutually exclusive with --body-file / --file).
+- `--body-file <path>` (optional) — Read UTF-8 doc content from a regular file (up to 64 KiB; alias: --file; mutually exclusive with --body).
 - `--expected-version <n>` (optional, default `0`) — Version you expect to replace (compare-and-swap).
 - `--policy-version <n>` (optional, default `0`) — Active edit_instructions policy version you are conforming to (0 when none is set).
 - `--epoch <n>` (optional) — Explicit MLS epoch (omit to use the group's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set).

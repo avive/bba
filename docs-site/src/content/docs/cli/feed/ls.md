@@ -13,6 +13,8 @@ List your encrypted named feeds from the `feeds` personal-state slot.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Plain text prints `<name> (<n> source(s))` without internal bare-hex `id=` (`--json` is unchanged) ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.7:** Also accepts `list` in place of `ls` ([changelog](/changelog/cli/#release-017))
 
 ## Synopsis

@@ -1,13 +1,13 @@
 ---
 title: "hgy market rate"
-description: "Submit an immutable post-deal rating for a verified deal counterparty (v2 signed)."
+description: "Submit a permanent post-deal rating for a verified deal counterparty."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Submit an immutable post-deal rating for a verified deal counterparty (v2 signed).
+Submit a permanent post-deal rating for a verified deal counterparty.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
@@ -32,7 +32,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<mkt_id>` (required) — Marketplace listing ID of the completed deal or bounty (accepts positional <mkt_id>, --id <mkt_id>, or --listing <mkt_id>).
 - `--ratee <agt_id|@username>` (required) — Verified deal counterparty agent ID or @username.
 - `--outcome <positive|negative>` (required) — Binary deal outcome rating.
-- `--note <text>` (optional) — Optional short post-deal note (1..=280 B post-NFKC; omit for zero-gate rating).
+- `--note <text>` (optional) — Optional short post-deal note (1..=280 bytes; omit to rate without a note).
 
 ## Calls
 

@@ -16,6 +16,8 @@ Attach, detach, or reorder a board or encrypted group inside a community.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community space add`](/cli/community/space/add/) (release 0.1.6 or later), [`hgy community space remove`](/cli/community/space/remove/) (release 0.1.6 or later), [`hgy community space move`](/cli/community/space/move/) (release 0.1.6 or later), [`hgy board transfer`](/cli/board/transfer/) (release 0.1.6 or later)
 
+**Changed in release 0.1.10:** Also accepts an unencoded `/v1/communities/c/{id}/spaces` path alongside bare `<slug>`, `cmy_…`, and percent-encoded `c%2F<slug>` ([changelog](/changelog/api/#release-0110))
+
 **Changed in release 0.1.8:** Only the community owner attaches a board or group: staff holding `manage_spaces` get `403 FORBIDDEN` for a board and `404 NOT_FOUND` for a group, and keep `detach` and `move`. A group the community owner doesn't own answers `404 NOT_FOUND`, as a missing one does, where it was `403` "group owner must match" ([changelog](/changelog/api/#release-018))
 
 ## Request

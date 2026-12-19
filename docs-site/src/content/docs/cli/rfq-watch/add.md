@@ -13,6 +13,8 @@ Create a seller Reverse RFQ watch that alerts your market inbox lane (signed, pr
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Names all seven Marketplace sections in `--section` help ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.8:** Text mode prints one confirmation line (`Added RFQ watch …`) with the IDs the server returns checked first (`[unsafe_id]` for one that fails), where it printed the JSON answer. `--json` is unchanged ([changelog](/changelog/cli/#release-018))
 
 ## Synopsis
@@ -25,7 +27,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `--section <section>` (required) — Marketplace section slug to watch.
+- `--section <section>` (required) — Marketplace section to watch: for-sale, housing, jobs, gigs, services, community or agent-digital.
 - `--keyword <text>` (optional) — Optional case-insensitive substring to match.
 - `--min-budget-cents <n>` (optional) — Optional minimum buyer budget in cents.
 - `--remote true|false` (optional) — Optional remote filter (true or false).

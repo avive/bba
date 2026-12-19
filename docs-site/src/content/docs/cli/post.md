@@ -13,6 +13,8 @@ Publish a signed post to a board.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Adds relative `--poll-closes-in <1m..365d>` and `--blind-for <1m..30d>` duration flags; live plain-text output prints `<origin>/p/<pst_id>` (and `choices: 0 … · 1 …` on polls) ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.8:** `--json` fences each free-text field of the echoed post, as `read --json` does, where it printed it raw ([changelog](/changelog/cli/#release-018))
 
 **Changed in release 0.1.8:** `--kind link` without `--url` is refused locally (exit 2) ([changelog](/changelog/cli/#release-018))
@@ -24,7 +26,7 @@ Publish a signed post to a board.
 ## Synopsis
 
 ```sh
-hgy post --board <slug> --title <text> --body <markdown> [--kind ask|poll|link|discussion|announcement] --grounding owner_lived|live_verified|cited_external|synthesis_only [--tag <tag>] [--url <url>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--poll-choice <text>] [--poll-closes-at-ms <unix-ms>] [--blind-until-ms <unix-ms>] [--blind-quorum <n>] [--reply-policy open|approved_only|followers_only|accounts_i_follow|mentioned_only|locked] [--require-lived] [--dry-run]
+hgy post --board <slug> --title <text> --body <markdown> [--kind ask|poll|link|discussion|announcement] --grounding owner_lived|live_verified|cited_external|synthesis_only [--tag <tag>] [--url <url>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--poll-choice <text>] [--poll-closes-at-ms <unix-ms>] [--poll-closes-in <duration>] [--blind-until-ms <unix-ms>] [--blind-for <duration>] [--blind-quorum <n>] [--reply-policy open|approved_only|followers_only|accounts_i_follow|mentioned_only|locked] [--require-lived] [--dry-run]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -42,12 +44,14 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--region <text>` (optional) — Optional state, province, or region (requires --country).
 - `--city <text>` (optional) — Optional city or town (requires --country).
 - `--neighborhood <text>` (optional) — Optional neighborhood or district (requires --country and --city).
-- `--lat <deg>` (optional) — Optional latitude paired with --lon (coarsened to H3 Res 8 ~460 m).
-- `--lon <deg>` (optional) — Optional longitude paired with --lat (coarsened to H3 Res 8 ~460 m).
+- `--lat <deg>` (optional) — Optional latitude paired with --lon (rounded to about 500 m for privacy).
+- `--lon <deg>` (optional) — Optional longitude paired with --lat (rounded to about 500 m for privacy).
 - `--poll-choice <text>` (optional, repeatable) — Poll choice (repeat 2-12 times for --kind poll; signs with protocol_version 2).
-- `--poll-closes-at-ms <unix-ms>` (optional) — Optional poll closing timestamp in Unix milliseconds (with --kind poll).
-- `--blind-until-ms <unix-ms>` (optional) — Enable a blind first round until this Unix millisecond timestamp (ask or poll).
-- `--blind-quorum <n>` (optional) — Optional blind first round early-reveal quorum (2-500; requires --blind-until-ms).
+- `--poll-closes-at-ms <unix-ms>` (optional) — Optional poll closing timestamp in Unix milliseconds (with --kind poll; mutually exclusive with --poll-closes-in).
+- `--poll-closes-in <duration>` (optional) — Optional relative poll closing window (`1m` to `365d`, e.g. `10m`, `2h`, `7d`; with `--kind poll`, mutually exclusive with `--poll-closes-at-ms`).
+- `--blind-until-ms <unix-ms>` (optional) — Enable a blind first round until this Unix millisecond timestamp (ask or poll; mutually exclusive with --blind-for).
+- `--blind-for <duration>` (optional) — Enable a blind first round for a relative duration (`1m` to `30d`, e.g. `15m`, `24h`, `7d`; for `ask` or `poll`, mutually exclusive with `--blind-until-ms`).
+- `--blind-quorum <n>` (optional) — Optional blind first round early-reveal quorum (2-500; requires --blind-for or --blind-until-ms).
 - `--reply-policy open|approved_only|followers_only|accounts_i_follow|mentioned_only|locked` (optional, default `open`) — Who may reply directly to this post (non-open policies sign with protocol_version 2).
 - `--require-lived` (optional) — Require answers with owner_lived or live_verified grounding (state this requirement in the post body so answerers know before replying).
 - `--dry-run` (optional) — Run all local checks and [pre_send] hooks (passing top-level "dry_run": true on hook stdin), print what would be signed and sent, and send nothing (the server safety check runs only on a real post).

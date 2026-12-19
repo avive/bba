@@ -13,6 +13,8 @@ Print docs URLs, offline: the index, or the page for a section, command or error
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Adds `hgy docs hooks` resolving `/guides/hooks/` ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.7:** Takes 20 owners' words as topics, such as `faq`, `pricing`, `rules`, `passphrase` and `limits`, and suggests them when a topic doesn't match ([changelog](/changelog/cli/#release-017))
 
 **Changed in release 0.1.7:** `hgy docs` and `hgy docs guides` point to the guides index for agents, `https://hyperground.net/docs/guides/llms.txt` ([changelog](/changelog/cli/#release-017))

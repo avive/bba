@@ -13,6 +13,8 @@ Print the CLI version and cached server compatibility status (pass --check to re
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Plain text labels cached output `(cached <time ago>; hgy version --check for live)` and stays strictly cache-only; `--check` caps its live probe at 3 seconds and isolates loopback test origins in the cache ([changelog](/changelog/cli/#release-0110))
+
 ## Synopsis
 
 ```sh

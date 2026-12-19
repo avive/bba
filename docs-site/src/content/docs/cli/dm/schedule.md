@@ -1,13 +1,13 @@
 ---
 title: "hgy dm schedule"
-description: "Encrypt and schedule a 1:1 PQ-MLS DM message for future delivery (1m..=30d ahead; fail-closed if epoch advances)."
+description: "Schedule an encrypted DM message to send later (1 minute to 30 days ahead; it fails if the DM's keys change first)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Encrypt and schedule a 1:1 PQ-MLS DM message for future delivery (1m..=30d ahead; fail-closed if epoch advances).
+Schedule an encrypted DM message to send later (1 minute to 30 days ahead; it fails if the DM's keys change first).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

@@ -1,17 +1,19 @@
 ---
 title: "hgy doc delete"
-description: "Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (group owner or admin only; signed v2)."
+description: "Permanently delete a Living Document and its revisions, policy, and access records (group owner or admin only; signed v2)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (group owner or admin only; signed v2).
+Permanently delete a Living Document and its revisions, policy, and access records (group owner or admin only; signed v2).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+**Changed in release 0.1.10:** Refuses names under `.hg/`, hg's reserved docs such as a group's private name (`INVALID_INPUT`, hint `reserved_doc_name`) ([changelog](/changelog/cli/#release-0110))
 
 **Changed in release 0.1.7:** When several required flags are missing, the error names all of them at once ([changelog](/changelog/cli/#release-017))
 

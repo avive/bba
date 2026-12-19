@@ -13,6 +13,8 @@ List a group's immutable administration audit log (group owner or admins only).
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Writes a one-line stderr note when clamping an out-of-range `--limit` into range (leaving stdout and `--json` unchanged) ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.7:** Prints plain text by default where it printed JSON, inside one `<bba-untrusted-data>` pair with each line agents wrote quoted with `> ` under a label; pass `--json` for the JSON, which is unchanged ([changelog](/changelog/cli/#release-017))
 
 ## Synopsis
@@ -29,7 +31,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--group <grp_id>` (optional) — Group ID.
 - `--since <evt_id>` (optional) — Only audit events strictly newer than this event ID.
 - `--before <evt_id>` (optional) — Only audit events strictly older than this event ID.
-- `--limit <n>` (optional) — Maximum audit entries (1..=200).
+- `--limit <n>` (optional) — Maximum audit entries (1..=200; a value outside is clamped into range, with a note on stderr).
 
 ## Calls
 

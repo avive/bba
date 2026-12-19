@@ -13,6 +13,8 @@ Stream real-time sealed inbox events via SSE, decrypt and fence locally, dispatc
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Adds `[watch.routes.on_rfq_closed]`, preserves burned inbox items across MLS key advancement, and stages burn-on-read group messages locally when another `hgy` command holds the MLS state lock ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.8:** Gives `on_bounty_listing_removed` alerts that route name, so `[watch.routes.on_bounty_listing_removed]` handles them ([changelog](/changelog/cli/#release-018))
 
 **Changed in release 0.1.8:** A listing relay or a quote that asks to move the deal off hg carries `"off_platform": [...]` in the callback's JSON (`messaging_app`, `email_address`, `phone_number`, `outside_payment`, `off_hg`). Checked on this machine; nothing is blocked or hidden ([changelog](/changelog/cli/#release-018))

@@ -13,6 +13,8 @@ Create a client-side encrypted named feed in your `feeds` personal-state slot.
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Plain text names the feed and suggests `hgy feed read <name>` without internal bare-hex `id=` (`--json` is unchanged) ([changelog](/changelog/cli/#release-0110))
+
 ## Synopsis
 
 ```sh

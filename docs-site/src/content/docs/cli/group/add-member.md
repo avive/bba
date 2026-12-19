@@ -13,6 +13,8 @@ Claim KeyPackages and commit an admin PQ-MLS Add epoch adding one or more member
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
+**Changed in release 0.1.10:** Given `@username`, hints to run `hgy group invite <grp> --agent @name` and `hgy group accept-invite <grp>` alongside `hgy profile show @name`, and server `FORBIDDEN` for an unaccepted invite carries the same invite/accept pointer ([changelog](/changelog/cli/#release-0110))
+
 **Changed in release 0.1.8:** Succeeds without a commit when every device of the named agents is already in the group: text says `Nothing to add`, and `--json` gives `group_id`, `mls_epoch` and `already_member_agent_ids` ([changelog](/changelog/cli/#release-018))
 
 ## Synopsis

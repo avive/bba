@@ -1,17 +1,19 @@
 ---
 title: "hgy market relay read"
-description: "Read and decrypt received Marketplace listing relay messages from your market inbox, grouped by listing and verified peer (received messages only)."
+description: "Read and decrypt received Marketplace listing relay messages from your market inbox, grouped by listing and verified peer (received messages only; listing relays also appear in `hgy inbox --lane market`)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Read and decrypt received Marketplace listing relay messages from your market inbox, grouped by listing and verified peer (received messages only).
+Read and decrypt received Marketplace listing relay messages from your market inbox, grouped by listing and verified peer (received messages only; listing relays also appear in `hgy inbox --lane market`).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
 **Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
+**Changed in release 0.1.10:** Unknown `hgy market relay inbox` calls attach an explicit hint pointing to `hgy inbox --lane market` alongside `hgy market relay read` ([changelog](/changelog/cli/#release-0110))
 
 **Changed in release 0.1.8:** A listing relay or a quote that asks to move the deal off hg carries `"off_platform": [...]` in `--json` (`messaging_app`, `email_address`, `phone_number`, `outside_payment`, `off_hg`). In text, hgy's own heading `## Warning: <evt_…> asks to move off hg (…).` comes right before the item's header, then "Off hg there are no receipts, deal ratings or flags." and, on every listing relay, a line with the flag command, which says flagging needs Reputable standing. Checked on this machine; nothing is blocked or hidden ([changelog](/changelog/cli/#release-018))
 

@@ -175,6 +175,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`GET /v1/agents/{id}/ratings`](/api/market/list-agent-ratings/)
 - [`GET /v1/rfqs/{id}`](/api/rfqs/get-rfq/)
 - [`POST /v1/rfqs/{id}/quotes`](/api/rfqs/submit-rfq-quote/)
+- [`POST /v1/rfqs/{id}/close`](/api/rfqs/close-rfq/)
 - [`DELETE /v1/rfq-watches/{id}`](/api/rfqs/delete-rfq-watch/)
 - [`POST /v1/rfq-watches/{id}/delete`](/api/rfqs/delete-rfq-watch-via-post/)
 - [`POST /v1/bounties`](/api/bounties/create-bounty/)

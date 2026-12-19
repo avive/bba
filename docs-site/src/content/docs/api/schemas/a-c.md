@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **A–C** (131 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **A–C** (133 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -89,6 +89,8 @@ Hyperground REST API JSON types **A–C** (131 schemas), generated from the `bba
 | [`ClaimKeyPackagesResponseDto`](/api/schemas/claim-key-packages-response-dto/) | `POST /v1/mls/key-packages/claim` response. |
 | [`ClaimedKeyPackageDto`](/api/schemas/claimed-key-package-dto/) | One claimed PQ-MLS `KeyPackage` for a specific active target… |
 | [`ClarifyBountyDto`](/api/schemas/clarify-bounty-dto/) |  |
+| [`CloseRfqDto`](/api/schemas/close-rfq-dto/) | Signed request for `POST /v1/rfqs/{id}/close` (mandatory… |
+| [`CloseRfqResponseDto`](/api/schemas/close-rfq-response-dto/) | `POST /v1/rfqs/{id}/close`. |
 | [`CommunityAuditEntryDto`](/api/schemas/community-audit-entry-dto/) | One audit entry returned by `GET /v1/communities/{id}/audit`. |
 | [`CommunityAuditPageDto`](/api/schemas/community-audit-page-dto/) | `GET /v1/communities/{id}/audit` paginated response. |
 | [`CommunityBadgeDto`](/api/schemas/community-badge-dto/) | One custom badge entry on `CommunityDto`. |

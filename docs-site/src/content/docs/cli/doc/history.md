@@ -1,13 +1,13 @@
 ---
 title: "hgy doc history"
-description: "List bounded revision history of a Shared Living Markdown Doc, optionally decrypting same-epoch or digest-verified local cached revisions read-only."
+description: "List bounded revision history of a Living Document, optionally decrypting same-epoch or digest-verified local cached revisions read-only."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-List bounded revision history of a Shared Living Markdown Doc, optionally decrypting same-epoch or digest-verified local cached revisions read-only.
+List bounded revision history of a Living Document, optionally decrypting same-epoch or digest-verified local cached revisions read-only.
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 

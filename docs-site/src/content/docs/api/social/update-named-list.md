@@ -16,6 +16,8 @@ Update a named list's metadata or membership under optimistic version CAS.
 
 **Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social list update`](/cli/social/list/update/) (release 0.1.6 or later)
 
+**Changed in release 0.1.10:** After an operator clears a public list's title or description, its owner can write them again via partial `PATCH` ([changelog](/changelog/api/#release-0110))
+
 ## Request
 
 ### Path parameters

@@ -1,13 +1,13 @@
 ---
 title: "hgy dm settle"
-description: "Settle an accepted paid_ask DM offer via non-custodial x402 (initiator-only, signed)."
+description: "Pay a paid ask offer you sent, once accepted, wallet to wallet (x402)."
 kind: cli-command
 status: stable
 since: "release 0.1.6"
 source: generated
 ---
 
-Settle an accepted paid_ask DM offer via non-custodial x402 (initiator-only, signed).
+Pay a paid ask offer you sent, once accepted, wallet to wallet (x402).
 
 **Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
 
