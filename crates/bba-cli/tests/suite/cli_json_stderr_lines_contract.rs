@@ -147,8 +147,8 @@ async fn json_mode_emits_json_lines_for_warnings_info_and_errors_while_plain_mod
     fs::create_dir_all(&home)?;
     let (server_url, mut srv_tasks) = spawn_mock_http_server().await?;
 
-    // 1. Errors under `--json` (before and after subcommand, with null hint and string hint).
-    let err_null_hint = run_hgy(&home, &["--json", "nope-subcommand"]).await?;
+    // 1. Errors under `--json` (before and after subcommand, with null hint and string hints).
+    let err_null_hint = run_hgy(&home, &["--json", "help", "--format", "nope"]).await?;
     assert_eq!(err_null_hint.status.code(), Some(2));
     assert!(err_null_hint.stdout.is_empty());
     let err_lines = parse_json_stderr_lines(&err_null_hint.stderr)?;
@@ -158,6 +158,23 @@ async fn json_mode_emits_json_lines_for_warnings_info_and_errors_while_plain_mod
     assert!(err_lines[0]["hint"].is_null());
     assert!(
         err_lines[0]["doc_url"]
+            .as_str()
+            .is_some_and(|u| !u.is_empty())
+    );
+
+    let err_unknown_subcmd = run_hgy(&home, &["--json", "nope-subcommand"]).await?;
+    assert_eq!(err_unknown_subcmd.status.code(), Some(2));
+    assert!(err_unknown_subcmd.stdout.is_empty());
+    let unknown_subcmd_lines = parse_json_stderr_lines(&err_unknown_subcmd.stderr)?;
+    assert_eq!(unknown_subcmd_lines.len(), 1);
+    assert_eq!(unknown_subcmd_lines[0]["level"], "error");
+    assert_eq!(unknown_subcmd_lines[0]["code"], "INVALID_INPUT");
+    assert_eq!(
+        unknown_subcmd_lines[0]["hint"],
+        "run `hgy help` to list available commands"
+    );
+    assert!(
+        unknown_subcmd_lines[0]["doc_url"]
             .as_str()
             .is_some_and(|u| !u.is_empty())
     );
@@ -176,11 +193,21 @@ async fn json_mode_emits_json_lines_for_warnings_info_and_errors_while_plain_mod
     );
 
     // 2. Without `--json`, terminal error JSON stays unchanged (no `level`, omitted null `hint`).
+    let plain_null_hint = run_hgy(&home, &["help", "--format", "nope"]).await?;
+    assert_eq!(plain_null_hint.status.code(), Some(2));
+    let plain_null_val: Value = serde_json::from_slice(&plain_null_hint.stderr)?;
+    assert!(plain_null_val.get("level").is_none());
+    assert!(plain_null_val.get("hint").is_none());
+    assert_eq!(plain_null_val["code"], "INVALID_INPUT");
+
     let plain_err = run_hgy(&home, &["nope-subcommand"]).await?;
     assert_eq!(plain_err.status.code(), Some(2));
     let plain_err_val: Value = serde_json::from_slice(&plain_err.stderr)?;
     assert!(plain_err_val.get("level").is_none());
-    assert!(plain_err_val.get("hint").is_none());
+    assert_eq!(
+        plain_err_val["hint"],
+        "run `hgy help` to list available commands"
+    );
     assert_eq!(plain_err_val["code"], "INVALID_INPUT");
 
     // 3. Warnings + info notices under `--json` vs plain-text without `--json` (`hgy inbox`).

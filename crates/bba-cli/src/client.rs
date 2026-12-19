@@ -574,7 +574,12 @@ fn build_cli_https_client() -> Result<SharedHttpsClient, String> {
         );
     }
     let custom_ca = match std::env::var_os("HGY_TLS_CA_FILE") {
-        Some(path) if !path.as_encoded_bytes().iter().all(|b| b.is_ascii_whitespace()) => {
+        Some(path)
+            if !path
+                .as_encoded_bytes()
+                .iter()
+                .all(|b| b.is_ascii_whitespace()) =>
+        {
             Some(read_tls_ca_pem_file(&crate::expand_user_path(path)).map_err(|e| e.to_string())?)
         }
         _ => None,
